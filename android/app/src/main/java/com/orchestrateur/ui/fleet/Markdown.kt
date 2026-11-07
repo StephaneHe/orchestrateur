@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,6 +75,19 @@ fun Markdown(
     val vocab = if (idrefs) rememberIdVocab() else null
     val blocks = remember(src, html) { parseBlocks(prepareMarkdown(src, html)) }
     val ri: (String, Color) -> AnnotatedString = { t, c -> renderInline(parseInline(t, vocab), c) }
+    // Long press selects part of the text, copied through Android's own menu (app 1.5.0);
+    // taps still reach links, and a plain drag still scrolls the list.
+    SelectionContainer { MarkdownBlocks(blocks, baseColor, project, idrefs, ri) }
+}
+
+@Composable
+private fun MarkdownBlocks(
+    blocks: List<MdBlock>,
+    baseColor: Color,
+    project: String?,
+    idrefs: Boolean,
+    ri: (String, Color) -> AnnotatedString,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (b in blocks) when (b) {
             is MdBlock.H1 -> LinkableText(ri(b.text, Palette.Accent), color = Palette.Accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, project = project)

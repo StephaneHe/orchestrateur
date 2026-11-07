@@ -4,7 +4,7 @@ Demande utilisateur du 2026-10-20 : « Fais une nouvelle application android
 Orchestrateur, qui prend en compte toutes les fonctionalites. Une fois faite,
 mets la sur la page d'exposition des applications http://stephane:7777/downloads ».
 
-App **1.4.0** (`versionCode` 32), même `applicationId` (`com.orchestrateur`) :
+App **1.5.0** (`versionCode` 33), même `applicationId` (`com.orchestrateur`) :
 elle s'installe par-dessus la 1.0.0 et la 0.13.0. Serveur **0.161.0**
 (`/api/media` sert aussi les sons, lus par le lecteur audio de l'app 1.4.0) ;
 le serveur 0.131.0 a apporté l'onglet « 🧠 Mémoire » (graphe de connaissances
@@ -102,6 +102,7 @@ section : `projets`, `pipelines`, `non-regressions`, `todo`, `git`,
 | 61 | Lecteur audio en ligne pour les fichiers audio cités dans le fil (wav, mp3, ogg, m4a, flac, opus ; lecture/pause, barre déplaçable, durée ; un seul lecteur à la fois, arrêt en quittant l'écran) | `id-links.js` | oui | `ui/fleet/Markdown.kt#AudioPlayer` | `jvm:AudioLinksTest#audioExtensionsAreDetected` `jvm:AudioLinksTest#citedFindsAudioMarksAndBarePaths` `jvm:AudioLinksTest#startingAPlayerStopsThePreviousOne` `jvm:AudioLinksTest#replayingTheSameKeyDoesNotStopItself` `jvm:AudioLinksTest#durationFormat` | serveur 0.161.0 : `/api/media` sert l'audio (caché sur un serveur plus ancien, qui répond 404) |
 | 62 | Ouvrir un fichier cité depuis l’overlay d’un identifiant (visionneuse de texte et de Markdown, lecteur média, téléchargement, absent ou non autorisé avec « Copier », URL directe ; routes `/api/file` et bloc `file` de `/api/identify`) | `id-links.js` | partiel | `ui/common/IdentifyDialog.kt#IdentifyDialog` | — | web livré en 0.163.0 ; l’app affiche encore l’overlay sans ces actions : tâche séparée à venir |
 | 63 | Question de l'utilisateur jamais coupée : extrait et « lire la suite », citation de réponse qui se dit extrait | `salle.js` `turn-core.js` | partiel | `ui/fleet/FleetScreen.kt#Composer` | — | l'app reçoit la question entière, mais coupe encore la citation de réponse à 160 caractères sans le dire et l'attention à une ligne ; tâche séparée |
+| 64 | Copier-coller : sélection d'une partie de tout message par appui long (menu d'Android), bouton « ⧉ copier » qui copie le message entier en texte lisible, collage dans la saisie | `app.js` | oui | `ui/fleet/CopyText.kt#CopyButton` | `jvm:CopyTextTest#chefReplyBecomesReadableText` `jvm:CopyTextTest#noMarkdownMarksAndNoIdentifierBrackets` `jvm:CopyTextTest#codeBlockIsVerbatim` | app 1.5.0 ; le web sélectionne nativement mais n'a pas de bouton « copier » par message |
 
 ## Routes sans écran
 

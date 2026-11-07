@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.166.0] - 2026-11-07
+
+### Added
+- (android) App 1.5.0 (versionCode 33): copy and paste (user, 2026-11-07: "il faudrait que je puisse faire des copies collers depuis l'application Orchestrateur"). Every message text is selectable: a long press selects part of it and Android's own menu copies it; taps on links and identifiers and plain scrolling are unchanged. Covered: chef replies (also while streaming), user messages, musician questions, result cards, musician panel text and prompts, journal, queue and other panels that use the Markdown renderer.
+- (android) A discreet "⧉ copier" action under every message copies the whole message as readable text (`CopyText`): blocks and list items on their own lines, tables as aligned columns, code blocks verbatim, no Markdown marks, identifiers without their `[[…]]`, link labels followed by their URL. The label turns to "✓ copié" for 2.5 s. JVM test `CopyTextTest`, static suite `_test_android_copy.mjs`.
+
+### Changed
+- (android) The long-press menu of a chat bubble ("Répondre", "✎ Éditer et renvoyer") is gone, because it took the long press from text selection; both actions are now in the bubble footer, next to "⧉ copier".
+- (android) A user prompt in a musician panel is no longer read as HTML, like the web (`mdToHtml(t, {html: false})`).
+
 ## [0.165.1] - 2026-11-06
 
 ### Fixed

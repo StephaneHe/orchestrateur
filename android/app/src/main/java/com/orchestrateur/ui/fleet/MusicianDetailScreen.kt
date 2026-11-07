@@ -326,7 +326,7 @@ private fun ResultTab(m: Musician) {
         if (m.state == MState.input && m.lastLine.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             DrKey("Question posée")
-            Text(m.lastLine, color = Palette.StInput, fontSize = 13.sp)
+            androidx.compose.foundation.text.selection.SelectionContainer { Text(m.lastLine, color = Palette.StInput, fontSize = 13.sp) }
         }
         Spacer(Modifier.height(6.dp))
         DrKey("Texte servi")

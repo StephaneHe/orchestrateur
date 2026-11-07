@@ -7,14 +7,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -188,7 +186,7 @@ private fun ConductorTranscript(
                         if (liveActivity.isNotBlank()) {
                             Text(liveActivity, color = Palette.StLive, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                         }
-                        if (liveText.isNotBlank()) Markdown(liveText)
+                        if (liveText.isNotBlank()) { Markdown(liveText); CopyButton(liveText) }
                     }
                 }
             } else if (isWaiting) {
@@ -408,14 +406,15 @@ private fun ResultCard(
             val body = item.summary.ifEmpty { item.text }
             if (body.isNotBlank()) {
                 Spacer(Modifier.height(3.dp))
-                Text(body, color = Palette.Fg1, fontSize = 12.sp, lineHeight = 17.sp)
+                SelectionContainer { Text(body, color = Palette.Fg1, fontSize = 12.sp, lineHeight = 17.sp) }
             }
             Spacer(Modifier.height(5.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ActionChip("Ouvrir ${item.source}") { onOpenMusician(item.source) }
                 ActionChip("En parler au chef", primary = true) {
                     vm?.applyAnswerContext(AnswerContext(item.source, about = true))
                 }
+                if (body.isNotBlank()) CopyButton(item.text.ifBlank { body })
             }
         }
     }
@@ -448,6 +447,7 @@ private fun QuestionBubble(msg: ChatMsg, vm: FleetViewModel?, onOpenMusician: (S
                 fontFamily = FontFamily.Monospace,
             )
             Markdown(msg.text, Palette.Fg2)
+            CopyButton(msg.text)
         }
         return
     }
@@ -480,6 +480,7 @@ private fun QuestionBubble(msg: ChatMsg, vm: FleetViewModel?, onOpenMusician: (S
                 AckButtons(who, question = true, error = false)
             }
             ActionChip("Ouvrir $who") { onOpenMusician(who) }
+            CopyButton(msg.text)
         }
         Text(
             "réponse directe : préfixez votre message par @$who — mis en file si $who est occupé, et aucun retour au chef",
@@ -703,7 +704,6 @@ private fun ChatBubble(
     if (msg.role == ChatMsg.Role.missions) {
         MissionsBlock(msg.missions, msg.observed, msg.truncated, vm, onOpenMusician); return
     }
-    var showMenu by remember { mutableStateOf(false) }
     // Technical messages start folded; a reload keeps ts and text, so the state survives it.
     var expanded by remember(msg.ts, msg.text) { mutableStateOf(false) }
     val fold = msg.fold
@@ -763,14 +763,12 @@ private fun ChatBubble(
                 modifier = (if (fold != null) Modifier.heightIn(min = 32.dp).clickable { expanded = false } else Modifier)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             )
+            // No long-press menu on the bubble any more (app 1.5.0): long press selects
+            // text; « répondre » / « éditer » / « copier » are in the footer.
             Box {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = { showMenu = true },
-                        )
                         .background(bubbleBg)
                         // Le point sur les résultats porte un liseré DOUBLE :
                         // c'est la signature visuelle du rapport du chef.
@@ -790,7 +788,7 @@ private fun ChatBubble(
                                     contentScale = ContentScale.Fit,
                                 )
                             }
-                            if (msg.text.isNotBlank()) {
+                            if (msg.text.isNotBlank()) SelectionContainer {
                                 Text(msg.text, color = Palette.Fg0, fontSize = 14.sp, lineHeight = 21.sp)
                             }
                         }
@@ -798,21 +796,13 @@ private fun ChatBubble(
                         Markdown(msg.text)
                     }
                 }
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Répondre", fontSize = 14.sp) },
-                        onClick = { showMenu = false; onReply(msg) },
-                    )
-                    if (isUser) DropdownMenuItem(
-                        text = { Text("✎ Éditer et renvoyer", fontSize = 14.sp) },
-                        onClick = { showMenu = false; vm?.prepareChefMessage(msg.text) },
-                    )
-                }
             }
             if (msg.role == ChatMsg.Role.conductor) ChefBubbleFooter(msg, onReply)
+            else if (msg.text.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                FooterAction("↩ répondre") { onReply(msg) }
+                if (isUser) FooterAction("✎ éditer et renvoyer") { vm?.prepareChefMessage(msg.text) }
+                CopyButton(msg.text, html = !isUser)
+            }
         }
     }
 }
@@ -1079,7 +1069,10 @@ private fun EventLine(raw: RawEvent) {
             val content = raw.message?.content.orEmpty()
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (b in content) when (b.type) {
-                    "text" -> if (!b.text.isNullOrBlank()) Markdown(b.text.trim(), Palette.Fg0)
+                    "text" -> if (!b.text.isNullOrBlank()) {
+                        Markdown(b.text.trim(), Palette.Fg0)
+                        CopyButton(b.text.trim())
+                    }
                     "thinking" -> if (!b.thinking.isNullOrBlank()) Text(
                         "◌ ${b.thinking.trim()}",
                         color = Palette.Fg2, fontSize = 12.sp, fontStyle = FontStyle.Italic, lineHeight = 17.sp,
@@ -1140,7 +1133,10 @@ private fun EventLine(raw: RawEvent) {
                             fontFamily = FontFamily.Monospace,
                         )
                     }
-                    if (t.isNotEmpty()) Markdown(t, Palette.Fg0)
+                    if (t.isNotEmpty()) {
+                        Markdown(t, Palette.Fg0, html = false)
+                        CopyButton(t, html = false)
+                    }
                 }
             }
         }
@@ -1190,7 +1186,16 @@ internal fun fmtCost(usd: Double): String = when {
     else -> "$%.2f".format(NUM, usd)
 }
 
-/** Under a chef bubble: « ↩ répondre », speech, and « ⚠ langue · voir l'original » (0.51.0). */
+/** Small text action of a message footer (44-dp-ish target, discreet colour). */
+@Composable
+private fun FooterAction(label: String, onClick: () -> Unit) {
+    Text(
+        label, color = Palette.Fg3, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+        modifier = Modifier.heightIn(min = 36.dp).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+    )
+}
+
+/** Under a chef bubble: « ↩ répondre », « ⧉ copier », speech, and « ⚠ langue · voir l'original » (0.51.0). */
 @Composable
 private fun ChefBubbleFooter(msg: ChatMsg, onReply: (ChatMsg) -> Unit) {
     var showOriginal by remember { mutableStateOf(false) }
@@ -1198,10 +1203,8 @@ private fun ChefBubbleFooter(msg: ChatMsg, onReply: (ChatMsg) -> Unit) {
         Modifier.padding(start = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "↩ répondre", color = Palette.Fg3, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-            modifier = Modifier.heightIn(min = 36.dp).clickable { onReply(msg) }.padding(horizontal = 8.dp, vertical = 8.dp),
-        )
+        FooterAction("↩ répondre") { onReply(msg) }
+        CopyButton(msg.text)
         TtsButton(msg.id, msg.text)
         if (msg.langOriginal != null) Text(
             if (showOriginal) "⚠ langue · masquer l'original" else "⚠ langue · voir l'original",
