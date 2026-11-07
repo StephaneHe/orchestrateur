@@ -143,8 +143,12 @@ section('1. Deux tâches d’un même musicien tournent en même temps, chacune 
 section('2. Cas d’exception (port fixe partagé) : retour en file avec sa justification');
 {
   const n0 = mainLog('P').length, p0 = posts.length;
-  const d = run(['P', 'Lance le serveur de dev et vérifie la page', '--source', 'chef', '--ressources', 'serveur'], { ...SLOW });
-  await new Promise(r => setTimeout(r, 900));
+  // d must still hold the resource when f starts, after e: under a loaded full
+  // run, e alone took longer than a 2 s turn. Long turn + wait for its lock.
+  const d = run(['P', 'Lance le serveur de dev et vérifie la page', '--source', 'chef', '--ressources', 'serveur'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '40' });
+  const resLocked = () => { try { return fs.readdirSync(path.join(LOGS, 'lanes', 'P')).some(x => /^res-.*\.lock$/.test(x)); } catch { return false; } };
+  for (const t1 = Date.now() + 60_000; !resLocked() && Date.now() < t1;) await new Promise(r => setTimeout(r, 100));
+  ok(resLocked(), 'la première tâche tient la ressource « serveur »');
   const e = await run(['P', 'Vérifie aussi la page de contact sur le serveur', '--source', 'chef', '--ressources', 'serveur', '--queue-if-busy'], {});
   ok(e.code === 0 && /mis en file/.test(e.out) && /règle port/.test(e.out), 'la seconde tâche retombe en file (elle ne tourne pas en parallèle)', e.out);
   const q = posts.slice(p0).find(x => x.path === '/api/dispatch');

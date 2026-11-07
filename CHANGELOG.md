@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.167.1] - 2026-11-07
+
+### Fixed
+- (regression) After-the-fact full run of 7fcec2e, `_test_parallel_lanes.mjs` red (2 checks of 49), green alone. Section 2 relied on timing: the task holding the « serveur » resource was a 2 s turn, and under a loaded full run it had finished before the third task started (after the queued second one), so the third ran without waiting and the activity journal had no « ⛓ En série » turn. The holding turn is now longer, and the next tasks start only once its resource lock exists (new check). Green alone and three copies at once. No product code changed; 7fcec2e is the bisected commit only because the timing broke there.
+
 ## [0.167.0] - 2026-11-07
 
 ### Added
