@@ -98,6 +98,24 @@ when.
    the fact (`scripts/idle-regression.mjs`: launched by the program in
    orchestrateur-dev while the user is idle, never in production). The
    `prod-before-vX.Y.Z` tag and the way back are unchanged.
+   **One command for the whole jump** (0.167.0, user rule of 2026-11-07:
+   « la mise en prod n'est jamais bloquee par un test de non regression. Il
+   faut juste que, historiquement, les derniers tests passes lors des
+   developpements, ne soient que verts, aucun rouge. »). The chef writes no
+   wrapper script any more; once the user has decided the jump:
+   ```
+   node I:\Dev\orchestrateur-dev\scripts\prod-jump.mjs --tag vX.Y.Z --prod I:\orchestrateur --apply --restart-when-idle
+   ```
+   Single condition: the LAST development result of every test since the
+   current production is green (`DEV_TESTS_RULE`, printed and journaled; one
+   red, or no test recorded, refuses and names the test). The full run is
+   information only, never awaited. Then `prod-before-vX.Y.Z`, fetch,
+   `merge --ff-only`, and a detached process (`scripts/prod-jump-restart.mjs`,
+   Win32_Process Create: it survives the server restart) restarts the server
+   with `restart-orchestrateur.mjs` once no musician but the chef is LIVE,
+   THINK or STALLED for 3 checks in a row 30 s apart (24 h at most), checks
+   the served version and notifies the chef. Journal:
+   `logs/prod-jump/vX.Y.Z-<stamp>.log` of the dev (path printed).
 2. In `I:\orchestrateur`, when **no orchestrator turn runs**
    (`node scripts/fleet-status.mjs`, no `logs/orchestrateur.turnlock`, empty
    queue). The scripts are read live by every turn of the fleet.

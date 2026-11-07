@@ -298,6 +298,22 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   dev par `devOf`, `ORCH_PROD_ROOTS` en ajout seulement pour les tests).
   Aucune dérogation. `--prod I:\orchestrateur` (lancé dans la dev) ne fait que
   lire le commit de la prod. Recette : `_test_no_prod_regression.mjs`.
+- **Passage en prod en UNE commande** (0.167.0, règle « la mise en prod n'est
+  jamais bloquee par un test de non regression. Il faut juste que,
+  historiquement, les derniers tests passes lors des developpements, ne soient
+  que verts, aucun rouge. ») : le chef n'écrit plus de script ;
+  `node I:\Dev\orchestrateur-dev\scripts\prod-jump.mjs --tag vX.Y.Z --prod
+  I:\orchestrateur --apply --restart-when-idle`. Condition unique
+  `DEV_TESTS_RULE` (`devTestsVerdict`) : dernier résultat de dev de chaque test
+  (`étage:nom`), depuis le commit de la prod jusqu'au tag, vert (rapports
+  `report-*.json` hors `report-idle-*`, KO de `history.ndjson` au rapport
+  écrasé) ; un rouge ou aucun test ⇒ refus qui le cite. La complète :
+  information seulement. Puis tag de retour, avance rapide, et
+  `scripts/prod-jump-restart.mjs` détaché (Win32_Process Create) : 3 contrôles
+  `fleet-status --json` d'affilée à 30 s sans musicien hors chef LIVE/THINK/
+  STALLED (24 h au plus), `restart-orchestrateur.mjs`, version servie vérifiée,
+  chef prévenu ; journal `logs/prod-jump/<tag>-<horodatage>.log` de la dev.
+  `--apply` seul : inchangé (0.156.1). Recette : `_test_prod_jump_release.mjs`.
 - **`TODO_LIST.md` n'est pas versionné** (0.74.2, « Une TODO list ne devrait
   pas etre dans git ») : `.gitignore`, fichier gardé sur le disque. Au bond,
   `prod-jump --apply` le remet sur le disque de la prod depuis

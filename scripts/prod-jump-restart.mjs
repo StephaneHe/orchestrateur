@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+// ============================================================================
+// scripts/prod-jump-restart.mjs — restart production once the fleet is idle,
+// in a process that survives the server (0.167.0)
+// ============================================================================
+//
+// Launched DETACHED by `prod-jump.mjs --apply --restart-when-idle` (through
+// Win32_Process Create: its parent is WMI, not the chef's turn, so killing the
+// server tree on restart does not kill it). Never imported by the server.
+//
+//   1. every --interval-ms (30 s): run <prod>/scripts/fleet-status.mjs --json;
+//      the fleet is idle when no musician other than the chef (config.json →
+//      conductor) is LIVE, THINK or STALLED; a failed status check counts as
+//      busy. Needs --checks (3) idle checks IN A ROW; gives up after --max-ms
+//      (24 h) without restarting anything.
+//   2. <prod>/scripts/restart-orchestrateur.mjs.
+//   3. GET /api/version until it answers; the served version must be the
+//      tag's package.json version.
+// Every step goes to --log (one readable line per step). Never runs a test,
+// never a non-regression (user rule 0.125.0).
+//
+// Usage: node scripts/prod-jump-restart.mjs --prod <dir> --tag vX.Y.Z --expect X.Y.Z --log <file>
+//   [--interval-ms N] [--checks N] [--max-ms N] [--status-script f] [--restart-script f]
+//   [--version-url URL|none] [--no-notify]
+// Exit: 0 restarted on the expected version · 2 never idle in time · 3 restart
+// failed · 4 server not answering or wrong version after the restart.
+// ============================================================================
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const INTERVAL_MS = 30_000;
+export const IDLE_CHECKS = 3;
+export const MAX_WAIT_MS = 24 * 3600_000;
+export const BUSY_STATES = Object.freeze(['live', 'think']);
+const VERSION_WAIT_MS = 120_000;
+
+/** Musicians that keep the restart waiting: anyone but the chef that is LIVE, THINK or STALLED. */
+export function busyMusicians(fleet, conductor = 'chef') {
+  return (Array.isArray(fleet) ? fleet : [])
+    .filter(r => r && r.name !== conductor && (r.stalled || BUSY_STATES.includes(String(r.state || '').toLowerCase())))
+    .map(r => `${r.name} (${r.stalled ? 'STALLED' : String(r.state).toUpperCase()})`);
+}
+
+const childEnv = () => {
+  const env = { ...process.env };
+  for (const k of ['ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'ORCH_REQUEST_ID']) delete env[k];
+  return env;
+};
+
+/** One status check → { idle, busy, error? }. */
+export function fleetCheck({ prod, statusScript, conductor }) {
+  const r = spawnSync(process.execPath, [statusScript, '--json'], { cwd: prod, env: childEnv(), encoding: 'utf8', timeout: 120_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return { idle: false, busy: [], error: `fleet-status a échoué (code ${r.status}) : ${String(r.stderr || '').trim().slice(-300)}` };
+  try {
+    const busy = busyMusicians(JSON.parse(r.stdout).fleet, conductor);
+    return { idle: !busy.length, busy };
+  } catch (e) { return { idle: false, busy: [], error: `sortie de fleet-status illisible : ${e.message}` }; }
+}
+
+async function servedVersion(url, token) {
+  try {
+    const r = await fetch(url, { headers: token ? { 'X-Orchestrator-Token': token } : {}, signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return null;
+    return (await r.json())?.version || null;
+  } catch { return null; }
+}
+
+/**
+ * The whole wait-then-restart. Every effect is injected so the tests never
+ * touch the real production: check() → {idle, busy, error?}, restart() →
+ * {ok, out}, version() → string|null, log(line).
+ */
+export async function waitIdleThenRestart({ expect, check, restart, version, log, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
+  const start = now();
+  let streak = 0, n = 0;
+  log(`attente de l’inactivité : ${checks} contrôles d’affilée sans musicien (hors chef) LIVE, THINK ou STALLED, toutes les ${Math.round(intervalMs / 1000)} s, ${Math.round(maxMs / 3600_000)} h au plus`);
+  for (;;) {
+    n++;
+    const c = check();
+    streak = c.idle ? streak + 1 : 0;
+    log(`contrôle ${n} : ${c.error ? `ÉCHEC — ${c.error}` : c.idle ? 'flotte au repos' : `occupé — ${c.busy.join(', ')}`} (${streak}/${checks} d’affilée)`);
+    if (streak >= checks) break;
+    if (now() - start + intervalMs > maxMs) {
+      log(`ABANDON : flotte jamais au repos ${checks} fois d’affilée en ${Math.round(maxMs / 3600_000)} h — aucun redémarrage ; la prod est déjà sur le tag, le redémarrage reste à faire`);
+      return { code: 2, checks: n };
+    }
+    await sleep(intervalMs);
+  }
+  log('redémarrage : restart-orchestrateur.mjs');
+  const r = restart();
+  if (!r.ok) { log(`ÉCHEC du redémarrage : ${r.out}`); return { code: 3, checks: n }; }
+  log(`redémarrage fait : ${r.out.split('\n').filter(Boolean).slice(-1)[0] || 'ok'}`);
+  if (!version) { log('version servie : non vérifiée (--version-url none)'); return { code: 0, checks: n, served: null }; }
+  const until = now() + versionWaitMs;
+  let served = null;
+  while (!(served = await version()) && now() < until) await sleep(Math.min(2000, intervalMs));
+  if (!served) { log('ÉCHEC : le serveur ne répond pas à /api/version après le redémarrage'); return { code: 4, checks: n, served }; }
+  if (expect && served !== expect) { log(`ÉCHEC : version servie ${served}, attendue ${expect}`); return { code: 4, checks: n, served }; }
+  log(`version servie après le redémarrage : ${served}${expect ? ' (attendue)' : ''}`);
+  return { code: 0, checks: n, served };
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+  const prod = opt('--prod'), tag = opt('--tag'), logFile = opt('--log');
+  if (!prod || !tag || !logFile) { console.error('usage: prod-jump-restart.mjs --prod <dir> --tag vX.Y.Z --expect X.Y.Z --log <file> [...]'); process.exit(64); }
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  const log = (line) => { const l = `[${new Date().toISOString()}] ${line}`; fs.appendFileSync(logFile, l + '\n'); console.log(l); };
+  let conductor = 'chef';
+  try { conductor = JSON.parse(fs.readFileSync(path.join(prod, 'config.json'), 'utf8')).conductor || 'chef'; } catch { /* default */ }
+  const statusScript = opt('--status-script', path.join(prod, 'scripts', 'fleet-status.mjs'));
+  const restartScript = opt('--restart-script', path.join(prod, 'scripts', 'restart-orchestrateur.mjs'));
+  const url = opt('--version-url', 'http://127.0.0.1:7777/api/version');
+  let token = null;
+  try { token = fs.readFileSync(path.join(prod, '.token'), 'utf8').trim() || null; } catch { /* gate off */ }
+  log(`passage en prod ${tag} : processus détaché ${process.pid} (prod ${prod})`);
+  const res = await waitIdleThenRestart({
+    expect: opt('--expect'),
+    check: () => fleetCheck({ prod, statusScript, conductor }),
+    restart: () => {
+      const r = spawnSync(process.execPath, [restartScript], { cwd: prod, env: childEnv(), encoding: 'utf8', timeout: 300_000, windowsHide: true });
+      return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim().slice(-800) || `code ${r.status}` };
+    },
+    version: url === 'none' ? null : () => servedVersion(url, token),
+    log,
+    intervalMs: Number(opt('--interval-ms', INTERVAL_MS)),
+    checks: Number(opt('--checks', IDLE_CHECKS)),
+    maxMs: Number(opt('--max-ms', MAX_WAIT_MS)),
+  });
+  const verdict = res.code === 0 ? `TERMINÉ : ${tag} en service${res.served ? ` (version servie ${res.served})` : ''}`
+    : `ARRÊTÉ (code ${res.code}) : voir le journal ; retour arrière : git -C ${prod} reset --hard prod-before-${tag} puis restart-orchestrateur.mjs`;
+  log(verdict);
+  if (!argv.includes('--no-notify')) {
+    const n = spawnSync(process.execPath, [path.join(prod, 'scripts', 'notify.mjs'), 'chef', `prod-jump ${tag} — ${verdict} — journal : ${logFile}`, '--source', 'prod-jump'], { cwd: prod, env: childEnv(), encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    log(n.status === 0 ? 'chef prévenu (notify.mjs)' : `notification au chef impossible (code ${n.status})`);
+  }
+  process.exit(res.code);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

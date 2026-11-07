@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.167.0] - 2026-11-07
+
+### Added
+- (server) `prod-jump.mjs --apply --restart-when-idle`: the whole production jump in one command, so the chef no longer writes a wrapper script (user rule, 2026-11-07: "la mise en prod n'est jamais bloquee par un test de non regression. Il faut juste que, historiquement, les derniers tests passes lors des developpements, ne soient que verts, aucun rouge."). Single condition (`DEV_TESTS_RULE`, `devTestsVerdict`): for every test (key `stage:name`), its last result recorded during development since the current production is green — dev reports whose tested commit lies between the production commit and the tag, plus the KO lines of `.regress/history.ndjson` whose report was overwritten, within the same dates; after-the-fact full and bisect runs (`report-idle-*`) are excluded; one red, or no test recorded, refuses and names the test. The full non-regression is printed as information, never awaited nor required, and none ever runs in production.
+- (server) `scripts/prod-jump-restart.mjs`: after the `prod-before-<tag>` tag and the fast-forward, a process launched through Win32_Process Create (it survives the server restart) waits until no musician other than the chef is LIVE, THINK or STALLED for 3 checks in a row 30 s apart (24 h at most, then gives up without restarting), restarts with `restart-orchestrateur.mjs`, checks that `/api/version` serves the tag's version and notifies the chef. Every step goes to a readable journal, `logs/prod-jump/<tag>-<stamp>.log` of the dev. `--help` shows the single command. Suite `_test_prod_jump_release.mjs` (throw-away repositories and doubles only).
+
+### Changed
+- (server) `prod-jump.mjs` prints the verdict of the last development tests on every plan. Plain `--apply` keeps its 0.156.1 behaviour (never refused for want of a test report).
+
 ## [0.166.0] - 2026-11-07
 
 ### Added

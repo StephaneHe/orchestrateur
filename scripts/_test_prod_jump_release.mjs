@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+// ============================================================================
+// scripts/_test_prod_jump_release.mjs — one command for the whole production
+// jump: last development tests green, never the full run (0.167.0)
+// ============================================================================
+//
+// User rule (2026-11-07, verbatim): « la mise en prod n'est jamais bloquee par
+// un test de non regression. Il faut juste que, historiquement, les derniers
+// tests passes lors des developpements, ne soient que verts, aucun rouge. »
+// and « les règles doivent être faites respecter par du code ».
+//
+// Only throw-away git repositories: the real production is never read nor
+// restarted. The "server", fleet-status, restart and regression scripts of the
+// fake production are doubles that only write markers in a temp folder.
+// ============================================================================
+
+import fs from 'node:fs';
+import os from 'node:os';
+import http from 'node:http';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { devTestsVerdict, DEV_TESTS_RULE, USAGE } from './prod-jump.mjs';
+import { busyMusicians, waitIdleThenRestart } from './prod-jump-restart.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let pass = 0, fail = 0;
+const ok = (c, l, d) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗'} ${l}${!c && d ? `\n      ${String(d).slice(0, 900)}` : ''}`); };
+const g = (repo, args, date) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=NUL', ...args],
+  { encoding: 'utf8', windowsHide: true, env: { ...process.env, ...(date ? { GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } : {}) } });
+const sha = (repo, ref) => g(repo, ['rev-parse', ref]).stdout.trim();
+
+const R = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-jump-'));
+const D = path.join(R, 'dev'), P = path.join(R, 'prod'), OUT = path.join(R, 'out');
+fs.mkdirSync(path.join(D, 'scripts'), { recursive: true }); fs.mkdirSync(OUT);
+const w = (f, s) => { fs.mkdirSync(path.dirname(path.join(D, f)), { recursive: true }); fs.writeFileSync(path.join(D, f), s); };
+w('.gitignore', '.regress/\nlogs/\n');
+w('config.json', JSON.stringify({ conductor: 'chef', projects: [] }));
+w('package.json', JSON.stringify({ name: 'fake', version: '1.0.0' }));
+// Doubles of the production scripts (markers outside the repo, in FAKE_OUT).
+w('scripts/fleet-status.mjs', `import fs from 'node:fs'; import path from 'node:path';
+const out = process.env.FAKE_OUT, seq = JSON.parse(fs.readFileSync(process.env.FAKE_FLEET_SEQ, 'utf8'));
+const cf = path.join(out, 'count'); const i = fs.existsSync(cf) ? Number(fs.readFileSync(cf, 'utf8')) : 0; fs.writeFileSync(cf, String(i + 1));
+fs.appendFileSync(path.join(out, 'status-cwd'), process.cwd() + '\\n');
+process.stdout.write(JSON.stringify({ fleet: seq[Math.min(i, seq.length - 1)] }));\n`);
+w('scripts/restart-orchestrateur.mjs', `import fs from 'node:fs'; import path from 'node:path';
+fs.writeFileSync(path.join(process.env.FAKE_OUT, 'restarted'), process.cwd()); console.log('[restart] server is up');\n`);
+w('scripts/regression.mjs', `import fs from 'node:fs'; import path from 'node:path';
+fs.writeFileSync(path.join(process.env.FAKE_OUT, 'REGRESSION-RAN'), process.cwd());\n`);
+g(D, ['init', '-q']); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'v1'], '2026-11-01T10:00:00Z');
+const C0 = sha(D, 'HEAD');
+w('a.txt', 'a\n'); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'prod'], '2026-11-02T10:00:00Z');
+const PROD_HEAD = sha(D, 'HEAD');
+spawnSync('git', ['clone', '-q', D, P], { windowsHide: true });
+w('a.txt', 'b\n'); w('package.json', JSON.stringify({ name: 'fake', version: '2.0.0' }));
+g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'v2'], '2026-11-03T10:00:00Z'); g(D, ['tag', '-a', 'v2.0.0', '-m', 'v2']);
+const TAG = sha(D, 'v2.0.0^{commit}');
+w('a.txt', 'c\n'); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'after'], '2026-11-04T10:00:00Z');
+const AFTER = sha(D, 'HEAD');
+const RG = path.join(D, '.regress'); fs.mkdirSync(RG);
+const report = (f, commit, at, results) => fs.writeFileSync(path.join(RG, f), JSON.stringify({ label: 'worktree', at, commit, mode: 'targeted', results }));
+const res = (name, status, stage = 'suite') => ({ stage, id: `${stage}:${name}`, name, status });
+const verdict = () => devTestsVerdict({ dev: D, prodHead: PROD_HEAD, commit: TAG, knownKo: [] });
+
+try {
+  console.log('\n── 1. Condition : dernier résultat de chaque test, depuis la prod actuelle');
+  let v = verdict();
+  ok(!v.ok && v.count === 0 && /aucun test enregistré/.test(v.why), 'aucun test enregistré ⇒ refus', v.why);
+  report('report-old.json', C0, '2026-11-01T12:00:00Z', [res('_test_old.mjs', 'KO')]);
+  report('report-a.json', PROD_HEAD, '2026-11-02T12:00:00Z', [res('_test_a.mjs', 'KO'), res('_test_b.mjs', 'OK')]);
+  report('report-b.json', TAG, '2026-11-03T09:00:00Z', [res('_test_a.mjs', 'OK'), res('parcours-x', 'NA', 'http')]);
+  v = verdict();
+  ok(v.ok && v.count === 2 && v.green === 2, 'rouge puis vert sur le même test ⇒ vert ; un rapport d’avant la prod est ignoré ; NA ne compte pas', JSON.stringify(v));
+  report('report-after.json', AFTER, '2026-11-04T12:00:00Z', [res('_test_a.mjs', 'KO')]);
+  ok(verdict().ok, 'un rapport d’un commit postérieur au tag est ignoré');
+  fs.writeFileSync(path.join(RG, 'report-idle-full-x.json'), JSON.stringify({ at: '2026-11-03T09:30:00Z', commit: TAG, mode: 'full', results: [res('_test_c.mjs', 'KO')] }));
+  ok(verdict().ok, 'complète a posteriori rouge (report-idle-*) : information, jamais une condition');
+  report('report-c.json', TAG, '2026-11-03T09:40:00Z', [res('_test_b.mjs', 'KO')]);
+  v = verdict();
+  ok(!v.ok && v.red.length === 1 && v.red[0].key === 'suite:_test_b.mjs' && /_test_b\.mjs/.test(v.why), 'vert puis rouge ⇒ refus qui cite le test rouge', v.why);
+  ok(devTestsVerdict({ dev: D, prodHead: PROD_HEAD, commit: TAG, knownKo: [{ id: 'suite:_test_b.mjs', reason: 'connu' }] }).ok, 'KO listé dans docs/known-ko.json : accepté');
+  fs.rmSync(path.join(RG, 'report-c.json'));
+  fs.writeFileSync(path.join(RG, 'history.ndjson'), [
+    { id: 'r-1', status: 'ko', endedAt: '2026-11-03T08:00:00Z', report: '.regress/report-gone.json', reportAt: '2026-11-03T08:00:00Z', ko: ['http:parcours-y'] },
+    { id: 'r-0', status: 'ko', endedAt: '2026-11-01T08:00:00Z', report: '.regress/report-gone.json', ko: ['http:avant-prod'] },
+    { id: 'r-2', status: 'ko', endedAt: '2026-11-02T12:00:00Z', report: '.regress/report-a.json', reportAt: '2026-11-02T12:00:00Z', ko: ['suite:_test_a.mjs'] },
+  ].map(x => JSON.stringify(x)).join('\n') + '\n');
+  v = verdict();
+  ok(!v.ok && v.red.map(t => t.key).join() === 'http:parcours-y', 'KO de l’historique dont le rapport a été écrasé : compté (fenêtre de dates) ; avant la prod ou déjà lu dans son rapport : non', v.why);
+  fs.rmSync(path.join(RG, 'history.ndjson'));
+  ok(/DERNIER résultat/.test(DEV_TESTS_RULE) && /report-idle/.test(DEV_TESTS_RULE) && /aucun test enregistré/.test(DEV_TESTS_RULE), 'définition exacte écrite dans le code (affichée et journalisée)');
+
+  console.log('\n── 2. Inactivité : chef exclu, LIVE / THINK / STALLED occupent');
+  ok(busyMusicians([{ name: 'chef', state: 'live' }, { name: 'a', state: 'idle' }, { name: 'b', state: 'done', stalled: true }, { name: 'c', state: 'think' }, { name: 'd', state: 'input' }], 'chef').join() === 'b (STALLED),c (THINK)',
+    'occupés : STALLED et THINK ; le chef, prêt et question ne retiennent pas');
+  const lines = [];
+  let checks = 0, restarted = false;
+  const seq = [false, true, true, false, true, true, true];
+  let t = 0;
+  const r1 = await waitIdleThenRestart({ expect: '2.0.0', check: () => ({ idle: seq[Math.min(checks++, seq.length - 1)], busy: ['x (LIVE)'] }), restart: () => { restarted = true; return { ok: true, out: 'up' }; },
+    version: async () => (restarted ? '2.0.0' : null), log: (l) => lines.push(l), intervalMs: 30_000, sleep: async (ms) => { t += ms; }, now: () => t });
+  ok(r1.code === 0 && checks === 7 && restarted && t === 6 * 30_000, '3 contrôles AU REPOS D’AFFILÉE exigés (une occupation remet à zéro), espacés de 30 s', JSON.stringify({ r1, checks, t }));
+  t = 0; restarted = false;
+  const r2 = await waitIdleThenRestart({ check: () => ({ idle: false, busy: ['x (LIVE)'] }), restart: () => { restarted = true; return { ok: true, out: '' }; }, version: null, log: (l) => lines.push(l), sleep: async (ms) => { t += ms; }, now: () => t });
+  ok(r2.code === 2 && !restarted && t <= 24 * 3600_000 && lines.some(l => /ABANDON/.test(l)), 'jamais au repos en 24 h ⇒ abandon, aucun redémarrage', JSON.stringify(r2));
+  t = 0;
+  const r3 = await waitIdleThenRestart({ expect: '2.0.0', check: () => ({ idle: true, busy: [] }), restart: () => ({ ok: true, out: '' }), version: async () => '1.0.0', log: (l) => lines.push(l), sleep: async (ms) => { t += ms; }, now: () => t });
+  ok(r3.code === 4 && lines.some(l => /version servie 1\.0\.0, attendue 2\.0\.0/.test(l)), 'mauvaise version servie après redémarrage ⇒ signalée (code 4)');
+
+  console.log('\n── 3. Commande complète : refus sur un rouge, rien touché');
+  const seqFile = path.join(R, 'seq.json');
+  const busy = [{ name: 'chef', state: 'live' }, { name: 'm', state: 'live' }], idle = [{ name: 'chef', state: 'think' }, { name: 'm', state: 'idle' }];
+  fs.writeFileSync(seqFile, JSON.stringify([busy, idle, busy, idle, idle, idle]));
+  let version = null;
+  const srv = http.createServer((q, s) => { version = fs.existsSync(path.join(OUT, 'restarted')) ? '2.0.0' : null; s.writeHead(version ? 200 : 503, { 'content-type': 'application/json' }); s.end(JSON.stringify({ version })); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/api/version`;
+  const env = { ...process.env, FAKE_OUT: OUT, FAKE_FLEET_SEQ: seqFile, ORCH_PROD_JUMP_SYNC: '1', ORCH_PROD_JUMP_WAITER_ARGS: JSON.stringify(['--interval-ms', '20', '--version-url', url, '--no-notify']) };
+  const cli = (logName) => new Promise((resolve) => {
+    const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'prod-jump.mjs'), '--dev', D, '--tag', 'v2.0.0', '--prod', P, '--from', D, '--apply', '--restart-when-idle', '--log', path.join(R, logName)], { env, windowsHide: true });
+    let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+    c.on('close', code => resolve({ code, out }));
+  });
+  report('report-c.json', TAG, '2026-11-03T09:40:00Z', [res('_test_b.mjs', 'KO')]);
+  let r = await cli('red.log');
+  ok(r.code === 1 && /REFUSÉE/.test(r.out) && /_test_b\.mjs/.test(r.out), 'un dernier résultat rouge ⇒ refus, test cité', r.out);
+  ok(sha(P, 'HEAD') === PROD_HEAD && g(P, ['rev-parse', '-q', '--verify', 'prod-before-v2.0.0']).status !== 0 && !fs.existsSync(path.join(OUT, 'restarted')), 'refus : prod intacte, aucun tag, aucun redémarrage');
+
+  console.log('\n── 4. Commande complète : tout vert (complète rouge ou absente) ⇒ bond, attente, redémarrage');
+  fs.rmSync(path.join(RG, 'report-c.json'));
+  r = await cli('ok.log');
+  const log = fs.existsSync(path.join(R, 'ok.log')) ? fs.readFileSync(path.join(R, 'ok.log'), 'utf8') : '';
+  ok(r.code === 0, 'passage accepté alors que la complète a posteriori est rouge', `${r.out.slice(-1500)}\nJOURNAL : ${log.slice(-1500)}`);
+  ok(sha(P, 'prod-before-v2.0.0^{commit}') === PROD_HEAD && sha(P, 'HEAD') === TAG, 'point de retour prod-before-v2.0.0 sur l’ancienne prod, puis avance rapide sur le tag');
+  ok(fs.existsSync(path.join(OUT, 'restarted')) && Number(fs.readFileSync(path.join(OUT, 'count'), 'utf8')) === 6, 'redémarrage seulement après 3 contrôles au repos d’affilée (6ᵉ contrôle), le chef occupé n’empêche rien', log);
+  ok(!fs.existsSync(path.join(OUT, 'REGRESSION-RAN')) && !/regression\.mjs/.test(r.out), 'aucune non-régression lancée sur la cible');
+  ok(/condition : Condition unique/.test(log) && /occupé — m \(LIVE\)/.test(log) && /3\/3 d’affilée/.test(log) && /redémarrage fait/.test(log) && /version servie après le redémarrage : 2\.0\.0/.test(log) && /TERMINÉ/.test(log),
+    'journal lisible : condition, chaque contrôle, redémarrage, version servie', log);
+  ok(fs.readFileSync(path.join(OUT, 'status-cwd'), 'utf8').split('\n')[0].trim() === P, 'fleet-status et le redémarrage sont ceux de la prod visée');
+  srv.close();
+
+  console.log('\n── 5. Détachement réel et aide');
+  const src = fs.readFileSync(path.join(ROOT, 'scripts', 'prod-jump.mjs'), 'utf8');
+  ok(/Win32_Process -MethodName Create/.test(src.split('export function launchRestartWaiter')[1] || ''), 'hors test, l’attente part par Win32_Process Create (survit à l’arrêt du serveur)');
+  ok(/--apply --restart-when-idle/.test(USAGE) && /UNE commande/.test(USAGE) && /jamais attendue ni exigée/.test(USAGE), 'aide : une seule commande à lancer, la complète jamais attendue');
+  const waiter = fs.readFileSync(path.join(ROOT, 'scripts', 'prod-jump-restart.mjs'), 'utf8');
+  ok(!/regression\.mjs['"]|idle-regression/.test(waiter.split('async function main')[1] || ''), 'le processus détaché ne lance aucune non-régression');
+} finally {
+  if (!process.env.KEEP_JUMP_TMP) fs.rmSync(R, { recursive: true, force: true }); else console.log("tmp:", R);
+}
+
+console.log(`\n${pass} ok, ${fail} KO`);
+process.exit(fail ? 1 : 0);

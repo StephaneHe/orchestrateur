@@ -32,6 +32,21 @@
 // Nothing is lost: prod-before-<tag> is tagged before the fast-forward and the
 // rollback command is printed; the full run follows while idle.
 //
+// Since 0.167.0 (user, 2026-11-07, « la mise en prod n'est jamais bloquee par
+// un test de non regression. Il faut juste que, historiquement, les derniers
+// tests passes lors des developpements, ne soient que verts, aucun rouge. »):
+// `--apply --restart-when-idle` is the whole jump in ONE command, so the chef
+// never writes a wrapper script again. Its single condition is DEV_TESTS_RULE
+// (devTestsVerdict: the last development result of every test since the
+// current production is green; one red, or no test at all, refuses and names
+// it); the full run is printed as information, never awaited. Then the
+// prod-before tag and the fast-forward, then prod-jump-restart.mjs, launched
+// detached (Win32_Process Create, survives the server restart), restarts the
+// server once no musician but the chef is LIVE, THINK or STALLED for 3 checks
+// in a row 30 s apart (24 h at most), checks the served version and notifies
+// the chef. Journal: <dev>/logs/prod-jump/<tag>-<stamp>.log. Plain --apply is
+// unchanged (0.156.1 requirement).
+//
 // Step 2 of docs/DEV-PROD.md, made mechanical. The jump itself stays a user
 // decision: without --apply nothing is written (plan only).
 //
@@ -88,6 +103,95 @@ export function posterioriState(prod) {
     const green = p.lastGreen ? `dernière complète verte ${p.lastGreen.commit.slice(0, 7)} (${p.lastGreen.at})` : 'aucune complète verte';
     return p.red ? `${green} ; ROUGE sur ${p.red.commit.slice(0, 7)} (${(p.red.ko || []).slice(0, 4).join(', ')}) — correction ${p.red.fix ? 'lancée' : 'à lancer pendant l’inactivité'}` : green;
   } catch { return 'état illisible'; }
+}
+
+// 0.167.0, user rule (2026-11-07): « la mise en prod n'est jamais bloquee par
+// un test de non regression. Il faut juste que, historiquement, les derniers
+// tests passes lors des developpements, ne soient que verts, aucun rouge. »
+export const DEV_TESTS_RULE = [
+  'Condition unique du passage en prod (--restart-when-idle) : pour chaque test (clé « étage:nom », ex. suite:_test_x.mjs, http:<parcours>),',
+  'son DERNIER résultat enregistré pendant le développement depuis la production actuelle est vert.',
+  'Sources (dossier .regress de la dev) : les rapports report-*.json dont le commit testé descend du commit de la prod (ou l’est) et est un ancêtre du tag (ou l’est),',
+  'plus les KO de .regress/history.ndjson dont le rapport a été écrasé depuis, terminés entre la date du commit de la prod et celle du tag.',
+  'Exclus : les complètes et bissections a posteriori (report-idle-*), information seulement ; NA ne compte ni vert ni rouge ; un KO de docs/known-ko.json est accepté et affiché.',
+  'Refus : un seul dernier résultat rouge, ou aucun test enregistré dans cette fenêtre.',
+].join(' ');
+
+const testKey = (stage, name) => `${stage}:${name}`.slice(0, 160);
+
+/**
+ * The verdict of DEV_TESTS_RULE. → { ok, count, green, red: [{key, at, source}], accepted, why }
+ * Pure apart from reading <dev>/.regress and asking git about ancestry.
+ */
+export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKnownKo(dev) } = {}) {
+  const dir = path.join(dev, '.regress');
+  const anc = new Map();
+  const isAnc = (a, b) => {
+    const k = `${a}..${b}`;
+    if (!anc.has(k)) anc.set(k, a === b || git(dev, ['merge-base', '--is-ancestor', a, b]).ok);
+    return anc.get(k);
+  };
+  const inWindow = (c) => !!c && git(dev, ['cat-file', '-e', `${c}^{commit}`]).ok && isAnc(prodHead, c) && isAnc(c, commit);
+  const date = (c) => Date.parse(git(dev, ['log', '-1', '--format=%cI', c]).out) || 0;
+  const last = new Map();
+  const put = (key, status, at, source) => { const cur = last.get(key); if (!cur || cur.at <= at) last.set(key, { key, status, at, source }); };
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => /^report-.*\.json$/.test(f) && !f.startsWith('report-idle-')); } catch { /* none */ }
+  const reportAt = new Map();
+  for (const f of files) {
+    let r; try { r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { continue; }
+    reportAt.set(`.regress/${f}`, r.at || null);
+    if (!inWindow(r.commit)) continue;
+    const at = Date.parse(r.at) || fs.statSync(path.join(dir, f)).mtimeMs;
+    for (const x of r.results || []) if (x && (x.status === 'OK' || x.status === 'KO')) put(testKey(x.stage, x.name), x.status, at, f);
+  }
+  const from = date(prodHead), to = date(commit);
+  let lines = [];
+  try { lines = fs.readFileSync(path.join(dir, 'history.ndjson'), 'utf8').split('\n').filter(Boolean); } catch { /* none */ }
+  for (const l of lines) {
+    let h; try { h = JSON.parse(l); } catch { continue; }
+    const rep = String(h.report || '').replace(/\\/g, '/');
+    if (!Array.isArray(h.ko) || !h.ko.length || /report-idle-/.test(rep)) continue;
+    if (h.reportAt && reportAt.get(rep) === h.reportAt) continue; // already read from its report
+    const at = Date.parse(h.endedAt || h.updatedAt || 0) || 0;
+    if (at < from || at > to) continue;
+    for (const k of h.ko) put(String(k).slice(0, 160), 'KO', at, `history.ndjson ${h.id || ''}`.trim());
+  }
+  const accepted = [], red = [];
+  for (const t of last.values()) {
+    if (t.status !== 'KO') continue;
+    const known = knownKo.find(k => k.id === t.key);
+    if (known) accepted.push({ id: t.key, reason: known.reason }); else red.push({ key: t.key, at: new Date(t.at).toISOString(), source: t.source });
+  }
+  const count = last.size, green = [...last.values()].filter(t => t.status === 'OK').length;
+  const why = !count ? `aucun test enregistré pendant le développement entre la prod (${String(prodHead).slice(0, 7)}) et ${String(commit).slice(0, 7)}`
+    : red.length ? `${red.length} test(s) dont le dernier résultat est rouge : ${red.slice(0, 6).map(t => `${t.key} (${t.source}, ${t.at})`).join(' ; ')}`
+      : `${count} test(s), dernier résultat vert pour chacun`;
+  return { ok: count > 0 && !red.length, count, green, red, accepted, why };
+}
+
+/** Launch prod-jump-restart.mjs detached from this process tree (Win32_Process Create). */
+export function launchRestartWaiter({ prod, tag, expect, log, sync = process.env.ORCH_PROD_JUMP_SYNC === '1', extra = [] }) {
+  // The waiter that ships with this prod-jump (--dev only names the checkout whose tests are read).
+  const script = path.join(DEV, 'scripts', 'prod-jump-restart.mjs');
+  const args = [script, '--prod', prod, '--tag', tag, '--expect', expect || '', '--log', log, ...extra];
+  // Tests only: run it in the foreground (WMI would drop the test environment).
+  if (sync) {
+    const r = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 600_000 });
+    return { ok: r.status === 0, code: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
+  }
+  // The chef is a child of the server and the restart kills the server's tree:
+  // only a WMI-created process (parent: WMI) survives it.
+  const q = (s) => `"${String(s).replace(/"/g, '')}"`;
+  const cmd = [q(process.execPath), ...args.map(q)].join(' ');
+  const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${cmd.replace(/'/g, "''")}'} | Select-Object -ExpandProperty ReturnValue`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  return { ok: r.status === 0 && String(r.stdout).trim() === '0', code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+}
+
+/** Version written in the tag's package.json (what the restarted server must serve). */
+export function tagVersion({ dev = DEV, tag }) {
+  try { return JSON.parse(git(dev, ['show', `${tag}:package.json`]).out).version || null; } catch { return null; }
 }
 
 /** The rollback printed before and after the jump (the tag is created before the fast-forward). */
@@ -186,12 +290,38 @@ export function applyJump({ prod, tag, from = 'origin', keep = [] }) {
   return { ok: true, restored };
 }
 
+export const USAGE = `usage: prod-jump.mjs --tag vX.Y.Z --prod <chemin du dépôt de prod> [--from origin|<chemin>] [--unit] [--apply [--restart-when-idle]]
+
+Passage en prod complet, UNE commande (le chef n'écrit plus de script) :
+  node I:\\Dev\\orchestrateur-dev\\scripts\\prod-jump.mjs --tag vX.Y.Z --prod I:\\orchestrateur --apply --restart-when-idle
+  1. condition unique : le dernier résultat de développement de chaque test, depuis la prod actuelle, est vert
+     (un seul rouge, ou aucun test enregistré ⇒ refus, le test rouge est cité) ;
+  2. la non-régression complète est affichée pour information, jamais attendue ni exigée ; aucun test n'est lancé sur la prod ;
+  3. tag prod-before-vX.Y.Z, fetch du tag, merge --ff-only ;
+  4. processus détaché (survit à l'arrêt du serveur) : redémarrage par restart-orchestrateur.mjs quand aucun musicien
+     autre que le chef n'est LIVE, THINK ou STALLED, 3 contrôles d'affilée à 30 s d'écart, 24 h au plus ;
+     puis version servie vérifiée, chef prévenu ;
+  journal : logs/prod-jump/<tag>-<horodatage>.log de la dev (chemin affiché).
+Sans --apply : plan seulement. --apply seul : bond sans redémarrage (comportement 0.156.1).`;
+
 async function main() {
   const tag = opt('--tag'), prod = opt('--prod'), from = opt('--from') || 'origin';
-  if (!tag || !prod) { console.error('usage: prod-jump.mjs --tag vX.Y.Z --prod <chemin du dépôt de prod> [--from origin|<chemin>] [--unit] [--apply]'); process.exit(64); }
-  const p = preflight({ prod: path.resolve(prod), tag, from, unit: argv.includes('--unit') });
+  if (argv.includes('--help') || argv.includes('-h')) { console.log(USAGE); return; }
+  if (!tag || !prod) { console.error(USAGE); process.exit(64); }
+  const dev = path.resolve(opt('--dev') || DEV);
+  const release = argv.includes('--restart-when-idle');
+  const p = preflight({ dev, prod: path.resolve(prod), tag, from, unit: argv.includes('--unit') });
   for (const a of p.report?.accepted || []) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
-  if (!p.ok) {
+  let verdict = null;
+  if (p.commit && fs.existsSync(path.join(path.resolve(prod), '.git'))) {
+    const prodHead = git(path.resolve(prod), ['rev-parse', 'HEAD']).out;
+    verdict = devTestsVerdict({ dev, prodHead, commit: p.commit });
+    for (const a of verdict.accepted) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
+    console.log(`[prod-jump] derniers tests de développement : ${verdict.ok ? 'VERTS' : 'NON VERTS'} — ${verdict.why}`);
+    if (release) console.log(`[prod-jump] définition : ${DEV_TESTS_RULE}`);
+    if (release && !verdict.ok) p.problems.push(`condition des derniers tests de développement non remplie : ${verdict.why}`);
+  } else if (release) p.problems.push('derniers tests de développement non vérifiables (tag ou dépôt de prod introuvable)');
+  if (p.problems.length) {
     console.error(`[prod-jump] MISE EN PROD REFUSÉE (${tag}) :`);
     for (const x of p.problems) console.error(`  - ${x}`);
     process.exit(1);
@@ -205,7 +335,31 @@ async function main() {
   const r = applyJump({ prod: path.resolve(prod), tag, from, keep: p.keep });
   if (!r.ok) { console.error(`[prod-jump] échec à l'étape ${r.step} : ${r.err}`); process.exit(1); }
   for (const f of r.restored) console.log(`[prod-jump] ${f} remis sur le disque (non suivi par git, contenu de prod-before-${tag})`);
-  console.log(`[prod-jump] prod avancée sur ${tag} (retour : ${rollbackCommand({ prod: path.resolve(prod), tag })}). ${p.report.unit ? AFTER_APPLY_UNIT : AFTER_APPLY}`);
+  if (!release) {
+    console.log(`[prod-jump] prod avancée sur ${tag} (retour : ${rollbackCommand({ prod: path.resolve(prod), tag })}). ${p.report.unit ? AFTER_APPLY_UNIT : AFTER_APPLY}`);
+    return;
+  }
+  console.log(`[prod-jump] prod avancée sur ${tag} (retour : ${rollbackCommand({ prod: path.resolve(prod), tag })}).`);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const log = path.resolve(opt('--log') || path.join(dev, 'logs', 'prod-jump', `${tag}-${stamp}.log`));
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  const expect = tagVersion({ dev, tag });
+  fs.appendFileSync(log, [
+    `[${new Date().toISOString()}] passage en prod ${tag} (version ${expect || '?'}) demandé par prod-jump --restart-when-idle`,
+    `[${new Date().toISOString()}] condition : ${DEV_TESTS_RULE}`,
+    `[${new Date().toISOString()}] derniers tests de développement : VERTS — ${verdict.why}`,
+    `[${new Date().toISOString()}] non-régression a posteriori (information, jamais une condition) : ${posterioriState(path.resolve(prod))}`,
+    `[${new Date().toISOString()}] tag prod-before-${tag} posé, fetch et merge --ff-only faits ; retour : ${rollbackCommand({ prod: path.resolve(prod), tag })}`,
+  ].join('\n') + '\n');
+  // Test hooks only (forwarded verbatim to the waiter): never used by the chef.
+  const extra = (process.env.ORCH_PROD_JUMP_WAITER_ARGS ? JSON.parse(process.env.ORCH_PROD_JUMP_WAITER_ARGS) : []).map(String);
+  const w = launchRestartWaiter({ prod: path.resolve(prod), tag, expect, log, extra });
+  if (!w.ok) {
+    fs.appendFileSync(log, `[${new Date().toISOString()}] ÉCHEC du lancement de l’attente détachée (code ${w.code}) : ${w.out.slice(-400)}\n`);
+    console.error(`[prod-jump] la prod est sur ${tag} mais l’attente détachée n’a pas démarré (code ${w.code}) : ${w.out.slice(-400)} — journal ${log}`);
+    process.exit(3);
+  }
+  console.log(`[prod-jump] redémarrage confié à un processus détaché : il attend que la flotte soit au repos (3 contrôles à 30 s, 24 h au plus), redémarre, vérifie la version servie et prévient le chef. Journal : ${log}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
