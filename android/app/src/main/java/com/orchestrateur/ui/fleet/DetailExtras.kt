@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.orchestrateur.data.JournalTurn
 import com.orchestrateur.data.Musician
 import com.orchestrateur.data.QueueEntry
+import com.orchestrateur.data.StepPromptUse
 import com.orchestrateur.data.deleteJson
 import com.orchestrateur.data.enc
 import com.orchestrateur.data.getJson
@@ -143,6 +144,7 @@ private fun TurnCard(t: JournalTurn, project: String, launch: (suspend () -> Uni
                         "ok" -> Palette.Fg1; "refused", "failed" -> Palette.StError; "todo" -> Palette.Fg3; else -> Palette.Fg1
                     }, fontSize = 11.sp)
                     r.why?.let { Text(it, color = Palette.Fg3, fontSize = 10.sp) }
+                    if (r.prompts.isNotEmpty()) StepPrompts(r.prompts)
                 }
             }
             if (p.backoffText != null && p.status == "running") {
@@ -359,4 +361,18 @@ fun DirectSendDialog(project: String, onDismiss: () -> Unit) {
             })
         }
     }, onDismiss = onDismiss)
+}
+
+/** « 📝 prompt d’emplacement utilisé » of a timeline step: which text guided which model (folded). */
+@Composable
+private fun StepPrompts(prompts: List<StepPromptUse>) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Text((if (open) "▾ " else "▸ ") + StepPromptUse.title(prompts.size), color = Palette.Accent, fontSize = 11.sp,
+            modifier = Modifier.heightIn(min = 36.dp).clickable { open = !open }.padding(vertical = 8.dp))
+        if (open) prompts.forEach { p ->
+            Text(p.head(), color = if (p.writtenFor != null) Palette.StInput else Palette.Fg1, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(p.text, color = Palette.Fg1, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 6.dp, bottom = 4.dp))
+        }
+    }
 }

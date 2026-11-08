@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.169.0] - 2026-11-08
+
+### Added
+- (android) App 1.6.0 (versionCode 34): the prompt of each model placement on the Models screen (user request, 2026-11-08: "Je veux pouvoir associer un prompt specific a chaque modele, meme s'il y en a plus d'un sur une etape, chacun doit pouvoir avoir un prompt separe. S'il y a deux, dont un utilse deux fois, il faut donc qu'il y ai 3 prompts distincts."), same API as the web (`slotPrompts` of `GET /api/model-routing`, `PUT /api/model-routing/:task/prompt`), no server change. Under each step and each variant, one button per placement (principal, second, relecture) with its model and a preview, "＋ ajouter un prompt" when empty, "⚠ écrit pour X" when the placement's model changed since.
+- (android) Full-screen editor of one placement: pipeline, step, variant, position and model in the header, Enregistrer / Annuler; Annuler, ✕ and Android's back button ask before discarding unsaved text; a failed save keeps the text. Removing the second model (or the principal) names the prompts removed with it and asks first.
+- (android) The run timeline of the activity journal shows, folded, the placement prompts each step used (and "⚠ écrit pour X" when the model changed).
+- Tests: JVM `SlotPromptsTest`, `JournalTurnsTest#timelineStepShowsThePlacementPromptsUsed`, static suite `_test_android_slot_prompts.mjs`; `docs/ANDROID-PARITY.md` row 65 now "oui".
+
 ## [0.168.0] - 2026-11-08
 
 ### Added

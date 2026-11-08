@@ -24,6 +24,8 @@ data class SlotStatus(val kind: String, val text: String)
 /** Pending « Appliquer la suggestion » confirmation (dry-run plan first). */
 data class RecoConfirm(val mode: String, val slot: String?, val plan: ApplyPlan? = null, val error: String? = null, val busy: Boolean = false)
 
+data class PendingRemoval(val slot: String, val value: String, val second: Boolean, val lost: List<Pair<String, String>>)
+
 /** Screen state of the Models page, shared by its tabs (one instance per visit). */
 class ModelsState {
     var routing by mutableStateOf<Routing?>(null)
@@ -42,6 +44,10 @@ class ModelsState {
     var gapsError by mutableStateOf<String?>(null)
     var gapNotice by mutableStateOf<String?>(null)
     var migrationSeen by mutableStateOf(false)
+    /** Open placement-prompt editor, or null. */
+    var edit by mutableStateOf<PromptEdit?>(null)
+    /** Pending menu choice that would remove placement prompts (asked first). */
+    var removal by mutableStateOf<PendingRemoval?>(null)
 
     val pipelineLabels: Map<String, String> get() = routing?.pipelines?.associate { it.id to it.label } ?: emptyMap()
 
@@ -91,6 +97,32 @@ class ModelsState {
         } else {
             status[slot] = SlotStatus("error", "✕ non enregistré : ${r.errorText()}")
         }
+    }
+
+    /** Saves the open editor; on failure the typed text stays in the editor. */
+    suspend fun savePrompt(api: Api) {
+        val e = edit ?: return
+        val r = routing ?: return
+        if (e.busy) return
+        if (!needsSave(r, e)) { edit = null; return }
+        edit = e.copy(busy = true, error = null, askDiscard = false)
+        val res = api.putJson("/api/model-routing/${enc(e.slot)}/prompt", promptBody(e.pos, e.text))
+        if (res.ok) {
+            reloadRouting(api)
+            status[e.slot] = SlotStatus("saved", promptSavedStatus(e.pos, e.text, fmtTime(Instant.now().toString())))
+            edit = null
+        } else {
+            val why = if (res.code == 404) "le serveur doit être redémarré (version ≥ 0.168.0)" else res.errorText()
+            edit = edit?.copy(busy = false, error = "✕ Non enregistré : $why. Votre texte est gardé ici.")
+        }
+    }
+
+    /** A menu choice: asked first when it takes placement prompts away. */
+    suspend fun pick(api: Api, slot: String, value: String, second: Boolean) {
+        val r = routing ?: return
+        val lost = promptsLost(r, slot, value)
+        if (lost.isNotEmpty()) { removal = PendingRemoval(slot, value, second, lost); return }
+        save(api, slot, value, second)
     }
 
     suspend fun recoPrepare(api: Api, mode: String, slot: String?) {

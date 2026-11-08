@@ -8,7 +8,29 @@ import java.util.Locale
  * turn cards as public/activite.js: outcome, request, what was done, pipeline
  * timeline, permissions, chips, acknowledgements. Pure: JVM-tested.
  */
-data class JournalPipelineRow(val id: String, val text: String, val why: String?, val status: String, val upcoming: Boolean)
+data class JournalPipelineRow(
+    val id: String, val text: String, val why: String?, val status: String, val upcoming: Boolean,
+    val prompts: List<StepPromptUse> = emptyList(),
+)
+
+/** Placement prompt that guided a step (pipeline_step_start.slotPrompts, server 0.168.0). */
+data class StepPromptUse(val position: String, val model: String?, val writtenFor: String?, val text: String) {
+    fun head(): String = buildString {
+        append(SLOT_POS[position] ?: position)
+        append(" · ")
+        append(shortModel(model?.substringAfter(":")).ifBlank { "défaut du projet" })
+        writtenFor?.let { append(" ⚠ écrit pour ${shortModel(it.substringAfter(":"))}") }
+    }
+
+    companion object {
+        val SLOT_POS = mapOf("principal" to "principal", "second" to "second", "relecture" to "relecture")
+        fun parse(step: JsonElement?): List<StepPromptUse> = step.a("slotPrompts").mapNotNull { p ->
+            val text = p.s("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            StepPromptUse(p.s("position") ?: "?", p.s("model"), p.s("writtenFor"), text)
+        }
+        fun title(n: Int): String = "📝 prompt${if (n > 1) "s" else ""} d’emplacement utilisé${if (n > 1) "s" else ""} ($n)"
+    }
+}
 
 data class JournalPipeline(
     val run: String, val pipeline: String, val mode: String?, val status: String?,
@@ -39,7 +61,7 @@ data class JournalPipeline(
                 if (s.b("covered")) append(" ↺ déjà couvert")
                 s.l("durationMs")?.let { append(" · ${fmtDuration(it)}") }
             }
-            JournalPipelineRow(id, head, s.s("why")?.lineSequence()?.firstOrNull()?.take(220), status, false)
+            JournalPipelineRow(id, head, s.s("why")?.lineSequence()?.firstOrNull()?.take(220), status, false, StepPromptUse.parse(s))
         }
         val todo = if (status == "running" || status == "paused") planned
             .filter { p -> steps.none { it.s("id") == p.first && (it.s("status") == "ok" || it.s("status") == "running") } }

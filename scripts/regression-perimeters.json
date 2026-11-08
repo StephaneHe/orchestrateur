@@ -454,6 +454,7 @@
         "_test_android_audio_player.mjs",
         "_test_android_chat_fold.mjs",
         "_test_android_copy.mjs",
+        "_test_android_slot_prompts.mjs",
         "_test_live_state.mjs"
       ],
       "uses": [

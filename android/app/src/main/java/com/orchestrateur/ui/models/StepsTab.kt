@@ -40,6 +40,7 @@ fun StepsTab(st: ModelsState) {
         return
     }
     val p = r.pipeline(st.pipeline) ?: r.pipelines.firstOrNull() ?: return
+    SlotPromptDialogs(st)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ListPadding) {
         st.error?.let { e -> item { ErrorLine(e) } }
         st.gapNotice?.let { n -> item { Card { Body(n, Ok) } } }
@@ -206,7 +207,7 @@ private fun StepCard(st: ModelsState, p: Pipeline, s: Step) {
     }
 }
 
-/** Principal + second pickers of one slot, with its status, warnings and suggestion. */
+/** Principal + second pickers of one slot, its placement prompts, status, warnings and suggestion. */
 @Composable
 private fun SlotEditor(st: ModelsState, slotId: String, label: String) {
     val env = LocalEnv.current
@@ -219,13 +220,14 @@ private fun SlotEditor(st: ModelsState, slotId: String, label: String) {
     val v1 = a?.value ?: ""
     val v2 = a?.second?.value ?: ""
     ModelPicker("Principal · $label", menu, v1, currentLabel(menu, v1, st.catalog)) { v ->
-        scope.launch { st.save(env.api, slotId, v, second = false) }
+        scope.launch { st.pick(env.api, slotId, v, second = false) }
     }
     ModelPicker("Second (optionnel)", menu2, v2, currentLabel(menu2, v2, st.catalog), enabled = a != null,
         hint = "Choisissez d’abord le model principal de cette case.") { v ->
-        scope.launch { st.save(env.api, slotId, v, second = true) }
+        scope.launch { st.pick(env.api, slotId, v, second = true) }
     }
     dualNote(r, slotId)?.let { Dim(it, if (it.startsWith("⚠")) Warn else Palette.Fg1) }
+    SlotPromptButtons(st, slotId)
     obsoleteWarnings(r, st.catalog, slotId).forEach { Dim(it, Warn) }
     val status = st.status[slotId]
     val text = status?.text ?: idleStatus(r, slotId)

@@ -45,6 +45,25 @@ class JournalTurnsTest {
         assertEquals("20261020T100000Z-m.log", t.pipeline?.modelTestLog)
     }
 
+    @Test fun timelineStepShowsThePlacementPromptsUsed() {
+        val j = parseJsonOrNull("""
+        {"turns":[{"outcome":"ok","pipeline":{"run":"p-1","pipeline":"dev","status":"done","planned":[{"id":"vert","title":"Vert"}],
+          "steps":[{"id":"vert","status":"ok","model":"claude-opus-5-5","slotPrompts":[
+            {"position":"principal","slot":"dev.vert","model":"anthropic:claude-opus-5-5","text":"Code minimal."},
+            {"position":"second","slot":"dev.vert","model":"openai:gpt-5.5","writtenFor":"openai:gpt-5.4","text":"Le plus simple."},
+            {"position":"relecture","slot":"dev.vert","model":"anthropic:claude-opus-5-5","text":"  "}]},
+           {"id":"vert","status":"ok"}]}}]}
+        """.trimIndent())
+        val rows = parseJournal(j).turns[0].pipeline!!.rows()
+        val used = rows[0].prompts
+        assertEquals(2, used.size)
+        assertEquals("principal · opus-5-5", used[0].head())
+        assertEquals("second · gpt-5.5 ⚠ écrit pour gpt-5.4", used[1].head())
+        assertEquals("Le plus simple.", used[1].text)
+        assertEquals("📝 prompts d’emplacement utilisés (2)", StepPromptUse.title(used.size))
+        assertTrue(rows[1].prompts.isEmpty())
+    }
+
     @Test fun outcomeWordLikeTheWeb() {
         val j = parseJournal(parseJsonOrNull(sample))
         assertEquals("✕", j.turns[0].mark())
