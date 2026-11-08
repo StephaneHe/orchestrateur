@@ -2047,6 +2047,33 @@ le meilleur des 2 ».
   - HTTP `model-routing` ;
   - navigateur `models-dual`.
 
+## Un prompt par emplacement de model (0.168.0)
+
+Demande utilisateur (2026-11-08) : « Je veux pouvoir associer un prompt specific a
+chaque modele, meme s'il y en a plus d'un sur une etape […] S'il y a deux, dont un
+utilse deux fois, il faut donc qu'il y ai 3 prompts distincts ».
+
+- **Emplacements** d'une case : `principal`, `second` et `relecture` (le principal
+  qui relit en mode double). **Clé = case + position, jamais l'identifiant du
+  model.** Règles pures : `scripts/slot-prompts.mjs`.
+- Stockage : `model-routing.json` → `slotPrompts[<case>][<position>] {text, at, by,
+  model}` (model au moment de l'écriture). Écriture : `setSlotPrompt` de
+  `model-routing.mjs`, route `PUT /api/model-routing/:task/prompt {position, text}`
+  (`sameOriginOnly`). Texte vide = retiré. Changement de model : prompt gardé,
+  signalé. Second retiré (ou principal, qui l'emporte) : `second` et `relecture`
+  retirés (`removedPrompts`), la page confirme d'abord.
+- **Injection** (moteur, `runStep`, relu à chaque étape) : bloc délimité APRÈS les
+  consignes de l'étape (`slotPromptBlock`), qui dit que contrat, critères et règles
+  de l'orchestrateur priment. Mode double : enveloppe stdin `slotPrompts` →
+  `dispatch.mjs` → `dual-run.mjs` (chaque branche le sien, relecture le sien).
+  Uniquement les étapes de pipeline ; jamais les tours ordinaires.
+- Trace : `pipeline_step_start.slotPrompts`, étape de `run.json`, frise
+  (`turn-core.js` : redémarrage nécessaire pour le journal servi).
+- Page Models : `.mr-prompts` sous les menus, éditeur `#slot-prompt-overlay`.
+  **L'app Android ne montre pas encore ces prompts.**
+- Recettes : `_test_slot_prompts.mjs`, HTTP `slot-prompts`, navigateur
+  `slot-prompts` et `slot-prompts-mobile`.
+
 ## Pipelines obligatoires — phase 2 : outillage NVIDIA / OpenRouter (0.47.0)
 
 Demande utilisateur (2026-10-09) : « est-ce que l'on utilise les pipeline

@@ -315,7 +315,8 @@ export async function runDual(o) {
   const codes = await Promise.all(branches.map(b => {
     const args = [projectName, '--prompt-stdin', '--model', b.model, '--provider', b.provider,
       '--dual-branch', `${run}:${b.role}`, '--dual-cwd', b.wt, '--no-queue-if-busy'];
-    const text = branchPrompt(prompt, b.role, run, mode) + (o.stepPrompt ? `\n\n[ÉTAPE DE PIPELINE EN MODE DOUBLE] N'écris PAS le fichier ARTEFACT= ci-dessus (l'autre branche le ferait aussi) : mets son contenu COMPLET dans ta réponse finale. La relecture écrira l'artefact.` : '');
+    const text = branchPrompt(prompt, b.role, run, mode) + (o.stepPrompt ? `\n\n[ÉTAPE DE PIPELINE EN MODE DOUBLE] N'écris PAS le fichier ARTEFACT= ci-dessus (l'autre branche le ferait aussi) : mets son contenu COMPLET dans ta réponse finale. La relecture écrira l'artefact.` : '')
+      + (o.slotPrompts?.[b.role] || '');   // placement prompt of this branch (0.168.0), added last
     const input = (o.imagePaths?.length || o.videoPaths?.length)
       ? JSON.stringify({ prompt: text, attachmentPaths: o.imagePaths || [], videoPaths: o.videoPaths || [] }) : text;
     b.startedAt = Date.now();
@@ -405,7 +406,7 @@ export async function runDual(o) {
   // ── 4. Relecture par le principal, dans le vrai dépôt ────────────────────
   let testCommand = null;
   try { testCommand = JSON.parse(fs.readFileSync(path.join(project.path, '.orchestrateur', 'pipeline.json'), 'utf8')).testCommand || null; } catch {}
-  const synth = synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand });
+  const synth = synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand }) + (o.slotPrompts?.relecture || '');
   fs.writeFileSync(path.join(dir, 'relecture.prompt.md'), synth);
   const rArgs = [projectName, '--prompt-stdin', '--model', principal.model, '--provider', principal.provider, '--dual-synthesis', run, '--no-queue-if-busy', ...(o.synthesisArgs || [])];
   if (callbackProject) rArgs.push('--callback', callbackProject);

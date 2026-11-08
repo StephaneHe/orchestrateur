@@ -175,6 +175,15 @@
     return String(m || "").replace(/^claude-/, "").replace(/-\d{8}$/, "");
   }
 
+  // Placement prompts of a pipeline step (0.168.0): which text guided which model.
+  const SLOT_POS = { principal: "principal", second: "second", relecture: "relecture" };
+  function slotPromptsHtml(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    const rows = list.map(p => `<li data-slot-prompt="${esc(p.position)}"><b>${esc(SLOT_POS[p.position] || p.position)}</b> · ${esc(shortModel(String(p.model || "").split(":").slice(1).join(":")) || "défaut du projet")}${p.writtenFor ? ` <span class="jt-warn" title="écrit quand l’emplacement avait un autre model">écrit pour ${esc(shortModel(String(p.writtenFor).split(":").slice(1).join(":")))}</span>` : ""}
+        <pre class="jt-slot-prompt-text">${esc(p.text)}</pre></li>`).join("");
+    return `<details class="jt-slot-prompts"><summary>📝 prompt${list.length > 1 ? "s" : ""} d’emplacement utilisé${list.length > 1 ? "s" : ""} (${list.length})</summary><ul>${rows}</ul></details>`;
+  }
+
   function turnHtml(t, i) {
     const o = OUTCOME[t.outcome] || OUTCOME.ok;
     const key = turnKey(t);
@@ -236,7 +245,7 @@
           <b>${esc(titleOf(s.id))}</b>${s.item ? ` <span class="jt-item" title="${esc(s.itemText || "")}">item ${esc(s.item)}</span>` : ""}${s.attempt > 1 ? ` <span class="jt-dim">essai ${esc(s.attempt)}</span>` : ""}
           · ${esc(shortModel(s.served || s.model || "") || "défaut du projet")}${s.source === "project-default" ? ' <span class="jt-warn" title="aucune case affectée dans la page Models">⚠ défaut du projet</span>' : ""}
           · ${esc(ST[s.status] || s.status || "")}${s.covered ? ' <span class="jt-covered" title="le test passait d’emblée : comportement déjà assuré par le code existant">↺ déjà couvert</span>' : ""}${s.durationMs != null && fmtDur(s.durationMs) ? " · " + esc(fmtDur(s.durationMs)) : ""}
-          ${s.why ? `<div class="jt-dim jt-why">${esc(String(s.why).split("\n")[0].slice(0, 220))}</div>` : ""}</li>`).join("");
+          ${s.why ? `<div class="jt-dim jt-why">${esc(String(s.why).split("\n")[0].slice(0, 220))}</div>` : ""}${slotPromptsHtml(s.slotPrompts)}</li>`).join("");
       const todo = p.status === "running" || p.status === "paused"
         ? p.planned.filter(x => !p.steps.some(s => s.id === x.id && s.status === "ok")).filter(x => !p.steps.some(s => s.id === x.id && s.status === "running"))
           .map(x => `<li class="jt-step is-todo" data-step="${esc(x.id)}"><b>${esc(x.title)}</b> · ${esc(shortModel(x.model || "") || "défaut du projet")} · à venir</li>`).join("")

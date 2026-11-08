@@ -3731,9 +3731,25 @@ app.put('/api/model-routing/:task', express.json({ limit: '4kb' }), async (req, 
     const r = modelRouting.setAssignment(req.params.task, choice, b.by, role);
     if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error });
     if (r.changed) console.log(`[model-routing] ${req.params.task}${role === 'second' ? ' (second)' : ''} → ${choice ? `${choice.provider}:${choice.model}` : role === 'second' ? '(aucun second)' : '(défaut du projet)'}`);
-    res.json({ ok: true, task: req.params.task, role, assignment: r.assignment, changed: r.changed, updatedAt: r.updatedAt, ...(r.warning ? { warning: r.warning } : {}) });
+    res.json({ ok: true, task: req.params.task, role, assignment: r.assignment, changed: r.changed, updatedAt: r.updatedAt, ...(r.warning ? { warning: r.warning } : {}), ...(r.removedPrompts?.length ? { removedPrompts: r.removedPrompts } : {}) });
   } catch (e) {
     debugLog(`[model-routing] ${e.message}`);
+    res.status(500).json({ ok: false, error: 'enregistrement impossible' });
+  }
+});
+
+// Prompt of one model placement of a case (0.168.0, scripts/slot-prompts.mjs):
+// {position: principal|second|relecture, text}. Empty text removes it. Read by
+// the engine at the next step, no restart.
+app.put('/api/model-routing/:task/prompt', sameOriginOnly, express.json({ limit: '64kb' }), (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = modelRouting.setSlotPrompt(req.params.task, String(b.position || ''), b.text == null ? null : b.text, b.by);
+    if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error });
+    if (r.changed) console.log(`[model-routing] ${req.params.task} — prompt ${b.position} : ${r.prompt ? `${r.prompt.text.length} caractères` : 'retiré'}`);
+    res.json({ ok: true, task: req.params.task, position: b.position, prompt: r.prompt, changed: r.changed, updatedAt: r.updatedAt });
+  } catch (e) {
+    debugLog(`[model-routing] prompt : ${e.message}`);
     res.status(500).json({ ok: false, error: 'enregistrement impossible' });
   }
 });

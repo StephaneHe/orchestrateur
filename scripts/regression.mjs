@@ -1803,6 +1803,41 @@ async function apiChecks(sb) {
     fs.rmSync(routingPath, { force: true });
     return `${v.pipelines.length} pipelines, ${v.slots.length} cases, ${loc.filter(t => t.installed).length} outils locaux`;
   });
+  // 0.168.0 — « S'il y a deux, dont un utilse deux fois, il faut donc qu'il y ai 3 prompts distincts ».
+  await check(S, 'slot-prompts', 'Prompt de chaque model : un par emplacement (case + position, jamais par model), trois prompts distincts même avec le même model partout, emplacement absent refusé, origine étrangère refusée, relu, gardé au changement de model, retiré avec son emplacement, jamais dans config.json', async () => {
+    const routingPath = path.join(sb.root, 'model-routing.json');
+    const cfgPath = path.join(sb.root, 'config.json');
+    const cfgBefore = fs.readFileSync(cfgPath, 'utf8');
+    const put = (slot, body, extra = {}) => fetch(`${sb.url}/api/model-routing/${slot}${extra.prompt ? '/prompt' : ''}`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json', ...(extra.headers || {}) }, body: JSON.stringify(body) });
+    const probe = await put('discussion.repondre', { position: 'principal', text: 'x' }, { prompt: true });
+    if (probe.status === 404 && !/case inconnue/.test((await probe.json().catch(() => ({}))).error || '')) NA('prompts par emplacement absents de cet état du code');
+    await put('discussion.repondre', { position: 'principal', text: '' }, { prompt: true });
+    const OPUS = { provider: 'anthropic', model: 'claude-opus-5-5' };
+    assert((await put('discussion.repondre', OPUS)).status === 200 && (await put('discussion.repondre', { ...OPUS, role: 'second' })).status === 200, 'principal et second (même model)');
+    const T = { principal: 'consigne principale', second: 'consigne du second', relecture: 'consigne de relecture' };
+    for (const [position, text] of Object.entries(T)) {
+      const r = await put('discussion.repondre', { position, text }, { prompt: true });
+      assert(r.status === 200 && (await r.json()).prompt?.text === text, `${position} : ${r.status}`);
+    }
+    let v = await json('/api/model-routing');
+    const sp = v.slotPrompts?.['discussion.repondre'] || {};
+    assert(sp.principal?.text === T.principal && sp.second?.text === T.second && sp.relecture?.text === T.relecture && sp.principal.model === sp.second.model, `trois prompts distincts, même model : ${JSON.stringify(sp)}`);
+    assert((await put('discussion.comprendre', { position: 'second', text: 'x' }, { prompt: true })).status === 409, 'prompt d’un second inexistant accepté');
+    assert((await put('discussion.repondre', { position: 'ailleurs', text: 'x' }, { prompt: true })).status === 400, 'emplacement inconnu accepté');
+    assert((await put('discussion.repondre', { position: 'principal', text: 'x'.repeat(9000) }, { prompt: true })).status === 400, 'texte trop long accepté');
+    assert((await put('discussion.repondre', { position: 'principal', text: 'pirate' }, { prompt: true, headers: { Origin: 'http://evil.example' } })).status === 403, 'origine étrangère acceptée');
+    assert((await put('discussion.repondre', { provider: 'anthropic', model: 'claude-sonnet-5-5' })).status === 200, 'changement de model');
+    v = await json('/api/model-routing');
+    assert(v.slotPrompts['discussion.repondre'].principal.text === T.principal && v.slotPrompts['discussion.repondre'].principal.model === 'anthropic:claude-opus-5-5', 'model changé : le prompt doit rester, avec le model pour lequel il a été écrit');
+    const rm = await (await put('discussion.repondre', { default: true, role: 'second' })).json();
+    v = await json('/api/model-routing');
+    assert(rm.removedPrompts?.sort().join() === 'relecture,second' && Object.keys(v.slotPrompts['discussion.repondre']).join() === 'principal', `second retiré : ${JSON.stringify(rm)} ${JSON.stringify(v.slotPrompts)}`);
+    assert(JSON.parse(fs.readFileSync(routingPath, 'utf8')).slotPrompts['discussion.repondre'].principal.text === T.principal, 'model-routing.json sans le prompt');
+    assert(fs.readFileSync(cfgPath, 'utf8') === cfgBefore, 'config.json modifié');
+    assert((await put('discussion.repondre', { position: 'principal', text: '  ' }, { prompt: true })).status === 200 && !(await json('/api/model-routing')).slotPrompts['discussion.repondre'], 'prompt vide non retiré');
+    fs.rmSync(routingPath, { force: true });
+    return 'trois emplacements, trois prompts';
+  });
   // 0.46.0 — demande : appliquer la recommandation de l'étude comparative EN
   // SUGGESTIONS, sans toucher aux choix de l'utilisateur.
   await check(S, 'model-reco', 'Suggestions de l\'étude comparative : une par case, haiku-5-5 présent, gpt-reserve et gpt-5.5 absents, annoncés non sélectionnables, aucun choix modifié sans action, « cases vides seulement » ne touche que les vides, historique', async () => {

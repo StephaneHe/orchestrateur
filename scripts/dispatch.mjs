@@ -384,6 +384,7 @@ if (DUAL_BRANCH || PIPE_STEP) callbackProject = null;
 let prompt = '';
 let imagePaths = [];   // populated when server passes attachment paths
 let videoPaths = [];   // populated when server passes video paths (Claude API doesn't accept video)
+let slotPromptBlocks = {};   // dual-mode pipeline step: one prompt block per placement (0.168.0)
 
 if (argv[1] === '--prompt-stdin') {
   const raw = fs.readFileSync(0, 'utf8');
@@ -394,6 +395,12 @@ if (argv[1] === '--prompt-stdin') {
       prompt = env.prompt;
       if (Array.isArray(env.attachmentPaths)) imagePaths = env.attachmentPaths;
       if (Array.isArray(env.videoPaths))      videoPaths = env.videoPaths;
+      // Written by the pipeline engine for a dual-mode step (principal, second,
+      // relecture); kept only for a signed pipeline step, checked below.
+      if (env.slotPrompts && typeof env.slotPrompts === 'object') {
+        slotPromptBlocks = Object.fromEntries(Object.entries(env.slotPrompts)
+          .filter(([k, v]) => ['principal', 'second', 'relecture'].includes(k) && typeof v === 'string' && v.trim()));
+      }
     } else {
       prompt = raw;
     }
@@ -2044,6 +2051,7 @@ if (secondModel && !DUAL_BRANCH && !dualSynthesis) {
       synthesisArgs: ['--pipeline-step', `${PIPE_STEP.run}:${PIPE_STEP.key}`, ...(pipelineSession ? ['--pipeline-session', pipelineSession] : [])],
       childEnvExtra: STEP_TOKEN ? { ORCH_STEP_TOKEN: STEP_TOKEN } : {},
       stepPrompt: true,
+      slotPrompts: slotPromptBlocks,
     } : {}),
   });
   process.exit(code);

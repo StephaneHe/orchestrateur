@@ -348,7 +348,7 @@
         if (ev.subtype === "pipeline_step_start") {
           p.steps.push({ key: q.key, id: q.step, slot: q.slot, attempt: q.attempt || 1, model: ev.model || null, provider: ev.provider || null,
             second: ev.second || null, source: ev.modelSource || null, status: "running", why: null, durationMs: null, served: null,
-            item: q.item || null, itemText: q.itemText || null });
+            item: q.item || null, itemText: q.itemText || null, slotPrompts: Array.isArray(ev.slotPrompts) && ev.slotPrompts.length ? ev.slotPrompts : null });
         } else if (ev.subtype === "pipeline_escalate") {
           // 0.49.0 : le léger a dépassé son périmètre, l'exécution passe en complet.
           p.mode = "complet"; p.escalated = ev.text || "monté en complet";

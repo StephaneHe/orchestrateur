@@ -74,6 +74,7 @@ import * as Rework from './aside-rework.mjs';
 import * as CodePrinciples from './code-principles.mjs';
 import * as Exploit from './exploitation.mjs';
 import * as Design from './design.mjs';
+import * as SlotPrompts from './slot-prompts.mjs';
 
 /** Changelog fragment a lane task delivers (P9; same slug as the integrator's, scripts/lanes.mjs). */
 export function laneFragmentPath(task) { return `changelog.d/${String(task).replace(/[^\w.-]/g, '_')}.md`; }
@@ -254,6 +255,14 @@ export function localToolFor(assignments, chain) {
 
 function readAssignments(root) {
   try { return JSON.parse(fs.readFileSync(path.join(root, 'model-routing.json'), 'utf8')).assignments || {}; } catch { return {}; }
+}
+
+/** Assignments and placement prompts (0.168.0), read together at the start of a step. */
+function readRoutingChoices(root) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(root, 'model-routing.json'), 'utf8'));
+    return { assignments: j.assignments || {}, slotPrompts: j.slotPrompts || {} };
+  } catch { return { assignments: {}, slotPrompts: {} }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -3838,7 +3847,11 @@ export async function runPipeline(o) {
 
   // ── Une étape : un tour, sur le model de sa case, jeton signé ────────────
   const runStep = async (step, attempt, extra) => {
-    const info = resolveCase(readAssignments(root), step.chain);
+    const choices = readRoutingChoices(root);
+    const info = resolveCase(choices.assignments, step.chain);
+    // Placement prompts (0.168.0): those of the case that runs, read now — a
+    // change on the Models page applies to the next step, without restart.
+    const placed = step.kind === 'code' ? [] : SlotPrompts.activeSlotPrompts(choices.slotPrompts, info.slot, info.source === 'pipeline' ? choices.assignments[info.slot] : null);
     const n = String(state.steps.length + 1).padStart(2, '0');
     const key = `${n}-${step.id}`;
     // Lever targetedTests: the TDD loop's checks run targeted tests, everything else the full suite.
@@ -3875,13 +3888,17 @@ export async function runPipeline(o) {
     const args = [projectName, '--prompt-stdin', '--pipeline-step', `${run}:${key}`, '--pipeline-session', stepSession, '--no-queue-if-busy'];
     if (info.model) args.push('--model', info.model, '--provider', info.provider);
     if (info.model && info.second) args.push('--second-model', info.second.model, '--second-provider', info.second.provider, '--dual-mode', step.judge ? 'judge' : 'action');
-    ctx.localTool = localToolFor(readAssignments(root), step.chain);
+    ctx.localTool = localToolFor(choices.assignments, step.chain);
     ctx.designAttach = null; ctx.designAttachIds = null; ctx.stepProvider = info.provider;
-    const text = stepPrompt(ctx, step, extra);
+    // One model: its placement prompt closes the step instructions. Dual mode:
+    // each branch and the synthesis get their own (dual-run.mjs).
+    const dualBlocks = info.second ? Object.fromEntries(placed.map(e => [e.position, SlotPrompts.slotPromptBlock(e)])) : null;
+    const text = stepPrompt(ctx, step, extra) + (info.second ? '' : SlotPrompts.slotPromptBlock(SlotPrompts.promptFor(placed, 'principal')));
+    const slotTrace = SlotPrompts.traceOf(placed);
     const before = snapshot(cwd);
     current = { id: step.id, title: step.title, model: info.model, t0: Date.now() };
     writeEvent({ type: 'system', subtype: 'pipeline_step_start', pipeline: { run, step: step.id, key, slot: info.slot, attempt, ...(ctx.item ? { item: ctx.item.n, itemText: ctx.item.text } : {}) },
-      model: info.model, provider: info.provider, second: info.second, modelSource: info.source,
+      model: info.model, provider: info.provider, second: info.second, modelSource: info.source, ...(slotTrace.length ? { slotPrompts: slotTrace } : {}),
       text: `étape ${step.title} — ${info.model ? `${info.provider}/${info.model}${info.second ? ` + second ${info.second.model}` : ''}` : 'défaut du projet ⚠'}${attempt > 1 ? ` — essai ${attempt}` : ''}` });
     // Mode double dans une étape d'action : les deux branches partent du dernier
     // commit — l'état courant y est figé par un commit de point d'étape, replié
@@ -3902,11 +3919,16 @@ export async function runPipeline(o) {
       c.on('error', () => { errOut.end(); resolve(127); });
       c.on('close', (cc) => { errOut.end(() => resolve(cc ?? 1)); });
       // Design (0.146.0): the step's captures go with the prompt as images (stdin envelope of dispatch.mjs).
-      c.stdin.end(step.images && ctx.designAttach?.length ? JSON.stringify({ prompt: text, attachmentPaths: ctx.designAttach }) : text);
+      const envelope = {
+        ...(step.images && ctx.designAttach?.length ? { attachmentPaths: ctx.designAttach } : {}),
+        ...(dualBlocks && Object.keys(dualBlocks).length ? { slotPrompts: dualBlocks } : {}),
+      };
+      c.stdin.end(Object.keys(envelope).length ? JSON.stringify({ prompt: text, ...envelope }) : text);
     });
     const log = readBranchLog(path.join(runDir, `${key}.jsonl`));
     const after = snapshot(cwd);
     const rec = { id: step.id, key, title: step.title, ...(ctx.item ? { item: ctx.item.n } : {}), slot: info.slot, model: info.model, provider: info.provider, second: info.second, source: info.source,
+      ...(slotTrace.length ? { slotPrompts: slotTrace } : {}),
       served: log.served, attempt, durationMs: Date.now() - t0, costUsd: Number.isFinite(log.result?.total_cost_usd) ? log.result.total_cost_usd : null, exit: code };
     totals.turns += 1;
     totals.apiMs += Number(log.result?.duration_api_ms) || Number(log.result?.duration_ms) || 0;

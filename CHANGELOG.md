@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.168.0] - 2026-11-08
+
+### Added
+- (server) One prompt per model placement on the Models page (user request, 2026-11-08: "Je veux pouvoir associer un prompt specific a chaque modele, meme s'il y en a plus d'un sur une etape, chacun doit pouvoir avoir un prompt separe. S'il y a deux, dont un utilse deux fois, il faut donc qu'il y ai 3 prompts distincts."). A case runs its models in up to three placements: principal, second (dual mode) and relecture (the principal again, reading both results). Each placement has its own prompt, keyed by case + position, never by model id: three placements with the same model get three independent prompts. Pure rules in `scripts/slot-prompts.mjs`; stored in `model-routing.json` → `slotPrompts[<case>][<position>] {text, at, by, model}` (atomic write, rename retried; never `config.json`); route `PUT /api/model-routing/:task/prompt {position, text}` (`sameOriginOnly`, 8000 characters at most, placement must exist).
+- (server) The engine reads the prompts at the start of every step (no restart): the prompt of the case that runs is appended AFTER the step instructions in a delimited block that names the placement and the model and says the step contract, its criteria and the orchestrator's rules take precedence; dual mode hands each branch its own prompt and the synthesis the relecture one (`dispatch.mjs` stdin envelope `slotPrompts`, `dual-run.mjs`). Empty prompt = nothing added. Traced in `system/pipeline_step_start.slotPrompts` and the step record of `run.json` (text, model, and `writtenFor` when the model changed since), shown in the timeline (« 📝 prompt d’emplacement utilisé »).
+- (server) Models page: under each pair of menus, one button per placement with its model, « prompt défini » and a short preview (or « ajouter un prompt »), and a warning when the placement's model changed since the prompt was written; a click opens the editor of THAT placement (`#slot-prompt-overlay`: pipeline, step, variant, position, model, large text area, Enregistrer / Annuler, Ctrl+Entrée), which asks before discarding unsaved text (Annuler, ✕, Échap, page closed). Removing a second model (or the principal, which removes it) asks for confirmation when prompts would go, and removes them. Desktop and phone (full-screen editor, 44 px targets). The Android Models screen does not show the prompts yet (separate task).
+- Tests: suite `_test_slot_prompts.mjs` (real dispatch, engine and fake claude), HTTP `slot-prompts`, browser `slot-prompts` and `slot-prompts-mobile`.
+
 ## [0.167.1] - 2026-11-07
 
 ### Fixed

@@ -103,6 +103,7 @@ section : `projets`, `pipelines`, `non-regressions`, `todo`, `git`,
 | 62 | Ouvrir un fichier cité depuis l’overlay d’un identifiant (visionneuse de texte et de Markdown, lecteur média, téléchargement, absent ou non autorisé avec « Copier », URL directe ; routes `/api/file` et bloc `file` de `/api/identify`) | `id-links.js` | partiel | `ui/common/IdentifyDialog.kt#IdentifyDialog` | — | web livré en 0.163.0 ; l’app affiche encore l’overlay sans ces actions : tâche séparée à venir |
 | 63 | Question de l'utilisateur jamais coupée : extrait et « lire la suite », citation de réponse qui se dit extrait | `salle.js` `turn-core.js` | partiel | `ui/fleet/FleetScreen.kt#Composer` | — | l'app reçoit la question entière, mais coupe encore la citation de réponse à 160 caractères sans le dire et l'attention à une ligne ; tâche séparée |
 | 64 | Copier-coller : sélection d'une partie de tout message par appui long (menu d'Android), bouton « ⧉ copier » qui copie le message entier en texte lisible, collage dans la saisie | `app.js` | oui | `ui/fleet/CopyText.kt#CopyButton` | `jvm:CopyTextTest#chefReplyBecomesReadableText` `jvm:CopyTextTest#noMarkdownMarksAndNoIdentifierBrackets` `jvm:CopyTextTest#codeBlockIsVerbatim` | app 1.5.0 ; le web sélectionne nativement mais n'a pas de bouton « copier » par message |
+| 65 | Models : un prompt par emplacement de model (principal, second, relecture), indicateur et aperçu, éditeur de l’emplacement, model changé signalé, retrait confirmé | `models.js` | partiel | `ui/models/StepsTab.kt#SlotEditor` | — | web livré en 0.168.0 ; l’écran Models de l’app affiche les models sans les prompts (ils restent appliqués par le moteur) : tâche séparée |
 
 ## Routes sans écran
 
@@ -112,6 +113,7 @@ Routes `/api` que l'app n'appelle pas directement, avec la raison (le test
 | Route | Raison |
 |---|---|
 | `GET /api/file` | ouverture des fichiers cités, web seulement en 0.163.0 ; l’écran de l’app est la tâche suivante |
+| `PUT /api/model-routing/:task/prompt` | prompt d’un emplacement de model, page Models du web seulement en 0.168.0 ; l’écran Models de l’app est une tâche séparée |
 | `GET /api/lanes/:project` | lecture des couloirs pour le CLI et les tests ; le dashboard web ne l'affiche pas non plus |
 | `GET /api/model-tests/:name` | ouverte dans le navigateur par le lien « voir le journal du test » (URL construite à partir du nom) |
 | `GET /api/pipeline-enforcement` | état de mise en service lu par les scripts du chef ; non affiché par le web |

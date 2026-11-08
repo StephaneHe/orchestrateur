@@ -27,6 +27,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS, slotsOf, applyCustom } from './model-pipelines.mjs';
 import { effectiveCustom } from './inert-custom.mjs';
+import { renameRetry } from './atomic-file.mjs';
+import { withSlotPrompt, pruneSlotPrompts, promptProblem, modelOfPosition, positionsOf } from './slot-prompts.mjs';
 
 export { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS };
 
@@ -307,7 +309,9 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
   function writeRouting(data) {
     const tmp = `${routingFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
-    fs.renameSync(tmp, routingFile);
+    // The engine reads this file before every step: a reader holding it makes
+    // the rename fail with EPERM on Windows, so the rename is retried.
+    renameRetry(tmp, routingFile);
   }
 
   function fmt(a) { return a ? `${a.provider}:${a.model}` : null; }
@@ -359,9 +363,11 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
       data.history.push({ at, task: slotId, role: 'second', from: fmt(prevSecond), to: fmt(next), by: who });
       if (data.history.length > HISTORY_MAX) data.history = data.history.slice(-HISTORY_MAX);
       data.updatedAt = at;
-      writeRouting(data);
+      // A placement removed takes its prompt with it (the page confirms first).
+      const pruned = pruneSlotPrompts(data, slotId, data.assignments[slotId] || null);
+      writeRouting(pruned.data);
       const sameModel = !!(next && cur && next.provider === cur.provider && next.model === cur.model);
-      return { ok: true, status: 200, assignment: data.assignments[slotId] || null, changed: true, updatedAt: at, ...(sameModel ? { warning: 'principal et second identiques : le mode double n’apporte presque rien' } : {}) };
+      return { ok: true, status: 200, assignment: data.assignments[slotId] || null, changed: true, updatedAt: at, removedPrompts: pruned.removed, ...(sameModel ? { warning: 'principal et second identiques : le mode double n’apporte presque rien' } : {}) };
     }
     const prev = cur ? { provider: cur.provider, model: cur.model } : null;
     if (fmt(prev) === fmt(next)) return { ok: true, status: 200, assignment: cur, changed: false, updatedAt: data.updatedAt };
@@ -373,8 +379,37 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     data.history.push({ at, task: slotId, from: fmt(prev), to: fmt(next), by: who });
     if (data.history.length > HISTORY_MAX) data.history = data.history.slice(-HISTORY_MAX);
     data.updatedAt = at;
-    writeRouting(data);
-    return { ok: true, status: 200, assignment: data.assignments[slotId] || null, changed: true, updatedAt: at };
+    // A model change keeps the placement's prompt (the page says it was written
+    // for another model); the principal removed takes the second's placements.
+    const pruned = pruneSlotPrompts(data, slotId, data.assignments[slotId] || null);
+    writeRouting(pruned.data);
+    return { ok: true, status: 200, assignment: data.assignments[slotId] || null, changed: true, updatedAt: at, removedPrompts: pruned.removed };
+  }
+
+  /**
+   * Prompt of one model placement of a case (0.168.0, scripts/slot-prompts.mjs).
+   * `text` empty or null removes it. The placement must exist now: second and
+   * relecture only with a second model.
+   */
+  function setSlotPrompt(slotId, position, text, by) {
+    const slot = effective().slots.find(s => s.id === slotId);
+    if (!slot) return { ok: false, status: 404, error: `case inconnue : ${slotId}` };
+    const why = promptProblem(position, text);
+    if (why) return { ok: false, status: 400, error: why };
+    const data = readRouting();
+    const a = data.assignments[slotId] || null;
+    if (!positionsOf(a).includes(position)) return { ok: false, status: 409, error: 'cet emplacement n’existe pas : choisissez d’abord un second model pour cette case' };
+    const prev = data.slotPrompts?.[slotId]?.[position]?.text || null;
+    const at = new Date().toISOString();
+    const who = typeof by === 'string' ? by.slice(0, 40) : 'dashboard';
+    const next = withSlotPrompt(data, slotId, position, text, { model: modelOfPosition(a, position), by: who, at });
+    const now = next.slotPrompts?.[slotId]?.[position] || null;
+    if ((now?.text || null) === prev && (!now || now.model === data.slotPrompts?.[slotId]?.[position]?.model)) {
+      return { ok: true, status: 200, prompt: now, changed: false, updatedAt: data.updatedAt };
+    }
+    const history = [...data.history, { at, task: slotId, role: `prompt:${position}`, from: prev ? `${prev.length} caractères` : null, to: now ? `${now.text.length} caractères` : null, by: who }].slice(-HISTORY_MAX);
+    writeRouting({ ...next, history, updatedAt: at });
+    return { ok: true, status: 200, prompt: now, changed: true, updatedAt: at };
   }
 
   function view(historyN = 50) {
@@ -387,6 +422,7 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
       agentHarness: AGENT_HARNESS,
       harnessPending: HARNESS_PENDING_MSG,
       assignments: data.assignments,
+      slotPrompts: data.slotPrompts || {},
       updatedAt: data.updatedAt,
       history: data.history.slice(-historyN).reverse(),
       historyTotal: data.history.length,
@@ -615,5 +651,5 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     return decorateCatalog(catalog, catalogRules());
   }
 
-  return { view, setAssignment, getCatalog, refresh, openrouterKey, routingFile, readRouting, effective, decideGap, gapDecisions };
+  return { view, setAssignment, setSlotPrompt, getCatalog, refresh, openrouterKey, routingFile, readRouting, effective, decideGap, gapDecisions };
 }

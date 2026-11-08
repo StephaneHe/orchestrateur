@@ -661,10 +661,198 @@
         <div class="mr-sel-col mr-sel-second"><label class="mr-sel-label" for="mr-sel2-${esc(slotId)}">Second (optionnel)</label>
           <select class="mr-select2" id="mr-sel2-${esc(slotId)}" data-slot="${esc(slotId)}" data-role="second"${lazy}></select></div>
       </div>
+      <div class="mr-prompts" data-prompts="${esc(slotId)}"></div>
       <p class="mr-dual-note" data-dual="${esc(slotId)}" hidden></p>
       <p class="mr-obsolete" data-obsolete-warn="${esc(slotId)}" hidden></p>
       <div class="mr-status" data-status="${esc(slotId)}" aria-live="polite"></div>
       <div class="mr-reco" data-reco="${esc(slotId)}"></div>`;
+  }
+
+  // ------------------------------------------------------------------------
+  // Prompt de chaque model (0.168.0) — un par EMPLACEMENT de la case
+  // (principal, second, relecture par le principal), jamais par model : deux
+  // emplacements avec le même model ont deux prompts distincts.
+  // ------------------------------------------------------------------------
+  const POS_LABEL = { principal: "Principal", second: "Second", relecture: "Relecture (par le principal)" };
+  const POS_HINT = {
+    principal: "le model principal de l’étape",
+    second: "le second model, qui fait le même travail de son côté",
+    relecture: "le principal, quand il relit les deux résultats et garde le meilleur",
+  };
+  const PROMPT_MAX = 8000;
+  const positionsOf = (slot) => (secondOf(slot) ? ["principal", "second", "relecture"] : ["principal"]);
+  const promptOf = (slot, pos) => st.routing?.slotPrompts?.[slot]?.[pos] || null;
+  const fmtModel = (a) => (a ? `${a.provider}:${a.model}` : null);
+  function modelAt(slot, pos) {
+    const a = assigned(slot);
+    return pos === "second" ? secondOf(slot) : a;
+  }
+  /** A variant without its own model runs with the step's model AND the step's prompts. */
+  function inheritsStep(slot) {
+    const parts = slot.split(".");
+    return parts.length === 3 && !assigned(slot) && !!assigned(parts.slice(0, 2).join("."));
+  }
+  function modelText(slot, pos) {
+    const m = modelAt(slot, pos);
+    return m ? shortModel(m) : "défaut du projet";
+  }
+  /** The prompt was written while another model held the placement. */
+  function modelChanged(slot, pos) {
+    const p = promptOf(slot, pos);
+    if (!p) return null;
+    const now = fmtModel(modelAt(slot, pos));
+    return (p.model || null) !== now ? (p.model ? p.model.split(":").slice(1).join(":") : "défaut du projet") : null;
+  }
+  function preview(text, n = 90) {
+    const t = String(text || "").replace(/\s+/g, " ").trim();
+    return t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, "")}…` : t;
+  }
+  function promptsHtml(slot) {
+    if (!st.routing) return "";
+    const off = inheritsStep(slot);
+    const btns = positionsOf(slot).map(pos => {
+      const p = promptOf(slot, pos);
+      const changed = modelChanged(slot, pos);
+      return `<button type="button" class="mr-prompt-btn" data-prompt-slot="${esc(slot)}" data-prompt-pos="${pos}" data-has="${p ? "1" : ""}"
+          aria-label="${esc(`${p ? "Modifier" : "Écrire"} le prompt — ${POS_LABEL[pos]}, ${modelText(slot, pos)}`)}">
+          <span class="mr-prompt-head"><span class="mr-prompt-pos">${esc(POS_LABEL[pos])}</span> <span class="mr-prompt-model">${esc(modelText(slot, pos))}</span></span>
+          <span class="mr-prompt-state">${p ? `📝 prompt défini <span class="mr-prompt-preview">« ${esc(preview(p.text))} »</span>` : "＋ ajouter un prompt"}</span>
+          ${changed ? `<span class="mr-prompt-changed">⚠ écrit pour ${esc(changed)} : le model de cet emplacement a changé depuis</span>` : ""}
+        </button>`;
+    }).join("");
+    return `<div class="mr-prompts-title">Prompt de chaque model <span class="mr-prompts-help">— ajouté aux consignes de l’étape, pour ce model seulement</span></div>
+      ${off ? '<p class="mr-prompt-off">Cette variante n’a pas de model à elle : ce sont le model et les prompts de l’étape qui s’appliquent.</p>' : ""}
+      <div class="mr-prompts-list">${btns}</div>`;
+  }
+
+  const ed = { el: null, slot: null, pos: null, initial: "", opener: null, busy: false };
+  function editorEl() {
+    if (ed.el) return ed.el;
+    const el = document.createElement("div");
+    el.id = "slot-prompt-overlay";
+    el.className = "overlay";
+    el.hidden = true;
+    el.innerHTML = `<div class="overlay-scrim" data-spo-close></div>
+      <section class="spo-box" role="dialog" aria-modal="true" aria-labelledby="spo-title">
+        <header class="spo-head"><h3 id="spo-title" class="spo-title"></h3>
+          <button type="button" class="spo-x" data-spo-close aria-label="Fermer">✕</button></header>
+        <dl class="spo-where"></dl>
+        <p class="spo-explain"></p>
+        <p class="spo-warn" hidden></p>
+        <label class="spo-label" for="spo-text">Prompt de cet emplacement</label>
+        <textarea id="spo-text" class="spo-text" maxlength="${PROMPT_MAX}" rows="12" spellcheck="true"
+          placeholder="Ex. : Réponds en listes courtes. Vérifie d’abord les cas limites."></textarea>
+        <p class="spo-count" aria-live="polite"></p>
+        <p class="spo-error" role="alert" hidden></p>
+        <div class="spo-discard" role="group" aria-label="Modifications non enregistrées" hidden>
+          <span>Vos modifications ne sont pas enregistrées. Les abandonner ?</span>
+          <button type="button" class="spo-discard-ok">Abandonner les modifications</button>
+          <button type="button" class="spo-discard-no">Continuer l’édition</button></div>
+        <footer class="spo-foot">
+          <span class="spo-hint">Vide = aucun prompt ajouté · Ctrl+Entrée pour enregistrer</span>
+          <button type="button" class="spo-cancel">Annuler</button>
+          <button type="button" class="spo-save">Enregistrer</button></footer>
+      </section>`;
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-spo-close], .spo-cancel")) { closeEditor(); return; }
+      if (e.target.closest(".spo-save")) { saveEditor(); return; }
+      if (e.target.closest(".spo-discard-ok")) { closeEditor(true); return; }
+      if (e.target.closest(".spo-discard-no")) { el.querySelector(".spo-discard").hidden = true; el.querySelector(".spo-text").focus(); }
+    });
+    el.querySelector(".spo-text").addEventListener("input", syncEditor);
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEditor(); }
+    });
+    document.body.appendChild(el);
+    // Capture: Escape closes this window (asking first if text would be lost), not the view behind.
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !ed.el || ed.el.hidden) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      closeEditor();
+    }, true);
+    window.addEventListener("beforeunload", (e) => { if (editorDirty()) { e.preventDefault(); e.returnValue = ""; } });
+    return (ed.el = el);
+  }
+  const editorDirty = () => !!ed.el && !ed.el.hidden && ed.el.querySelector(".spo-text").value !== ed.initial;
+  function syncEditor() {
+    const el = ed.el;
+    const n = el.querySelector(".spo-text").value.length;
+    el.querySelector(".spo-count").textContent = `${n} / ${PROMPT_MAX} caractères${editorDirty() ? " · non enregistré" : ""}`;
+    el.querySelector(".spo-discard").hidden = true;
+  }
+  function openEditor(slot, pos, opener) {
+    const el = editorEl();
+    const s = slotById(slot);
+    const p = st.routing?.pipelines?.find(x => x.id === s?.pipeline);
+    const step = p && stepsOf(p).find(x => x.id === s.step);
+    const variant = s?.variant && step?.variants?.find(v => v.id === s.variant);
+    ed.slot = slot; ed.pos = pos; ed.opener = opener || null;
+    ed.initial = promptOf(slot, pos)?.text || "";
+    el.querySelector(".spo-title").textContent = `Prompt — ${POS_LABEL[pos]} · ${modelText(slot, pos)}`;
+    const row = (k, v) => (v ? `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>` : "");
+    el.querySelector(".spo-where").innerHTML = row("Pipeline", p?.label || s?.pipeline)
+      + row("Étape", step ? `${step.n} ${step.title}` : s?.step) + row("Variante", variant?.label || "")
+      + row("Emplacement", POS_LABEL[pos]) + row("Model", modelAt(slot, pos) ? `${PLABEL[modelAt(slot, pos).provider] || ""} ${modelAt(slot, pos).model}`.trim() : "défaut du projet");
+    el.querySelector(".spo-explain").textContent = `Ce texte guide ${POS_HINT[pos]}. Il s’ajoute aux consignes de l’étape, à la fin, pour ce model seulement : les consignes de l’étape et les règles de l’orchestrateur restent prioritaires. Il sert dès la prochaine étape lancée.`;
+    const changed = modelChanged(slot, pos);
+    const warns = [changed && `⚠ Ce prompt a été écrit pour ${changed}. Le model de cet emplacement a changé : relisez-le, puis enregistrez pour le confirmer.`,
+      inheritsStep(slot) && "⚠ Cette variante n’a pas de model à elle : tant qu’aucun model n’y est choisi, ce sont le model et les prompts de l’étape qui s’appliquent."].filter(Boolean);
+    const w = el.querySelector(".spo-warn");
+    w.hidden = !warns.length; w.textContent = warns.join(" ");
+    const ta = el.querySelector(".spo-text");
+    ta.value = ed.initial;
+    el.querySelector(".spo-error").hidden = true;
+    el.querySelector(".spo-save").disabled = false;
+    el.hidden = false;
+    syncEditor();
+    ta.focus();
+  }
+  function closeEditor(force) {
+    if (!ed.el || ed.el.hidden) return;
+    if (!force && editorDirty()) {
+      const d = ed.el.querySelector(".spo-discard");
+      d.hidden = false;
+      d.querySelector(".spo-discard-no").focus();
+      return;
+    }
+    ed.el.hidden = true;
+    const back = ed.opener && document.contains(ed.opener) ? ed.opener
+      : root()?.querySelector(`.mr-prompt-btn[data-prompt-slot="${CSS.escape(ed.slot)}"][data-prompt-pos="${ed.pos}"]`);
+    back?.focus();
+  }
+  async function saveEditor() {
+    if (ed.busy) return;
+    const el = ed.el;
+    const text = el.querySelector(".spo-text").value;
+    // Saving an unchanged prompt still confirms it for the new model (warning cleared).
+    if (text === ed.initial && !modelChanged(ed.slot, ed.pos)) { closeEditor(true); return; }
+    ed.busy = true;
+    el.querySelector(".spo-save").disabled = true;
+    try {
+      await getJson(`/api/model-routing/${encodeURIComponent(ed.slot)}/prompt`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ position: ed.pos, text }),
+      });
+      st.routing = await getJson("/api/model-routing");
+      st.status[ed.slot] = { kind: "saved", text: `✓ prompt ${POS_LABEL[ed.pos].toLowerCase()} ${text.trim() ? "enregistré" : "retiré"} · ${fmtTime(new Date().toISOString())}` };
+      ed.initial = text;
+      closeEditor(true);
+      patch();
+    } catch (e) {
+      const er = el.querySelector(".spo-error");
+      er.hidden = false;
+      er.textContent = `✕ Non enregistré : ${e.message}. Votre texte est gardé ici.`;
+    } finally {
+      ed.busy = false;
+      el.querySelector(".spo-save").disabled = false;
+    }
+  }
+  /** Prompts a choice would take away: second removed ⇒ second and relecture. */
+  // Removing the principal removes the second too (server rule), hence one test for both menus.
+  function promptsLost(slot, value) {
+    if (value || !secondOf(slot)) return [];
+    return ["second", "relecture"].filter(p => promptOf(slot, p)).map(p => POS_LABEL[p]);
   }
 
   // ------------------------------------------------------------------------
@@ -1045,6 +1233,16 @@
       sel2.title = has ? "Avec un second model, la tâche tourne sur les deux en parallèle, puis le principal relit et garde le meilleur." : "Choisissez d’abord le model principal de cette case.";
     }
     for (const b of el.querySelectorAll("[data-dualbadge]")) b.hidden = !secondOf(b.dataset.dualbadge);
+    // Prompt of each placement: rewritten only when it changes (focus kept).
+    for (const b of el.querySelectorAll("[data-prompts]")) {
+      const html = promptsHtml(b.dataset.prompts);
+      if (b._html === html) continue;
+      const had = document.activeElement?.closest?.(".mr-prompt-btn");
+      const key = had && b.contains(had) ? had.dataset.promptPos : null;
+      b.innerHTML = html;
+      b._html = html;
+      if (key) b.querySelector(`.mr-prompt-btn[data-prompt-pos="${key}"]`)?.focus();
+    }
     for (const n of el.querySelectorAll("[data-dual]")) {
       const a = assigned(n.dataset.dual), b = secondOf(n.dataset.dual);
       n.hidden = !b;
@@ -1131,6 +1329,13 @@
     const before = role === "second" ? valueOf2(slot) : valueOf(slot);
     const v = sel.value;
     if (v === before) return;
+    // A placement removed takes its prompt with it: asked first, nothing lost silently.
+    const lost = promptsLost(slot, v);
+    if (lost.length && !confirm(`Retirer ${role === "second" ? "le second model" : "le model principal (et donc le second)"} supprimera aussi ${lost.length > 1 ? "les prompts" : "le prompt"} : ${lost.join(", ")}. Continuer ?`)) {
+      ensureOption(sel, before);
+      sel.value = before;
+      return;
+    }
     const [provider, ...rest] = v.split("|");
     const body = { ...(v ? { provider, model: rest.join("|") } : { default: true }), ...(role === "second" ? { role } : {}) };
     st.status[slot] = { kind: "saving", text: "enregistrement…" };
@@ -1248,6 +1453,8 @@
       if (e.target.closest(".mr-health-reload")) { loadHealth(); return; }
       if (e.target.closest(".mr-obs-btn")) { st.showObs = !st.showObs; patch(); if (st.showObs) loadObs(); return; }
       if (e.target.closest(".mr-obs-reload")) { loadObs(); return; }
+      const pb = e.target.closest(".mr-prompt-btn");
+      if (pb) { openEditor(pb.dataset.promptSlot, pb.dataset.promptPos, pb); return; }
       const ra = e.target.closest("[data-reco-apply]");
       if (ra) { st.recoNotice = null; recoPrepare("one", ra.dataset.recoApply); return; }
       if (e.target.closest(".mr-reco-empty")) { st.recoNotice = null; recoPrepare("empty"); return; }

@@ -2288,6 +2288,74 @@ export async function browserChecks(sb, t) {
       await page.click('#models .mr-card[data-step="vert"] .mr-vars > summary');
       await setHash(page, '#/');
     });
+    // 0.168.0 — « Je veux pouvoir associer un prompt specific a chaque modele […] S'il y a deux,
+    // dont un utilse deux fois, il faut donc qu'il y ai 3 prompts distincts ».
+    await check(B, 'slot-prompts', 'Prompt de chaque model : un indicateur par emplacement (principal, second, relecture), éditeur de CET emplacement (pipeline, étape, emplacement, model), Enregistrer / Annuler, rien de perdu sans confirmation, trois prompts distincts avec un model utilisé deux fois, relus après rechargement, model changé signalé, retrait confirmé', async () => {
+      if (!(await hasModels(page))) NA('vue absente de cet état du code');
+      const routingPath = path.join(sb.root, 'model-routing.json');
+      fs.rmSync(routingPath, { force: true });
+      await setHash(page, '#/');
+      await page.reload();
+      await setHash(page, '#/models');
+      assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
+      await page.click('#models .mr-tab[data-pipeline="dev"]');
+      if (!(await until(async () => (await page.locator('#models [data-prompts="dev.revue"] .mr-prompt-btn').count()) === 1, 5000))) NA('prompts par emplacement absents de cet état du code');
+      const btn = (pos) => `#models [data-prompts="dev.revue"] .mr-prompt-btn[data-prompt-pos="${pos}"]`;
+      assert(/Principal[\s\S]*défaut du projet[\s\S]*ajouter un prompt/.test(await page.textContent(btn('principal'))), 'indicateur du principal sans prompt');
+      await page.selectOption('#models .mr-select[data-slot="dev.revue"]', 'anthropic|claude-sonnet-5');
+      await page.selectOption('#models .mr-select2[data-slot="dev.revue"]', 'openai|gpt-6-astra');
+      assert(await until(async () => (await page.locator('#models [data-prompts="dev.revue"] .mr-prompt-btn').count()) === 3, 5000), 'avec un second : trois emplacements (principal, second, relecture)');
+      assert(/Relecture[\s\S]*sonnet-5/.test(await page.textContent(btn('relecture'))), 'la relecture est faite par le principal (même model)');
+      const TXT = { principal: 'Texte A : vérifie les noms.', second: 'Texte B : cherche les failles.', relecture: 'Texte C : garde le plus simple.' };
+      const ov = '#slot-prompt-overlay';
+      for (const pos of ['principal', 'second', 'relecture']) {
+        await page.click(btn(pos));
+        assert(await until(async () => page.isVisible(ov), 3000), `éditeur non ouvert (${pos})`);
+        const where = await page.textContent(`${ov} .spo-where`);
+        assert(/Pipeline[\s\S]*Développement[\s\S]*Étape[\s\S]*Revue[\s\S]*Emplacement[\s\S]*Model/.test(where), `titre de l’éditeur : ${where}`);
+        assert(new RegExp(pos === 'second' ? 'gpt-6-astra' : 'claude-sonnet-5').test(await page.textContent(`${ov} .spo-title`) + where), 'model de l’emplacement absent');
+        await page.fill(`${ov} .spo-text`, TXT[pos]);
+        if (pos === 'principal') {
+          await page.click(`${ov} .spo-cancel`);
+          assert(await page.isVisible(`${ov} .spo-discard`) && await page.isVisible(ov), 'Annuler avec du texte non enregistré : aucune confirmation');
+          await page.click(`${ov} .spo-discard-no`);
+          assert(await page.inputValue(`${ov} .spo-text`) === TXT[pos], 'texte perdu après « Continuer l’édition »');
+        }
+        await page.click(`${ov} .spo-save`);
+        assert(await until(async () => !(await page.isVisible(ov)), 3000), `éditeur non refermé après Enregistrer (${pos})`);
+        assert(await until(async () => /prompt défini/.test(await page.textContent(btn(pos))) && (await page.textContent(btn(pos))).includes(TXT[pos].slice(0, 12)), 3000), `indicateur et aperçu absents (${pos})`);
+      }
+      let srv = await api('/api/model-routing');
+      const sp = srv.slotPrompts?.['dev.revue'] || {};
+      assert(sp.principal?.text === TXT.principal && sp.second?.text === TXT.second && sp.relecture?.text === TXT.relecture, `serveur : trois prompts distincts ${JSON.stringify(sp)}`);
+      assert(!fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8').includes('Texte A'), 'prompt écrit dans config.json');
+      await shot(page, 'slot-prompts');
+      // Escape with unsaved text asks first; abandoning keeps the saved text.
+      await page.click(btn('second'));
+      await page.fill(`${ov} .spo-text`, 'brouillon à abandonner');
+      await page.keyboard.press('Escape');
+      assert(await page.isVisible(`${ov} .spo-discard`), 'Échap avec du texte non enregistré : aucune confirmation');
+      await page.click(`${ov} .spo-discard-ok`);
+      assert(!(await page.isVisible(ov)) && (await page.isVisible('#models')), 'Échap : l’éditeur doit se fermer, la page Models rester ouverte');
+      assert((await api('/api/model-routing')).slotPrompts['dev.revue'].second.text === TXT.second, 'texte abandonné enregistré quand même');
+      await page.reload();
+      await page.click('#models .mr-tab[data-pipeline="dev"]');
+      assert(await until(async () => (await page.locator('#models [data-prompts="dev.revue"] .mr-prompt-btn[data-has="1"]').count()) === 3, 10_000), 'prompts non relus après rechargement');
+      await page.selectOption('#models .mr-select[data-slot="dev.revue"]', 'anthropic|claude-opus-5-5');
+      assert(await until(async () => /écrit pour claude-sonnet-5/.test(await page.textContent(btn('principal'))), 5000), 'model changé : non signalé sur l’emplacement');
+      assert((await api('/api/model-routing')).slotPrompts['dev.revue'].principal.text === TXT.principal, 'model changé : le prompt n’est pas resté');
+      const msgs = [];
+      const onDialog = (d) => msgs.push(d.message());
+      page.on('dialog', onDialog);
+      await page.selectOption('#models .mr-select2[data-slot="dev.revue"]', '');
+      assert(await until(async () => (await page.locator('#models [data-prompts="dev.revue"] .mr-prompt-btn').count()) === 1, 5000), 'second retiré : ses emplacements restent affichés');
+      page.off('dialog', onDialog);
+      assert(msgs.some(m => /supprimera aussi les prompts[\s\S]*Second[\s\S]*Relecture/.test(m)), `retrait sans confirmation des prompts perdus : ${JSON.stringify(msgs)}`);
+      srv = await api('/api/model-routing');
+      assert(Object.keys(srv.slotPrompts['dev.revue']).join() === 'principal', `après retrait : ${JSON.stringify(srv.slotPrompts)}`);
+      fs.rmSync(routingPath, { force: true });
+      await setHash(page, '#/');
+    });
     // 0.46.0 — demande : recommandation de l'étude comparative affichée EN
     // SUGGESTIONS sur chaque étape, sans toucher aux choix de l'utilisateur.
     await check(B, 'models-reco', 'Suggestions de l\'étude comparative : sur CHAQUE étape et variante (confiance, alternative, justification, source), date du rapport, « non tranché » signalé ; menus sans gpt-reserve ni gpt-5.5, avec claude-haiku-5-5, dominés atténués avec raison, annoncés non sélectionnables ; choix obsolète conservé et signalé ; rien de modifié sans clic ; Appliquer (confirmation, Annuler, historique) ; « étapes vides seulement » ne touche que les vides', async () => {
@@ -3117,6 +3185,34 @@ export async function browserChecks(sb, t) {
       assert(g.blocks > 0 && g.minBtn >= 44 && g.overflow <= 0, `mobile : ${JSON.stringify(g)}`);
       await m.locator('#models .mr-card[data-step="comprendre"] .mr-reco').first().scrollIntoViewIfNeeded();
       await shot(m, 'models-reco-mobile');
+      await setHash(m, '#/');
+    });
+    await check(B, 'slot-prompts-mobile', 'Prompt de chaque model · mobile : indicateurs ≥ 44 px, éditeur plein écran sans débordement, zone de texte et boutons utilisables, enregistrement', async () => {
+      if (!(await hasModels(m))) NA('vue absente de cet état du code');
+      await m.setViewportSize({ width: 390, height: 844 });
+      await setHash(m, '#/models');
+      assert(await until(async () => (await m.locator('#models .mr-tab').count()) > 0, 10_000), 'onglets');
+      await m.click('#models .mr-tab[data-pipeline="dev"]');
+      if (!(await until(async () => (await m.locator('#models [data-prompts="dev.comprendre"] .mr-prompt-btn').count()) === 1, 5000))) NA('prompts par emplacement absents de cet état du code');
+      const b = '#models [data-prompts="dev.comprendre"] .mr-prompt-btn[data-prompt-pos="principal"]';
+      await m.locator(b).scrollIntoViewIfNeeded();
+      const minBtn = await m.evaluate(() => Math.min(...[...document.querySelectorAll('#models .mr-prompt-btn')].filter(x => x.offsetParent).map(x => x.getBoundingClientRect().height)));
+      assert(minBtn >= 44, `indicateurs trop petits : ${minBtn}`);
+      await m.click(b);
+      assert(await until(async () => m.isVisible('#slot-prompt-overlay'), 3000), 'éditeur non ouvert');
+      const g = await m.evaluate(() => {
+        const box = document.querySelector('#slot-prompt-overlay .spo-box').getBoundingClientRect();
+        const ta = document.querySelector('#slot-prompt-overlay .spo-text').getBoundingClientRect();
+        const btns = [...document.querySelectorAll('#slot-prompt-overlay .spo-foot button, #slot-prompt-overlay .spo-x')].map(x => x.getBoundingClientRect());
+        return { left: box.left, right: box.right, w: window.innerWidth, taH: ta.height, taW: ta.width, minBtn: Math.min(...btns.map(r => r.height)), maxRight: Math.max(...btns.map(r => r.right)), overflow: document.documentElement.scrollWidth - window.innerWidth };
+      });
+      assert(g.left >= 0 && g.right <= g.w + 0.5 && g.maxRight <= g.w + 0.5 && g.overflow <= 0 && g.taH >= 150 && g.taW >= 300 && g.minBtn >= 44, `éditeur mobile : ${JSON.stringify(g)}`);
+      await m.fill('#slot-prompt-overlay .spo-text', 'Prompt écrit depuis le téléphone.');
+      await shot(m, 'slot-prompts-mobile');
+      await m.click('#slot-prompt-overlay .spo-save');
+      assert(await until(async () => /prompt défini/.test(await m.textContent(b)), 5000), 'non enregistré depuis le téléphone');
+      assert((await api('/api/model-routing')).slotPrompts?.['dev.comprendre']?.principal?.text === 'Prompt écrit depuis le téléphone.', 'serveur : prompt mobile absent');
+      await fetch(`${sb.url}/api/model-routing/dev.comprendre/prompt`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ position: 'principal', text: '' }) });
       await setHash(m, '#/');
     });
     await check(B, 'models-mobile', 'Models par tâche · mobile : onglets défilants, étapes et boucle empilées, aucun débordement, menus et onglets ≥ 44 px, lisible à 150 %', async () => {

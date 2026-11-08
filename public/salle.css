@@ -800,6 +800,13 @@ div.jt-did { padding-left: 0; }
 .jt-pipeline .jt-chef-decision { color: var(--st-live); }
 .jt-pipeline .jt-defects { color: var(--st-input); font-weight: 600; }
 .jt-pipeline .jt-why { font-family: var(--font-mono); font-size: 0.6875rem; }
+/* Placement prompts used by a step (0.168.0) */
+.jt-slot-prompts { margin-top: 4px; font-size: 0.75rem; }
+.jt-slot-prompts summary { cursor: pointer; color: var(--fg-1); }
+.jt-slot-prompts ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.jt-slot-prompts li { margin: 4px 0; }
+.jt-slot-prompt-text { margin: 2px 0 0; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: 0.6875rem;
+  background: var(--bg-2); border: 1px solid var(--card-border); border-radius: 6px; max-height: 14rem; overflow: auto; }
 .jt-pipeline .jt-warn { color: var(--st-input); font-weight: 600; }
 .jt-pipeline .jt-dim { color: var(--fg-2); }
 /* 0.60.0 — attente après des erreurs de lancement, et ses trois choix. */
