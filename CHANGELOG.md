@@ -11,7 +11,10 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
-## [0.169.0] - 2026-11-08
+## [0.169.1] - 2026-11-08
+
+### Added
+- Documentation only, nothing applied: proposed placement prompts for every Models-page case a model step really uses (user request, 2026-11-08: "Maintenant, pour chacun des pipelines, et chacunes des taches, fais des recherches sur internet sur les prompts et les best practices, puis proposes en un adapte a chaque situation. Penses a la structure, aux exemples, au contenu, etc"). `docs/PROMPTS-PROPOSES.md`: inventory of every pipeline and step with what the engine already sends and checks, a sourced synthesis of vendor (Anthropic, OpenAI) and task-type prompting practices with family and evidence status, the principles used, and per case the principal prompt, the second's independent angle and the relecture's comparison criteria. `docs/prompts-proposes.json`: 281 prompts (103 principal, 89 second, 89 relecture) in the exact `slotPrompts` format of `model-routing.json`, each accepted by `setSlotPrompt` on a throwaway copy of the routing file (never written). No code change; `model-routing.json` untouched.
 
 ### Added
 - (android) App 1.6.0 (versionCode 34): the prompt of each model placement on the Models screen (user request, 2026-11-08: "Je veux pouvoir associer un prompt specific a chaque modele, meme s'il y en a plus d'un sur une etape, chacun doit pouvoir avoir un prompt separe. S'il y a deux, dont un utilse deux fois, il faut donc qu'il y ai 3 prompts distincts."), same API as the web (`slotPrompts` of `GET /api/model-routing`, `PUT /api/model-routing/:task/prompt`), no server change. Under each step and each variant, one button per placement (principal, second, relecture) with its model and a preview, "＋ ajouter un prompt" when empty, "⚠ écrit pour X" when the placement's model changed since.
