@@ -1712,7 +1712,8 @@ async function apiChecks(sb) {
       assert(p.purpose && p.when, `${p.id} : bandeau incomplet`);
       for (const s of steps(p)) {
         assert(s.title && s.what && s.example, `${p.id}.${s.id} : titre, quand/quoi ou exemple manquant`);
-        if (!s.ref && !s.code) assert(v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : pas de case`);
+        // A stopping point decided by the user (video montage, 2026-11-09) has no case either.
+        if (!s.ref && !s.code && !s.user) assert(v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : pas de case`);
         if (s.code) assert(!v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : étape faite par le programme, sans case`);
         for (const vr of s.variants || []) assert(v.slots.some(x => x.id === `${p.id}.${s.id}.${vr.id}`), `${p.id}.${s.id}.${vr.id} : pas de case`);
       }
@@ -1845,7 +1846,7 @@ async function apiChecks(sb) {
     fs.rmSync(routingPath, { force: true });
     let v = await json('/api/model-routing');
     if (!v.suggestions) NA('suggestions de prompts absentes de cet état du code');
-    assert(Object.keys(v.suggestions).length === 103 && v.suggestions['dev.concevoir']?.principal?.status === 'pending', `vue : ${Object.keys(v.suggestions).length} cases`);
+    assert([103, 108].includes(Object.keys(v.suggestions).length) && v.suggestions['dev.concevoir']?.principal?.status === 'pending', `vue : ${Object.keys(v.suggestions).length} cases`);
     const det = await json('/api/model-routing/dev.concevoir/suggestions');
     assert(det.positions.principal.text && det.positions.principal.why && det.positions.principal.sources.length && det.positions.second.writtenFor === 'openai:gpt-6-astra', 'détail incomplet');
     const post = (slot, body, headers = {}) => fetch(`${sb.url}/api/model-routing/${slot}/suggestion`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });

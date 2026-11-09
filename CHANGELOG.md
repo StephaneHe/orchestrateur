@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.172.0] - 2026-11-09
+
+### Added
+- (server) Video pipeline, mode « montage d'après une référence » (user agreement « 7. oui », 2026-11-09, to « Variante du pipeline Vidéo : votre accord pour la créer, avec un plan de montage puis une relecture validés par vous »; a musician's proposal, kept as a mode of the video pipeline). Plan: M1 acquire the reference and the rushes → M2 analyse the reference's style → M3 sort the rushes → M4 editing plan → M5 validate the plan (you) → M6 edit following the plan → M7 check (tool) → M8 review (you) → Livrer. Chosen by `/montage`, `--mode montage`, or by meaning by the classifier model (`video` mode `montage`); the other video modes keep their plan. Rules in `scripts/video-montage.mjs`.
+- (server) Each step's criterion, checked by code: the reference and every rush opened (real videos, rushes distinct from the reference); every acquired rush sorted exactly once with a reason, at least one kept, valid moments; the plan has a target duration and ordered sequences on kept rushes (start < end, a role each); the edited video is a NEW file whose duration, when ffprobe measures it, stays within 15 % (at least 2 s) of the plan. M7 is done by the program with ffprobe, from the project's environment, and writes `controle.json` (said as such when ffprobe is missing).
+- (server) Two stopping points decided by the user: the run pauses with the plan summed up (or the edited video and the tool's report) and the menu « valider le plan » / « corriger le plan » (« valider le montage » / « corriger le montage ») / « abandonner ». « corriger … » followed by remarks goes back to the plan (or to the edit, the check and the review), the remarks handed to the redone steps (`remarques-<point>.md`, messages joined to the resume); without remarks, the question is asked again and nothing is redone. Each loop is counted and bounded (3 corrections; `.orchestrateur/pipeline.json` → `montage.maxRelectures`, 1 to 5), then « prolonger » with remarks grants 3 more. Never answered automatically (`USER_ONLY_PAUSES`), never settled by the chef (not a process pause).
+- (server) Models page: one case per model step (`video.reference`, `video.style`, `video.rushes`, `video.plan`, `video.monter-plan`) and the tool case `video.controler`, whose card shows « Outil » and offers local tools only; the two stopping points show « vous » and have no case. Recommendations for the six cases; suggested placement prompts for the five model cases (`docs/prompts-proposes.json`, 286 suggestions on 108 cases), none imposed.
+
+### Fixed
+- (server) The project's Python environment: when a project has a `.venv` (or `venv`), the engine runs its step turns and its commands (tests) with that environment first in PATH and `VIRTUAL_ENV` set (`scripts/project-env.mjs`, no shell), and each step prompt names it (`ENV_PROJET=`); ffprobe is looked up in that environment's PATH. The Models page's local tools also look in each project's `.venv` (executables of its scripts folder, Python modules imported by its own python): a tool installed only there is « installé (environnement du projet X) » instead of « non installé ». Reported by a musician: tools were searched with the system Python only.
+- Test: suite `_test_video_montage.mjs` (criteria, stopping points, loop and its limit, « Outil » cases, entries, `.venv`, end to end with the real dispatch and engine). Restart needed only for the Models page's tool detection (server); the engine and dispatch are active at once.
+
 ## [0.171.0] - 2026-11-09
 
 ### Added

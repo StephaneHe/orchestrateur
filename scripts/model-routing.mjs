@@ -29,6 +29,7 @@ import { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS, slotsOf, applyCustom } from '
 import { effectiveCustom } from './inert-custom.mjs';
 import { renameRetry } from './atomic-file.mjs';
 import { withSlotPrompt, pruneSlotPrompts, promptProblem, modelOfPosition, positionsOf, cleanPromptText, POSITION_LABELS } from './slot-prompts.mjs';
+import { scanVenvTools } from './project-env.mjs';
 import { createSuggestionSource, suggestionStatus, suggestionsMeta, withDecision, withoutDecision, undoProblem } from './prompt-suggestions.mjs';
 
 export { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS };
@@ -160,7 +161,7 @@ export function decorateCatalog(cat, rules) {
   return cat;
 }
 
-export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalThis.fetch, env = process.env, which, catalogRules = () => null, suggestionsFile = null } = {}) {
+export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalThis.fetch, env = process.env, which, venvScan = scanVenvTools, projectDirs = null, catalogRules = () => null, suggestionsFile = null } = {}) {
   const routingFile = path.join(root, 'model-routing.json');
   // Suggested placement prompts (0.170.0): versioned file, shown on the page only.
   const readSuggestions = createSuggestionSource(suggestionsFile || path.join(root, 'docs', 'prompts-proposes.json'));
@@ -647,6 +648,11 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     ]).then(([found, py]) => ({ bins: new Set(found.filter(Boolean)), py: new Set((py || '').trim().split(',').filter(Boolean)) }));
   }
 
+  /** Project folders of config.json (their .venv may hold tools). */
+  function configProjectDirs() {
+    try { return (JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')).projects || []).map(p => p?.path).filter(p => typeof p === 'string'); } catch { return []; }
+  }
+
   async function localSource() {
     let found;
     try {
@@ -657,14 +663,26 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
         found = await (which || defaultWhich)(LOCAL_TOOLS.filter(t => t.bin).map(t => t.bin), LOCAL_TOOLS.filter(t => t.py).map(t => t.py));
       }
     } catch { found = { bins: new Set(), py: new Set() }; }
+    // 2026-11-09 (montage d'après une référence): a tool installed only in a
+    // project's .venv is installed too — the steps of that project use it.
+    let venv = { bins: new Set(), py: new Set(), where: {} };
+    // A test that injects `which` stays hermetic unless it gives the folders too.
+    if (!fixturesDir && (!which || projectDirs)) {
+      try {
+        venv = await venvScan(projectDirs ? projectDirs() : configProjectDirs(), { bins: LOCAL_TOOLS.filter(t => t.bin).map(t => t.bin), pyMods: LOCAL_TOOLS.filter(t => t.py).map(t => t.py) });
+      } catch { /* no venv seen: the system tools only */ }
+    }
     const models = LOCAL_TOOLS.map(t => {
-      const installed = t.always === true || (t.always === 'win32' && process.platform === 'win32')
+      const system = t.always === true || (t.always === 'win32' && process.platform === 'win32')
         || (t.bin && found.bins.has(t.bin)) || (t.py && found.py.has(t.py)) || false;
-      return { id: t.id, label: t.label + (installed ? '' : ' (non installé)'), caps: t.caps, installed };
+      const inVenv = !system && ((t.bin && venv.bins.has(t.bin)) || (t.py && venv.py.has(t.py)));
+      const where = inVenv ? (venv.where[t.bin || t.py] || []).map(d => path.basename(d)) : [];
+      const installed = system || !!inVenv;
+      return { id: t.id, label: t.label + (installed ? (inVenv ? ` (environnement du projet ${where.join(', ')})` : '') : ' (non installé)'), caps: t.caps, installed, ...(inVenv ? { venv: where } : {}) };
     });
     return {
       models,
-      source: 'outils détectés sur cette machine (PATH, modules Python), plus la synthèse vocale intégrée',
+      source: 'outils détectés sur cette machine (PATH, modules Python, et l’environnement .venv de chaque projet), plus la synthèse vocale intégrée',
       fetchedAt: new Date().toISOString(),
     };
   }

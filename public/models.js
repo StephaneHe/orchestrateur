@@ -1178,6 +1178,15 @@
         ${ret}${inc}
       </article>`;
     }
+    // A stopping point decided by the user (video montage, 2026-11-09): no case.
+    if (s.user) {
+      return `<article class="mr-card mr-code mr-user" data-step="${esc(s.id)}" data-user="1">
+        <header class="mr-card-head"><span class="mr-num">${esc(s.n)}</span><h3 class="mr-card-title">${esc(s.title)}</h3>${opt}<span class="mr-kind" data-kind="user" title="Point d’arrêt : c’est vous qui décidez, aucun model ni outil">vous</span></header>
+        <p class="mr-what">${esc(s.what)}</p>
+        <p class="mr-ex"><b>Ex.</b> ${esc(s.example)}</p>
+        ${ret}${inc}
+      </article>`;
+    }
     const variants = s.variants || [];
     const openKey = slotId;
     const vars = variants.length ? `
@@ -1191,10 +1200,11 @@
         </div>`).join("")}
       </details>` : "";
     const isText = !s.need || s.need.llm === "text";
-    const kind = isText ? `<span class="mr-kind" data-kind="${s.judge ? "judge" : "action"}" title="${s.judge
+    // A step done by a local tool (video montage « Vérifier », 2026-11-09): its case offers tools only.
+    const kind = s.tool ? `<span class="mr-kind" data-kind="tool" title="Fait par un outil local lancé par le programme : choisissez l’outil, aucun model">Outil</span>` : isText ? `<span class="mr-kind" data-kind="${s.judge ? "judge" : "action"}" title="${s.judge
       ? "Jugement : avis sur un texte fourni — tout model peut la tenir"
       : "Action : lit, écrit ou exécute dans le projet — il faut un harnais d’agent"}">${s.judge ? "jugement" : "action"}</span>` : "";
-    return `<article class="mr-card${s.optional ? " is-optional" : ""}" data-step="${esc(s.id)}" data-slot-card="${esc(slotId)}" data-kind="${isText ? (s.judge ? "judge" : "action") : "media"}">
+    return `<article class="mr-card${s.optional ? " is-optional" : ""}" data-step="${esc(s.id)}" data-slot-card="${esc(slotId)}" data-kind="${s.tool ? "tool" : isText ? (s.judge ? "judge" : "action") : "media"}">
       <header class="mr-card-head"><span class="mr-num">${esc(s.n)}</span><h3 class="mr-card-title">${esc(s.title)}</h3>${opt}${kind}
         <span class="mr-dual-badge" data-dualbadge="${esc(slotId)}" hidden title="Mode double : deux models en parallèle, puis relecture par le principal">×2</span>
         <span class="mr-ptag" data-ptag="${esc(slotId)}"></span></header>
@@ -1203,7 +1213,7 @@
       ${needHtml(s.need)}
       ${advice}<p class="mr-warn-live" data-warn="${esc(slotId)}" hidden></p>
       ${ret}${inc}
-      ${selectHtml(slotId, variants.length ? "Model de l’étape (toutes variantes)" : "Model de l’étape", false)}
+      ${selectHtml(slotId, s.tool ? "Outil de l’étape" : variants.length ? "Model de l’étape (toutes variantes)" : "Model de l’étape", false)}
       ${vars}
     </article>`;
   }

@@ -58,7 +58,8 @@ export function imageSize(b) {
 
 export function findFfprobe(env = process.env) {
   if (env.ORCH_FFPROBE) return env.ORCH_FFPROBE === 'none' ? null : env.ORCH_FFPROBE;
-  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['ffprobe'], { encoding: 'utf8', windowsHide: true });
+  // Looked up in THIS environment's PATH (a project's .venv first when the engine gives it, 2026-11-09).
+  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['ffprobe'], { encoding: 'utf8', windowsHide: true, env });
   return r.status === 0 ? (r.stdout.split(/\r?\n/)[0] || '').trim() || null : null;
 }
 

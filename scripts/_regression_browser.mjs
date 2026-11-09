@@ -2097,7 +2097,9 @@ export async function browserChecks(sb, t) {
           const ref = c.classList.contains('mr-ref');
           // A step done by the program (phase 1): no menu, its badge says so.
           const code = c.classList.contains('mr-code');
-          const menu = ref ? !!c.querySelector('.mr-goto') : code ? !!c.querySelector('.mr-kind[data-kind="code"]') && !c.querySelector('.mr-select') : !!c.querySelector(':scope > .mr-select, :scope > .mr-sel-pair .mr-select');
+          // A stopping point decided by the user (video montage, 2026-11-09): badge « vous », no menu.
+          const user = c.classList.contains('mr-user');
+          const menu = ref ? !!c.querySelector('.mr-goto') : user ? !!c.querySelector('.mr-kind[data-kind="user"]') && !c.querySelector('.mr-select') : code ? !!c.querySelector('.mr-kind[data-kind="code"]') && !c.querySelector('.mr-select') : !!c.querySelector(':scope > .mr-select, :scope > .mr-sel-pair .mr-select');
           const vars = c.querySelectorAll('.mr-var').length, varSel = c.querySelectorAll('.mr-var .mr-select').length;
           return (!t || !what || !ex || !menu || vars !== varSel) ? `${c.dataset.step}` : null;
         }).filter(Boolean));
@@ -2442,7 +2444,7 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
       if (!(await until(async () => (await page.locator('#models .mr-reco-box').count()) > 0, 6000))) NA('suggestions absentes de cet état du code');
       const box = await page.textContent('#models .mr-reco-box');
-      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
+      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
       // Sur CHAQUE pipeline, chaque étape et chaque variante a son bloc de suggestion.
       const tabs = await page.$$eval('#models .mr-tab', ts => ts.map(t => t.dataset.pipeline));
       let seen = 0;
@@ -2454,7 +2456,7 @@ export async function browserChecks(sb, t) {
         assert(r.length && !bad.length, `${id} : bloc absent ou incomplet pour ${bad.join(', ')}`);
         seen += r.length;
       }
-      assert(seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 130 (126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
+      assert(seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 136 (130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
       await page.click('#models .mr-tab[data-pipeline="discussion"]');
       assert(await page.locator('#models .mr-panel .mr-reco-und').count() > 0, '« non tranché » non signalé (Discussion)');
       await page.click('#models .mr-tab[data-pipeline="dev"]');

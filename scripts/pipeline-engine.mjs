@@ -75,6 +75,8 @@ import * as CodePrinciples from './code-principles.mjs';
 import * as Exploit from './exploitation.mjs';
 import * as Design from './design.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
+import * as Montage from './video-montage.mjs';
+import { withProjectEnv, venvOf } from './project-env.mjs';
 
 /** Changelog fragment a lane task delivers (P9; same slug as the integrator's, scripts/lanes.mjs). */
 export function laneFragmentPath(task) { return `changelog.d/${String(task).replace(/[^\w.-]/g, '_')}.md`; }
@@ -127,6 +129,7 @@ const MODE_LABEL = { document: 'document existant', verification: 'vérification
 export function pipelineLabel(pipeline, mode) {
   if (pipeline === 'dev') return mode === 'complet' ? 'Développement complet' : 'Développement léger';
   if (GENERIC_MODES[pipeline]?.includes(mode)) return `${pipeline === 'discussion' ? 'Discussion' : PIPELINES.find(p => p.id === pipeline)?.label || pipeline} — ${MODE_LABEL[mode]}`;
+  if (pipeline === 'video' && mode === Montage.MONTAGE_MODE) return `Vidéo — ${Montage.MONTAGE_LABEL}`;
   if (pipeline === 'discussion') return 'Discussion';
   return PIPELINES.find(p => p.id === pipeline)?.label || pipeline;
 }
@@ -774,6 +777,12 @@ export function stepPrompt(ctx, step, extra) {
     L.push(`COULOIR=${ctx.lane.k}`);
     L.push(`Tu travailles dans le couloir ${ctx.lane.k} du projet : une copie isolée du dépôt (git worktree) ${String(ctx.lane.dir).replace(/\\/g, '/')}, sur la branche ${ctx.lane.branch}. D'autres tâches de ce musicien tournent peut-être en même temps dans d'autres copies : reste dans ce dossier, n'écris jamais dans ${String(ctx.lane.main).replace(/\\/g, '/')}.`);
   }
+  // The project's .venv (2026-11-09): already first in PATH for this turn.
+  const venv = venvOf(ctx.lane?.dir || ctx.cwd);
+  if (venv) {
+    L.push(`ENV_PROJET=${venv.root.replace(/\\/g, '/')}`);
+    L.push(`Environnement Python du projet : ${venv.root.replace(/\\/g, '/')} — déjà actif pour ce tour (son python, son pip et ses outils passent avant ceux du système). Utilise-le ; n’installe rien dans le Python du système.`);
+  }
   L.push('');
   const resumeBlock = resumeMessagesBlock(ctx.resumeMessages);
   if (resumeBlock) { L.push(resumeBlock); L.push(''); }
@@ -1055,6 +1064,17 @@ function applyFormatPlan(ctx, step, plan) {
   }
   fs.writeFileSync(art, `# Mise en forme\n\nCorrections de la relecture appliquées par le programme (remplacements exacts, aucun model) :\n\n${plan.edits.map(e => `- \`${e.fichier}\` : « ${e.avant.slice(0, 120)} » → « ${e.apres.slice(0, 120)} »`).join('\n')}\n`);
   return { ok: true };
+}
+
+/** Vidéo « montage »: what the earlier artefacts of the run say (reference, rushes, sorting, plan). */
+function montageContext(ctx) {
+  const acq = readArtefact(ctx, 'acquisition-montage.md') || '';
+  const reference = Montage.sectionFiles(acq, 'Référence')[0] || null;
+  const rushes = Montage.sectionFiles(acq, 'Rushes');
+  const sorting = Montage.checkSorting(parseJsonArtefact(readArtefact(ctx, 'rushes.json') || '') || {}, { rushes });
+  const planJson = parseJsonArtefact(readArtefact(ctx, 'plan-montage.json') || '') || {};
+  const plan = sorting.ok ? Montage.checkPlan(planJson, { kept: sorting.kept }) : sorting;
+  return { reference, rushes, sorting, plan, planJson };
 }
 
 /** The « nothing to do » instruction, with every section the artefact must still
@@ -1606,6 +1626,45 @@ export function verificationMarkdown(json) {
   return ['## Vérification', '', '| Verdict | Affirmation | Constaté | Preuve (vérifiée par l’orchestrateur) |', '|---|---|---|---|', ...rows, ''].join('\n');
 }
 
+/**
+ * A stopping point of the montage mode (scripts/video-montage.mjs): first visit
+ * = a pause for the user; « valider … » goes on; « corriger … » with remarks
+ * inserts the steps to redo (counted, bounded: then « prolonger »).
+ */
+function montageGate(point, { ctx, state, artDir, projectName, run, writeEvent }) {
+  const P = Montage.POINTS[point];
+  const prev = state.montage?.[point] || { rounds: 0, max: Montage.maxRounds(ctx.cfg) };
+  const answer = state.montageAnswer?.point === point ? state.montageAnswer : null;
+  const d = Montage.gateDecision(point, { answer, rounds: prev.rounds, max: prev.max });
+  state.montageAnswer = null;
+  const m = montageContext(ctx);
+  const at = new Date().toISOString();
+  if (d.action === 'pass') {
+    state.montage = { ...(state.montage || {}), [point]: { ...prev, validatedAt: at } };
+    const out = point === 'plan'
+      ? JSON.stringify({ decision: 'validé', par: 'utilisateur', corrections: prev.rounds, at }, null, 2)
+      : Montage.reviewReport({ output: state.montageOutput, rounds: prev.rounds, plan: m.plan, controle: parseJsonArtefact(readArtefact(ctx, 'controle.json') || '') || null });
+    fs.writeFileSync(path.join(artDir, point === 'plan' ? 'validation-plan.json' : 'relecture.md'), out);
+    writeEvent({ type: 'system', subtype: 'pipeline_montage_gate', pipeline: { run, step: P.step }, point, decision: 'validé', rounds: prev.rounds,
+      text: `✓ ${P.what} validé par l’utilisateur${prev.rounds ? ` après ${prev.rounds} correction(s)` : ''}` });
+    return { ok: true };
+  }
+  if (d.action === 'redo') {
+    state.montage = { ...(state.montage || {}), [point]: { ...prev, rounds: d.rounds, max: d.max } };
+    fs.appendFileSync(path.join(artDir, `remarques-${point}.md`), `## Correction ${d.rounds} — ${at}\n\n${String(answer.text).trim()}\n\n`);
+    state.plan.splice(state.index + 1, 0, ...P.redo);
+    writeEvent({ type: 'system', subtype: 'pipeline_loop', pipeline: { run, from: P.step, to: P.redo[0], round: d.rounds }, point,
+      text: `${P.what} à corriger (remarques de l’utilisateur) → retour ${P.back} (correction ${d.rounds}/${d.max})` });
+    return { ok: true };
+  }
+  state.montage = { ...(state.montage || {}), [point]: { ...prev, max: d.max } };
+  const files = point === 'plan' ? [path.join(artDir, 'plan-montage.json')] : [state.montageOutput && path.resolve(ctx.cwd, state.montageOutput), path.join(artDir, 'controle.json')].filter(Boolean);
+  const summary = point === 'plan' ? Montage.planSummary(m.planJson, m.plan) : Montage.outputSummary(parseJsonArtefact(readArtefact(ctx, 'controle.json') || '') || null);
+  const pz = Montage.gatePause(point, { ...d, files: files.map(x => Montage.shownPath(x, ctx.cwd)), summary });
+  return { pause: { limit: pz.limit, notice: `⏸ ${projectName} : ${P.what} attend votre décision`, what: pz.what,
+    input: { step: { id: P.step }, extra: pz.extra } } };
+}
+
 const CODE_STEPS = {
   /**
    * Meeting pipeline (0.110.0): the drafts are deleted by the CODE, from the
@@ -1850,6 +1909,37 @@ const CODE_STEPS = {
     fs.writeFileSync(path.join(ctx.artDir, 'rapport.md'), md.join('\n'));
     return { ok: true };
   },
+
+  // ── Vidéo « montage d'après une référence » (2026-11-09) ──────────────────
+  /** The edited video checked by the TOOL (ffprobe when installed, from the project's environment): its report for the user's review. */
+  async 'montage-controler'({ root, ctx, state, artDir, run, writeEvent }) {
+    const m = montageContext(ctx);
+    const listed = listedFiles(readArtefact(ctx, 'montage-final.md') || '');
+    const assigned = localToolFor(readAssignments(root), ['video.controler']);
+    const chk = checkMediaFiles(listed, { kind: 'video', min: 1, roots: [ctx.cwd, artDir], env: ctx.testEnv || process.env });
+    if (!chk.ok) return { ok: false, why: chk.why };
+    const ed = Montage.checkEdited(chk.files, { reference: m.reference, rushes: m.rushes, planTotal: m.plan.ok ? m.plan.total : null });
+    if (!ed.ok) return { ok: false, why: ed.why };
+    const v = ed.output;
+    const report = {
+      outil: chk.probed ? 'ffprobe' : null,
+      ...(assigned && assigned !== 'ffprobe' ? { outil_case: assigned } : {}),
+      mesure: chk.probed ? 'durée et pistes lues par ffprobe' : 'signature du fichier seulement (ffprobe introuvable, ni dans le système ni dans l’environnement du projet)',
+      fichier: v.path, format: v.format, octets: v.bytes,
+      duree: typeof v.duration === 'number' ? Math.round(v.duration * 10) / 10 : null,
+      duree_plan: m.plan.ok ? Math.round(m.plan.total * 10) / 10 : null,
+      sequences: m.plan.ok ? m.plan.sequences : null,
+    };
+    fs.writeFileSync(path.join(artDir, 'controle.json'), JSON.stringify(report, null, 2));
+    state.montageOutput = v.path;
+    writeEvent({ type: 'system', subtype: 'pipeline_montage_check', pipeline: { run, step: 'controler' }, report,
+      text: `vérification par l’outil : ${v.path}${report.duree != null ? ` — ${Montage.fmt(report.duree)} (plan : ${Montage.fmt(report.duree_plan)})` : ' — durée non mesurée (ffprobe absent)'}` });
+    return { ok: true };
+  },
+  /** Stopping point 1: the editing plan, validated or corrected by the USER. */
+  async 'montage-valider-plan'(a) { return montageGate('plan', a); },
+  /** Stopping point 2: the edited video, reviewed by the USER (corrections go back to the edit). */
+  async 'montage-relecture'(a) { return montageGate('relecture', a); },
 
   // ── Design (0.146.0, design.mjs) ───────────────────────────────────────
   /**
@@ -2529,13 +2619,19 @@ function checkCatalogCriteria(ctx, step, before, after) {
       ctx.docResult = d;
       meetingOk = true;
     }
+    // Vidéo « montage » (2026-11-09): the reference and every rush opened by the code.
+    if (c.montage === 'acquisition') {
+      const a = Montage.checkAcquisition(art, { roots: [cwd, ctx.artDir], env: ctx.testEnv || process.env });
+      if (!a.ok) return fail(a.why);
+      meetingOk = true;
+    }
     // Médias (0.55.0) : chaque fichier annoncé est ouvert et vérifié par le code.
     let media = null, waived = false, wer = null;
     if (c.media) {
       const kind = step.mediaKind || c.media.kind;
       waived = !!(c.media.optionalWith && new RegExp(`\\b${c.media.optionalWith}\\b`).test(art));
       if (!waived) {
-        const m = checkMediaFiles(listedFiles(art), { kind, min: c.media.min || 1, roots: [cwd, ctx.artDir] });
+        const m = checkMediaFiles(listedFiles(art), { kind, min: c.media.min || 1, roots: [cwd, ctx.artDir], env: ctx.testEnv || process.env });
         if (!m.ok) return fail(m.why);
         media = m.files;
         // Transcription : taux d'erreur mesuré si une référence a été fournie.
@@ -2550,6 +2646,12 @@ function checkCatalogCriteria(ctx, step, before, after) {
         }
       }
       ctx.lastCheck = { media, waived, wer };
+    }
+    // The edited video: a NEW file, its duration close to the validated plan (when ffprobe measures it).
+    if (c.montage === 'montage' && media) {
+      const m = montageContext(ctx);
+      const ed = Montage.checkEdited(media, { reference: m.reference, rushes: m.rushes, planTotal: m.plan.ok ? m.plan.total : null });
+      if (!ed.ok) return fail(ed.why);
     }
     const nothing = c.nothing && new RegExp(`\\b${c.nothing}\\b`).test(art);
     if (nothing && changed.length && !c.onlyGlobs) return fail(`« ${c.nothing} » annoncé, mais des fichiers ont changé : ${changed.slice(0, 8).join(', ')}`);
@@ -2635,6 +2737,12 @@ function checkCatalogCriteria(ctx, step, before, after) {
     if (c.files === 'plan') { const pl = Files.checkFilesPlan(cwd, json, { demande: readArtefact(ctx, 'demande.md') || '' }); if (!pl.ok) return fail(`${step.artefact} : ${pl.why}`); }
     if (c.document === 'cible') { const v = Doc.checkTarget(cwd, json, { demande: readArtefact(ctx, 'demande.md') || '', protectedFn: (f) => isTestFile(f, ctx.cfg.testGlobs || []) }); if (!v.ok) return fail(`${step.artefact} : ${v.why}`); }
     if (c.verification) { const v = checkVerification(ctx, json); if (!v.ok) return fail(`${step.artefact} : ${v.why}`); }
+    // Vidéo « montage »: the sorting covers every acquired rush; the plan uses kept rushes only.
+    if (c.montage === 'tri' || c.montage === 'plan') {
+      const m = montageContext(ctx);
+      const v = c.montage === 'tri' ? Montage.checkSorting(json, { rushes: m.rushes }) : m.sorting.ok ? Montage.checkPlan(json, { kept: m.sorting.kept }) : m.sorting;
+      if (!v.ok) return fail(`${step.artefact} : ${v.why}`);
+    }
     // Design (0.146.0): every capture judged (and seen), gravities, a stop criterion consistent with them.
     if (c.design === 'critique') {
       const cap = parseJsonArtefact(readArtefact(ctx, 'captures.json') || '') || {};
@@ -3225,6 +3333,10 @@ export async function runPipeline(o) {
         output: String((rr.stdout || '') + (rr.stderr || '') || rr.error?.message || '').slice(-2000),
         text: `réparation « ${eff.repair.join(' ')} » : ${rr.status === 0 ? 'réussie' : `échec (code ${rr.status ?? rr.error?.code ?? '?'})`}` });
     }
+    // Vidéo « montage »: « valider … », « corriger … » (with the remarks), « prolonger » at a stopping point.
+    if (eff.montage && Montage.pointOfLimit(state.pausedLimit)) {
+      state.montageAnswer = { point: Montage.pointOfLimit(state.pausedLimit), key: eff.montage, text: resumeMessage(o.promptForLog ?? prompt) || '' };
+    }
     if (eff.modelDeliver) {
       state.modelDeliver = { at: new Date().toISOString(), why: String(state.diagnosis?.cause || '').slice(0, 300) };
       writeEvent({ type: 'system', subtype: 'pipeline_model_deliver', pipeline: { run }, cause: state.diagnosis?.cause || null,
@@ -3432,7 +3544,9 @@ export async function runPipeline(o) {
   }, PROGRESS_MS);
   progress.unref?.();
 
-  const childEnv = { ...process.env };
+  // The project's own Python environment (.venv) when it has one (2026-11-09):
+  // the step's turn, its tools and the test command see the project's python first.
+  const childEnv = withProjectEnv(process.env, cwd);
   // DISPATCH_REPORT_ONLY : un tour d'étape ne dispatche jamais (règle 1 de la porte) ; hérité, il le ferait refuser.
   for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'DISPATCH_SLOT', 'DISPATCH_TICKET', 'DISPATCH_REPORT_ONLY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TEST_LABEL']) delete childEnv[k];
   if (obsId) childEnv.ORCH_OBS_ID = obsId;

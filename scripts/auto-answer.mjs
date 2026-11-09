@@ -65,8 +65,9 @@ export const LIMIT_MARK = '🤖 auto';
 // Never picked on a limit: `abandon` closes the run (abandonner, simplifier,
 // livrer sans eux); `model` only works after the user changes the Models page.
 export const LIMIT_FORBIDDEN_EFFECTS = Object.freeze(['abandon', 'model']);
-/** Pauses only the user's own answer may close (pipelines phase 1): never answered automatically. */
-export const USER_ONLY_PAUSES = Object.freeze(['autoriser']);
+/** Pauses only the user's own answer may close (pipelines phase 1): never answered automatically.
+ *  The stopping points of the video montage are the user's by design (2026-11-09, « 7. oui »). */
+export const USER_ONLY_PAUSES = Object.freeze(['autoriser', 'montage_plan', 'montage_relecture']);
 export const isLimitPause = (w) => w?.kind === 'pause' && LIMIT_PAUSES.includes(w.context?.pausedLimit);
 /** The options of a limit pause the automatic answer may choose (derived from the diagnosed cause). */
 export function limitOptions(diagnosis) {

@@ -60,6 +60,8 @@ const GENERIC_PREFIXES = [
 const EXPLOITATION_PREFIX = /^\/(exploitation|exploit)\b/i;
 // The Design pipeline (0.146.0): recognised only with its switch `design` on.
 const DESIGN_PREFIX = /^\/design\b/i;
+// Vidéo « montage d'après une référence » (2026-11-09): a mode of the video pipeline, no switch.
+const MONTAGE_PREFIX = /^\/montage\b/i;
 
 /** Texte utile d'une entrée : sans nos propres blocs de consignes injectées. */
 export function normalizeText(text) {
@@ -88,6 +90,7 @@ export function explicitChoice({ text, entry, generic = false, exploitation = fa
   for (const [re, m] of MODE_PREFIX) if (has(re, raw)) mode = m;
   if (exploitation && has(EXPLOITATION_PREFIX, raw)) return { pipeline: 'exploitation', mode: 'complet', explicit: true, system: false };
   if (design && has(DESIGN_PREFIX, raw)) return { pipeline: 'design', mode: 'complet', explicit: true, system: false };
+  if (has(MONTAGE_PREFIX, raw)) return { pipeline: 'video', mode: 'montage', explicit: true, system: false };
   if (generic) for (const [re, p, m] of GENERIC_PREFIXES) if (has(re, raw)) return { pipeline: p, mode: m || mode, explicit: true, system: false };
   for (const [re, p] of PREFIXES) if (has(re, raw)) return { pipeline: p, mode, explicit: true, system: false };
   return { pipeline: null, mode, explicit: false, system: false };

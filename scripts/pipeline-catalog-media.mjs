@@ -17,6 +17,8 @@
 //   media requirement (e.g. an analysis-only request needs no montage).
 // ============================================================================
 
+import * as Montage from './video-montage.mjs';
+
 const VERIFY_JSON = '{"verdict": "ok|problemes", "items": ["défaut constaté 1"]}';
 
 export const MEDIA_PIPELINES = {
@@ -43,7 +45,15 @@ export const MEDIA_PIPELINES = {
   },
   video: {
     needs: { git: true, clean: true },
-    final: 'verifier',
+    // Mode « montage » (2026-11-09, accord « 7. oui »): editing raw footage in the
+    // style of a reference video, with two stopping points decided by the user
+    // (scripts/video-montage.mjs). The other modes keep the plan of 0.55.0.
+    final: { complet: 'verifier', leger: 'verifier', [Montage.MONTAGE_MODE]: 'relecture' },
+    modes: {
+      complet: ['acquerir', 'analyser', 'monter', 'verifier', 'livrer'],
+      leger: ['acquerir', 'analyser', 'monter', 'verifier', 'livrer'],
+      [Montage.MONTAGE_MODE]: [...Montage.MONTAGE_PLAN],
+    },
     media: true,
     steps: [
       { id: 'acquerir', title: '1 Acquérir', chain: ['video.acquerir'], group: 'media', artefact: 'acquisition.md', kind: 'action',
@@ -63,6 +73,20 @@ export const MEDIA_PIPELINES = {
         loop: { field: 'items', back: ['monter', 'verifier'] } },
       { id: 'livrer', title: '5 Livrer', chain: ['video.livrer', 'dev.livrer'], group: 'code', artefact: 'livraison.md', kind: 'deliver', ifChanged: true, version: false,
         role: 'LIVRER : un SEUL commit des fichiers produits dans le projet. Pas de push.' },
+      // ── Mode « montage d'après une référence » ──────────────────────────────
+      { id: 'reference', title: 'M1 Acquérir la référence et les rushes', chain: ['video.reference', 'video.acquerir'], group: 'media', artefact: 'acquisition-montage.md', kind: 'action',
+        role: Montage.ROLES.reference, checks: { sections: ['Référence', 'Rushes'], montage: 'acquisition' } },
+      { id: 'style', title: 'M2 Analyser le style de la référence', chain: ['video.style'], group: 'media-prod', artefact: 'style.md', kind: 'judge',
+        role: Montage.ROLES.style, checks: { sections: ['Rythme', 'Plans', 'Transitions', 'Son'] } },
+      { id: 'rushes', title: 'M3 Trier les rushes', chain: ['video.rushes'], group: 'media-prod', artefact: 'rushes.json', kind: 'judge',
+        role: Montage.ROLES.rushes, checks: { json: { rushes: 'array' }, montage: 'tri' }, jsonExample: Montage.JSON_EXAMPLES.rushes },
+      { id: 'plan', title: 'M4 Plan de montage', chain: ['video.plan'], group: 'media-prod', artefact: 'plan-montage.json', kind: 'judge',
+        role: Montage.ROLES.plan, checks: { json: { sequences: 'array' }, montage: 'plan' }, jsonExample: Montage.JSON_EXAMPLES.plan },
+      { id: 'valider-plan', title: 'M5 Valider le plan (vous)', chain: ['video.valider-plan'], group: 'media', artefact: 'validation-plan.json', kind: 'code', handler: 'montage-valider-plan' },
+      { id: 'monter-plan', title: 'M6 Monter selon le plan', chain: ['video.monter-plan', 'video.monter'], group: 'media-prod', artefact: 'montage-final.md', kind: 'action',
+        role: Montage.ROLES['monter-plan'], checks: { media: { kind: 'video', min: 1 }, montage: 'montage' } },
+      { id: 'controler', title: 'M7 Vérifier (outil)', chain: ['video.controler'], group: 'media-verif', artefact: 'controle.json', kind: 'code', handler: 'montage-controler' },
+      { id: 'relecture', title: 'M8 Relecture (vous)', chain: ['video.relecture'], group: 'media', artefact: 'relecture.md', kind: 'code', handler: 'montage-relecture' },
     ],
   },
   audio: {

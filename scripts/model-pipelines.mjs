@@ -434,6 +434,41 @@ export const PIPELINES = [
         returns: [{ to: 'monter', label: 'défaut → retour à 3' }] },
       { id: 'livrer', n: '5', title: 'Livrer', what: 'Publier ou déposer la vidéo finale.',
         example: 'Une séance prête à regarder sur l’app TV du fleet.' },
+      // Mode « montage d'après une référence » (2026-11-09, accord « 7. oui »):
+      // scripts/video-montage.mjs. « tool »: the step is done by a local tool run by
+      // the program (its case shows « Outil » and offers tools only); « user »: a
+      // stopping point decided by the user (no case).
+      { id: 'reference', n: 'M1', title: 'Acquérir la référence et les rushes', optional: 'variante « montage d’après une référence »',
+        what: 'La vidéo de référence (le style à reprendre) et les rushes à monter, chacun ouvert par l’orchestrateur : vidéo valide, rushes distincts de la référence.',
+        example: '« monte mes prises du week-end comme cette vidéo » → la vidéo de référence et 12 prises.',
+        need: { llm: 'text', local: ['acquire', 'capture'] } },
+      { id: 'style', n: 'M2', title: 'Analyser le style de la référence', optional: 'variante « montage d’après une référence »',
+        what: 'Rythme, plans, transitions, son, titres — mesurés avec les outils (détection de scènes, ffprobe) plutôt qu’estimés ; lecture seule.',
+        example: 'Plans de 2,1 s en moyenne, coupes franches sur le temps fort de la musique, titres en bas à gauche.',
+        need: { llm: 'video-in', local: ['scene-detect', 'media-check'] } },
+      { id: 'rushes', n: 'M3', title: 'Trier les rushes', optional: 'variante « montage d’après une référence »',
+        what: 'Chaque rush gardé ou écarté, avec sa raison et ses moments utilisables ; l’orchestrateur vérifie que chaque rush est trié une fois.',
+        example: '« prise-03 : gardée, 00:12 → 00:19 plan large ; prise-07 : écartée, floue ».',
+        need: { llm: 'video-in', local: ['scene-detect'] } },
+      { id: 'plan', n: 'M4', title: 'Plan de montage', optional: 'variante « montage d’après une référence »',
+        what: 'Durée cible et séquences dans l’ordre (rush, début, fin, rôle, transition), sur des rushes gardés seulement ; il vous est montré avant tout montage.',
+        example: '45 s : ouverture prise-01 00:04 → 00:11, puis prise-03…' },
+      { id: 'valider-plan', n: 'M5', title: 'Valider le plan (vous)', optional: 'variante « montage d’après une référence »', user: true,
+        what: 'Point d’arrêt : l’exécution s’arrête et vous montre le plan. « valider le plan » lance le montage ; « corriger le plan » suivi de vos remarques le fait refaire (3 corrections au plus, puis « prolonger »).',
+        example: '« corriger le plan : mets la prise 5 en ouverture, 30 s au total ».',
+        returns: [{ to: 'plan', label: 'corrections → retour au plan (compté, 3 au plus)' }] },
+      { id: 'monter-plan', n: 'M6', title: 'Monter selon le plan', optional: 'variante « montage d’après une référence »',
+        what: 'Le montage suit le plan validé à la lettre, dans le style de la référence ; un fichier nouveau, dont la durée est comparée au plan.',
+        example: 'ffmpeg : 9 coupes, transitions du plan, musique ; 46 s mesurées pour 45 s prévues.',
+        need: { llm: 'text', local: ['video-edit', 'subtitles'] } },
+      { id: 'controler', n: 'M7', title: 'Vérifier (outil)', optional: 'variante « montage d’après une référence »', tool: true,
+        what: 'Fait par un outil, lancé par le programme : ffprobe lit la vidéo montée (pistes, durée) et la compare au plan ; son rapport vous est montré à la relecture.',
+        example: '« montage.mp4 : 0 min 46 s, plan 0 min 45 s — vérifié par ffprobe ».',
+        need: { llm: null, local: ['media-check'] } },
+      { id: 'relecture', n: 'M8', title: 'Relecture (vous)', optional: 'variante « montage d’après une référence »', user: true,
+        what: 'Point d’arrêt : vous regardez la vidéo. « valider le montage » la livre ; « corriger le montage » suivi de vos remarques renvoie au montage (3 corrections au plus, puis « prolonger »).',
+        example: '« corriger le montage : la musique couvre la voix à 0:20 ».',
+        returns: [{ to: 'monter-plan', label: 'corrections → retour au montage (compté, 3 au plus)' }] },
     ],
   },
 
@@ -609,6 +644,8 @@ export const JUDGE_STEPS = new Set([
   'operations.preparer', 'fichiers.inventorier', 'discussion.verifier', 'redaction.cibler',
   // Design (0.146.0): the critique and the second opinion only look.
   'design.critiquer', 'design.second-avis',
+  // Vidéo « montage » (2026-11-09): the editing plan is written from the earlier artefacts.
+  'video.plan',
 ]);
 for (const p of PIPELINES) {
   for (const n of p.flow) {
@@ -673,8 +710,9 @@ export function slotsOf(pipelines = PIPELINES) {
   const slots = [];
   for (const p of pipelines) {
     for (const s of stepsOf(p)) {
-      // A reference has no case; neither has a step done by the program (phase 1).
-      if (s.ref || s.code) continue;
+      // A reference has no case; neither has a step done by the program (phase 1)
+      // nor a stopping point decided by the user (video montage, 2026-11-09).
+      if (s.ref || s.code || s.user) continue;
       const need = s.need || T;
       const judge = !!s.judge;
       slots.push({ id: `${p.id}.${s.id}`, pipeline: p.id, step: s.id, label: `${p.label} · ${s.n} ${s.title}`, need, judge });

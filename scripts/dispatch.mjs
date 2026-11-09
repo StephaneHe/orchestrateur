@@ -254,8 +254,9 @@ const HANDOFF_TOKEN = process.env.ORCH_HANDOFF_TOKEN || null;
 delete process.env.ORCH_HANDOFF_TOKEN;
 // --mode leger|complet (0.49.0) : force le mode du Développement ; sinon la classification.
 const pipelineModeArg   = takeFlagValue('--mode');
-// Pipelines phase 1: the generic modes (Rédaction « document », Discussion « verification », Recherche « interne »).
-if (pipelineModeArg && !['leger', 'complet', 'document', 'verification', 'interne'].includes(pipelineModeArg)) die(`--mode leger|complet|document|verification|interne (reçu « ${pipelineModeArg} »)`);
+// Pipelines phase 1: the generic modes (Rédaction « document », Discussion « verification », Recherche « interne »);
+// 2026-11-09: Vidéo « montage » (d'après une référence).
+if (pipelineModeArg && !['leger', 'complet', 'document', 'verification', 'interne', 'montage'].includes(pipelineModeArg)) die(`--mode leger|complet|document|verification|interne|montage (reçu « ${pipelineModeArg} »)`);
 // --kind simple|bugfix|mecanique (0.66.0): explicit nature of a dev request;
 // otherwise the classifier model decides it (never a keyword guess).
 const pipelineKindArg   = takeFlagValue('--kind');

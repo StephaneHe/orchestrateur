@@ -2417,6 +2417,34 @@ par le model de la case `routage.classifier`.**
   en-tête MP4) ; `FAKE_PIPE_TRANSCRIPT`.
 - Recettes : `_test_pipeline_media.mjs`, HTTP `pipeline-media`.
 
+## Vidéo : montage d'après une référence (0.172.0)
+
+Accord utilisateur (2026-11-09) : « 7. oui » à « Variante du pipeline Vidéo : votre
+accord pour la créer, avec un plan de montage puis une relecture validés par vous ».
+
+- Mode `montage` du pipeline `video` (`scripts/video-montage.mjs`) : `/montage`,
+  `--mode montage`, ou le model de classement (`MEDIA_MODES`, règle de sens). Plan :
+  `reference → style → rushes → plan → valider-plan → monter-plan → controler →
+  relecture → livrer`. Les autres modes gardent le plan de 0.55.0.
+- Critères par le code (`checks.montage`) : référence et rushes ouverts, chaque rush
+  trié une fois, plan sur des rushes gardés, vidéo montée NOUVELLE et durée à 15 %
+  (2 s au moins) du plan si ffprobe la mesure. `controler` = étape **outil** (ffprobe
+  lancé par le programme, `controle.json`).
+- **Points d'arrêt de l'utilisateur** (`valider-plan`, `relecture`, étapes de code
+  `montageGate`) : pauses `montage_plan` / `montage_relecture`, menu « valider … » /
+  « corriger … » + remarques / « abandonner » ; « corriger » renvoie au plan ou au
+  montage (`POINTS[*].redo`), compté, 3 au plus (`montage.maxRelectures` de
+  `.orchestrateur/pipeline.json`, 1 à 5), puis « prolonger ». Dans `USER_ONLY_PAUSES` :
+  jamais de réponse automatique ; jamais une pause de processus (chef).
+- Page Models : `tool: true` = case qui s'affiche « Outil » (outils seulement) ;
+  `user: true` = point d'arrêt « vous », sans case (`slotsOf` l'ignore).
+- **Environnement du projet** (`scripts/project-env.mjs`) : un `.venv` / `venv` du
+  projet passe en tête du PATH des tours d'étape et des commandes du moteur
+  (`VIRTUAL_ENV`, `ENV_PROJET=` dans la consigne) ; le catalogue des outils locaux le
+  fouille aussi (outil « installé (environnement du projet X) »). Redémarrage
+  nécessaire pour ce dernier point seulement.
+- Recette : `_test_video_montage.mjs`.
+
 ## Pipeline « Compte rendu de réunion » (0.110.0)
 
 Demande utilisateur (2026-10-16) : « Il faut un nouveau pipeline, plus adapté

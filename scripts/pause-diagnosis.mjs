@@ -30,6 +30,7 @@
 // ============================================================================
 
 import path from 'node:path';
+import { gateOptions } from './video-montage.mjs';
 
 // ---------------------------------------------------------------------------
 // Detection patterns (machine messages)
@@ -96,6 +97,7 @@ export const CAUSE_KINDS = Object.freeze({
   repeated: 'la même erreur se répète d’un essai à l’autre',
   authorization: 'une action irréversible attend l’autorisation explicite de l’utilisateur',
   operation_failed: 'une opération n’a pas produit l’effet vérifié (condition préalable ou postcondition fausse)',
+  user_decision: 'un point d’arrêt où l’utilisateur décide (valider ou corriger)',
   unknown: 'cause non établie',
 });
 
@@ -232,6 +234,15 @@ export function diagnosePause(input = {}) {
     // Generics (pipelines phase 1): an irreversible operation without the user's words; an operation that failed.
     case 'autoriser': return out('authorization', `Ces opérations sont irréversibles et votre demande ne les autorise pas en toutes lettres : ${(input.extra?.operations || []).join(' ; ') || 'voir la liste'}. Rien n’a été lancé.`, { operations: input.extra?.operations || [] });
     case 'operation': return out('operation_failed', `${input.extra?.stage === 'precondition' ? 'Une condition préalable n’est pas remplie' : input.extra?.stage === 'execution' ? 'Une opération de fichiers a échoué' : `L’opération ${input.extra?.operation || ''} n’a pas produit l’effet vérifié`} : ${clean(motif, 260)}.`, { stage: input.extra?.stage || 'postcondition', operation: input.extra?.operation || null });
+    // Vidéo « montage » (2026-11-09): a stopping point the user decides — its nature is the cause.
+    case 'montage_plan': case 'montage_relecture': {
+      const x = input.extra || {};
+      const what = x.point === 'plan' ? 'le plan de montage' : 'le montage';
+      return out('user_decision', x.atLimit
+        ? `Point d’arrêt : ${what} a atteint sa limite de corrections (${x.max}) ; seule votre décision fait continuer.`
+        : `Point d’arrêt : ${what} attend votre décision (validation ou corrections ; ${x.rounds || 0} correction(s) faite(s) sur ${x.max ?? '?'}).`,
+      { point: x.point || null, rounds: x.rounds || 0, max: x.max ?? null, atLimit: !!x.atLimit });
+    }
     case 'doutes': return out('missing_info', `Avant toute suppression, ${input.extra?.doubts || 'des'} fichier(s) sont en doute : seule votre réponse dit s’il faut les supprimer.`);
     case 'orphaned': return out('interrupted', `L’exécution s’est arrêtée sans finir : ${clean(why || 'son processus n’existe plus', 200)}.`);
     case 'items_blocked': return out('items_blocked', `${(input.aside || []).length} item(s) ont été mis de côté pour une raison précise (${(input.aside || []).map(a => `item ${a.group} : ${clean(a.reason || a.why, 80)}`).join(' ; ')}), les autres sont livrés.`, { aside: input.aside || [] });
@@ -414,6 +425,7 @@ export const OPTION_KEYS = Object.freeze({
   'réparer': 'resume', 'réparé': 'resume', 'confier au model': 'resume', 'reconnecté': 'resume', 'relancer après correction': 'resume', 'garder les doutes': 'resume',
   'reprendre les items': 'resume', 'écarter l’item': 'resume', 'relancer l’étape': 'resume', 'refaire le commit': 'resume',
   'autoriser': 'resume', 'relancer l’opération': 'resume',
+  'valider le plan': 'resume', 'corriger le plan': 'resume', 'valider le montage': 'resume', 'corriger le montage': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
   'abandonner': 'abandon', 'simplifier': 'abandon', 'livrer sans eux': 'abandon',
   'tester le model': 'test', 'changer le model': 'model',
@@ -664,6 +676,14 @@ export function smartMenu(d, ctx = {}) {
         : 'une fois la cause corrigée (par vous), je reprends à l’opération en échec ; celles déjà vérifiées ne sont pas relancées.');
       rec = ['relancer l’opération', 'la cause est nommée et rien n’a été fait à l’aveugle : la corriger puis relancer reprend exactement là.'];
       break;
+    case 'user_decision':
+      // Only a known stopping point has its words; any other: ask again, or stop.
+      if (!['plan', 'relecture'].includes(d.point)) { add('relancer l’étape', `je repose la question de « ${step} ».`); rec = ['relancer l’étape', 'la décision vous revient.']; break; }
+      for (const x of gateOptions(d.point, { rounds: d.rounds, max: d.max ?? undefined, atLimit: d.atLimit })) add(x.key, x.does, x.effect);
+      rec = [O[0].key, d.point === 'plan'
+        ? 'si ce plan vous convient, le montage le suit à la lettre ; sinon, « corriger le plan » suivi de vos remarques.'
+        : 'si cette vidéo vous convient, elle est livrée ; sinon, « corriger le montage » suivi de vos remarques.'];
+      break;
     case 'git_commit':
       add('refaire le commit', 'vous avez corrigé ce que git refuse (crochet, identité, verrou) : je refais le commit de l’item.');
       rec = ['refaire le commit', 'le travail est relu et prêt : seul le commit a échoué.'];
@@ -753,7 +773,7 @@ export function menuBlock(d, menu) {
  */
 export async function diagnoseWithModel(d, input, { choose, root, logsDir, project }) {
   if (d.kind !== 'unknown' || typeof choose !== 'function') return d;
-  const kinds = Object.entries(CAUSE_KINDS).filter(([k]) => !['unknown', 'repeated'].includes(k));
+  const kinds = Object.entries(CAUSE_KINDS).filter(([k]) => !['unknown', 'repeated', 'user_decision'].includes(k));
   const facts = [
     `Pause « ${input.limit || '?'} » à l’étape « ${input.step?.label || input.step?.id || '?'} ».`,
     `Motif enregistré : ${clean(input.why, 1500)}`,

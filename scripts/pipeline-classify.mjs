@@ -46,7 +46,7 @@ export const GENERIC_RULE = 'Specialised pipelines first, then the generic ones,
   'redaction with mode "document" = a one-off piece of work on an EXISTING document the request names: proofread, summarize, translate, reformat, complete (e.g. add two items to a TODO_LIST.md) or convert it; writing a NEW text stays redaction with its usual mode. ' +
   'discussion with mode "verification" = check or compare and answer with verified findings (« vérifie que… », « compare… »), nothing modified. ' +
   'recherche with mode "interne" = research in the repository and its logs only, without the web. ';
-const genericRule = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? GENERIC_RULE : '') + exploitationRule(choices) + designRule(choices);
+const genericRule = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? GENERIC_RULE : '') + exploitationRule(choices) + designRule(choices) + montageRule(choices);
 // The light Exploitation lane (0.141.0, switch `exploitation`): a rule of MEANING for the model, never keywords.
 export const EXPLOITATION_PIPELINE = 'exploitation';
 export const EXPLOITATION_RULE = 'exploitation = a small one-off OPERATIONS task on the project or its machine, no code to write and no new behaviour: install a tool, configure, start or restart a service, publish a local service on the tailnet (tailscale serve), a firewall rule, a scheduled task, change a configuration value, declare a service or a script in .orchestrateur/pipeline.json, a small fix of a doc or config file → exploitation, never dev (even with « puis » / several steps) nor maintenance. ' +
@@ -59,7 +59,11 @@ export const DESIGN_PIPELINE = 'design';
 export const DESIGN_RULE = 'design = the VISUAL quality of an EXISTING interface, judged on its rendered screens: it looks ugly, empty, cluttered, unprofessional or badly presented; redo the style, the layout, the presentation, the UI polish, colours, typography, spacing, readability on mobile — without a new feature nor a new behaviour → design, never dev nor redaction. ' +
   'A new screen, a new function, a fix of what the interface DOES (a button that does nothing, wrong data) → dev, never design. ';
 const designRule = (choices) => (choices.some(p => p.id === DESIGN_PIPELINE) ? DESIGN_RULE : '');
-const modeList = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? '"leger"|"complet"|"document"|"verification"|"interne"' : '"leger"|"complet"');
+const modeList = (choices) => `${choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? '"leger"|"complet"|"document"|"verification"|"interne"' : '"leger"|"complet"'}${choices.some(p => p.id === 'video') ? '|"montage"' : ''}`;
+// Modes of a media pipeline offered without a switch (2026-11-09, accord « 7. oui »): a rule of MEANING, never keywords.
+export const MEDIA_MODES = Object.freeze({ video: Object.freeze(['montage']) });
+export const MONTAGE_RULE = 'video with mode "montage" = EDIT a new video from raw footage (rushes) in the style of a REFERENCE video the user gives or names: analyse the reference\'s style, sort the rushes, an editing plan the user validates, the edit, then the user\'s review. Any other video work (subtitles, chapters, transcription, cutting one video, a summary) → video with its usual mode. ';
+const montageRule = (choices) => (choices.some(p => p.id === 'video') ? MONTAGE_RULE : '');
 const opFields = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? ',"operations":[{"id":"<optional>","params":{}}],"autorisation":"<optional>"' : '');
 
 /** Pipelines offered to the model: the Models page structure, accepted gaps included (their description, never keywords). */
@@ -132,8 +136,8 @@ export function parseClassification(answer, fixed = {}, choices = CHOICES) {
   // A generic mode (phase 1) only when the generics are offered, and only for its pipeline.
   const generic = choices.some(p => GENERIC_PIPELINES.includes(p.id));
   const asked = typeof j.mode === 'string' ? j.mode.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') : '';
-  const genericMode = generic && GENERIC_MODES[pipeline]?.includes(asked) ? asked : null;
-  const mode = fixed.mode || genericMode || (asked === 'complet' ? 'complet' : asked === 'leger' ? 'leger' : generic && Object.values(GENERIC_MODES).flat().includes(asked) ? 'complet' : null);
+  const genericMode = (generic && GENERIC_MODES[pipeline]?.includes(asked)) || MEDIA_MODES[pipeline]?.includes(asked) ? asked : null;
+  const mode = fixed.mode || genericMode || (asked === 'complet' ? 'complet' : asked === 'leger' ? 'leger' : (generic && Object.values(GENERIC_MODES).flat().includes(asked)) || Object.values(MEDIA_MODES).flat().includes(asked) ? 'complet' : null);
   if (!mode) return null;
   // The nature is part of the classification of a dev request: no default.
   const kind = pipeline === 'dev' ? KINDS[String(j.nature || '').trim().toLowerCase()] || null : null;

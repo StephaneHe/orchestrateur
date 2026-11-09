@@ -143,7 +143,9 @@ async function run() {
   const askedModel = flag('--model');
   const servedModel = process.env.FAKE_CLAUDE_ECHO_MODEL === '1' && askedModel ? askedModel : 'fake-claude';
   // FAKE_CLAUDE_ENV_DUMP=<f> (requests registry, 0.128.0): what the turn's tools inherit.
-  if (process.env.FAKE_CLAUDE_ENV_DUMP) fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_DUMP, JSON.stringify({ requestId: process.env.ORCH_REQUEST_ID || null, turnProject: process.env.ORCH_TURN_PROJECT || null }) + '\n');
+  // 2026-11-09: also the project's .venv as the turn sees it (VIRTUAL_ENV, first PATH entry).
+  if (process.env.FAKE_CLAUDE_ENV_DUMP) fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_DUMP, JSON.stringify({ requestId: process.env.ORCH_REQUEST_ID || null, turnProject: process.env.ORCH_TURN_PROJECT || null,
+    virtualEnv: process.env.VIRTUAL_ENV || null, pathHead: String(process.env.PATH || '').split(path.delimiter)[0] || null, step: (/^PIPELINE_STEP=(\S+)/m.exec(userText) || [])[1] || null }) + '\n');
   // Langue (0.51.0) : trace du prompt reçu, réponse imposée, et rôle de « reformulateur ».
   if (process.env.FAKE_CLAUDE_DUMP_PROMPT) fs.appendFileSync(process.env.FAKE_CLAUDE_DUMP_PROMPT, JSON.stringify({ model: askedModel, prompt: userText }) + '\n');
   const isReformulation = /^\[REFORMULATION\]/.test(userText);

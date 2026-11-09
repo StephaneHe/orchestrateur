@@ -75,7 +75,7 @@ cat = await mr.getCatalog({ refresh: true });
 
 console.log('\n── 3. Suggestions et application');
 const v = reco.view(mr.effective().slots, cat, incompatibility);
-t('une suggestion pour chacune des 130 cases (102 + 7 du pipeline reunion, 0.110.0, + 13 des génériques, phase 1 des pipelines, + routage.chef, Routage v3 phase 2, + kg.extraire et kg.juger, mémoire phase 1, + exploitation.executer, 0.141.0, + design.critiquer, corriger, second-avis et livrer, 0.146.0)', v.counts.withSuggestion === SLOTS.length && SLOTS.length === 130, JSON.stringify(v.counts));
+t('une suggestion pour chacune des 136 cases (102 + 7 du pipeline reunion, 0.110.0, + 13 des génériques, phase 1 des pipelines, + routage.chef, Routage v3 phase 2, + kg.extraire et kg.juger, mémoire phase 1, + exploitation.executer, 0.141.0, + design.critiquer, corriger, second-avis et livrer, 0.146.0, + 6 du montage vidéo, 2026-11-09)', v.counts.withSuggestion === SLOTS.length && SLOTS.length === 136, JSON.stringify(v.counts));
 t('chaque suggestion porte confiance, section et justification', Object.values(v.slots).every(s => s.confidence && s.section && s.why));
 t('applicabilité expliquée (hors listes, non installé…)', v.slots['images.produire.generation'].principal.applicable === false && /hors des listes/.test(v.slots['images.produire.generation'].principal.reason));
 t('cible absente → repli « aujourd\'hui » montré (liste de tests → claude-sonnet-5-5)', (() => { const a = v.slots['dev.liste-tests'].alternatives[0]; return a.model === 'gpt-6.1-sol' && a.available === false && a.today.model === 'claude-sonnet-5-5'; })());
