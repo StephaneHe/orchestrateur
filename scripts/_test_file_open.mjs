@@ -28,8 +28,11 @@ const SECRET = 'VALEUR-FICTIVE-JAMAIS-SERVIE';
 
 // ---------------------------------------------------------------------------
 section('1. Liste d’autorisation : une seule source, décidée sur le texte du chemin');
-ok(JSON.stringify(ALLOWED_ROOTS) === JSON.stringify(['I:\\Dev', 'I:\\orchestrateur', 'I:\\Enregistrements', 'I:\\psyprofile-data\\seances\\anonymise', 'I:\\psyprofile-data\\seances\\etude']) && Object.isFrozen(ALLOWED_ROOTS), 'exactement les cinq racines demandées, figées');
-for (const p of ['I:\\Dev\\x\\a.md', 'i:/dev/x/a.md', 'I:\\orchestrateur\\docs\\a.md', 'I:\\Enregistrements\\a.mp3', 'I:\\psyprofile-data\\seances\\anonymise\\a.txt', 'I:\\psyprofile-data\\seances\\etude\\a.md']) {
+// 0.175.0: I:\Recovery added explicitly (result folders, request of 2026-11-09), nothing else.
+ok(JSON.stringify(ALLOWED_ROOTS) === JSON.stringify(['I:\\Dev', 'I:\\orchestrateur', 'I:\\Enregistrements', 'I:\\Recovery', 'I:\\psyprofile-data\\seances\\anonymise', 'I:\\psyprofile-data\\seances\\etude']) && Object.isFrozen(ALLOWED_ROOTS), 'exactement les six racines demandées, figées');
+for (const p of ['I:\\Dev\\x\\a.md', 'i:/dev/x/a.md', 'I:\\orchestrateur\\docs\\a.md', 'I:\\Enregistrements\\a.mp3', 'I:\\psyprofile-data\\seances\\anonymise\\a.txt', 'I:\\psyprofile-data\\seances\\etude\\a.md',
+  // The four real cases of the chef's thread (2026-11-09), decided on the text alone.
+  'I:\\Dev\\montageVideo\\.work\\b2\\preview\\maquette_m1.mp4', 'I:\\Recovery\\disque-h-2026-11-09\\RAPPORT.md', 'I:\\Dev\\Chef\\messages\\2026-11-07-mode-emploi-psy-regles.md']) {
   ok(pathVerdict(p).ok, `autorisé : ${p}`, JSON.stringify(pathVerdict(p)));
 }
 const refusals = [
@@ -40,6 +43,8 @@ const refusals = [
   ['I:\\Dev\\p\\a.key', 'denied'], ['I:\\Dev\\p\\a.PEM', 'denied'], ['I:\\Dev\\p\\credentials.json', 'denied'], ['I:\\Dev\\p\\Credentials', 'denied'],
   ['I:\\Dev\\p\\auth.json', 'denied'], ['I:\\Dev\\p\\.git\\config', 'denied'], ['I:\\orchestrateur\\attachments\\a.txt', 'denied'],
   ['I:\\orchestrateur\\.orchestrateur-secret', 'denied'], ['I:\\Dev\\p\\release.jks', 'denied'],
+  ['I:\\Dev\\p\\cookies.txt', 'denied'], ['I:\\Dev\\p\\.work\\youtube-cookies.txt', 'denied'], ['I:\\Dev\\p\\openai.key', 'denied'],
+  ['I:\\Recovery\\x\\.env', 'denied'], ['I:\\Recovery\\x\\secrets\\a.txt', 'denied'], ['I:\\Recovery2\\a.md', 'outside'], ['I:\\psyprofile-data\\a.md', 'outside'],
   ['\\\\srv\\partage\\a.md', 'unc'], ['//srv/partage/a.md', 'unc'], ['\\\\?\\I:\\Dev\\a.md', 'unc'], ['\\\\.\\I:\\Dev\\a.md', 'unc'],
   ['I:\\Dev\\..\\Windows\\win.ini', 'dotdot'], ['I:/Dev/x/../../a.md', 'dotdot'], ['..\\a.md', 'dotdot'],
   ['I:\\Dev\\p\\.env.', 'invalid'], ['I:\\Dev\\p\\.env::$DATA', 'invalid'], ['I:\\Dev\\p\\a.md:flux', 'invalid'], ['I:\\Dev\\p\\a*.md', 'invalid'],

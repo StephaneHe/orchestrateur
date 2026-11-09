@@ -406,7 +406,9 @@ private fun ResultCard(
             val body = item.summary.ifEmpty { item.text }
             if (body.isNotBlank()) {
                 Spacer(Modifier.height(3.dp))
-                SelectionContainer { Text(body, color = Palette.Fg1, fontSize = 12.sp, lineHeight = 17.sp) }
+                // Markdown (1.8.0): the cited files become links that open in the app; a relative
+                // path is resolved in the reporting musician's project.
+                Markdown(body, baseColor = Palette.Fg1, project = item.source)
             }
             Spacer(Modifier.height(5.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

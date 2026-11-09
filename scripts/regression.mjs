@@ -1515,6 +1515,46 @@ async function apiChecks(sb) {
     }
     return 'ouvrable, absent, sensible, identifiant, URL ; texte, téléchargement ; .env, UNC, .. et hors racine refusés';
   });
+  // 0.175.0 — user request (2026-11-09): « les fichiers qui peuvent s'ouvrir doivent pouvoir l'etre
+  // depuis Tailscale aussi pour être accessible de l'application. peut-être sur le meme port que l'orchesrateur ? ou autre ? »
+  await check(S, 'file-open-tailscale', 'Fichiers ouverts par l’IP Tailscale, même port : fichier de projet relatif, vidéo d’un dossier caché (Range 206), message du chef ; I:\\Recovery autorisé ; secret refusé', async () => {
+    const fa = path.join(sb.root, 'scripts', 'file-access.mjs');
+    if (!fs.existsSync(fa) || !fs.readFileSync(fa, 'utf8').includes("'I:\\\\Recovery'")) NA('I:\\Recovery absent de la liste dans cet état du code');
+    const os = await import('node:os');
+    const ts = Object.values(os.networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(i.address))?.address;
+    if (!ts) NA('pas d’IP Tailscale sur cette machine');
+    const base = `http://${ts}:${new URL(sb.url).port}`;
+    const at = (p) => fetch(base + p, { headers: H });
+    const alpha = JSON.parse(fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8')).projects.find(p => p.name === 'alpha').path;
+    // Fictive files shaped like the real cases of the chef's thread.
+    fs.mkdirSync(path.join(alpha, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(alpha, 'docs', 'PLAN_FICTIF.md'), '# Plan fictif\n');
+    const work = path.join(alpha, '.work', 'b2', 'preview');
+    fs.mkdirSync(work, { recursive: true });
+    const clip = path.join(work, 'maquette.mp4');
+    fs.writeFileSync(clip, Buffer.alloc(4096, 7));
+    const msg = path.join(sb.root, 'chef-fictif', 'messages', 'mode-emploi.md');
+    fs.mkdirSync(path.dirname(msg), { recursive: true });
+    fs.writeFileSync(msg, 'Mode d’emploi fictif\n');
+    fs.writeFileSync(path.join(alpha, 'cookies.txt'), 'FICTIF');
+    const q = (o) => new URLSearchParams(o).toString();
+    let r = await at(`/api/file?${q({ path: 'docs/PLAN_FICTIF.md', project: 'alpha' })}`);
+    assert(r.status === 200 && (await r.text()).includes('Plan fictif'), `relatif au projet : ${r.status}`);
+    r = await at(`/api/identify?${q({ id: clip })}`);
+    const idv = await r.json();
+    assert(idv.file?.status === 'ok' && idv.file.open === 'video', `vidéo d’un dossier caché : ${JSON.stringify(idv.file)}`);
+    r = await fetch(`${base}/api/media?${q({ path: clip })}`, { headers: { ...H, Range: 'bytes=100-199' } });
+    assert(r.status === 206 && r.headers.get('content-range') === 'bytes 100-199/4096' && (await r.arrayBuffer()).byteLength === 100, `Range : ${r.status} ${r.headers.get('content-range')}`);
+    r = await at(`/api/file?${q({ path: msg })}`);
+    assert(r.status === 200 && (await r.text()).includes('Mode d’emploi'), `message du chef : ${r.status}`);
+    const rec = await (await at(`/api/identify?${q({ id: 'I:\\Recovery\\rapport-fictif-inexistant-7f3a\\RAPPORT.md' })}`)).json();
+    assert(rec.file?.status === 'missing', `I:\\Recovery doit être autorisé (absent, pas refusé) : ${JSON.stringify(rec.file)}`);
+    for (const bad of [path.join(alpha, 'cookies.txt'), path.join(sb.root, '.token')]) {
+      r = await at(`/api/file?${q({ path: bad })}`);
+      assert(r.status === 403 && !(await r.text()).includes('FICTIF'), `secret servi : ${bad} → ${r.status}`);
+    }
+    return `${ts} : relatif, vidéo cachée (206), message, I:\\Recovery autorisé ; cookies et .token refusés`;
+  });
   // 0.56.0 — phase 7 : relevé de la mise en service générale (« une semaine sans contournement »).
   await check(S, 'pipeline-health', 'Pipelines, phase 7 : relevé de la mise en service — exécutions, tours hors pipeline, tours ordinaires, refus (moteur et porte), pauses, jours complets sans contournement', async () => {
     if (!fs.existsSync(path.join(sb.root, 'scripts', 'pipeline-health.mjs'))) NA('relevé absent de cet état du code');

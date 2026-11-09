@@ -11,6 +11,27 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.175.0] - 2026-11-09
+
+### Added
+- (android) App 1.8.0 (versionCode 36): a file link or a `[[fichier:…]]` identifier of the
+  thread opens inside the app through the server's own routes — text and Markdown shown
+  (`GET /api/file`), images, videos (seek bar, byte ranges) and sounds played
+  (`GET /api/media`), any other type handed to the matching Android app
+  (`/api/file?download=1`); a missing or refused path says which, « Copier » copies the path.
+  A video cited in the thread now plays in the app (« Ouvrir ailleurs » keeps the external
+  player). User request (2026-11-09): « les fichiers qui peuvent s'ouvrir doivent pouvoir
+  l'etre depuis Tailscale aussi pour être accessible de l'application ».
+
+### Changed
+- (server) File allowlist (`scripts/file-access.mjs`): `I:\Recovery` added explicitly
+  (result folders written by tasks); the rule is written in the module. Fleet projects
+  (hidden working folders included) were already covered by `I:\Dev`.
+
+### Security
+- (server) Cookie jars (any path segment containing `cookie`) are refused like the other
+  secrets.
+
 ## [0.174.0] - 2026-11-09
 
 ### Added

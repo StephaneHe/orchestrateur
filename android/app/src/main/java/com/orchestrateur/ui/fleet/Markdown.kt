@@ -22,6 +22,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.orchestrateur.ui.common.VideoPlayer
 import coil.compose.AsyncImage
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -580,7 +582,21 @@ private fun MediaPreview(path: String) {
         if (available == true) AudioPlayer(url)
     } else {
         val available by produceState<Boolean?>(null, url) { value = withContext(Dispatchers.IO) { MediaLinks.available(url) } }
-        if (available == true) Text("▶ Lire la vidéo", color = Palette.Accent, fontSize = 13.sp, modifier = Modifier.clickable { uri.openUri(url) })
+        // Played inside the app (1.8.0), seeking by byte ranges; « Ouvrir ailleurs » keeps the external player.
+        if (available == true) Text("▶ Lire la vidéo", color = Palette.Accent, fontSize = 13.sp, modifier = Modifier.clickable { full = true })
+        if (full) Dialog(onDismissRequest = { full = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(
+                Modifier.fillMaxWidth().padding(8.dp).background(Palette.Bg2, RoundedCornerShape(12.dp)).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(path.substringAfterLast('\\').substringAfterLast('/'), color = Palette.Fg0, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("Ouvrir ailleurs", color = Palette.Accent, fontSize = 12.sp, modifier = Modifier.clickable { uri.openUri(url) }.padding(8.dp))
+                    Text("✕", color = Palette.Fg1, fontSize = 16.sp, modifier = Modifier.clickable { full = false }.padding(10.dp))
+                }
+                VideoPlayer(url)
+            }
+        }
     }
 }
 
@@ -591,7 +607,7 @@ private fun MediaPreview(path: String) {
  * (app in the background), and leaving the composition stops and releases the player.
  */
 @Composable
-private fun AudioPlayer(url: String) {
+internal fun AudioPlayer(url: String) {
     // One key per player instance: the same file cited twice must still be two players for SinglePlayer.
     val key = remember { java.util.UUID.randomUUID().toString() }
     var player by remember(url) { mutableStateOf<android.media.MediaPlayer?>(null) }

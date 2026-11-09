@@ -177,11 +177,17 @@ data class IdInfo(
     val fields: List<Pair<String, String>> = emptyList(),
     val links: List<Pair<String, IdLinkTarget>> = emptyList(),
     val message: String? = null,
+    /** Path behind the identifier (server 0.163.0): openable, missing or refused. */
+    val file: IdFile? = null,
 )
 
 fun parseIdentify(j: JsonElement?, id: String): IdInfo {
     val known = j.b("known")
     val realId = j.s("id") ?: id
+    val file = parseIdFile(j)
+    // A missing or refused path is not an « unknown identifier »: the file block says which.
+    if (!known && file != null) return IdInfo(id = realId, known = false, kind = "fichier", kindLabel = j.s("kindLabel") ?: "Fichier",
+        title = file.name.ifBlank { realId }, file = file)
     if (!known) return IdInfo(id = realId, known = false, kind = j.s("kind").orEmpty(), kindLabel = "Identifiant inconnu",
         title = realId, message = j.s("message") ?: "L’orchestrateur ne trouve pas cet identifiant.")
     val fields = j.a("fields").mapNotNull { f -> val k = f.s("k"); if (k == null) null else k to (f.o("v")?.let { v -> v.str ?: v.toString() } ?: "") }
@@ -191,7 +197,7 @@ fun parseIdentify(j: JsonElement?, id: String): IdInfo {
     return IdInfo(
         id = realId, known = true, kind = j.s("kind").orEmpty(), kindLabel = j.s("kindLabel") ?: "Identifiant",
         title = j.s("title")?.takeIf { it.isNotBlank() } ?: realId, state = j.s("state"), tone = j.s("tone") ?: "neutral",
-        project = j.s("project"), date = j.s("date"), summary = j.s("summary"), fields = fields, links = links,
+        project = j.s("project"), date = j.s("date"), summary = j.s("summary"), fields = fields, links = links, file = file,
     )
 }
 

@@ -1665,9 +1665,19 @@ ouvrir le fichier (local ou web) ».
   .svg ne s'exécute jamais), jusqu'à `TEXT_VIEW_MAX` (2 Mio) ; sinon pièce jointe.
 - Visionneuse : `mdToHtml(text, {html: false, idrefs: false})`. URL :
   `a.idref-url`, http(s) seulement, y compris côté serveur (`kind: 'url'`).
-- Redémarrage nécessaire (routes). **L'app Android n'a pas encore ces actions.**
+- Redémarrage nécessaire (routes).
 - Recettes : `_test_file_open.mjs` (données fictives uniquement), HTTP et navigateur
   `file-open`.
+- **Depuis Tailscale et l'app Android** (0.175.0, demande « les fichiers qui peuvent
+  s'ouvrir doivent pouvoir l'etre depuis Tailscale aussi pour être accessible de
+  l'application ») : même serveur, même port 7777, joint par l'IP Tailscale (garde réseau) ;
+  **l'URL https `*.ts.net` publiée par `tailscale serve` n'est PAS l'orchestrateur**
+  (elle sert un autre projet). Racine ajoutée explicitement : `I:\Recovery` ; refus en plus :
+  tout segment contenant `cookie`. App 1.8.0 : `data/FileOpen.kt` (bloc `file` →
+  `/api/file` texte, `/api/media` image / vidéo / son, `/api/file?download=1` remis à
+  Android), `ui/common/FileViewer.kt` (visionneuse, `VideoPlayer` avec barre et plages
+  d'octets ; la vidéo citée dans le fil s'y lit aussi). Recettes : HTTP
+  `file-open-tailscale` (NA sans IP Tailscale), JVM `FileOpenTest`.
 
 ## Lecture audio des réponses du chef (0.35.0)
 

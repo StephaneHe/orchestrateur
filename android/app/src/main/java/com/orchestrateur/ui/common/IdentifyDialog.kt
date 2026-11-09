@@ -18,6 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.orchestrateur.data.FileAction
 import com.orchestrateur.data.IdInfo
 import com.orchestrateur.data.IdLinkTarget
 import com.orchestrateur.data.enc
@@ -54,10 +60,12 @@ fun IdentifyDialog(kind: String?, value: String, project: String?, onDismiss: ()
             else -> parseIdentify(r.json, value)
         }
     }
-    Dialog(onDismissRequest = onDismiss) {
+    // « Ouvrir » on a file swaps the body for the viewer (web openFile), wider for a video or a document.
+    var viewing by remember(kind, value, project) { mutableStateOf<FileAction?>(null) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = viewing == null)) {
         val shape = RoundedCornerShape(12.dp)
         Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth()
+            Modifier.widthIn(max = if (viewing == null) 560.dp else 900.dp).fillMaxWidth().padding(horizontal = if (viewing == null) 0.dp else 8.dp)
                 .background(Palette.Bg2, shape).border(1.dp, Palette.CardBorder, shape)
                 .padding(14.dp),
         ) {
@@ -75,14 +83,18 @@ fun IdentifyDialog(kind: String?, value: String, project: String?, onDismiss: ()
                 ) { Text("✕", color = Palette.Fg1, fontSize = 16.sp) }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val file = info?.file
+                val open = viewing
                 when {
+                    open != null && file != null -> FileViewer(file, open) { viewing = null }
+                    info != null && !info.known && file != null -> FileBlock(file) { viewing = it }
                     info == null && load.error != null -> Text("⚠ ${load.error}", color = Palette.StError, fontSize = 13.sp)
                     info == null -> Text("Recherche de ce que désigne « $value »…", color = Palette.Fg2, fontSize = 13.sp)
                     !info.known -> {
                         Text("⚠ Identifiant inconnu", color = Palette.StError, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(info.message.orEmpty(), color = Palette.Fg1, fontSize = 13.sp)
                     }
-                    else -> IdBody(info, onDismiss)
+                    else -> IdBody(info, onDismiss) { viewing = it }
                 }
             }
         }
@@ -104,7 +116,7 @@ private fun toneColor(tone: String): Color = when (tone) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IdBody(info: IdInfo, onDismiss: () -> Unit) {
+private fun IdBody(info: IdInfo, onDismiss: () -> Unit, onOpenFile: (FileAction) -> Unit) {
     val env = LocalEnv.current
     Text(info.id, color = Palette.Fg1, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
         modifier = Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
@@ -122,6 +134,7 @@ private fun IdBody(info: IdInfo, onDismiss: () -> Unit) {
             Text(v, color = Palette.Fg0, fontSize = 12.sp, modifier = Modifier.weight(1f))
         }
     }
+    info.file?.let { FileBlock(it, onOpenFile) }
     if (info.links.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((label, target) in info.links) PillButton(label) {
             onDismiss()

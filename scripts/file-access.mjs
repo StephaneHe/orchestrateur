@@ -19,10 +19,18 @@ import path from 'node:path';
 
 const win = path.win32;
 
+// Rule (0.175.0, the same from 127.0.0.1 and from Tailscale, where the app reads them):
+// - every project of the fleet lives under I:\Dev (I:\orchestrateur for production), hidden
+//   working folders included (.work, .cache…): only DENIED_NAMES / DENIED_TREES are refused;
+// - result folders written by a task outside any project: I:\Recovery (disk reports,
+//   2026-11-09), I:\Enregistrements;
+// - of I:\psyprofile-data, only the anonymised and study sessions; everything else stays out.
+// Widening is a code change here, never a setting or an environment variable.
 export const ALLOWED_ROOTS = Object.freeze([
   'I:\\Dev',
   'I:\\orchestrateur',
   'I:\\Enregistrements',
+  'I:\\Recovery',
   'I:\\psyprofile-data\\seances\\anonymise',
   'I:\\psyprofile-data\\seances\\etude',
 ]);
@@ -40,6 +48,8 @@ const DENIED_NAMES = Object.freeze([
   // token derives from, signing keystores, private keys, other credential files.
   /^\.orchestrateur-secret$/i, /^\.credentials/i, /^secrets$/i, /\.(?:jks|keystore|p12|pfx)$/i,
   /^keystore\.properties$/i, /^id_(?:rsa|dsa|ecdsa|ed25519)/i, /^\.netrc$/i, /^\.npmrc$/i,
+  // Browser / yt-dlp cookie jars are session credentials (0.175.0).
+  /cookie/i,
 ]);
 
 export const TEXT_VIEW_MAX = 2 * 1024 * 1024;
