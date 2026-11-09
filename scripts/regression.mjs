@@ -1713,8 +1713,9 @@ async function apiChecks(sb) {
       for (const s of steps(p)) {
         assert(s.title && s.what && s.example, `${p.id}.${s.id} : titre, quand/quoi ou exemple manquant`);
         // A stopping point decided by the user (video montage, 2026-11-09) has no case either.
-        if (!s.ref && !s.code && !s.user) assert(v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : pas de case`);
-        if (s.code) assert(!v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : étape faite par le programme, sans case`);
+        // A step shown as a tool (2026-11-09, « C ») has no case: no model menu, no prompt.
+        if (!s.ref && !s.code && !s.user && !s.outil) assert(v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : pas de case`);
+        if (s.code || s.outil) assert(!v.slots.some(x => x.id === `${p.id}.${s.id}`), `${p.id}.${s.id} : étape faite par le programme, sans case`);
         for (const vr of s.variants || []) assert(v.slots.some(x => x.id === `${p.id}.${s.id}.${vr.id}`), `${p.id}.${s.id}.${vr.id} : pas de case`);
       }
     }

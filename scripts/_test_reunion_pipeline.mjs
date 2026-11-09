@@ -57,7 +57,8 @@ ok(cat.needs.git && cat.needs.clean, 'exige un dépôt git propre');
 const page = PIPELINES.find(p => p.id === 'reunion');
 ok(page && page.purpose && page.when && /réunion/i.test(page.when) && stepsOf(page).every(s => s.title && s.what && s.example), 'page Models : bandeau et étapes complètes');
 const slots = slotsOf().filter(s => s.pipeline === 'reunion').map(s => s.id);
-ok(own.every(s => slots.includes(s.chain[0])), `une case par étape : ${slots.join(', ')}`);
+// Steps run by the code (supprimer, vérifier) are shown as « Outil », without a case (user decision 2026-11-09, « C »).
+ok(own.every(s => s.kind === 'code' ? !slots.includes(s.chain[0]) : slots.includes(s.chain[0])), `une case par étape faite par un model, aucune pour celles du code : ${slots.join(', ')}`);
 ok(JUDGE_STEPS.has('reunion.trier'), '« Lister ce qui sera supprimé » est une étape de jugement');
 ok(/never maintenance/.test(classificationPrompt('x', {}, PIPELINES.filter(p => p.id !== 'routage'))), 'règle de sens du classement : jamais Maintenance');
 ok(/Pas le rangement/.test(PIPELINES.find(p => p.id === 'maintenance').when), 'Maintenance se décrit comme l’entretien du code seulement');

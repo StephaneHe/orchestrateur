@@ -2099,7 +2099,9 @@ export async function browserChecks(sb, t) {
           const code = c.classList.contains('mr-code');
           // A stopping point decided by the user (video montage, 2026-11-09): badge « vous », no menu.
           const user = c.classList.contains('mr-user');
-          const menu = ref ? !!c.querySelector('.mr-goto') : user ? !!c.querySelector('.mr-kind[data-kind="user"]') && !c.querySelector('.mr-select') : code ? !!c.querySelector('.mr-kind[data-kind="code"]') && !c.querySelector('.mr-select') : !!c.querySelector(':scope > .mr-select, :scope > .mr-sel-pair .mr-select');
+          // A step shown as a tool (2026-11-09, « C »): badge « Outil », no menu.
+          const outil = c.classList.contains('mr-outil');
+          const menu = ref ? !!c.querySelector('.mr-goto') : outil ? !!c.querySelector('.mr-kind[data-kind="outil"]') && !c.querySelector('.mr-select') : user ? !!c.querySelector('.mr-kind[data-kind="user"]') && !c.querySelector('.mr-select') : code ? !!c.querySelector('.mr-kind[data-kind="code"]') && !c.querySelector('.mr-select') : !!c.querySelector(':scope > .mr-select, :scope > .mr-sel-pair .mr-select');
           const vars = c.querySelectorAll('.mr-var').length, varSel = c.querySelectorAll('.mr-var .mr-select').length;
           return (!t || !what || !ex || !menu || vars !== varSel) ? `${c.dataset.step}` : null;
         }).filter(Boolean));
@@ -2290,6 +2292,40 @@ export async function browserChecks(sb, t) {
       await page.click('#models .mr-card[data-step="vert"] .mr-vars > summary');
       await setHash(page, '#/');
     });
+    // 2026-11-09 — user decision « C. Differencier leur affichage pour les montrer come Outils ».
+    await check(B, 'tool-steps', 'Étapes sans model affichées « Outil » : badge et cadre distincts, « Exécuté par » et la raison, aucun menu de model ni bouton de prompt (Routage : Affecter, Dispatcher ; Réunion : Supprimer, Vérifier) ; la variante Vignettes reste au choix', async () => {
+      if (!(await hasModels(page))) NA('vue absente de cet état du code');
+      await setHash(page, '#/models');
+      assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
+      const before = await api('/api/model-routing');
+      const hasOutil = (before.pipelines || []).some(p => p.flow.some(n => n.outil));
+      if (!hasOutil) NA('affichage « Outil » absent de cet état du code');
+      for (const [pipeline, steps] of [['routage', ['affecter', 'dispatcher']], ['reunion', ['supprimer', 'verifier']]]) {
+        await page.click(`#models .mr-tab[data-pipeline="${pipeline}"]`);
+        assert(await until(async () => (await page.getAttribute('#models .mr-panel', 'data-pipeline')) === pipeline, 3000), `onglet ${pipeline}`);
+        for (const s of steps) {
+          const c = await page.$eval(`#models .mr-panel .mr-card[data-step="${s}"]`, el => ({
+            outil: el.classList.contains('mr-outil'), badge: el.querySelector('.mr-kind')?.textContent.trim(), kind: el.querySelector('.mr-kind')?.dataset.kind,
+            by: el.querySelector('.mr-outil-by')?.textContent || '', why: el.querySelector('.mr-outil-why')?.textContent || '',
+            selects: el.querySelectorAll('.mr-select, .mr-select2').length, prompts: el.querySelectorAll('.mr-prompts, [data-prompt-pos], .mr-prompt-btn').length,
+            border: getComputedStyle(el).borderTopStyle, modelBadge: !!el.querySelector('.mr-kind[data-kind="action"], .mr-kind[data-kind="judge"]'),
+          }));
+          assert(c.outil && c.badge === 'Outil' && c.kind === 'outil' && !c.modelBadge, `${pipeline}.${s} : pas affichée « Outil » ${JSON.stringify(c)}`);
+          assert(/Exécuté par :.*orchestrateur/i.test(c.by) && c.why.length > 30, `${pipeline}.${s} : exécutant ou raison absents ${JSON.stringify(c)}`);
+          assert(!c.selects && !c.prompts, `${pipeline}.${s} : un menu de model ou un bouton de prompt reste affiché`);
+          assert(c.border === 'dashed', `${pipeline}.${s} : cadre non distinct (${c.border})`);
+        }
+      }
+      // A model card of the same tab keeps its menu (only the tool steps change).
+      assert(await page.locator('#models .mr-card[data-step="trier"] .mr-select').count() >= 1, 'reunion.trier a perdu son menu');
+      // The local-tool variant (run by a model) stays selectable.
+      await page.click('#models .mr-tab[data-pipeline="images"]');
+      await page.click('#models .mr-card[data-step="produire"] .mr-vars > summary');
+      assert(await until(async () => (await page.locator('#models .mr-select[data-slot="images.produire.vignettes"] optgroup').count()) > 0, 3000), 'variante Vignettes non sélectionnable');
+      await page.click('#models .mr-card[data-step="produire"] .mr-vars > summary');
+      await shot(page, 'tool-steps');
+      await setHash(page, '#/');
+    });
     // 0.168.0 — « Je veux pouvoir associer un prompt specific a chaque modele […] S'il y a deux,
     // dont un utilse deux fois, il faut donc qu'il y ai 3 prompts distincts ».
     await check(B, 'slot-prompts', 'Prompt de chaque model : un indicateur par emplacement (principal, second, relecture), éditeur de CET emplacement (pipeline, étape, emplacement, model), Enregistrer / Annuler, rien de perdu sans confirmation, trois prompts distincts avec un model utilisé deux fois, relus après rechargement, model changé signalé, retrait confirmé', async () => {
@@ -2444,7 +2480,7 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
       if (!(await until(async () => (await page.locator('#models .mr-reco-box').count()) > 0, 6000))) NA('suggestions absentes de cet état du code');
       const box = await page.textContent('#models .mr-reco-box');
-      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
+      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136|132 cases sur 132)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
       // Sur CHAQUE pipeline, chaque étape et chaque variante a son bloc de suggestion.
       const tabs = await page.$$eval('#models .mr-tab', ts => ts.map(t => t.dataset.pipeline));
       let seen = 0;
@@ -2456,7 +2492,7 @@ export async function browserChecks(sb, t) {
         assert(r.length && !bad.length, `${id} : bloc absent ou incomplet pour ${bad.join(', ')}`);
         seen += r.length;
       }
-      assert(seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 136 (130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
+      assert(seen === 132 || seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 132 (136 avant les « Outil » du 2026-11-09, 130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
       await page.click('#models .mr-tab[data-pipeline="discussion"]');
       assert(await page.locator('#models .mr-panel .mr-reco-und').count() > 0, '« non tranché » non signalé (Discussion)');
       await page.click('#models .mr-tab[data-pipeline="dev"]');

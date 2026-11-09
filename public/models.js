@@ -330,7 +330,7 @@
         <li><span class="mr-sym">◇</span> variantes : un menu par cas ; vide = model de l’étape</li>
         <li><span class="mr-ptag" data-provider="anthropic">ANT</span><span class="mr-ptag" data-provider="openai">OAI</span><span class="mr-ptag" data-provider="nvidia">NV</span><span class="mr-ptag" data-provider="openrouter">OR</span><span class="mr-ptag" data-provider="local">LOCAL</span> couleur = fournisseur choisi (bordure de l’étape)</li>
         <li><span class="mr-sym">💡</span> conseil (non imposé) · <span class="mr-sym">⚠</span> conseil non suivi</li>
-        <li><span class="mr-kind" data-kind="action">action</span> lit, écrit ou exécute dans le projet · <span class="mr-kind" data-kind="judge">jugement</span> rend un avis sur un texte fourni</li>
+        <li><span class="mr-kind" data-kind="action">action</span> lit, écrit ou exécute dans le projet · <span class="mr-kind" data-kind="judge">jugement</span> rend un avis sur un texte fourni · <span class="mr-kind" data-kind="outil">Outil</span> exécuté sans model (programme, outil) : rien à choisir</li>
         ${Object.entries(st.routing?.agentHarness || {}).some(([, v]) => v === false)
           ? `<li><span class="mr-sym">🔧</span> outillage en construction : ${esc(Object.entries(st.routing.agentHarness).filter(([, v]) => v === false).map(([k]) => PLABEL[k] || k).join(" et "))}, étapes de jugement seulement pour l’instant</li>`
           : `<li><span class="mr-sym">🔧</span> tous les fournisseurs sont outillés : NVIDIA et OpenRouter agissent comme Claude et codex (harnais codex)</li>`}
@@ -1173,6 +1173,18 @@
     if (s.code) {
       return `<article class="mr-card mr-code" data-step="${esc(s.id)}" data-code="1">
         <header class="mr-card-head"><span class="mr-num">${esc(s.n)}</span><h3 class="mr-card-title">${esc(s.title)}</h3>${opt}<span class="mr-kind" data-kind="code" title="Fait par le programme de l’orchestrateur, sans model : rien à choisir">programme</span></header>
+        <p class="mr-what">${esc(s.what)}</p>
+        <p class="mr-ex"><b>Ex.</b> ${esc(s.example)}</p>
+        ${ret}${inc}
+      </article>`;
+    }
+    // A step shown as a tool (user decision 2026-11-09, « C »): executed without a
+    // model, so no menu and no prompt — who runs it, and why.
+    if (s.outil) {
+      return `<article class="mr-card mr-code mr-outil" data-step="${esc(s.id)}" data-outil="1" data-kind="outil">
+        <header class="mr-card-head"><span class="mr-num">${esc(s.n)}</span><h3 class="mr-card-title">${esc(s.title)}</h3>${opt}<span class="mr-kind" data-kind="outil" title="Exécuté sans model : rien à choisir">Outil</span></header>
+        <p class="mr-outil-by"><b>Exécuté par :</b> ${esc(s.outil.by)}</p>
+        <p class="mr-outil-why">${esc(s.outil.why)}</p>
         <p class="mr-what">${esc(s.what)}</p>
         <p class="mr-ex"><b>Ex.</b> ${esc(s.example)}</p>
         ${ret}${inc}

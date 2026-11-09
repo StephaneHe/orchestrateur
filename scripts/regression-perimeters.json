@@ -869,6 +869,7 @@
         "_test_model_reco.mjs",
         "_test_model_routing.mjs",
         "_test_slot_prompts.mjs",
+        "_test_tool_steps.mjs",
         "_test_prompt_criteria_coherence.mjs",
         "_test_prompt_suggestions.mjs",
         "_test_step_key_3digits.mjs",
@@ -975,6 +976,7 @@
             "_test_suite_cache.mjs",
             "_test_suite_lock.mjs",
             "_test_tests_per_item.mjs",
+            "_test_tool_steps.mjs",
             "_test_typed_operations.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs"
@@ -1173,6 +1175,7 @@
             "_test_suite_cache.mjs",
             "_test_suite_lock.mjs",
             "_test_tests_per_item.mjs",
+            "_test_tool_steps.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs"
           ]

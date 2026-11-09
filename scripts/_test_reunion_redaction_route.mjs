@@ -57,7 +57,7 @@ ok(/RÉUNION/.test(inMeeting.rediger.role) && /RÉDIGER/.test(inMeeting.rediger.
 const page = PIPELINES.find(p => p.id === 'reunion');
 const refs = stepsOf(page).filter(s => s.ref);
 ok(refs.some(s => s.ref.pipeline === 'redaction' && s.optional) && refs.some(s => s.ref.pipeline === 'routage'), 'page Models : renvoi optionnel vers « Rédaction » et qualification par le Routage');
-ok(slotsOf().filter(s => s.pipeline === 'reunion').length === 7, 'aucune case de plus sur la page Models (7 cases pour la réunion)');
+ok(slotsOf().filter(s => s.pipeline === 'reunion').length === 5, 'aucune case de plus sur la page Models (5 cases pour la réunion : supprimer et vérifier sont des « Outil » depuis le 2026-11-09)');
 ok(/Rédaction/.test(page.when) && !/ni la rédaction d’un nouveau texte/.test(page.when), 'description de « reunion » : un texte à rédiger sur une réunion y passe aussi');
 const choices = PIPELINES.filter(p => p.id !== 'routage');
 ok(/routes internally to the Rédaction steps/.test(classificationPrompt('x', {}, choices)) && /never maintenance/.test(classificationPrompt('x', {}, choices)), 'règle de sens du classement : lien interne vers la Rédaction, jamais Maintenance');

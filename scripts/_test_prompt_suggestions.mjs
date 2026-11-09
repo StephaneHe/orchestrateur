@@ -47,7 +47,7 @@ const parsed = PS.parseSuggestions(JSON.parse(fs.readFileSync(FILE, 'utf8')));
   ok(n === 286 && cases.length === 108 && !parsed.problems.length, `286 suggestions sur 108 cases, aucune refusée (${n}, ${cases.length}, ${parsed.problems.join()})`);
   const ids = new Set(SLOTS.map(s => s.id));
   ok(cases.every(c => ids.has(c)), 'chaque case suggérée existe sur la page Models');
-  ok(SLOTS.length - cases.length === 28, `28 cases sans proposition (27 + l’outil video.controler) (${SLOTS.length - cases.length})`);
+  ok(SLOTS.length - cases.length === 24, `24 cases sans proposition (27 + l’outil video.controler − 4 étapes du programme devenues « Outil », 2026-11-09) (${SLOTS.length - cases.length})`);
   const all = cases.flatMap(c => Object.values(parsed.slots[c]));
   ok(all.every(s => s.why.length > 20 && s.sources.length > 0 && s.sources.every(x => x.title && (x.url === null || /^https?:/.test(x.url)))), 'chaque suggestion a une justification courte et des sources');
   ok(all.every(s => s.model === null || /^[a-z]+:/.test(s.model)) && all.some(s => s.model === null) && all.some(s => s.model), 'model visé : un model précis, ou le défaut du projet (null)');

@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.173.0] - 2026-11-09
+
+### Changed
+- (server) Models page: steps run without a model are shown as « Outil » (user decision 2026-11-09, verbatim « C. Differencier leur affichage pour les montrer come Outils »): Routage « Affecter » and « Dispatcher », Réunion « Supprimer » and « Vérifier ». Distinct badge and dashed frame, « Exécuté par » naming what runs it (the orchestrator's program), one sentence on why, no model menu and no prompt button. Marker `outil {by, why}` in `scripts/model-pipelines.mjs`; these steps no longer have a case (`slotsOf`), so the page, the recommendations and the suggested prompts no longer offer them (132 cases). `routage.affecter` leaves `JUDGE_STEPS` (no case left to mark).
+- (server) Execution unchanged: the four steps were already code steps of the engine (`affecter`, `dispatcher`, `relancer`, `reunion-supprimer`, `reunion-verifier`), which never reads `outil`. Their former settings (model, placement prompts) stay in `model-routing.json`, unread, for a rollback; a new choice on them is refused (404).
+- (server) Not changed, checked in the code: the local-tool variants `images.produire.vignettes`, `video.monter.decoupe`, `audio.traiter.traitement` are still run by a model turn told the local tool (`OUTIL_LOCAL=`); they stay selectable cases.
+- (android) Not updated: the app no longer shows a menu or prompts for these steps (same API) but does not show « Outil », the executor or the reason yet (`docs/ANDROID-PARITY.md`, line 68).
+- Test: suite `_test_tool_steps.mjs`, browser walk `tool-steps`. Case counts updated in `_test_model_routing`, `_test_model_reco`, `_test_prompt_suggestions`, `_test_reunion_pipeline`, `_test_reunion_redaction_route`. Restart needed (served pipelines of `/api/model-routing`).
+
 ## [0.172.0] - 2026-11-09
 
 ### Added

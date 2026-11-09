@@ -61,8 +61,8 @@ t('Images : vérification → retour à générer', stepsOf(PIPELINES.find(p => 
 t('Images : 5 variantes (génération, retouche, OCR, légende, vignettes)', stepsOf(PIPELINES.find(p => p.id === 'images')).find(s => s.id === 'produire').variants.length === 5);
 t('Vidéo et Audio : 5 (+ 8 du mode « montage d’après une référence », 2026-11-09) et 4 étapes', stepsOf(PIPELINES.find(p => p.id === 'video')).length === 13 && stepsOf(PIPELINES.find(p => p.id === 'audio')).length === 4);
 const refs = new Set(PIPELINES.flatMap(p => stepsOf(p).filter(s => s.ref).map(s => `${p.id}.${s.id}`)));
-const missing = PIPELINES.flatMap(p => stepsOf(p).flatMap(s => [s.ref || s.code || s.user ? null : `${p.id}.${s.id}`, ...(s.variants || []).map(v => `${p.id}.${s.id}.${v.id}`)])).filter(Boolean).filter(id => !SLOTS.some(x => x.id === id));
-t('une case par étape (hors renvois, étapes faites par le programme et points d’arrêt de l’utilisateur) et par variante', !missing.length && SLOTS.every(s => !refs.has(s.id)), missing.join(', '));
+const missing = PIPELINES.flatMap(p => stepsOf(p).flatMap(s => [s.ref || s.code || s.user || s.outil ? null : `${p.id}.${s.id}`, ...(s.variants || []).map(v => `${p.id}.${s.id}.${v.id}`)])).filter(Boolean).filter(id => !SLOTS.some(x => x.id === id));
+t('une case par étape (hors renvois, étapes faites par le programme, « Outil » et points d’arrêt de l’utilisateur) et par variante', !missing.length && SLOTS.every(s => !refs.has(s.id)), missing.join(', '));
 t('étapes de jugement : toutes existent et portent une case marquée', [...JUDGE_STEPS].every(id => SLOTS.some(s => s.id === id && s.judge)) && SLOTS.filter(s => s.id === 'dev.vert').every(s => !s.judge));
 t('les cibles de retour existent', PIPELINES.every(p => { const ids = new Set([...p.flow.map(n => n.id), ...stepsOf(p).map(s => s.id)]); return stepsOf(p).every(s => (s.returns || []).every(r => ids.has(r.to))); }));
 t('l’ancienne structure (20 types) se projette sur des cases existantes', Object.keys(LEGACY_MAP).length === 20 && Object.values(LEGACY_MAP).flat().every(id => SLOTS.some(s => s.id === id)));

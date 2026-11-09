@@ -265,6 +265,11 @@
 /* Video montage (2026-11-09): a step done by a local tool, a stopping point decided by the user. */
 .mr-kind[data-kind="tool"]   { color: var(--st-live); border-color: var(--st-live); }
 .mr-kind[data-kind="user"]   { color: var(--accent); border-color: var(--accent); }
+/* A step shown as a tool (2026-11-09, « C »): no model, distinct from model cards. */
+.mr-kind[data-kind="outil"]  { color: var(--st-live); border-color: var(--st-live); background: color-mix(in srgb, var(--st-live) 12%, transparent); }
+.mr-card.mr-outil { border-style: dashed; border-color: var(--st-live); }
+.mr-outil-by  { margin: 4px 0 0; font-size: 0.75rem; color: var(--fg-0); }
+.mr-outil-why { margin: 2px 0 4px; font-size: 0.75rem; color: var(--fg-1); }
 
 /* ---------- Observation (phase 1 des pipelines) ---------- */
 .mr-obs[hidden] { display: none !important; }

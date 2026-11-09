@@ -171,9 +171,11 @@ export const PIPELINES = [
       { id: 'classifier', n: '3', title: 'Classer chaque tâche', what: 'Choisir le pipeline de CHAQUE tâche, à part (un appel au model par tâche) ; une tâche ambiguë devient une question.',
         example: 'Une demande d’interface → pipeline Développement.' },
       { id: 'affecter', n: '4', title: 'Affecter un model', what: 'Choisir le model de chaque tâche — c’est le rôle de ce tableau.',
-        example: 'Opus pour concevoir, Sonnet pour coder, un autre model pour le second avis.' },
+        example: 'Opus pour concevoir, Sonnet pour coder, un autre model pour le second avis.',
+        outil: { by: 'Programme de l’orchestrateur', why: 'Il relit les models choisis sur cette page pour chaque tâche et les écrit dans le plan : aucun model n’est appelé.' } },
       { id: 'dispatcher', n: '5', title: 'Dispatcher', what: 'Lancer le tour du musicien (dispatch.mjs), avec callback.',
-        example: 'dispatch.mjs orchestrateur --callback chef.' },
+        example: 'dispatch.mjs orchestrateur --callback chef.',
+        outil: { by: 'Programme de l’orchestrateur (dispatch.mjs)', why: 'Il lance chaque tâche chez son musicien ; le model qui travaille est celui de la tâche, jamais un model de cette étape.' } },
       { id: 'superviser', n: '6', title: 'Superviser', what: 'Suivre les tours, débloquer une question, arrêter un tour bloqué.',
         example: 'fleet-status, puis kill-stalled après avoir demandé un état d’avancement.',
         returns: [{ to: 'dispatcher', label: 'relance ou réponse à une question → nouveau dispatch' }] },
@@ -362,11 +364,13 @@ export const PIPELINES = [
       { id: 'definitif', n: '3', title: 'Enregistrer la version définitive', what: 'Recopier mot pour mot le texte définitif fourni par l’utilisateur ; le code le compare à la demande.',
         example: 'Le mail envoyé à tous, collé dans la demande, devient mail-definitif.md.' },
       { id: 'supprimer', n: '4', title: 'Supprimer les brouillons (par le code)', what: 'Exécuté par l’orchestrateur, sans model : il supprime exactement la liste de l’étape 2, en gardant une copie de chaque fichier.',
-        example: 'Les trois brouillons disparaissent du projet ; leur copie reste dans le dossier de l’exécution.' },
+        example: 'Les trois brouillons disparaissent du projet ; leur copie reste dans le dossier de l’exécution.',
+        outil: { by: 'Programme de l’orchestrateur', why: 'Il supprime exactement la liste validée à l’étape 2, après une copie de chaque fichier : aucun model ne décide ce qui part.' } },
       { id: 'ranger', n: '5', title: 'Regrouper, nommer, indexer', what: 'Tout réunir dans un dossier, avec des noms clairs et un sommaire qui porte le nom de la réunion.',
         example: 'reunions/2026-10-16-lancement/README.md cite le mail, la vidéo, la transcription et l’avis.' },
       { id: 'verifier', n: '6', title: 'Vérifier (par le code)', what: 'Exécuté par l’orchestrateur, sans model : ce qui doit rester existe, le sommaire nomme la réunion, les supprimés ont disparu.',
-        example: '« ✓ 4 éléments rangés, sommaire présent, supprimés absents » ; un écart arrête l’exécution, sans rien livrer.' },
+        example: '« ✓ 4 éléments rangés, sommaire présent, supprimés absents » ; un écart arrête l’exécution, sans rien livrer.',
+        outil: { by: 'Programme de l’orchestrateur', why: 'Il relit le disque (fichiers présents, sommaire, supprimés absents) : une vérification mécanique, sans model.' } },
       { id: 'rediger', n: 'R', title: 'Rédiger le texte (si besoin)', optional: 'selon le routage interne',
         what: 'Seulement si la demande consiste (aussi) à rédiger un mail ou un texte sur la réunion : les étapes Rédiger, Relire, Mettre en forme de la Rédaction, avec leurs cases et leurs critères.',
         example: 'Le mail à Paul qui résume les décisions de la réunion, relu puis rendu en entier.',
@@ -631,7 +635,7 @@ export const LEGACY_MAP = {
 export const JUDGE_STEPS = new Set([
   'dev.concevoir', 'dev.liste-tests', 'dev.revue',
   'discussion.comprendre', 'discussion.repondre',
-  'routage.lire', 'routage.classifier', 'routage.decomposer', 'routage.affecter', 'routage.rapporter',
+  'routage.lire', 'routage.classifier', 'routage.decomposer', 'routage.rapporter',
   'kg.extraire', 'kg.juger',
   'incident.evaluer',
   'recherche.cadrer', 'recherche.recouper', 'recherche.synthetiser',
@@ -710,9 +714,11 @@ export function slotsOf(pipelines = PIPELINES) {
   const slots = [];
   for (const p of pipelines) {
     for (const s of stepsOf(p)) {
-      // A reference has no case; neither has a step done by the program (phase 1)
-      // nor a stopping point decided by the user (video montage, 2026-11-09).
-      if (s.ref || s.code || s.user) continue;
+      // A reference has no case; neither has a step done by the program (phase 1),
+      // a stopping point decided by the user (video montage, 2026-11-09) nor a step
+      // shown as a tool (user decision 2026-11-09, « C »; its old settings stay in
+      // model-routing.json, unread: the engine never asks these steps for a model).
+      if (s.ref || s.code || s.user || s.outil) continue;
       const need = s.need || T;
       const judge = !!s.judge;
       slots.push({ id: `${p.id}.${s.id}`, pipeline: p.id, step: s.id, label: `${p.label} · ${s.n} ${s.title}`, need, judge });
