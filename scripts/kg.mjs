@@ -58,6 +58,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileAtomic, appendLines, withExclusiveLock, removeFile } from './atomic-file.mjs';
 import '../public/permission-core.js';
 import { proposalDuplicate, pendingDuplicates, proposalOrder } from './kg-dedup.mjs';
+import { directCallPrompt } from './slot-prompts.mjs';
 
 export { proposalDuplicate, pendingDuplicates } from './kg-dedup.mjs';
 
@@ -1524,6 +1525,13 @@ export function kgCase(root, slot) {
   return { ok: true, model: a?.model || KG_DEFAULT_MODEL, source: a?.model ? 'case' : 'décision 8' };
 }
 
+/** Placement prompt of a kg case (0.174.0): appended after the data, the closed schema and every check of the code stay in charge. */
+export function kgSlotPrompt(root, slot, model) {
+  let routing = null;
+  try { routing = JSON.parse(fs.readFileSync(path.join(rootOf(root), 'model-routing.json'), 'utf8')); } catch { /* none */ }
+  return directCallPrompt(routing, slot, { model: `anthropic:${model}` });
+}
+
 function parseJsonAnswer(text) {
   const t = String(text || '').replace(/```(?:json)?/gi, '');
   const i = t.indexOf('{'), j = t.lastIndexOf('}');
@@ -1691,7 +1699,8 @@ export async function extract(root, { force = false, max = null, all = false, on
   const day = today(now);
   const cap = max != null ? Number(max) : Math.max(0, DAILY_CALLS - dayCalls(st, day, 'extract'));
   const chunks = extractionChunks(root, { corpus, state, only }).filter(c => all || st.chunks[c.chunkKey]?.sha !== c.sha);
-  const summary = { ok: true, model: m.model, pending: chunks.length, calls: 0, proposed: 0, seen: 0, rejected: 0, known: 0, suspended: null };
+  const placed = kgSlotPrompt(root, EXTRACT_SLOT, m.model);
+  const summary = { ok: true, model: m.model, pending: chunks.length, calls: 0, proposed: 0, seen: 0, rejected: 0, known: 0, suspended: null, ...(placed.trace.length ? { slotPrompts: placed.trace } : {}) };
   const fold = foldFacts(events, { now });
   // Every known relation, any status: a proposal duplicating one of them is not written (0.162.0).
   const known = [...idx.derived.facts];
@@ -1701,7 +1710,7 @@ export async function extract(root, { force = false, max = null, all = false, on
     if (summary.calls >= cap) break;
     const ids = candidateIds(idx, chunk);
     if (dryRun) { summary.calls++; continue; }
-    const r = await callKgModel(extractionPrompt(idx, chunk, ids), { model: m.model, env });
+    const r = await callKgModel(extractionPrompt(idx, chunk, ids) + placed.block, { model: m.model, env });
     summary.calls++;
     countCall(st, day, 'extract');
     if (!r.ok) {
@@ -1817,9 +1826,10 @@ export async function judgePairs(root, { force = false, max = null, now = new Da
   const day = today(now);
   const cap = max != null ? Number(max) : Math.max(0, DAILY_PAIRS - dayCalls(st, day, 'pairs'));
   const pairs = suspectPairs(idx);
-  const out = { ok: true, model: m.model, candidates: pairs.length, judged: 0, contradictions: 0, compatible: 0, unsure: 0, suspended: null };
+  const placed = kgSlotPrompt(root, PAIR_SLOT, m.model);
+  const out = { ok: true, model: m.model, candidates: pairs.length, judged: 0, contradictions: 0, compatible: 0, unsure: 0, suspended: null, ...(placed.trace.length ? { slotPrompts: placed.trace } : {}) };
   for (const p of pairs.slice(0, cap)) {
-    const r = await callKgModel(pairPrompt(root, idx, p), { model: m.model, env, timeoutMs: 90_000 });
+    const r = await callKgModel(pairPrompt(root, idx, p) + placed.block, { model: m.model, env, timeoutMs: 90_000 });
     countCall(st, day, 'pairs');
     if (!r.ok) { out.suspended = { at: now, pair: p.id, why: r.why || 'appel en échec' }; break; }
     const ans = parseJsonAnswer(r.text);

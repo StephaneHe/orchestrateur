@@ -127,6 +127,27 @@ export function promptFor(entries, position) {
   return (entries || []).find(e => e.position === position) || null;
 }
 
+/**
+ * Cases whose model is called DIRECTLY, not by a pipeline step (0.174.0, user
+ * decision 2026-11-09 « B. Les faire passer par le même branchement que les
+ * autres étapes, si ca ne gene pas leur execution, ou leur objectif »). Each one
+ * was examined and none is hindered: the block comes after the call's own
+ * contract, which keeps priority, and the code still parses and checks the answer.
+ */
+export const DIRECT_CALL_SLOTS = Object.freeze(['routage.classifier', 'routage.chef', 'kg.extraire', 'kg.juger']);
+
+/**
+ * Placement prompt of a direct call: one model, so the principal placement only.
+ * `routing` = model-routing.json; `model` = "provider:model" actually called (the
+ * case's, or the caller's default). → { block: '' when none, trace: [] | [entry] }
+ */
+export function directCallPrompt(routing, slot, { model = null } = {}) {
+  const placed = activeSlotPrompts(routing?.slotPrompts, slot, routing?.assignments?.[slot] || null);
+  const entry = promptFor(placed, 'principal');
+  const used = entry ? { ...entry, model: model || entry.model } : null;
+  return { block: slotPromptBlock(used), trace: traceOf(used ? [used] : []) };
+}
+
 /** Trace kept in the run journal: what text guided which model, per placement. */
 export function traceOf(entries) {
   return (entries || []).map(e => ({ position: e.position, slot: e.slot, model: e.model, text: e.text, chars: e.text.length,

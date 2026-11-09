@@ -2075,6 +2075,16 @@ utilse deux fois, il faut donc qu'il y ai 3 prompts distincts ».
   de l'orchestrateur priment. Mode double : enveloppe stdin `slotPrompts` →
   `dispatch.mjs` → `dual-run.mjs` (chaque branche le sien, relecture le sien).
   Uniquement les étapes de pipeline ; jamais les tours ordinaires.
+- **Cases à appel direct** (0.174.0, décision « B. Les faire passer par le même
+  branchement que les autres étapes, si ca ne gene pas leur execution, ou leur
+  objectif ») : `routage.classifier` (`askClassifier`), `routage.chef`
+  (`runChefTurn`), `kg.extraire`, `kg.juger` (`kgSlotPrompt`) reçoivent le prompt
+  de l'emplacement principal, même bloc, après les consignes de l'appel
+  (`DIRECT_CALL_SLOTS`, `directCallPrompt`) ; examinées, aucune n'est gênée.
+  Trace : `pipeline-classify.ndjson`, ombre du chef, `logs/kg/extract.json`.
+  **Toute nouvelle case à appel direct** passe par `directCallPrompt`, ou, si le
+  bloc gêne, la page Models le dit sur la case et aucune suggestion n'y est
+  affichée. Recette : `_test_direct_call_prompts.mjs`.
 - Trace : `pipeline_step_start.slotPrompts`, étape de `run.json`, frise
   (`turn-core.js` : redémarrage nécessaire pour le journal servi).
 - Page Models : `.mr-prompts` sous les menus, éditeur `#slot-prompt-overlay`.

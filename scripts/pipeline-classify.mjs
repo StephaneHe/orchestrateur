@@ -26,6 +26,7 @@ import { PIPELINES, applyCustom } from './model-pipelines.mjs';
 import { effectiveCustom } from './inert-custom.mjs';
 import { readTuning, tuningFor } from './pipeline-tuning.mjs';
 import { OPERATION_IDS } from './typed-operations.mjs';
+import { directCallPrompt } from './slot-prompts.mjs';
 
 export const CLASSIFIER_SLOT = 'routage.classifier';
 export const CLASSIFY_FILE = 'pipeline-classify.ndjson';
@@ -228,6 +229,9 @@ export function callerFor(provider, { root, keys = (n) => keyFromDotEnv(root, n)
   return null;
 }
 
+/** The placement prompt trace of a classifier answer, for the classify journal (same shape as a pipeline step's). */
+const traced = (r) => (r?.slotPrompts ? { slotPrompts: r.slotPrompts } : {});
+
 function record(logsDir, rec) {
   if (!logsDir) return;
   try { fs.appendFileSync(path.join(logsDir, CLASSIFY_FILE), JSON.stringify({ at: new Date().toISOString(), ...rec }) + '\n'); } catch { /* never blocks */ }
@@ -244,15 +248,22 @@ async function askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, ti
   // through their CLI (subscription), OpenRouter and NVIDIA through their API.
   const call = oneShot || callerFor(c.provider, { root, keys, env, fetchImpl });
   if (!call) return { ok: false, why: `fournisseur ${c.provider} non géré`, model: c.model, provider: c.provider };
+  // Placement prompt of the case (0.174.0): appended after the request, read
+  // at each call; the JSON contract above keeps priority and parse() is unchanged.
+  let routing = null;
+  try { routing = JSON.parse(fs.readFileSync(path.join(root, 'model-routing.json'), 'utf8')); } catch { /* no file */ }
+  const placed = directCallPrompt(routing, CLASSIFIER_SLOT);
+  const sent = prompt + placed.block;
+  const trace = placed.trace.length ? { slotPrompts: placed.trace } : {};
   let why = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const r = await call(prompt, { model: c.model, timeoutMs, env });
+    const r = await call(sent, { model: c.model, timeoutMs, env });
     if (!r.ok) { why = r.why || 'échec'; continue; }
     const value = parse(r.text);
-    if (value) return { ok: true, value, model: c.model, provider: c.provider };
+    if (value) return { ok: true, value, model: c.model, provider: c.provider, ...trace };
     why = `réponse non conforme (« ${String(r.text).slice(0, 80)} »)`;
   }
-  return { ok: false, why: `${c.model} : ${why}`, model: c.model, provider: c.provider };
+  return { ok: false, why: `${c.model} : ${why}`, model: c.model, provider: c.provider, ...trace };
 }
 
 /**
@@ -281,11 +292,11 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
   const choices = classifierChoices(root, { generic, exploitation, design });
   const r = await askClassifier({ root, prompt: classificationPrompt(text, fixedForModel, choices), parse: (t) => parseClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
   if (!r.ok) {
-    record(logsDir, { project, entry, provider: r.provider || null, model: r.model || null, ok: false, why: r.why, fixed: fixedForModel });
+    record(logsDir, { project, entry, provider: r.provider || null, model: r.model || null, ok: false, why: r.why, fixed: fixedForModel, ...traced(r) });
     return { failed: true, why: r.why, explicit: !!want.pipeline, fixed: fixedForModel };
   }
   const v = r.value;
-  record(logsDir, { project, entry, provider: r.provider, model: r.model, ok: true, model_result: v, fixed: fixedForModel });
+  record(logsDir, { project, entry, provider: r.provider, model: r.model, ok: true, model_result: v, fixed: fixedForModel, ...traced(r) });
   return {
     pipeline: v.pipeline, mode: v.mode, kind: v.kind, explicit: !!want.pipeline, confidence: 'model',
     reasons: [`${r.model} : ${v.raison || 'sans raison'}`], classifier: `model:${r.model}`,
@@ -355,7 +366,7 @@ export async function classifyTask({ root, logsDir, task, fixed = {}, oneShot = 
   const fixedForModel = { ...(want.pipeline ? { pipeline: want.pipeline } : {}), ...(want.mode ? { mode: want.mode } : {}) };
   const choices = classifierChoices(root, { generic: genericFor(root, task.projet), exploitation: exploitationFor(root, task.projet), design: designFor(root, task.projet) });
   const r = await askClassifier({ root, prompt: routingTaskPrompt(task, fixedForModel, choices), parse: (t) => parseTaskClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
-  record(logsDir, { project: task.projet || null, entry: 'routage-tache', provider: r.provider || null, model: r.model || null, ok: r.ok, ...(r.ok ? { model_result: r.value } : { why: r.why }), fixed: fixedForModel });
+  record(logsDir, { project: task.projet || null, entry: 'routage-tache', provider: r.provider || null, model: r.model || null, ok: r.ok, ...(r.ok ? { model_result: r.value } : { why: r.why }), fixed: fixedForModel, ...traced(r) });
   if (!r.ok) return { failed: true, why: r.why, model: r.model || null };
   return { ...r.value, classifier: `model:${r.model}`, model: r.model };
 }
@@ -376,6 +387,6 @@ export async function chooseOption({ root, logsDir, question, request, options, 
     return ids.includes(id) ? { id, raison: String(j.raison || '').slice(0, 300) } : null;
   };
   const r = await askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, timeoutMs, env });
-  record(logsDir, { project, entry: 'choix', question: question.slice(0, 200), options: ids, provider: r.provider || null, model: r.model || null, ok: r.ok, ...(r.ok ? { model_result: r.value } : { why: r.why }) });
+  record(logsDir, { project, entry: 'choix', question: question.slice(0, 200), options: ids, provider: r.provider || null, model: r.model || null, ok: r.ok, ...(r.ok ? { model_result: r.value } : { why: r.why }), ...traced(r) });
   return r.ok ? { ok: true, id: r.value.id, raison: r.value.raison, model: r.model } : { ok: false, why: r.why };
 }

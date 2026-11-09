@@ -50,6 +50,7 @@ import { splitTodoLines } from './todo-capture.mjs';
 import { chefDiscussion } from './chef-discussion.mjs';
 import { matchOptionKey } from './pause-diagnosis.mjs';
 import { readChefV3, writeChefV3 } from './pipeline-tuning.mjs';
+import { directCallPrompt } from './slot-prompts.mjs';
 
 export const CHEF_SLOT = 'routage.chef';
 /** Decision 2 (2026-10-19): the chef's single turn runs on Sonnet 5.5 unless the case says otherwise. */
@@ -249,7 +250,11 @@ export async function runChefTurn({ root, logsDir = path.join(root, 'logs'), mes
   const kase = chefCase(root);
   const callFn = call || ((p, o) => callChefModel(p, { ...o, env }));
   const ctx = context ?? compactContext(root, { logsDir });
-  const prompt = chefPrompt({ context: ctx, message: direct.rest, now });
+  // Placement prompt of the case (0.174.0): after the message, the chef's own
+  // rules keep priority; the plan block is still extracted and repaired by the code.
+  const placed = directCallPrompt(readJson(path.join(root, 'model-routing.json')), CHEF_SLOT, { model: `${kase.provider === 'claude' ? 'anthropic' : kase.provider}:${kase.model}` });
+  const sp = placed.trace.length ? { slotPrompts: placed.trace } : {};
+  const prompt = chefPrompt({ context: ctx, message: direct.rest, now }) + placed.block;
   const attempts = [];
   const ask = async (p, why) => {
     let refusals = 0, exits = 0;
@@ -264,7 +269,7 @@ export async function runChefTurn({ root, logsDir = path.join(root, 'logs'), mes
     }
   };
   const first = await ask(prompt, 'tour du chef');
-  if (first.parked) return { path: 'model', parked: first.parked, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ms: Date.now() - t0, facts: parkedText(first.parked) };
+  if (first.parked) return { path: 'model', parked: first.parked, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ...sp, ms: Date.now() - t0, facts: parkedText(first.parked) };
   let ex = extractPlan(first.r.text);
   const texts = userTexts || [message];
   const opts = { projects, conductor, userTexts: texts, runInfo: runInfoFrom(logsDir), pending: pendingFor(logsDir) };
@@ -275,18 +280,18 @@ export async function runChefTurn({ root, logsDir = path.join(root, 'logs'), mes
     retried = ex.ok ? rep.retry.problems.map(p => p.why) : [ex.why];
     const fix = ex.ok ? rep.retry.prompt : `[CHEF_V3] CORRECTION DU PLAN. ${ex.why}. Réponds de nouveau, même prose, terminée par le bloc \`\`\`plan (un objet JSON ; \`{}\` s’il n’y a rien à lancer).`;
     const second = await ask(`${prompt}\n\n# Ta réponse précédente\n\n${first.r.text}\n\n${fix}`, 'nouvel essai du plan');
-    if (second.parked) return { path: 'model', parked: second.parked, prose: ex.prose, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ms: Date.now() - t0, facts: parkedText(second.parked) };
+    if (second.parked) return { path: 'model', parked: second.parked, prose: ex.prose, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ...sp, ms: Date.now() - t0, facts: parkedText(second.parked) };
     const ex2 = extractPlan(second.r.text);
     if (ex2.ok) { ex = ex2; rep = repairPlan(ex.plan, { ...opts, final: true }); }
     else if (ex.ok) rep = repairPlan(ex.plan, { ...opts, final: true });
     else { ex = ex2; rep = null; }
   }
   if (!rep) {
-    return { path: 'model', prose: ex.prose, plan: null, repaired: null, unreadable: ex.why, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ms: Date.now() - t0,
+    return { path: 'model', prose: ex.prose, plan: null, repaired: null, unreadable: ex.why, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ...sp, ms: Date.now() - t0,
       facts: `[Routeur] Aucune tâche lancée : le plan est resté illisible après un nouvel essai (${ex.why}). La demande passe « à traiter ».` };
   }
   const classification = await classifyItems(root, rep.items, { classify, env });
-  const out = { path: 'model', prose: ex.prose, plan: ex.plan, repaired: rep, retried, classification, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ms: Date.now() - t0 };
+  const out = { path: 'model', prose: ex.prose, plan: ex.plan, repaired: rep, retried, classification, attempts, calls: attempts.length, contextChars: ctx.length, model: kase, ...sp, ms: Date.now() - t0 };
   out.facts = factsBlock(out);
   return out;
 }
@@ -361,7 +366,7 @@ export function writeShadow(logsDir, rec) {
   writeFileAtomic(path.join(dir, `${id}.json`), JSON.stringify(full, null, 2), path.join(dir, `${id}.json.${process.pid}.tmp`));
   const it = rec.result?.repaired?.items || [];
   const line = { at: rec.at, id, request: rec.request || null, path: rec.result?.path || null, calls: rec.result?.calls ?? 0, ms: rec.result?.ms ?? null,
-    model: rec.result?.model?.model || null, retried: !!rec.result?.retried, parked: rec.result?.parked?.cause || null,
+    model: rec.result?.model?.model || null, ...(rec.result?.slotPrompts ? { slotPrompts: rec.result.slotPrompts.map(e => e.position) } : {}), retried: !!rec.result?.retried, parked: rec.result?.parked?.cause || null,
     states: it.reduce((m, x) => ({ ...m, [x.state]: (m[x.state] || 0) + 1 }), {}), classifyMs: rec.result?.classification?.ms ?? null, error: rec.error || null };
   fs.appendFileSync(path.join(dir, 'journal.ndjson'), JSON.stringify(line) + '\n');
   return full;

@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.174.0] - 2026-11-09
+
+### Added
+- (server) Placement prompts reach the four cases whose model is called directly (user decision 2026-11-09, verbatim « B. Les faire passer par le même branchement que les autres étapes, si ca ne gene pas leur execution, ou leur objectif »): `routage.classifier` (classification of an entry, of a Routage task, choice of an option), `routage.chef` (single chef turn, shadow), `kg.extraire` and `kg.juger`. Each one was examined; none is hindered: the block is the same delimited block as a pipeline step (`slotPromptBlock`), appended after the call's own contract, which keeps priority; the answer is still parsed and checked by the code (JSON of the classifier, plan block repaired by the code, closed schema and quote check of the memory); a few hundred characters more per call. Principal placement only: these calls run one model, never a second nor a synthesis. An empty prompt sends exactly the previous prompt. `DIRECT_CALL_SLOTS` and `directCallPrompt` in `scripts/slot-prompts.mjs`.
+- (server) Trace, same shape as `pipeline_step_start.slotPrompts`: `logs/pipeline-classify.ndjson` (`slotPrompts`), the chef shadow record and `journal.ndjson`, `logs/kg/extract.json` (`lastExtract`, `lastPairs`). Read at each call: no restart.
+- (server) Models page and suggested prompts unchanged: the four cases keep their prompt button (none is excluded), `docs/prompts-proposes.json` has no entry for them.
 ## [0.173.0] - 2026-11-09
 
 ### Changed
