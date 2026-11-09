@@ -449,6 +449,16 @@ export function smartMenu(d, ctx = {}) {
 
   switch (d.kind) {
     case 'test_passes':
+      // A step that reuses the Red criterion outside the Development (Incident)
+      // has no DEJA_COUVERT: the test must reproduce the defect.
+      if (ctx.coveredAllowed === false) {
+        add('corriger le test', `je relance « ${step} » avec la consigne : réécrire le test pour qu’il reproduise précisément le défaut signalé et échoue tant qu’il est présent.`,
+          { message: `CORRIGER LE TEST : ${d.cause} Réécris le test pour qu’il reproduise exactement le défaut signalé et ÉCHOUE sur le code actuel. Pas d’exception « déjà couvert » à cette étape.` });
+        if (d.repeated) approach('chercher d’abord dans le code et les journaux (Grep) les conditions exactes du défaut, puis écrire un test qui les reproduit.');
+        rec = d.repeated ? ['changer d’approche', 'le même test passant a été refusé à chaque essai : il faut d’abord établir les conditions exactes du défaut.']
+          : ['corriger le test', 'c’est le test qui ne reproduit pas le défaut : le corriger agit directement sur la cause.'];
+        break;
+      }
       add('corriger le test', `je relance « ${step} » avec la consigne : réécrire le test pour qu’il vérifie précisément le comportement qui manque et échoue tant qu’il n’est pas codé ; si ce comportement existe déjà, le déclarer DEJA_COUVERT avec la preuve (fichier:ligne ou commit).`,
         { message: `CORRIGER LE TEST : ${d.cause} Réécris le test pour qu’il vérifie exactement le comportement demandé et ÉCHOUE sur le code actuel. Si le comportement existe déjà dans le code, écris DEJA_COUVERT en tête de l’artefact avec la preuve (fichier:ligne du code de production, ou commit).` });
       if (d.repeated) approach('chercher d’abord dans le code (Grep) où ce comportement est implémenté ; s’il existe, déclarer DEJA_COUVERT avec cette preuve ; sinon écrire un test qui cible l’écart précis trouvé.');

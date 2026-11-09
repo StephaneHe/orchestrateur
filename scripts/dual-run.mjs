@@ -93,8 +93,40 @@ function postNotify(root, project, text) {
   });
 }
 
-function branchPrompt(prompt, role, run, mode) {
+/**
+ * Pipeline step: where the branch writes the step's artefact — the same relative
+ * place in ITS copy (git-ignored by the common info/exclude). null if the
+ * artefact is not inside the project (it then goes in the branch's answer).
+ */
+export function branchArtefact(prompt, projectPath, wt) {
+  const from = (/^ARTEFACT=(.+)$/m.exec(String(prompt || '')) || [])[1]?.trim();
+  if (!from) return null;
+  const rel = path.relative(projectPath, from);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return { from, to: path.join(wt, rel).replace(/\\/g, '/') };
+}
+
+/**
+ * Branch of a pipeline step: the step's instructions hold as written (its
+ * artefact path points to the branch copy), nothing in this block contradicts
+ * them; the synthesis then writes the step's result in the real repository.
+ */
+function stepBranchPrompt(prompt, role, other, run, mode, step) {
+  const a = step.artefact;
+  const text = a ? prompt.split(a.from).join(a.to) : prompt;
+  return `${text}\n\n---\n[MODE DOUBLE — branche « ${role} », exécution ${run}, étape de pipeline]\n` +
+    `Un autre model (branche « ${other} ») fait la même étape en parallèle, sans que vous voyiez le travail l'un de l'autre ; ensuite le principal relit les deux et écrit le résultat de l'étape dans le dépôt réel. ` +
+    (mode === 'action'
+      ? `Tu travailles dans une COPIE ISOLÉE du dépôt (git worktree) : fais l'étape ICI comme le disent ses consignes ci-dessus (modifie, teste), et suis sa règle de commit : ne commite pas, sauf si l'étape elle-même le demande (Livrer) — l'orchestrateur fige ta copie à la fin de ton tour pour la relecture. Ne pousse rien et ne touche pas au dépôt d'origine. `
+      : `C'est une étape de JUGEMENT : lis, analyse, ne modifie aucun fichier du projet. `) +
+    (a ? `Ton artefact (ARTEFACT= ci-dessus) est dans TA copie, à la même place que dans le dépôt, hors de git : écris-le là, comme le demande l'étape ; la relecture lira les deux artefacts. `
+      : `L'artefact de l'étape n'a pas de place dans ta copie : mets son contenu COMPLET dans ta réponse finale ; la relecture l'écrira. `) +
+    `Les vérifications de l'orchestrateur annoncées ci-dessus portent sur le résultat de la relecture. Termine par un résumé clair de ce que tu as fait et de tes choix.`;
+}
+
+export function branchPrompt(prompt, role, run, mode, step = null) {
   const other = role === 'principal' ? 'second' : 'principal';
+  if (step) return stepBranchPrompt(prompt, role, other, run, mode, step);
   return `${prompt}\n\n---\n[MODE DOUBLE — branche « ${role} », exécution ${run}]\n` +
     (mode === 'action'
       ? `Tu travailles dans une COPIE ISOLÉE du dépôt (git worktree). Un autre model (branche « ${other} ») traite la même demande en parallèle, ` +
@@ -105,14 +137,16 @@ function branchPrompt(prompt, role, run, mode) {
     `Termine par un résumé clair de ce que tu as fait et de tes choix.`;
 }
 
-function synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand }) {
+export function synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand, step = null }) {
   const lines = [];
+  const artefact = step ? (step.artefact || 'le fichier ARTEFACT= de l’étape') : null;
   lines.push(`[RELECTURE DOUBLE — exécution ${run}]`);
   lines.push(`Demande d'origine :\n${prompt}\n`);
   lines.push(`La demande a été traitée EN PARALLÈLE et INDÉPENDAMMENT par deux models. Tu es le model PRINCIPAL : relis les deux résultats et produis le résultat FINAL en prenant le meilleur des deux.`);
   for (const b of branches) {
     lines.push(`\n### Branche « ${b.role} » — ${b.provider}/${b.model} — ${b.ok ? 'terminée' : `ÉCHEC : ${b.why}`}`);
     lines.push(`- résumé de la branche : ${path.join(dir, `${b.role}.result.md`)}`);
+    if (step && b.artefact) lines.push(`- artefact de la branche : ${b.artefact}`);
     if (mode === 'action') {
       lines.push(`- différences par rapport au point de départ : ${path.join(dir, `${b.role}.diff`)}`);
       if (b.gitBranch) lines.push(`- BRANCHE_${b.role === 'principal' ? 'PRINCIPALE' : 'SECONDE'}=${b.gitBranch} (branche git locale, lisible et fusionnable depuis le dépôt)`);
@@ -120,6 +154,22 @@ function synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand
   }
   if (failed.length) {
     lines.push(`\n⚠ ATTENTION : ${failed.map(b => `la branche « ${b.role} » (${b.model}) a échoué — ${b.why}`).join(' ; ')}. Fais la relecture avec ce qui existe, et COMMENCE ta réponse par cet avertissement, pour que l'utilisateur en soit prévenu.`);
+  }
+  if (step) {
+    // Pipeline step: the step's own rules (artefact, commit) hold for the synthesis too.
+    if (mode === 'action') {
+      lines.push(`\nÀ faire, dans le dépôt réel (dossier courant), en suivant les consignes de l'étape (demande d'origine ci-dessus) :`);
+      lines.push(`1. compare les deux versions (fichiers .diff, branches git, artefacts des branches) ;`);
+      lines.push(`2. construis la version finale dans la copie de travail, sans commit : reprends les fichiers de la meilleure (git checkout <branche> -- <fichier>, git cherry-pick --no-commit <commit>), combine-les, ou réécris ce qui doit l'être ;`);
+      lines.push(`3. ${testCommand ? `lance la suite de tests (${testCommand}) : elle doit passer ;` : 'vérifie que tout fonctionne (tests du projet s\'il y en a) ;'}`);
+      lines.push(`4. écris l'artefact de l'étape, ${artefact}, en prenant le meilleur des artefacts des branches ;`);
+      lines.push(`5. commite seulement si les consignes de l'étape le demandent (étape Livrer) ; sinon ne commite pas : l'orchestrateur vérifie l'étape sur la copie de travail. Jamais de git push ;`);
+      lines.push(`6. ne supprime pas les branches dual/… : l'orchestrateur les archive et les nettoie après toi.`);
+    } else {
+      lines.push(`\nC'est une étape de JUGEMENT : ne modifie aucun fichier du projet. Écris l'artefact de l'étape, ${artefact}, au format demandé par l'étape, en prenant le meilleur des deux artefacts.`);
+    }
+    lines.push(`\nTermine OBLIGATOIREMENT ta réponse finale (pas l'artefact : son format est celui de l'étape) par une section « ## Synthèse double » qui dit, pour chaque branche, ce que tu as retenu, ce que tu as écarté, et POURQUOI.`);
+    return lines.join('\n');
   }
   if (mode === 'action') {
     lines.push(`\nÀ faire, dans le dépôt réel (dossier courant) :`);
@@ -315,7 +365,8 @@ export async function runDual(o) {
   const codes = await Promise.all(branches.map(b => {
     const args = [projectName, '--prompt-stdin', '--model', b.model, '--provider', b.provider,
       '--dual-branch', `${run}:${b.role}`, '--dual-cwd', b.wt, '--no-queue-if-busy'];
-    const text = branchPrompt(prompt, b.role, run, mode) + (o.stepPrompt ? `\n\n[ÉTAPE DE PIPELINE EN MODE DOUBLE] N'écris PAS le fichier ARTEFACT= ci-dessus (l'autre branche le ferait aussi) : mets son contenu COMPLET dans ta réponse finale. La relecture écrira l'artefact.` : '')
+    b.step = o.stepPrompt ? { artefact: branchArtefact(prompt, project.path, b.wt) } : null;
+    const text = branchPrompt(prompt, b.role, run, mode, b.step)
       + (o.slotPrompts?.[b.role] || '');   // placement prompt of this branch (0.168.0), added last
     const input = (o.imagePaths?.length || o.videoPaths?.length)
       ? JSON.stringify({ prompt: text, attachmentPaths: o.imagePaths || [], videoPaths: o.videoPaths || [] }) : text;
@@ -335,6 +386,12 @@ export async function runDual(o) {
     b.log = path.join(dir, `${b.role}.jsonl`);
     const resultText = (typeof log.result?.result === 'string' && log.result.result.trim().length >= 20 ? log.result.result : log.lastText) || (b.ok ? '(aucun texte)' : `ÉCHEC : ${b.why}`);
     fs.writeFileSync(path.join(dir, `${b.role}.result.md`), `# Branche « ${b.role} » — ${b.provider}/${b.model}\n\n${resultText}\n`);
+    // The artefact written in the branch copy is kept: the copy is removed after the synthesis.
+    const ba = b.step?.artefact?.to;
+    if (ba && fs.existsSync(ba)) {
+      const keep = path.join(dir, `${b.role}.artefact.${path.basename(ba)}`);
+      try { fs.copyFileSync(ba, keep); b.artefact = keep.replace(/\\/g, '/'); } catch {}
+    }
     if (mode === 'action' && fs.existsSync(b.wt)) {
       git(b.wt, ['add', '-A']);
       if (git(b.wt, ['status', '--porcelain']).out) {
@@ -406,7 +463,8 @@ export async function runDual(o) {
   // ── 4. Relecture par le principal, dans le vrai dépôt ────────────────────
   let testCommand = null;
   try { testCommand = JSON.parse(fs.readFileSync(path.join(project.path, '.orchestrateur', 'pipeline.json'), 'utf8')).testCommand || null; } catch {}
-  const synth = synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand }) + (o.slotPrompts?.relecture || '');
+  const stepArtefact = o.stepPrompt ? ((/^ARTEFACT=(.+)$/m.exec(prompt) || [])[1]?.trim() || null) : null;
+  const synth = synthesisPrompt({ prompt, run, mode, dir, branches, failed, testCommand, step: o.stepPrompt ? { artefact: stepArtefact } : null }) + (o.slotPrompts?.relecture || '');
   fs.writeFileSync(path.join(dir, 'relecture.prompt.md'), synth);
   const rArgs = [projectName, '--prompt-stdin', '--model', principal.model, '--provider', principal.provider, '--dual-synthesis', run, '--no-queue-if-busy', ...(o.synthesisArgs || [])];
   if (callbackProject) rArgs.push('--callback', callbackProject);

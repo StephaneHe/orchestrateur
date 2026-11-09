@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.170.1] - 2026-11-09
+
+### Fixed
+- (server) The three step-instruction defects listed in `docs/PROMPTS-PROPOSES.md` (v0.169.1) are fixed: each step's instructions now say the same thing as its criterion (user decision, 2026-11-09: "Corriges les defauts du code").
+- (server) Incident, step 5a (reproducing test): the prompt reused the Development's 4a text and offered the DEJA_COUVERT exception, which the step's criterion refuses. Kept consistent with decision Q10 « A », whose scope is the Development's items (a behaviour the existing code already provides is accepted there, unchanged): an Incident's test must reproduce the reported defect, so a test that passes is still refused, and the prompt now says so. One predicate, `acceptsCovered(step)`, is used by the prompt, the criterion and the pause menu of a passing test (which no longer suggests DEJA_COUVERT in an Incident either).
+- (server) Internal research (Explorer, Lire, Synthétiser): the sources line asked for URLs, while the criterion only counts project files; it now asks for project files cited by their path. The web research is unchanged.
+- (server) Dual mode in a pipeline step: each branch was told « commite dans cette copie » and « n'écris PAS le fichier ARTEFACT= », the step the opposite; the synthesis was told to commit (and to `git merge`) at every step. Now the branch receives the step's instructions with its artefact path pointing to the same place in its own copy (git-ignored), writes it there, and commits only when the step says so (Livrer); its artefact is kept in `logs/dual/<run>/<role>.artefact.<name>` and given to the synthesis, which follows the step's rules: final version built without commit (`git checkout <branch> -- <file>`, `git cherry-pick --no-commit`), the real artefact written, a commit only when the step asks for it. Checked on every step of every pipeline that can run in dual mode. Dual mode outside a pipeline is unchanged.
+- Test: suite `_test_prompt_criteria_coherence.mjs`. No restart needed (engine and dispatch).
+
 ## [0.170.0] - 2026-11-09
 
 ### Added

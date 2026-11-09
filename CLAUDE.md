@@ -2034,6 +2034,14 @@ le meilleur des 2 ».
   - dépôt non propre → 65.
 
   Codes de fin : 0 relecture faite, 2 pause (le principal a échoué).
+- **Dans une étape de pipeline** (0.170.1, « Corriges les defauts du code ») :
+  la branche reçoit les consignes de l'étape sans rien de contraire
+  (`branchPrompt(…, step)`) : son `ARTEFACT=` pointe à la même place dans SA
+  copie (ignorée par git, gardée en `logs/dual/<run>/<rôle>.artefact.<nom>`),
+  elle ne commite que si l'étape le demande ; la relecture
+  (`synthesisPrompt(…, step)`) écrit l'artefact réel, sans commit hors Livrer.
+  Hors pipeline : inchangé. Recette : `_test_prompt_criteria_coherence.mjs`
+  (toutes les étapes qui peuvent tourner en double).
 - **Exécution interrompue** (parent tué) : au lancement double suivant sur le
   même projet, `recoverInterrupted()` archive chaque branche `dual/*` restante
   (non commité compris) en `logs/dual/<run>/<rôle>.interrupted.diff`, supprime

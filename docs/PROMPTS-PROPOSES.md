@@ -147,11 +147,11 @@ Toutes les étapes du Routage finissent par la règle de méthode des identifian
 | Second avis | `design.second-avis` | J | second-avis.json | examen indépendant (critiques retirées) | même JSON |
 | Livrer | `design.livrer` → `dev.livrer` | L | livraison.md | Livrer | idem |
 
-### Incohérences déjà présentes dans le code (relevées, non corrigées)
+### Incohérences relevées dans le code (1 à 3 corrigées en 0.170.1)
 
-1. `incident` « corriger-rouge » reprend le texte 4a qui propose l’exception `DEJA_COUVERT`, que le critère refuse dans ce pipeline. La proposition pour `dev.rouge.bugfix` le dit.
-2. Recherche interne : la consigne de sources dit « chacune avec son URL », alors que seuls les chemins comptent. Les propositions de `recherche.rechercher.interne` et `recherche.lire` le disent.
-3. Mode double : la branche reçoit « commite dans cette copie » et « n’écris pas l’artefact », alors que la consigne d’étape dit l’inverse. Les prompts proposés ne tranchent pas ce point (c’est au code de le faire).
+1. `incident` « corriger-rouge » reprend le texte 4a qui propose l’exception `DEJA_COUVERT`, que le critère refuse dans ce pipeline. La proposition pour `dev.rouge.bugfix` le dit. **Corrigé en 0.170.1** : la consigne (et le menu de pause) de l’Incident dit que le test doit reproduire le défaut, sans exception ; le Développement garde l’exception (décision Q10 « A »).
+2. Recherche interne : la consigne de sources dit « chacune avec son URL », alors que seuls les chemins comptent. Les propositions de `recherche.rechercher.interne` et `recherche.lire` le disent. **Corrigé en 0.170.1** : la consigne demande des fichiers du projet cités par leur chemin.
+3. Mode double : la branche reçoit « commite dans cette copie » et « n’écris pas l’artefact », alors que la consigne d’étape dit l’inverse. Les prompts proposés ne tranchent pas ce point (c’est au code de le faire). **Corrigé en 0.170.1** : la branche écrit l’artefact dans sa propre copie et ne commite que si l’étape le demande ; la relecture suit les règles de l’étape.
 4. Cases affichées mais jamais utilisées par une étape : liste en §6, « Cases sans prompt proposé ».
 
 ## 3. Bonnes pratiques et sources

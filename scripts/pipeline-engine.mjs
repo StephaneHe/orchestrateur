@@ -758,7 +758,7 @@ export function resumeMessagesBlock(messages) {
   return L.join('\n');
 }
 
-function stepPrompt(ctx, step, extra) {
+export function stepPrompt(ctx, step, extra) {
   const { run, pipeline, artDir, cfg } = ctx;
   const art = (f) => path.join(artDir, f).replace(/\\/g, '/');
   const L = [];
@@ -829,7 +829,8 @@ function stepPrompt(ctx, step, extra) {
       L.push(`Tu ne modifies QUE des fichiers de test (motifs : ${(cfg.testGlobs || []).join(', ')}). Aucun code de production.`);
       L.push(`Après ton tour, l'orchestrateur lance ${T} : elle doit ÉCHOUER, à cause de ton test.`);
       L.push(`Écris ${art('rouge.md')} : le nom du test, le fichier, et pourquoi il échoue aujourd'hui.`);
-      L.push(`Exception : si ce comportement est DÉJÀ assuré par le code existant (tout test fidèle ${ctx.item ? 'à l’item' : 'à la demande'} passe d’emblée), ne fausse jamais le test pour le faire échouer. Garde ce test fidèle comme documentation (il doit être écrit dans CE tour, même si tu l’avais écrit lors d’un essai précédent), écris le mot DEJA_COUVERT en tête de rouge.md, puis la PREUVE : le commit (hash) et/ou le fichier:ligne du code de production qui l’implémente déjà. L’orchestrateur vérifie la preuve, que seuls des tests ont changé et que toute la suite passe ; ${ctx.item ? 'il coche l’item sans 4b ni 4c' : 'il passe alors directement à la revue, sans 4b'}, et la Revue jugera le test.`);
+      if (acceptsCovered(step)) L.push(`Exception : si ce comportement est DÉJÀ assuré par le code existant (tout test fidèle ${ctx.item ? 'à l’item' : 'à la demande'} passe d’emblée), ne fausse jamais le test pour le faire échouer. Garde ce test fidèle comme documentation (il doit être écrit dans CE tour, même si tu l’avais écrit lors d’un essai précédent), écris le mot DEJA_COUVERT en tête de rouge.md, puis la PREUVE : le commit (hash) et/ou le fichier:ligne du code de production qui l’implémente déjà. L’orchestrateur vérifie la preuve, que seuls des tests ont changé et que toute la suite passe ; ${ctx.item ? 'il coche l’item sans 4b ni 4c' : 'il passe alors directement à la revue, sans 4b'}, et la Revue jugera le test.`);
+      else L.push('Ici, le test doit REPRODUIRE le défaut signalé : il échoue tant que le défaut est présent. Aucune exception « déjà couvert » dans ce pipeline : un test qui passe d’emblée est refusé. Si tu ne parviens pas à reproduire le défaut, ne fausse pas le test : écris-le dans rouge.md, avec ce que tu as essayé.');
       break;
     case 'rouge-vert':
       if (ctx.item) L.push(`Item de la liste de tests à traiter MAINTENANT, et lui seul (tests.md) : « ${ctx.item.text} ». Ne traite pas les items suivants : ils auront leur propre test.`);
@@ -1115,7 +1116,10 @@ function catalogStepPrompt(L, ctx, step, art, T) {
     L.push('Ne commite pas (l’étape de livraison le fera).');
   }
   if (c.sections?.length) L.push(`L'artefact doit contenir les sections « ${c.sections.map(s => `## ${s}`).join(' », « ')} ».`);
-  if (c.minSources) L.push(`Au moins ${c.minSources} source(s) distincte(s), chacune avec son URL (https://…).`);
+  // Same count as the criterion: project files only when `sourcesFiles` (internal research).
+  if (c.minSources) L.push(c.sourcesFiles
+    ? `Au moins ${c.minSources} source(s) distincte(s) du projet, chacune citée par son chemin entre accents graves (\`chemin/relatif\`) : seuls les fichiers du projet comptent.`
+    : `Au moins ${c.minSources} source(s) distincte(s), chacune avec son URL (https://…).`);
   if (c.citedPaths) L.push('Cite les fichiers du projet entre accents graves (`chemin/relatif`) : chaque chemin cité doit exister.');
   if (step.jsonExample) L.push(`Format exact : ${step.jsonExample}`);
   if (mediaKind) {
@@ -2729,6 +2733,14 @@ function coveredLabel(i) {
   const proof = proofText(i.proof);
   return `${i.n ? `n° ${i.n} ` : ''}« ${i.text} »${proof ? ` (preuve : ${proof})` : ''}`;
 }
+/**
+ * DEJA_COUVERT (decision Q10 « A ») belongs to the Development pipeline's own
+ * test steps, not to catalog steps that reuse their criterion (an Incident
+ * reproduction must fail). One predicate for the prompt, the criterion and the pause menu.
+ */
+export function acceptsCovered(step) {
+  return !step?.crit && (step?.id === 'rouge' || step?.id === 'rouge-vert');
+}
 const COVERED_HINT ='si le comportement existe déjà dans le code, garde ce test fidèle (il passe), écris DEJA_COUVERT en tête de rouge.md avec la preuve : le commit et/ou le fichier:ligne du code de production qui l’implémente déjà';
 
 /**
@@ -2799,9 +2811,7 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
 function checkCriteria(ctx, step, before, after) {
   // Catalogue (phase 6) : critères génériques, ou critère du Développement réutilisé.
   if (!step.crit && (step.checks || step.kind)) return checkCatalogCriteria(ctx, step, before, after);
-  // DEJA_COUVERT belongs to the Development pipeline's own 4a, not to catalog
-  // steps that reuse its criterion (an Incident reproduction must fail).
-  const devRouge = !step.crit && step.id === 'rouge';
+  const devRouge = acceptsCovered(step);
   if (step.crit) step = { ...step, id: step.crit };
   const { cwd, cfg } = ctx;
   const changed = changedFiles(before, after);
@@ -3590,7 +3600,7 @@ export async function runPipeline(o) {
     const slotInfo = sid && stepDefs[sid]?.chain?.length ? resolveCase(readAssignments(root), stepDefs[sid].chain) : null;
     const mctx = { step, slot: input.slot || slotInfo?.slot || null, model: input.model || slotInfo?.model || null,
       delivered: (state.delivered || []).length, hasLock: fs.existsSync(path.join(cwd, 'package-lock.json')), durationText: fmtDur(limits.runMs),
-      modelDelivered: !!state.modelDeliver, ...menuCtx };
+      modelDelivered: !!state.modelDeliver, ...(sid && stepDefs[sid]?.crit ? { coveredAllowed: acceptsCovered(stepDefs[sid]) } : {}), ...menuCtx };
     let menu = fixMenu(d, smartMenu(d, mctx));
     // Anti-loop of a delivery step (0.140.0): the same error of Livrer twice in a
     // row never offers again the option already answered on it. A stale version
