@@ -1,7 +1,14 @@
 package com.orchestrateur.ui.models
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +48,9 @@ fun StepsTab(st: ModelsState) {
     }
     val p = r.pipeline(st.pipeline) ?: r.pipelines.firstOrNull() ?: return
     SlotPromptDialogs(st)
+    val only = st.suggOnly
+    val shown = p.flow.filter { nodeVisible(r, p, it, only) }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ListPadding) {
         st.error?.let { e -> item { ErrorLine(e) } }
         st.gapNotice?.let { n -> item { Card { Body(n, Ok) } } }
@@ -75,7 +85,16 @@ fun StepsTab(st: ModelsState) {
             if (reco.report != null) item { RecoBox(st, reco) }
         }
         item {
-            ChipRow(r.pipelines.map { it.id to "${it.icon} ${it.label} ${tabCount(r, it.id)}".trim() }, p.id) { st.pipeline = it }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(only, role = Role.Checkbox) { st.suggOnly = it }.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(only, onCheckedChange = null)
+                Text(SUGG_FILTER, color = Palette.Fg1, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+            }
+        }
+        item {
+            ChipRow(r.pipelines.map { it.id to "${it.icon} ${it.label} ${tabCount(r, it.id)}${tabMark(r, it.id, only)}".trim() }, p.id) { st.pipeline = it }
         }
         item {
             Card {
@@ -96,14 +115,15 @@ fun StepsTab(st: ModelsState) {
             }
         }
         item { Banner(r, p) }
-        items(p.flow, key = { n -> "${p.id}:" + when (n) { is FlowNode.Loop -> "loop:${n.id}"; is FlowNode.StepNode -> n.step.id } }) { n ->
+        if (only && shown.isEmpty()) item { Card { Dim(SUGG_EMPTY) } }
+        items(shown, key = { n -> "${p.id}:" + when (n) { is FlowNode.Loop -> "loop:${n.id}"; is FlowNode.StepNode -> n.step.id } }) { n ->
             when (n) {
                 is FlowNode.StepNode -> StepCard(st, p, n.step)
                 is FlowNode.Loop -> LoopCard(st, p, n)
             }
         }
         val loops = loopsLines(p, r.pipelines)
-        if (loops.isNotEmpty()) item {
+        if (loops.isNotEmpty() && !only) item {
             Card {
                 Body("Boucles, retours et renvois", weight = FontWeight.SemiBold)
                 loops.forEach { Dim(it, Palette.Fg1) }
@@ -116,6 +136,8 @@ fun StepsTab(st: ModelsState) {
                 }
             }
         }
+    }
+    SuggUndoBar(st, Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -145,7 +167,9 @@ private fun LoopCard(st: ModelsState, p: Pipeline, n: FlowNode.Loop) = Column {
         Dim(n.what, Palette.Fg1)
         incomingFrom(p, n.id).forEach { Dim("⟲ point de retour depuis $it") }
     }
-    n.steps.forEach { s -> Column(Modifier.padding(start = 10.dp)) { StepCard(st, p, s) } }
+    val r = st.routing
+    n.steps.filter { s -> !st.suggOnly || (r != null && stepHasPending(r, p.id, s)) }
+        .forEach { s -> Column(Modifier.padding(start = 10.dp)) { StepCard(st, p, s) } }
     val names = stepsOf(p).associate { it.id to "${it.n} ${it.title}" }
     Dim("    ↺ ${names[n.backFrom] ?: n.backFrom} → ${names[n.backTo] ?: n.backTo} : ${n.backLabel}", Palette.Accent)
 }
@@ -187,10 +211,11 @@ private fun StepCard(st: ModelsState, p: Pipeline, s: Step) {
                 val e = r.assignments["$slotId.${v.id}"] ?: a
                 if (e == null) "○" else PSHORT[e.provider] ?: e.provider
             }
-            PillButton("${if (open) "▾" else "▸"} ◇ Variantes (${s.variants.size})  $dots", color = Palette.Fg1) {
+            val varSugg = if (variantsPending(r, p.id, s)) " · suggestion" else ""
+            PillButton("${if (open) "▾" else "▸"} ◇ Variantes (${s.variants.size})  $dots$varSugg", color = Palette.Fg1) {
                 if (open) st.openVariants.remove(slotId) else st.openVariants.add(slotId)
             }
-            if (open) s.variants.forEach { v ->
+            if (open) s.variants.filter { !st.suggOnly || slotHasPending(r, "$slotId.${it.id}") }.forEach { v ->
                 val vid = "$slotId.${v.id}"
                 Column(Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

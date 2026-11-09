@@ -48,6 +48,11 @@ class ModelsState {
     var edit by mutableStateOf<PromptEdit?>(null)
     /** Pending menu choice that would remove placement prompts (asked first). */
     var removal by mutableStateOf<PendingRemoval?>(null)
+    /** « Seulement les cases avec une suggestion en attente » (0.170.0). */
+    var suggOnly by mutableStateOf(false)
+    /** Last suggestion decision, undoable for a few seconds. */
+    var undo by mutableStateOf<SuggUndo?>(null)
+    private var undoSeq = 0L
 
     val pipelineLabels: Map<String, String> get() = routing?.pipelines?.associate { it.id to it.label } ?: emptyMap()
 
@@ -115,6 +120,52 @@ class ModelsState {
             val why = if (res.code == 404) "le serveur doit être redémarré (version ≥ 0.168.0)" else res.errorText()
             edit = edit?.copy(busy = false, error = "✕ Non enregistré : $why. Votre texte est gardé ici.")
         }
+    }
+
+    /** Suggestion and decision history of the open placement (only when the case has one). */
+    suspend fun loadSuggestion(api: Api) {
+        val e = edit ?: return
+        val r = routing ?: return
+        if (suggOf(r, e.slot, e.pos) == null) return
+        val res = api.getJson("/api/model-routing/${enc(e.slot)}/suggestions")
+        if (!res.ok) return
+        val cur = edit ?: return
+        if (cur.slot != e.slot || cur.pos != e.pos) return
+        edit = withSuggestion(cur, routing ?: r, parseSuggView(res.json, e.pos))
+    }
+
+    /** Validate (possibly edited; an existing prompt only replaced on confirmation) or refuse. */
+    suspend fun decideSuggestion(api: Api, action: String, replace: Boolean = false) {
+        val e = edit ?: return
+        val r = routing ?: return
+        if (e.busy || e.sugg == null) return
+        if (action == "validate" && !replace && validateNeedsReplace(r, e)) { edit = e.copy(askReplace = true); return }
+        edit = e.copy(busy = true, error = null, askDiscard = false)
+        val res = api.postJson("/api/model-routing/${enc(e.slot)}/suggestion", suggestionBody(e.pos, action, e.suggText, replace))
+        if (res.ok) {
+            reloadRouting(api)
+            status[e.slot] = SlotStatus("saved", decisionStatus(action, e.pos, fmtTime(Instant.now().toString())))
+            edit = null
+            undoSeq += 1
+            undo = SuggUndo(e.slot, e.pos, action, "${decisionWhat(action, e.pos)} (${routing?.slotLabel(e.slot) ?: e.slot}).", seq = undoSeq)
+        } else if (needsReplaceFromServer(res.code, res.json)) {
+            edit = edit?.copy(busy = false, askReplace = true)
+        } else {
+            val why = if (res.code == 404 && res.json.s("error") == null) "le serveur doit être redémarré (version ≥ 0.170.0)" else res.errorText()
+            edit = edit?.copy(busy = false, error = "✕ Décision non enregistrée : $why.")
+        }
+    }
+
+    suspend fun undoSuggestion(api: Api) {
+        val u = undo ?: return
+        if (u.done) return
+        val res = api.postJson("/api/model-routing/${enc(u.slot)}/suggestion", suggestionBody(u.pos, "undo"))
+        undoSeq += 1
+        undo = if (res.ok) {
+            reloadRouting(api)
+            status[u.slot] = SlotStatus("saved", undoneStatus(fmtTime(Instant.now().toString())))
+            u.copy(text = "Décision annulée : la suggestion est de nouveau en attente.", done = true, seq = undoSeq)
+        } else u.copy(text = "✕ Annulation impossible : ${res.errorText()}.", done = true, seq = undoSeq)
     }
 
     /** A menu choice: asked first when it takes placement prompts away. */

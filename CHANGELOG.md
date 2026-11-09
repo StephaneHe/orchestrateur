@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.171.0] - 2026-11-09
+
+### Added
+- (android) App 1.7.0 (versionCode 35): the suggested placement prompts of 0.170.0 on the Models screen, like the web (user agreement « oui », 2026-11-09, to the original request "Rajoutes ces promptes comme suggestion que je peux valider ou non sur la page Models"). Same routes, no server change: `suggestions` of `GET /api/model-routing`, `GET /api/model-routing/:task/suggestions`, `POST /api/model-routing/:task/suggestion`.
+- (android) The button of a placement with a pending suggestion carries a « suggestion » badge, and « écrit pour X » when the placement's model is not the one it was written for. A second's or relecture's suggestion only shows once the case has a second model.
+- (android) Full-screen editor: under the current prompt, the suggested text (editable), its justification and its sources (links open in the browser); « Valider la suggestion » (« Remplacer mon prompt » / « Garder mon prompt » asked first when the placement already has a different prompt; the server's own refusal leads to the same question) and « Refuser »; an edited suggestion counts as unsaved text (asked before discarding); the decision history of the placement, folded. After a decision, an « Annuler » bar for 10 seconds.
+- (android) A checkbox « Afficher seulement les cases qui ont une suggestion de prompt en attente », without any count: other cards, variants and loop steps are hidden, tabs with a pending suggestion get a dot, an empty pipeline says so. Not remembered between visits (the web keeps it in the browser).
+- Tests: JVM `SlotSuggestionsTest`, static suite `_test_android_prompt_suggestions.mjs`; `docs/ANDROID-PARITY.md` row 66 now "oui", the two suggestion routes leave « Routes sans écran ».
+
 ## [0.170.1] - 2026-11-09
 
 ### Fixed

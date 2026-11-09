@@ -55,6 +55,8 @@ data class Routing(
     val history: List<HistEntry>, val historyTotal: Int, val migration: Migration?,
     /** case → position (principal | second | relecture) → prompt of that placement (server ≥ 0.168.0). */
     val slotPrompts: Map<String, Map<String, SlotPrompt>> = emptyMap(),
+    /** case → position → status of its suggested prompt (server ≥ 0.170.0). */
+    val suggestions: Map<String, Map<String, SuggMeta>> = emptyMap(),
 ) {
     fun slot(id: String) = slots.firstOrNull { it.id == id }
     fun pipeline(id: String?) = pipelines.firstOrNull { it.id == id }
@@ -115,6 +117,7 @@ fun parseRouting(j: JsonElement?): Routing? {
         historyTotal = j.i("historyTotal") ?: 0,
         migration = m?.let { Migration(it.s("at"), it.a("mapped").size, it.a("lost").map { x -> "${x.s("from")} (${x.s("model") ?: "?"}) : perdue — ${x.s("reason") ?: ""}" }) },
         slotPrompts = parseSlotPrompts(j.o("slotPrompts")),
+        suggestions = parseSuggestionsMeta(j.o("suggestions")),
     )
 }
 

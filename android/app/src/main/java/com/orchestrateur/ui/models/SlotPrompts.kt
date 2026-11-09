@@ -43,7 +43,7 @@ fun modelAt(r: Routing, slot: String, pos: String): Choice? {
     return if (pos == "second") a?.second else a
 }
 
-private fun fmtChoice(c: Choice?): String? = c?.let { "${it.provider}:${it.model}" }
+internal fun fmtChoice(c: Choice?): String? = c?.let { "${it.provider}:${it.model}" }
 
 fun modelText(r: Routing, slot: String, pos: String): String = modelAt(r, slot, pos)?.let { shortModel(it) } ?: "défaut du projet"
 
@@ -67,16 +67,22 @@ fun promptPreview(text: String, n: Int = 90): String {
 }
 
 /** What the button of one placement shows. */
-data class PromptButton(val pos: String, val label: String, val model: String, val state: String, val has: Boolean, val changed: String?) {
-    val description: String get() = "${if (has) "Modifier" else "Écrire"} le prompt — $label, $model"
+data class PromptButton(
+    val pos: String, val label: String, val model: String, val state: String, val has: Boolean, val changed: String?,
+    /** Pending suggested prompt (badge « suggestion ») and the model it was written for when different. */
+    val sugg: Boolean = false, val suggFor: String? = null,
+) {
+    val description: String get() = "${if (has) "Modifier" else "Écrire"} le prompt — $label, $model${if (sugg) " — suggestion en attente" else ""}"
 }
 
 fun promptButtons(r: Routing, slot: String): List<PromptButton> = positionsOf(r, slot).map { pos ->
     val p = promptOf(r, slot, pos)
+    val sugg = suggPending(r, slot, pos)
     PromptButton(
         pos, POS_LABEL[pos] ?: pos, modelText(r, slot, pos),
         if (p != null) "📝 prompt défini « ${promptPreview(p.text)} »" else "＋ ajouter un prompt",
         p != null, modelChanged(r, slot, pos)?.let { "⚠ écrit pour $it : le model de cet emplacement a changé depuis" },
+        sugg, if (sugg) suggWrittenFor(r, slot, pos)?.let { "écrit pour $it" } else null,
     )
 }
 
@@ -97,8 +103,11 @@ fun removalText(lost: List<Pair<String, String>>, second: Boolean): String {
 data class PromptEdit(
     val slot: String, val pos: String, val initial: String, val text: String,
     val error: String? = null, val busy: Boolean = false, val askDiscard: Boolean = false,
+    /** Pending suggestion of this placement (0.170.0), its editable text, and the decision history. */
+    val sugg: SuggDetail? = null, val suggText: String = "", val askReplace: Boolean = false,
+    val suggHistory: List<HistEntry> = emptyList(),
 ) {
-    val dirty: Boolean get() = text != initial
+    val dirty: Boolean get() = text != initial || (sugg != null && suggText != sugg.text)
     val countText: String get() = "${text.length} / $PROMPT_MAX caractères${if (dirty) " · non enregistré" else ""}"
 }
 
