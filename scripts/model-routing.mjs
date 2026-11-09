@@ -28,7 +28,8 @@ import { execFile } from 'node:child_process';
 import { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS, slotsOf, applyCustom } from './model-pipelines.mjs';
 import { effectiveCustom } from './inert-custom.mjs';
 import { renameRetry } from './atomic-file.mjs';
-import { withSlotPrompt, pruneSlotPrompts, promptProblem, modelOfPosition, positionsOf } from './slot-prompts.mjs';
+import { withSlotPrompt, pruneSlotPrompts, promptProblem, modelOfPosition, positionsOf, cleanPromptText, POSITION_LABELS } from './slot-prompts.mjs';
+import { createSuggestionSource, suggestionStatus, suggestionsMeta, withDecision, withoutDecision, undoProblem } from './prompt-suggestions.mjs';
 
 export { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS };
 
@@ -159,8 +160,10 @@ export function decorateCatalog(cat, rules) {
   return cat;
 }
 
-export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalThis.fetch, env = process.env, which, catalogRules = () => null } = {}) {
+export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalThis.fetch, env = process.env, which, catalogRules = () => null, suggestionsFile = null } = {}) {
   const routingFile = path.join(root, 'model-routing.json');
+  // Suggested placement prompts (0.170.0): versioned file, shown on the page only.
+  const readSuggestions = createSuggestionSource(suggestionsFile || path.join(root, 'docs', 'prompts-proposes.json'));
   // Instance de non-régression : listes lues dans des fichiers, aucun réseau.
   const fixturesDir = env.MODEL_CATALOG_FIXTURES || null;
   let catalog = null;          // dernier catalogue servi
@@ -412,6 +415,75 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     return { ok: true, status: 200, prompt: now, changed: true, updatedAt: at };
   }
 
+  /**
+   * Suggestions of one case (0.170.0): text, justification, sources, model it
+   * was written for, status, decision — per position present in the file.
+   */
+  function suggestionDetail(slotId) {
+    const data = readRouting();
+    if (!effective(data).slots.some(s => s.id === slotId)) return { ok: false, status: 404, error: `case inconnue : ${slotId}` };
+    const sugg = readSuggestions();
+    const poss = sugg.slots[slotId] || {};
+    const positions = Object.fromEntries(Object.entries(poss).map(([pos, s]) => {
+      const d = data.suggestionDecisions?.[slotId]?.[pos] || null;
+      return [pos, { text: s.text, why: s.why, sources: s.sources, writtenFor: s.model,
+        status: suggestionStatus(s, d, data.slotPrompts?.[slotId]?.[pos]?.text), decision: d && d.hash === s.hash ? { decision: d.decision, at: d.at, by: d.by, edited: !!d.edited } : null }];
+    }));
+    const history = data.history.filter(e => e.task === slotId && String(e.role || '').startsWith('suggestion:')).reverse();
+    return { ok: true, status: 200, slot: slotId, positions, history, error: sugg.error || null };
+  }
+
+  /**
+   * Decision on a suggestion: 'validate' (the possibly edited text becomes the
+   * placement prompt through the ordinary write; an existing different prompt is
+   * replaced only with `replace: true`), 'refuse' (prompt untouched), 'undo'
+   * (last decision of the placement, within UNDO_WINDOW_MS).
+   */
+  function decideSuggestion(slotId, position, { action, text = null, replace = false, by = 'dashboard' } = {}) {
+    const data = readRouting();
+    if (!effective(data).slots.some(s => s.id === slotId)) return { ok: false, status: 404, error: `case inconnue : ${slotId}` };
+    const sugg = readSuggestions().slots[slotId]?.[position];
+    if (!sugg) return { ok: false, status: 404, error: 'aucune suggestion pour cet emplacement' };
+    const a = data.assignments[slotId] || null;
+    const who = typeof by === 'string' ? by.slice(0, 40) : 'dashboard';
+    const at = new Date().toISOString();
+    const cur = data.slotPrompts?.[slotId]?.[position] || null;
+    const decision = data.suggestionDecisions?.[slotId]?.[position] || null;
+    const log = (to) => [...data.history, { at, task: slotId, role: `suggestion:${position}`, from: null, to, by: who }].slice(-HISTORY_MAX);
+    const label = POSITION_LABELS[position] || position;
+    if (action === 'undo') {
+      const why = undoProblem(decision, cur?.text);
+      if (why) return { ok: false, status: 409, error: why };
+      let next = withoutDecision(data, slotId, position);
+      if (decision.decision === 'validated') {
+        const { [position]: _p, ...rest } = next.slotPrompts?.[slotId] || {};
+        const restored = decision.previous ? { ...rest, [position]: decision.previous } : rest;
+        const { [slotId]: _s, ...others } = next.slotPrompts || {};
+        next = { ...next, slotPrompts: Object.keys(restored).length ? { ...others, [slotId]: restored } : others };
+      }
+      writeRouting({ ...next, history: log(`suggestion ${decision.decision === 'validated' ? 'validée' : 'refusée'} : annulée (${label})`), updatedAt: at });
+      return { ok: true, status: 200, undone: decision.decision };
+    }
+    if (decision && decision.hash === sugg.hash) return { ok: false, status: 409, error: `suggestion déjà ${decision.decision === 'validated' ? 'validée' : 'refusée'}` };
+    if (action === 'refuse') {
+      const next = withDecision(data, slotId, position, { decision: 'refused', hash: sugg.hash, at, by: who });
+      writeRouting({ ...next, history: log(`suggestion refusée (${label})`), updatedAt: at });
+      return { ok: true, status: 200, decision: 'refused' };
+    }
+    if (action !== 'validate') return { ok: false, status: 400, error: `action inconnue : ${action}` };
+    if (!positionsOf(a).includes(position)) return { ok: false, status: 409, error: 'cet emplacement n’existe pas : choisissez d’abord un second model pour cette case' };
+    const finalText = cleanPromptText(text == null ? sugg.text : text);
+    const why = promptProblem(position, finalText);
+    if (why || !finalText) return { ok: false, status: 400, error: why || 'texte vide : utilisez « Refuser » pour écarter la suggestion' };
+    // A prompt the user wrote is never replaced without an explicit choice.
+    if (cur?.text && cur.text !== finalText && replace !== true) return { ok: false, status: 409, error: 'un prompt existe déjà pour cet emplacement : confirmez son remplacement', existing: true };
+    const edited = finalText !== sugg.text;
+    let next = withSlotPrompt(data, slotId, position, finalText, { model: modelOfPosition(a, position), by: `suggestion ${who}`.slice(0, 40), at });
+    next = withDecision(next, slotId, position, { decision: 'validated', hash: sugg.hash, at, by: who, edited, wrote: finalText, previous: cur });
+    writeRouting({ ...next, history: log(`suggestion validée${edited ? ' (modifiée)' : ''} (${label})${cur?.text ? ', ancien prompt remplacé' : ''}`), updatedAt: at });
+    return { ok: true, status: 200, decision: 'validated', edited, replaced: !!cur?.text, prompt: next.slotPrompts[slotId][position] };
+  }
+
   function view(historyN = 50) {
     const data = readRouting();
     const eff = effective(data);
@@ -423,6 +495,7 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
       harnessPending: HARNESS_PENDING_MSG,
       assignments: data.assignments,
       slotPrompts: data.slotPrompts || {},
+      suggestions: suggestionsMeta(readSuggestions().slots, data),
       updatedAt: data.updatedAt,
       history: data.history.slice(-historyN).reverse(),
       historyTotal: data.history.length,
@@ -651,5 +724,5 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     return decorateCatalog(catalog, catalogRules());
   }
 
-  return { view, setAssignment, setSlotPrompt, getCatalog, refresh, openrouterKey, routingFile, readRouting, effective, decideGap, gapDecisions };
+  return { view, setAssignment, setSlotPrompt, suggestionDetail, decideSuggestion, getCatalog, refresh, openrouterKey, routingFile, readRouting, effective, decideGap, gapDecisions };
 }

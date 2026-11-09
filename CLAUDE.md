@@ -2073,6 +2073,21 @@ utilse deux fois, il faut donc qu'il y ai 3 prompts distincts ».
   **L'app Android ne montre pas encore ces prompts.**
 - Recettes : `_test_slot_prompts.mjs`, HTTP `slot-prompts`, navigateur
   `slot-prompts` et `slot-prompts-mobile`.
+- **Prompts suggérés** (0.170.0, « Rajoutes ces promptes comme suggestion que je
+  peux valider ou non sur la page Models ») : source `docs/prompts-proposes.json`
+  (versionné ; `text`, `model` visé, `why`, `sources`), règles pures
+  `scripts/prompt-suggestions.mjs`. Décisions dans `model-routing.json` →
+  `suggestionDecisions[<case>][<position>]`, liées à l'empreinte du texte (une
+  suggestion traitée ne revient qu'avec un texte changé). Routes `GET
+  /api/model-routing/:task/suggestions`, `POST …/suggestion {position, action:
+  validate|refuse|undo, text?, replace?}` (`sameOriginOnly`) ; un prompt existant
+  n'est remplacé qu'avec `replace: true`. Page : badge, « écrit pour X », colonne
+  suggestion de l'éditeur, bandeau `#mr-undo`, filtre `.mr-sugg-only` (sans
+  nombre). **Une suggestion n'est jamais lue par le moteur** : seule une
+  suggestion validée, devenue `slotPrompts`, sert. L'app Android ne les montre
+  pas encore. Recettes : `_test_prompt_suggestions.mjs`, HTTP
+  `prompt-suggestions`, navigateur `prompt-suggestions` et
+  `prompt-suggestions-mobile`.
 
 ## Pipelines obligatoires — phase 2 : outillage NVIDIA / OpenRouter (0.47.0)
 

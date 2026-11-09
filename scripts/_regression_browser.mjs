@@ -2356,6 +2356,75 @@ export async function browserChecks(sb, t) {
       fs.rmSync(routingPath, { force: true });
       await setHash(page, '#/');
     });
+    // 0.170.0 — « Rajoutes ces promptes comme suggestion que je peux valider ou non sur la page Models ».
+    await check(B, 'prompt-suggestions', 'Prompts suggérés : badge « suggestion » sur l’emplacement, « écrit pour X » si le model diffère, éditeur avec texte suggéré, justification et sources à côté du prompt actuel, Valider (modifiable) et Annuler, Refuser sans toucher au prompt actuel, prompt existant jamais remplacé sans confirmation, historique, suggestion du second à l’ajout du second model, filtre sans nombre', async () => {
+      if (!(await hasModels(page))) NA('vue absente de cet état du code');
+      const routingPath = path.join(sb.root, 'model-routing.json');
+      fs.rmSync(routingPath, { force: true });
+      if (!(await api('/api/model-routing')).suggestions) NA('suggestions de prompts absentes de cet état du code');
+      await setHash(page, '#/');
+      await page.reload();
+      await setHash(page, '#/models');
+      assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
+      await page.click('#models .mr-tab[data-pipeline="dev"]');
+      const btn = (slot, pos) => `#models [data-prompts="${slot}"] .mr-prompt-btn[data-prompt-pos="${pos}"]`;
+      const ov = '#slot-prompt-overlay';
+      assert(await until(async () => (await page.locator(`${btn('dev.concevoir', 'principal')}[data-sugg="1"] .mr-sugg-badge`).count()) === 1, 5000), 'badge « suggestion » absent');
+      assert(/écrit pour claude-opus-5-5/.test(await page.textContent(btn('dev.concevoir', 'principal'))), '« écrit pour X » absent alors que l’emplacement est au défaut du projet');
+      await page.selectOption('#models .mr-select[data-slot="dev.concevoir"]', 'anthropic|claude-opus-5-5');
+      assert(await until(async () => !/écrit pour/.test(await page.textContent(btn('dev.concevoir', 'principal'))), 5000), '« écrit pour » encore affiché avec le bon model');
+      // Validate, edited, then undo.
+      await page.click(btn('dev.concevoir', 'principal'));
+      assert(await until(async () => page.isVisible(`${ov} .spo-sugg`), 5000), 'suggestion absente de l’éditeur');
+      assert(await page.isVisible(`${ov} .spo-text`) && (await page.textContent(`${ov} .spo-sugg-why`)).length > 20 && (await page.locator(`${ov} .spo-sugg-src li a`).count()) > 0, 'justification ou sources absentes, ou prompt actuel caché');
+      const sugg = await page.inputValue(`${ov} .spo-sugg-text`);
+      assert(sugg.length > 200 && !(await api('/api/model-routing')).slotPrompts?.['dev.concevoir'], 'suggestion déjà enregistrée comme prompt avant validation');
+      await page.fill(`${ov} .spo-sugg-text`, `${sugg}\nAjout de l’utilisateur.`);
+      await shot(page, 'prompt-suggestions-editor');
+      await page.click(`${ov} .spo-sugg-ok`);
+      assert(await until(async () => !(await page.isVisible(ov)) && (await page.isVisible('#mr-undo')), 5000), 'validation : éditeur non fermé ou pas d’« Annuler »');
+      assert(/Ajout de l’utilisateur\.$/.test((await api('/api/model-routing')).slotPrompts['dev.concevoir'].principal.text), 'texte modifié non enregistré');
+      assert(await until(async () => (await page.locator(`${btn('dev.concevoir', 'principal')}[data-sugg="1"]`).count()) === 0 && /prompt défini/.test(await page.textContent(btn('dev.concevoir', 'principal'))), 3000), 'badge resté après validation');
+      await page.click('#mr-undo .mr-undo-btn');
+      assert(await until(async () => !(await api('/api/model-routing')).slotPrompts?.['dev.concevoir'], 5000), 'Annuler : prompt resté');
+      assert(await until(async () => (await page.locator(`${btn('dev.concevoir', 'principal')}[data-sugg="1"]`).count()) === 1, 3000), 'Annuler : suggestion pas revenue');
+      // An existing prompt: replaced only on confirmation; Refuse keeps it.
+      await page.click(btn('dev.comprendre', 'principal'));
+      assert(await until(async () => page.isVisible(`${ov} .spo-sugg`), 5000), 'suggestion absente (dev.comprendre)');
+      await page.fill(`${ov} .spo-text`, 'Mon prompt écrit à la main.');
+      await page.click(`${ov} .spo-save`);
+      assert(await until(async () => !(await page.isVisible(ov)), 3000), 'prompt non enregistré');
+      await page.click(btn('dev.comprendre', 'principal'));
+      assert(await until(async () => page.isVisible(`${ov} .spo-sugg`), 5000), 'suggestion absente après un prompt écrit');
+      await page.click(`${ov} .spo-sugg-ok`);
+      assert(await page.isVisible(`${ov} .spo-sugg-replace`) && (await api('/api/model-routing')).slotPrompts['dev.comprendre'].principal.text === 'Mon prompt écrit à la main.', 'prompt existant remplacé sans confirmation');
+      await page.click(`${ov} .spo-sugg-replace-no`);
+      await page.click(`${ov} .spo-sugg-no`);
+      assert(await until(async () => !(await page.isVisible(ov)), 3000), 'Refuser : éditeur non fermé');
+      const srv = await api('/api/model-routing');
+      assert(srv.slotPrompts['dev.comprendre'].principal.text === 'Mon prompt écrit à la main.' && srv.suggestions['dev.comprendre'].principal.status === 'refused', 'Refuser : prompt changé ou suggestion encore en attente');
+      assert(await until(async () => (await page.locator(`${btn('dev.comprendre', 'principal')}[data-sugg="1"]`).count()) === 0, 3000), 'Refuser : badge resté');
+      await page.click(btn('dev.comprendre', 'principal'));
+      assert(await until(async () => page.isVisible(`${ov} .spo-sugg-hist`), 5000) && /refusée/.test(await page.textContent(`${ov} .spo-sugg-hist`)) && !(await page.isVisible(`${ov} .spo-sugg`)), 'historique absent ou suggestion refusée encore proposée');
+      await page.click(`${ov} .spo-cancel`);
+      // A second's suggestion appears when a second model is added.
+      assert((await page.locator(`#models [data-prompts="dev.revue"] .mr-prompt-btn`).count()) === 1, 'emplacement second affiché sans second model');
+      await page.selectOption('#models .mr-select[data-slot="dev.revue"]', 'anthropic|claude-sonnet-5');
+      await page.selectOption('#models .mr-select2[data-slot="dev.revue"]', 'openai|gpt-6-astra');
+      assert(await until(async () => (await page.locator(`${btn('dev.revue', 'second')}[data-sugg="1"]`).count()) === 1, 5000), 'suggestion du second absente après l’ajout du second model');
+      assert(/écrit pour le model par défaut du projet/.test(await page.textContent(btn('dev.revue', 'second'))), '« écrit pour » absent sur le second');
+      // Filter: only the cases with a pending suggestion, no number.
+      const label = await page.textContent('#models .mr-sugg-filter');
+      assert(!/\d/.test(label), `filtre avec un nombre : ${label}`);
+      await page.check('#models .mr-sugg-only');
+      assert(await until(async () => page.$eval('#models .mr-card[data-slot-card="dev.spike"]', c => !!c.closest('.mr-node').hidden), 3000), 'filtre : une case sans suggestion reste visible');
+      assert(!(await page.$eval('#models .mr-card[data-slot-card="dev.concevoir"]', c => c.closest('.mr-node').hidden)), 'filtre : une case avec suggestion masquée');
+      await shot(page, 'prompt-suggestions-filter');
+      await page.uncheck('#models .mr-sugg-only');
+      assert(!(await page.$eval('#models .mr-card[data-slot-card="dev.spike"]', c => c.closest('.mr-node').hidden)), 'filtre retiré : case encore masquée');
+      fs.rmSync(routingPath, { force: true });
+      await setHash(page, '#/');
+    });
     // 0.46.0 — demande : recommandation de l'étude comparative affichée EN
     // SUGGESTIONS sur chaque étape, sans toucher aux choix de l'utilisateur.
     await check(B, 'models-reco', 'Suggestions de l\'étude comparative : sur CHAQUE étape et variante (confiance, alternative, justification, source), date du rapport, « non tranché » signalé ; menus sans gpt-reserve ni gpt-5.5, avec claude-haiku-5-5, dominés atténués avec raison, annoncés non sélectionnables ; choix obsolète conservé et signalé ; rien de modifié sans clic ; Appliquer (confirmation, Annuler, historique) ; « étapes vides seulement » ne touche que les vides', async () => {
@@ -3213,6 +3282,39 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => /prompt défini/.test(await m.textContent(b)), 5000), 'non enregistré depuis le téléphone');
       assert((await api('/api/model-routing')).slotPrompts?.['dev.comprendre']?.principal?.text === 'Prompt écrit depuis le téléphone.', 'serveur : prompt mobile absent');
       await fetch(`${sb.url}/api/model-routing/dev.comprendre/prompt`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ position: 'principal', text: '' }) });
+      await setHash(m, '#/');
+    });
+    await check(B, 'prompt-suggestions-mobile', 'Prompts suggérés · mobile : badge visible, éditeur plein écran avec prompt actuel puis suggestion empilés, sans débordement, boutons ≥ 44 px, valider puis Annuler', async () => {
+      if (!(await hasModels(m))) NA('vue absente de cet état du code');
+      fs.rmSync(path.join(sb.root, 'model-routing.json'), { force: true });
+      if (!(await api('/api/model-routing')).suggestions) NA('suggestions de prompts absentes de cet état du code');
+      await m.setViewportSize({ width: 390, height: 844 });
+      await setHash(m, '#/');
+      await m.reload();
+      await setHash(m, '#/models');
+      assert(await until(async () => (await m.locator('#models .mr-tab').count()) > 0, 10_000), 'onglets');
+      await m.click('#models .mr-tab[data-pipeline="dev"]');
+      const b = '#models [data-prompts="dev.liste-tests"] .mr-prompt-btn[data-prompt-pos="principal"]';
+      assert(await until(async () => (await m.locator(`${b}[data-sugg="1"] .mr-sugg-badge`).count()) === 1, 5000), 'badge absent');
+      await m.locator(b).scrollIntoViewIfNeeded();
+      await m.click(b);
+      assert(await until(async () => m.isVisible('#slot-prompt-overlay .spo-sugg'), 5000), 'suggestion absente de l’éditeur');
+      const g = await m.evaluate(() => {
+        const r = (s) => document.querySelector(`#slot-prompt-overlay ${s}`).getBoundingClientRect();
+        const btns = [...document.querySelectorAll('#slot-prompt-overlay .spo-sugg-actions button, #slot-prompt-overlay .spo-foot button')].map(x => x.getBoundingClientRect());
+        return { cur: r('.spo-text'), sugg: r('.spo-sugg'), w: window.innerWidth, minBtn: Math.min(...btns.map(x => x.height)), maxRight: Math.max(...btns.map(x => x.right)), overflow: document.documentElement.scrollWidth - window.innerWidth };
+      });
+      assert(g.sugg.top >= g.cur.bottom && g.sugg.left >= 0 && g.sugg.right <= g.w + 0.5 && g.maxRight <= g.w + 0.5 && g.minBtn >= 44 && g.overflow <= 0, `éditeur mobile : ${JSON.stringify(g)}`);
+      await m.locator('#slot-prompt-overlay .spo-sugg-ok').scrollIntoViewIfNeeded();
+      await shot(m, 'prompt-suggestions-mobile');
+      await m.click('#slot-prompt-overlay .spo-sugg-ok');
+      assert(await until(async () => m.isVisible('#mr-undo .mr-undo-btn'), 5000), 'pas d’« Annuler » après validation');
+      const u = await m.$eval('#mr-undo', e => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, h: e.querySelector('button').getBoundingClientRect().height }; });
+      assert(u.l >= 0 && u.r <= 390.5 && u.h >= 44, `bandeau Annuler : ${JSON.stringify(u)}`);
+      assert((await api('/api/model-routing')).slotPrompts?.['dev.liste-tests']?.principal?.text, 'validation mobile non enregistrée');
+      await m.click('#mr-undo .mr-undo-btn');
+      assert(await until(async () => !(await api('/api/model-routing')).slotPrompts?.['dev.liste-tests'], 5000), 'Annuler mobile sans effet');
+      fs.rmSync(path.join(sb.root, 'model-routing.json'), { force: true });
       await setHash(m, '#/');
     });
     await check(B, 'models-mobile', 'Models par tâche · mobile : onglets défilants, étapes et boucle empilées, aucun débordement, menus et onglets ≥ 44 px, lisible à 150 %', async () => {

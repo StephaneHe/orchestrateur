@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.170.0] - 2026-11-09
+
+### Added
+- (server) The 281 placement prompts proposed in 0.169.1 are offered as suggestions on the Models page, to validate or not (user request, 2026-11-09: "Rajoutes ces promptes comme suggestion que je peux valider ou non sur la page Models"). Source: the versioned `docs/prompts-proposes.json`, now carrying for each suggestion a short justification (`why`) and its sources (`sources`, resolved from a `sources` dictionary taken from §3 of `docs/PROMPTS-PROPOSES.md`). Pure rules in `scripts/prompt-suggestions.mjs` (file re-read on mtime change; a broken file serves no suggestion and says why).
+- (server) Each placement that has a proposal shows a « suggestion » badge on its button, and « écrit pour X » when the placement's model is not the one the suggestion was written for (a specific model, or the project default). Its editor shows, next to the current prompt, the suggested text (editable), its justification and its sources, with « Valider la suggestion » (it becomes the placement prompt through the ordinary write; an existing different prompt is only replaced after an explicit « Remplacer mon prompt ») and « Refuser » (the suggestion goes, the current prompt is untouched). Each choice has an « Annuler » bar for 10 seconds (the server accepts the undo for 2 minutes, and refuses it if the prompt changed since); the decisions of a placement are listed in its editor and in the page's history.
+- (server) A suggestion for a second or relecture placement only appears once a second model is added to the case; the 27 cases without a proposal are unchanged. A filter, without any count, shows only the cases with a pending suggestion (tabs marked with a dot). Desktop and phone (stacked editor, 44 px targets).
+- (server) Decisions stored in `model-routing.json` → `suggestionDecisions[<case>][<position>] {decision, hash, at, by, edited, wrote, previous}` (atomic write, never `config.json`), tied to the hash of the suggested text: a treated suggestion does not come back after an update of the file unless its text changes. Routes `GET /api/model-routing/:task/suggestions` and `POST /api/model-routing/:task/suggestion {position, action: validate|refuse|undo, text?, replace?}` (`sameOriginOnly`); `GET /api/model-routing` carries `suggestions` (status and model written for, no text). A suggestion is never sent to a model: the engine only reads `slotPrompts` (no module of the turns reads the suggestions). Restart needed (routes).
+- Tests: suite `_test_prompt_suggestions.mjs`, HTTP `prompt-suggestions`, browser `prompt-suggestions` and `prompt-suggestions-mobile`; the regression sandbox copies `docs/prompts-proposes.json`. The Android Models screen ignores the new field and needs no server change to show it later (`docs/ANDROID-PARITY.md` row 66, partial, separate task).
+
 ## [0.169.1] - 2026-11-08
 
 ### Added

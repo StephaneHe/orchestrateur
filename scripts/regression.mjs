@@ -1838,6 +1838,38 @@ async function apiChecks(sb) {
     fs.rmSync(routingPath, { force: true });
     return 'trois emplacements, trois prompts';
   });
+  // 0.170.0 — « Rajoutes ces promptes comme suggestion que je peux valider ou non sur la page Models ».
+  await check(S, 'prompt-suggestions', 'Prompts suggérés : statut par emplacement dans la vue, détail (texte, justification, sources), valider (telle quelle ou modifiée), refuser, annuler, historique, prompt existant jamais remplacé sans confirmation, second seulement avec un second model, origine étrangère refusée, jamais dans config.json', async () => {
+    const routingPath = path.join(sb.root, 'model-routing.json');
+    const cfgBefore = fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8');
+    fs.rmSync(routingPath, { force: true });
+    let v = await json('/api/model-routing');
+    if (!v.suggestions) NA('suggestions de prompts absentes de cet état du code');
+    assert(Object.keys(v.suggestions).length === 103 && v.suggestions['dev.concevoir']?.principal?.status === 'pending', `vue : ${Object.keys(v.suggestions).length} cases`);
+    const det = await json('/api/model-routing/dev.concevoir/suggestions');
+    assert(det.positions.principal.text && det.positions.principal.why && det.positions.principal.sources.length && det.positions.second.writtenFor === 'openai:gpt-6-astra', 'détail incomplet');
+    const post = (slot, body, headers = {}) => fetch(`${sb.url}/api/model-routing/${slot}/suggestion`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const put = (slot, body, p = '') => fetch(`${sb.url}/api/model-routing/${slot}${p}`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert((await post('dev.concevoir', { position: 'principal', action: 'validate' }, { Origin: 'http://evil.example' })).status === 403, 'origine étrangère acceptée');
+    assert((await post('dev.concevoir', { position: 'principal', action: 'validate', text: 'Texte suggéré, retouché.' })).status === 200, 'validation modifiée');
+    v = await json('/api/model-routing');
+    assert(v.slotPrompts['dev.concevoir'].principal.text === 'Texte suggéré, retouché.' && v.suggestions['dev.concevoir'].principal.status === 'validated', 'texte validé absent');
+    assert((await post('dev.concevoir', { position: 'principal', action: 'undo' })).status === 200 && !(await json('/api/model-routing')).slotPrompts['dev.concevoir'], 'annulation');
+    assert((await put('dev.comprendre', { position: 'principal', text: 'Mon prompt à moi' }, '/prompt')).status === 200, 'prompt utilisateur');
+    const r409 = await post('dev.comprendre', { position: 'principal', action: 'validate' });
+    assert(r409.status === 409 && (await r409.json()).existing && (await json('/api/model-routing')).slotPrompts['dev.comprendre'].principal.text === 'Mon prompt à moi', 'prompt existant remplacé sans confirmation');
+    assert((await post('dev.comprendre', { position: 'principal', action: 'refuse' })).status === 200, 'refus');
+    v = await json('/api/model-routing');
+    assert(v.slotPrompts['dev.comprendre'].principal.text === 'Mon prompt à moi' && v.suggestions['dev.comprendre'].principal.status === 'refused', 'refus : prompt changé ou suggestion encore en attente');
+    assert((await post('dev.revue', { position: 'second', action: 'validate' })).status === 409, 'second sans second model accepté');
+    assert((await put('dev.revue', { provider: 'anthropic', model: 'claude-opus-5-5' })).status === 200 && (await put('dev.revue', { provider: 'anthropic', model: 'claude-sonnet-5-5', role: 'second' })).status === 200, 'second model');
+    assert((await post('dev.revue', { position: 'second', action: 'validate' })).status === 200, 'second ajouté : validation refusée');
+    const hist = (await json('/api/model-routing/dev.comprendre/suggestions')).history;
+    assert(hist.length === 1 && /refusée/.test(hist[0].to), `historique : ${JSON.stringify(hist)}`);
+    assert(fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8') === cfgBefore && JSON.parse(fs.readFileSync(routingPath, 'utf8')).suggestionDecisions['dev.comprendre'].principal.decision === 'refused', 'décisions hors de model-routing.json');
+    fs.rmSync(routingPath, { force: true });
+    return '103 cases, valider / refuser / annuler';
+  });
   // 0.46.0 — demande : appliquer la recommandation de l'étude comparative EN
   // SUGGESTIONS, sans toucher aux choix de l'utilisateur.
   await check(S, 'model-reco', 'Suggestions de l\'étude comparative : une par case, haiku-5-5 présent, gpt-reserve et gpt-5.5 absents, annoncés non sélectionnables, aucun choix modifié sans action, « cases vides seulement » ne touche que les vides, historique', async () => {

@@ -77,6 +77,9 @@ export function extractCode(source, dst) {
     for (const d of ['public', 'scripts', 'src', 'tests', 'data']) {
       if (fs.existsSync(path.join(base, d))) copyDir(path.join(base, d), path.join(dst, d), (s) => /\.bak$/.test(s));
     }
+    // Read by the server (suggested placement prompts of the Models page, 0.170.0).
+    const sugg = path.join('docs', 'prompts-proposes.json');
+    if (fs.existsSync(path.join(base, sugg))) { fs.mkdirSync(path.join(dst, 'docs'), { recursive: true }); fs.copyFileSync(path.join(base, sugg), path.join(dst, sugg)); }
   }
   for (const d of OVERLAY_DIRS_IF_MISSING) {
     if (!fs.existsSync(path.join(dst, d)) && fs.existsSync(path.join(REPO, d))) copyDir(path.join(REPO, d), path.join(dst, d));

@@ -3206,6 +3206,7 @@ const modelRouting = createModelRouting({
   cacheFile: path.join(LOGS_DIR, 'model-catalog.cache.json'),
   env: { ...process.env, ...BOOT_PROVIDER_KEYS },
   catalogRules: () => modelReco.catalogRules(),
+  suggestionsFile: path.join(__dirname, 'docs', 'prompts-proposes.json'),
 });
 
 // ── Clés API (0.43.0) ────────────────────────────────────────────────────────
@@ -3750,6 +3751,27 @@ app.put('/api/model-routing/:task/prompt', sameOriginOnly, express.json({ limit:
     res.json({ ok: true, task: req.params.task, position: b.position, prompt: r.prompt, changed: r.changed, updatedAt: r.updatedAt });
   } catch (e) {
     debugLog(`[model-routing] prompt : ${e.message}`);
+    res.status(500).json({ ok: false, error: 'enregistrement impossible' });
+  }
+});
+
+// Suggested placement prompts (0.170.0, scripts/prompt-suggestions.mjs): shown on
+// the Models page only; a suggestion reaches a model only once validated, as the
+// ordinary placement prompt. Decisions in model-routing.json, never config.json.
+app.get('/api/model-routing/:task/suggestions', (req, res) => {
+  const r = modelRouting.suggestionDetail(req.params.task);
+  if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error });
+  res.json(r);
+});
+app.post('/api/model-routing/:task/suggestion', sameOriginOnly, express.json({ limit: '64kb' }), (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = modelRouting.decideSuggestion(req.params.task, String(b.position || ''), { action: String(b.action || ''), text: typeof b.text === 'string' ? b.text : null, replace: b.replace === true, by: b.by });
+    if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error, ...(r.existing ? { existing: true } : {}) });
+    console.log(`[model-routing] ${req.params.task} — suggestion ${b.position} : ${b.action}`);
+    res.json({ ...r, task: req.params.task, position: b.position });
+  } catch (e) {
+    debugLog(`[model-routing] suggestion : ${e.message}`);
     res.status(500).json({ ok: false, error: 'enregistrement impossible' });
   }
 });

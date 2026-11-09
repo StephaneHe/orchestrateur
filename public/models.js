@@ -28,7 +28,7 @@
   const PLABEL = { anthropic: "Anthropic", openai: "OpenAI", nvidia: "NVIDIA", openrouter: "OpenRouter", local: "Outil local / non-LLM" };
   const PSHORT = { anthropic: "ANT", openai: "OAI", nvidia: "NV", openrouter: "OR", local: "LOCAL" };
 
-  const LS = { disabled: "mr.disabled", pipeline: "mr.pipeline", open: "mr.openVariants", migration: "mr.migrationSeen" };
+  const LS = { disabled: "mr.disabled", pipeline: "mr.pipeline", open: "mr.openVariants", migration: "mr.migrationSeen", suggOnly: "mr.suggOnly" };
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* privé */ } };
 
@@ -40,6 +40,8 @@
     routing: null,
     pipeline: lsGet(LS.pipeline) || "dev",
     openVariants: new Set((lsGet(LS.open) || "").split(",").filter(Boolean)),
+    suggOnly: lsGet(LS.suggOnly) === "1",   // only the cases with a pending suggested prompt
+    undo: null,                // last suggestion decision, undoable for a few seconds
     optionsCache: new Map(),   // clé de besoin → HTML des options
     status: {},                // case → { kind: "saving"|"saved"|"error", text }
     error: null,
@@ -707,15 +709,30 @@
     const t = String(text || "").replace(/\s+/g, " ").trim();
     return t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, "")}…` : t;
   }
+  // Suggested prompts (0.170.0, docs/prompts-proposes.json): shown only for a
+  // placement that exists now — a second's suggestion appears when a second
+  // model is added. Never sent to a model until validated.
+  const suggOf = (slot, pos) => st.routing?.suggestions?.[slot]?.[pos] || null;
+  const suggPending = (slot, pos) => suggOf(slot, pos)?.status === "pending" && positionsOf(slot).includes(pos);
+  const slotHasPending = (slot) => positionsOf(slot).some(pos => suggPending(slot, pos));
+  /** Model the suggestion was written for, when it is not the one of the placement now. */
+  function suggWrittenFor(slot, pos) {
+    const s = suggOf(slot, pos);
+    const w = s?.writtenFor || null;
+    if (!s || w === fmtModel(modelAt(slot, pos))) return null;
+    return w ? w.split(":").slice(1).join(":") : "le model par défaut du projet";
+  }
   function promptsHtml(slot) {
     if (!st.routing) return "";
     const off = inheritsStep(slot);
     const btns = positionsOf(slot).map(pos => {
       const p = promptOf(slot, pos);
       const changed = modelChanged(slot, pos);
-      return `<button type="button" class="mr-prompt-btn" data-prompt-slot="${esc(slot)}" data-prompt-pos="${pos}" data-has="${p ? "1" : ""}"
-          aria-label="${esc(`${p ? "Modifier" : "Écrire"} le prompt — ${POS_LABEL[pos]}, ${modelText(slot, pos)}`)}">
-          <span class="mr-prompt-head"><span class="mr-prompt-pos">${esc(POS_LABEL[pos])}</span> <span class="mr-prompt-model">${esc(modelText(slot, pos))}</span></span>
+      const sugg = suggPending(slot, pos);
+      const forOther = sugg && suggWrittenFor(slot, pos);
+      return `<button type="button" class="mr-prompt-btn" data-prompt-slot="${esc(slot)}" data-prompt-pos="${pos}" data-has="${p ? "1" : ""}"${sugg ? ' data-sugg="1"' : ""}
+          aria-label="${esc(`${p ? "Modifier" : "Écrire"} le prompt — ${POS_LABEL[pos]}, ${modelText(slot, pos)}${sugg ? " — suggestion en attente" : ""}`)}">
+          <span class="mr-prompt-head"><span class="mr-prompt-pos">${esc(POS_LABEL[pos])}</span> <span class="mr-prompt-model">${esc(modelText(slot, pos))}</span>${sugg ? '<span class="mr-sugg-badge">suggestion</span>' : ""}${forOther ? `<span class="mr-sugg-for">écrit pour ${esc(forOther)}</span>` : ""}</span>
           <span class="mr-prompt-state">${p ? `📝 prompt défini <span class="mr-prompt-preview">« ${esc(preview(p.text))} »</span>` : "＋ ajouter un prompt"}</span>
           ${changed ? `<span class="mr-prompt-changed">⚠ écrit pour ${esc(changed)} : le model de cet emplacement a changé depuis</span>` : ""}
         </button>`;
@@ -725,7 +742,7 @@
       <div class="mr-prompts-list">${btns}</div>`;
   }
 
-  const ed = { el: null, slot: null, pos: null, initial: "", opener: null, busy: false };
+  const ed = { el: null, slot: null, pos: null, initial: "", opener: null, busy: false, sugg: null };
   function editorEl() {
     if (ed.el) return ed.el;
     const el = document.createElement("div");
@@ -739,10 +756,31 @@
         <dl class="spo-where"></dl>
         <p class="spo-explain"></p>
         <p class="spo-warn" hidden></p>
-        <label class="spo-label" for="spo-text">Prompt de cet emplacement</label>
-        <textarea id="spo-text" class="spo-text" maxlength="${PROMPT_MAX}" rows="12" spellcheck="true"
-          placeholder="Ex. : Réponds en listes courtes. Vérifie d’abord les cas limites."></textarea>
-        <p class="spo-count" aria-live="polite"></p>
+        <div class="spo-cols">
+          <div class="spo-cur">
+            <label class="spo-label" for="spo-text">Prompt de cet emplacement</label>
+            <textarea id="spo-text" class="spo-text" maxlength="${PROMPT_MAX}" rows="12" spellcheck="true"
+              placeholder="Ex. : Réponds en listes courtes. Vérifie d’abord les cas limites."></textarea>
+            <p class="spo-count" aria-live="polite"></p>
+          </div>
+          <section class="spo-sugg" aria-labelledby="spo-sugg-title" hidden>
+            <h4 id="spo-sugg-title" class="spo-sugg-title"><span class="mr-sugg-badge">suggestion</span> Prompt suggéré</h4>
+            <p class="spo-sugg-for" hidden></p>
+            <p class="spo-sugg-why"></p>
+            <details class="spo-sugg-src"><summary>Sources</summary><ul></ul></details>
+            <label class="spo-label" for="spo-sugg-text">Texte suggéré (modifiable avant de valider)</label>
+            <textarea id="spo-sugg-text" class="spo-sugg-text" maxlength="${PROMPT_MAX}" rows="12" spellcheck="true"></textarea>
+            <div class="spo-sugg-replace" role="group" aria-label="Remplacer le prompt actuel" hidden>
+              <span>Cet emplacement a déjà un prompt. Le remplacer par la suggestion ?</span>
+              <button type="button" class="spo-sugg-replace-ok">Remplacer mon prompt</button>
+              <button type="button" class="spo-sugg-replace-no">Garder mon prompt</button></div>
+            <div class="spo-sugg-actions">
+              <button type="button" class="spo-sugg-ok">Valider la suggestion</button>
+              <button type="button" class="spo-sugg-no">Refuser</button></div>
+            <p class="spo-sugg-note">Une suggestion n’est jamais envoyée à un model : seul un prompt validé sert aux étapes.</p>
+          </section>
+        </div>
+        <details class="spo-sugg-hist" hidden><summary>Historique des décisions sur les suggestions</summary><ol></ol></details>
         <p class="spo-error" role="alert" hidden></p>
         <div class="spo-discard" role="group" aria-label="Modifications non enregistrées" hidden>
           <span>Vos modifications ne sont pas enregistrées. Les abandonner ?</span>
@@ -758,10 +796,14 @@
       if (e.target.closest(".spo-save")) { saveEditor(); return; }
       if (e.target.closest(".spo-discard-ok")) { closeEditor(true); return; }
       if (e.target.closest(".spo-discard-no")) { el.querySelector(".spo-discard").hidden = true; el.querySelector(".spo-text").focus(); }
+      if (e.target.closest(".spo-sugg-ok")) { decideSugg("validate"); return; }
+      if (e.target.closest(".spo-sugg-replace-ok")) { decideSugg("validate", true); return; }
+      if (e.target.closest(".spo-sugg-replace-no")) { el.querySelector(".spo-sugg-replace").hidden = true; el.querySelector(".spo-sugg-ok").focus(); return; }
+      if (e.target.closest(".spo-sugg-no")) { decideSugg("refuse"); return; }
     });
     el.querySelector(".spo-text").addEventListener("input", syncEditor);
     el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEditor(); }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.closest?.(".spo-sugg-text") ? decideSugg("validate") : saveEditor(); }
     });
     document.body.appendChild(el);
     // Capture: Escape closes this window (asking first if text would be lost), not the view behind.
@@ -773,7 +815,8 @@
     window.addEventListener("beforeunload", (e) => { if (editorDirty()) { e.preventDefault(); e.returnValue = ""; } });
     return (ed.el = el);
   }
-  const editorDirty = () => !!ed.el && !ed.el.hidden && ed.el.querySelector(".spo-text").value !== ed.initial;
+  const suggDirty = () => !!ed.sugg && !ed.el.querySelector(".spo-sugg").hidden && ed.el.querySelector(".spo-sugg-text").value !== ed.sugg.text;
+  const editorDirty = () => !!ed.el && !ed.el.hidden && (ed.el.querySelector(".spo-text").value !== ed.initial || suggDirty());
   function syncEditor() {
     const el = ed.el;
     const n = el.querySelector(".spo-text").value.length;
@@ -803,9 +846,128 @@
     ta.value = ed.initial;
     el.querySelector(".spo-error").hidden = true;
     el.querySelector(".spo-save").disabled = false;
+    ed.sugg = null;
+    el.querySelector(".spo-sugg").hidden = true;
+    el.querySelector(".spo-sugg-hist").hidden = true;
+    el.querySelector(".spo-cols").dataset.sugg = "";
     el.hidden = false;
     syncEditor();
     ta.focus();
+    if (suggOf(slot, pos)) loadSugg(slot, pos);
+  }
+
+  /** Suggestion of the open placement: text, why, sources, decision history. */
+  async function loadSugg(slot, pos) {
+    let r;
+    try { r = await getJson(`/api/model-routing/${encodeURIComponent(slot)}/suggestions`); } catch { return; }
+    const el = ed.el;
+    if (el.hidden || ed.slot !== slot || ed.pos !== pos) return;
+    const s = r.positions?.[pos];
+    const hist = (r.history || []).filter(h => h.role === `suggestion:${pos}`);
+    const h = el.querySelector(".spo-sugg-hist");
+    h.hidden = !hist.length;
+    h.querySelector("ol").innerHTML = hist.map(x => `<li><time datetime="${esc(x.at)}">${esc(fmtTime(x.at))}</time> ${esc(x.to)}${x.by && x.by !== "dashboard" ? ` · ${esc(x.by)}` : ""}</li>`).join("");
+    if (!s || !suggPending(slot, pos)) return;
+    ed.sugg = s;
+    const box = el.querySelector(".spo-sugg");
+    const forOther = suggWrittenFor(slot, pos);
+    const f = box.querySelector(".spo-sugg-for");
+    f.hidden = !forOther;
+    f.textContent = forOther ? `⚠ écrit pour ${forOther} — le model de cet emplacement est ${modelText(slot, pos)}.` : "";
+    box.querySelector(".spo-sugg-why").textContent = s.why || "";
+    const src = box.querySelector(".spo-sugg-src");
+    src.hidden = !(s.sources || []).length;
+    src.querySelector("ul").innerHTML = (s.sources || []).map(x => `<li><b>${esc(x.id)}</b> ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}</li>`).join("");
+    box.querySelector(".spo-sugg-text").value = s.text;
+    box.querySelector(".spo-sugg-replace").hidden = true;
+    box.hidden = false;
+    el.querySelector(".spo-cols").dataset.sugg = "1";
+  }
+
+  /** Validate (possibly edited; an existing prompt only replaced on confirmation) or refuse. */
+  async function decideSugg(action, replace = false) {
+    if (ed.busy || !ed.sugg) return;
+    const el = ed.el;
+    const text = el.querySelector(".spo-sugg-text").value;
+    const cur = promptOf(ed.slot, ed.pos)?.text || "";
+    if (action === "validate" && !replace && cur && cur !== text.trim()) {
+      const box = el.querySelector(".spo-sugg-replace");
+      box.hidden = false;
+      box.querySelector(".spo-sugg-replace-ok").focus();
+      return;
+    }
+    ed.busy = true;
+    const { slot, pos } = ed;
+    try {
+      await getJson(`/api/model-routing/${encodeURIComponent(slot)}/suggestion`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ position: pos, action, ...(action === "validate" ? { text, replace } : {}) }),
+      });
+      st.routing = await getJson("/api/model-routing");
+      const what = action === "validate" ? `Suggestion validée : c’est le prompt ${POS_LABEL[pos].toLowerCase()}` : "Suggestion refusée : prompt actuel inchangé";
+      st.status[slot] = { kind: "saved", text: `✓ ${what.toLowerCase()} · ${fmtTime(new Date().toISOString())}` };
+      ed.initial = el.querySelector(".spo-text").value;
+      ed.sugg = null;
+      closeEditor(true);
+      showUndo({ slot, pos, action, text: `${what} (${slotLabel(slot)}).` });
+      patch();
+    } catch (e) {
+      const er = el.querySelector(".spo-error");
+      er.hidden = false;
+      er.textContent = `✕ Décision non enregistrée : ${e.message}.`;
+    } finally {
+      ed.busy = false;
+    }
+  }
+
+  // Undo of the last decision, offered for a few seconds (the server accepts it a bit longer).
+  const UNDO_MS = 10000;
+  function undoEl() {
+    let el = document.getElementById("mr-undo");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "mr-undo";
+    el.setAttribute("role", "status");
+    el.hidden = true;
+    el.innerHTML = '<span class="mr-undo-text"></span><button type="button" class="mr-undo-btn">Annuler</button>';
+    el.querySelector(".mr-undo-btn").addEventListener("click", undoSugg);
+    document.body.appendChild(el);
+    return el;
+  }
+  function showUndo(u) {
+    const el = undoEl();
+    clearTimeout(st.undo?.timer);
+    st.undo = { ...u, timer: setTimeout(hideUndo, UNDO_MS) };
+    el.querySelector(".mr-undo-text").textContent = u.text;
+    el.querySelector(".mr-undo-btn").hidden = false;
+    el.hidden = false;
+  }
+  function hideUndo() {
+    clearTimeout(st.undo?.timer);
+    st.undo = null;
+    const el = document.getElementById("mr-undo");
+    if (el) el.hidden = true;
+  }
+  async function undoSugg() {
+    const u = st.undo;
+    if (!u) return;
+    const el = undoEl();
+    clearTimeout(u.timer);
+    el.querySelector(".mr-undo-btn").hidden = true;
+    try {
+      await getJson(`/api/model-routing/${encodeURIComponent(u.slot)}/suggestion`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ position: u.pos, action: "undo" }),
+      });
+      st.routing = await getJson("/api/model-routing");
+      st.status[u.slot] = { kind: "saved", text: `↶ décision annulée : la suggestion est de nouveau en attente · ${fmtTime(new Date().toISOString())}` };
+      el.querySelector(".mr-undo-text").textContent = "Décision annulée : la suggestion est de nouveau en attente.";
+    } catch (e) {
+      el.querySelector(".mr-undo-text").textContent = `✕ Annulation impossible : ${e.message}.`;
+    }
+    st.undo = { ...u, timer: setTimeout(hideUndo, 4000) };
+    patch();
   }
   function closeEditor(force) {
     if (!ed.el || ed.el.hidden) return;
@@ -1115,6 +1277,7 @@
         ${p.source ? `<p class="mr-srcref">Référence : <a href="${esc(p.source.url)}" target="_blank" rel="noopener noreferrer">${esc(p.source.label)}</a></p>` : ""}
         <p class="mr-distrib" data-distrib="${esc(p.id)}"></p>
       </section>
+      <p class="mr-sugg-empty" hidden>Aucune suggestion de prompt en attente dans ce pipeline.</p>
       ${flowHtml(p)}
       ${loopsHtml(p)}`;
   }
@@ -1148,6 +1311,8 @@
       </section>
       <div class="mr-reco-wrap" data-reco-wrap></div>
       <div class="mr-tabs" role="tablist" aria-label="Pipelines">${tabsHtml()}</div>
+      <label class="mr-sugg-filter"><input type="checkbox" class="mr-sugg-only"${st.suggOnly ? " checked" : ""}>
+        Afficher seulement les cases qui ont une suggestion de prompt en attente</label>
       ${legendHtml()}
       <div class="mr-panel" id="mr-panel" role="tabpanel"></div>
       <section class="mr-sources-box" aria-label="Sources des listes">
@@ -1177,6 +1342,37 @@
     if (s) return esc(s.text);
     const a = assigned(slotId);
     return a?.at ? `✓ enregistré · ${esc(fmtTime(a.at))}` : "";
+  }
+
+  /**
+   * "Only the cases with a pending suggestion": hides the other cards, variants
+   * and steps done by the program; tabs get a mark, never a number (0.170.0).
+   */
+  function applySuggFilter(el, all) {
+    const on = st.suggOnly;
+    const panel = $(".mr-panel", el);
+    if (panel) panel.dataset.suggOnly = on ? "1" : "";
+    for (const t of el.querySelectorAll("[data-tab-count]")) {
+      const id = t.dataset.tabCount;
+      t.closest(".mr-tab")?.toggleAttribute("data-sugg", on && all.some(s => s.pipeline === id && slotHasPending(s.id)));
+    }
+    if (!panel) return;
+    for (const v of panel.querySelectorAll(".mr-var")) {
+      const slot = v.querySelector(".mr-select")?.dataset.slot;
+      v.hidden = on && !(slot && slotHasPending(slot));
+    }
+    for (const card of panel.querySelectorAll(".mr-card")) {
+      const id = card.dataset.slotCard;
+      const has = !!id && (slotHasPending(id) || all.some(s => s.variant && s.id.startsWith(`${id}.`) && slotHasPending(s.id)));
+      card.closest(".mr-node").hidden = on && !has;
+      const sum = card.querySelector(".mr-vars > summary");
+      if (sum) sum.toggleAttribute("data-sugg", !!id && all.some(s => s.variant && s.id.startsWith(`${id}.`) && slotHasPending(s.id)));
+    }
+    for (const loop of panel.querySelectorAll(".mr-loop")) {
+      loop.hidden = on && ![...loop.querySelectorAll(".mr-loop-flow .mr-card")].some(c => !c.closest(".mr-node").hidden);
+    }
+    const empty = $(".mr-sugg-empty", panel);
+    if (empty) empty.hidden = !on || [...panel.querySelectorAll(".mr-card")].some(c => !c.closest(".mr-node").hidden);
   }
 
   /** Mise à jour sans recréer les menus (le focus et l'ouverture restent). */
@@ -1243,6 +1439,7 @@
       b._html = html;
       if (key) b.querySelector(`.mr-prompt-btn[data-prompt-pos="${key}"]`)?.focus();
     }
+    applySuggFilter(el, all);
     for (const n of el.querySelectorAll("[data-dual]")) {
       const a = assigned(n.dataset.dual), b = secondOf(n.dataset.dual);
       n.hidden = !b;
@@ -1428,6 +1625,12 @@
     if (!el || el._wired) return;
     el._wired = true;
     el.addEventListener("change", (e) => {
+      if (e.target.closest(".mr-sugg-only")) {
+        st.suggOnly = e.target.checked;
+        lsSet(LS.suggOnly, st.suggOnly ? "1" : null);
+        patch();
+        return;
+      }
       const sel = e.target.closest(".mr-select, .mr-select2");
       if (sel) save(sel);
     });
