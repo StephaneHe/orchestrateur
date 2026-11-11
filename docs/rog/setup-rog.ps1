@@ -59,6 +59,8 @@ param(
   [switch] $NoShortcut
 )
 $ErrorActionPreference = 'Stop'
+# Microsoft limits: New-LocalUser -Description 48 chars, -Name 20 chars (_test_rog_scripts.mjs checks them).
+if ($DedicatedUser.Length -gt 20) { throw '-DedicatedUser : 20 caracteres au plus (limite des comptes locaux Windows).' }
 
 $StateDir = Join-Path $env:ProgramData 'orchestrateur-rog'
 $StateFile = Join-Path $StateDir 'state.json'
@@ -131,7 +133,7 @@ if ($Mode -eq 'Dedicated') {
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $pw = ConvertTo-SecureString ([Convert]::ToBase64String($bytes) + 'a1!') -AsPlainText -Force
     New-LocalUser -Name $DedicatedUser -Password $pw -PasswordNeverExpires -UserMayNotChangePassword `
-      -AccountNeverExpires -Description 'Tunnel SSH de l orchestrateur (stephane) vers le Chrome pilote' | Out-Null
+      -AccountNeverExpires -Description 'Tunnel SSH de stephane vers le Chrome pilote' | Out-Null
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $DedicatedUser   # Users, needed to log on
     $state.createdUser = $DedicatedUser
     Say "Compte dedie cree : $DedicatedUser (non administrateur, mot de passe aleatoire inconnu)"

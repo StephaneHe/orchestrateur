@@ -237,6 +237,24 @@ try {
       ok(r2.stdout.trim() === '0', `${f} : syntaxe PowerShell valide`, r2.stdout + r2.stderr);
     }
   }
+  // Microsoft cmdlet limits (incident 2026-11-11: -Description of 62 chars refused, limit 48).
+  // New-LocalUser: -Name 20, -FullName 256, -Description 48. Firewall rule: Name/DisplayName 255.
+  const flat = setup.replace(/`\r?\n\s*/g, ' ');
+  const newUser = flat.split(/\r?\n/).find((l) => /^\s*New-LocalUser -Name/.test(l)) || '';
+  const desc = /-Description\s+'([^']*)'/.exec(newUser);
+  ok(desc && desc[1].length <= 48, `New-LocalUser -Description : ${desc ? desc[1].length : '?'} caractères (48 au plus)`, desc && desc[1]);
+  const full = /-FullName\s+'([^']*)'/.exec(newUser);
+  ok(!full || full[1].length <= 256, 'New-LocalUser -FullName : 256 caractères au plus');
+  const defUser = /\$DedicatedUser = '([^']*)'/.exec(setup);
+  ok(defUser && defUser[1].length <= 20, `compte dédié par défaut : ${defUser ? defUser[1].length : '?'} caractères (20 au plus)`);
+  ok(/\$DedicatedUser\.Length -gt 20/.test(setup), 'un -DedicatedUser trop long est refusé avant toute modification');
+  const ruleName = /\$RuleName = '([^']*)'/.exec(setup);
+  const ruleDisplay = /-DisplayName '([^']*)'/.exec(setup);
+  ok(ruleName && ruleName[1].length <= 255 && ruleDisplay && ruleDisplay[1].length <= 255, 'règle de pare-feu : nom et nom affiché de 255 caractères au plus');
+  // Re-run after a partial failure (stopped before the account): the account step is guarded by Get-LocalUser,
+  // state is saved before each change, and the removal tolerates a state without account, key or rule.
+  ok(/if \(-not \(Get-LocalUser -Name \$DedicatedUser/.test(setup) && /ContainsKey\('installedServer'\)/.test(setup), 'relance après échec partiel : compte et installation de sshd gardés par des tests d\'existence');
+  ok(/\$state\.createdUser -and \(Get-LocalUser/.test(remove) && /\$state\.keysFile -and \(Test-Path/.test(remove) && /\$state\.firewallRule -and/.test(remove), 'retrait : tolère un état sans compte, sans clé, sans règle');
   for (const [f, t] of [['setup-rog.ps1', setup], ['remove-rog.ps1', remove], ['chrome-pilote.ps1', pilot]]) {
     ok(!/[^\x00-\x7F]/.test(t), `${f} : ASCII seulement (lu tel quel par PowerShell 5.1)`);
     ok(!/taskkill(\.exe)?\s+\/IM\s+chrome/i.test(t) && !/Stop-Process\s+-Name\s+chrome/i.test(t) && !/Get-Process\s+chrome\s*\|\s*Stop-Process/i.test(t),
