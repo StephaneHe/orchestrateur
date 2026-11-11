@@ -7,7 +7,8 @@ Comment : rog fait tourner un serveur SSH joignable **seulement par Tailscale**,
 **seulement avec la clé de stephane** (aucun mot de passe). Sur rog, un « Chrome
 piloté » avec son **propre profil** ouvre le pilotage à distance (DevTools) sur
 `127.0.0.1` seulement. stephane ouvre un tunnel SSH vers ce port : le Chrome de rog
-apparaît sur stephane à l'adresse `http://127.0.0.1:9333`.
+apparaît sur stephane à l'adresse `http://127.0.0.1:9334` (port 9333 sur rog ; 9334
+sur stephane, où un Chrome local tient déjà 9333).
 
 Votre Chrome personnel de rog n'est jamais touché : autre profil, autre processus.
 
@@ -54,16 +55,26 @@ Le script (relançable sans risque) :
    `AllowUsers orchestrateur` ;
 4. crée le compte **`orchestrateur`**, non administrateur, caché de l'écran de
    connexion, mot de passe aléatoire que personne ne connaît, et y installe la clé de
-   stephane **limitée au seul tunnel vers `127.0.0.1:9333`** (pas de terminal, pas
-   d'autre port) ;
+   stephane **limitée au seul tunnel vers `127.0.0.1:9333`** (pas de terminal, aucune
+   commande, pas de sftp, pas d'autre port : `command="exit 1"` sur la clé et
+   `ForceCommand exit 1` dans sshd, depuis 0.176.2) ;
 5. crée sur le bureau le raccourci **« Chrome pilote (orchestrateur) »** ;
 6. affiche un **CONTRÔLE FINAL** : sshd en marche, adresse d'écoute (votre IP
    Tailscale:22 uniquement), mot de passe refusé, compte autorisé, tunnel permis,
    règle de pare-feu, **empreinte de rog** (notez-la pour l'étape 4).
 
+La vue « par compte » (`sshd -T -C user=orchestrateur…`) échoue quand on la lance en
+administrateur plutôt qu'en SYSTEM : la section Windows par défaut `Match Group
+administrators` doit ouvrir un jeton de l'utilisateur (« ga_init, unable to resolve
+user orchestrateur »). Ce n'est pas un refus de connexion : sshd, lui, tourne en
+SYSTEM. Depuis 0.176.2 le contrôle le dit, affiche les réglages globaux et le bloc
+`Match User` tel qu'écrit ; la vraie preuve est la connexion depuis stephane.
+
 S'il signale « sshd_config contient aussi ces réglages » (un ancien SSH sur rog, par
 exemple un port 4977 ou un compte `sshtmp`), ces lignes sont laissées telles quelles :
-lisez-les, et retirez-les vous-même si elles ne servent plus.
+lisez-les, et retirez-les vous-même si elles ne servent plus. Un `Port` seul est sans
+effet (notre `ListenAddress` porte son port) ; une autre `ListenAddress` ou un autre
+`AllowUsers` ajouteraient, eux, une écoute ou un compte.
 
 **Variante compte administrateur** (déconseillée) : `-Mode Admin -AdminUser <votre
 compte>`. La clé va alors dans `C:\ProgramData\ssh\administrators_authorized_keys`
@@ -98,12 +109,16 @@ prod) :
     node scripts\remote-browser.mjs open rog
     node scripts\remote-browser.mjs check rog
 
-Attendu : « Tunnel ouvert (pid …) — Chrome/… — http://127.0.0.1:9333 ».
+Attendu : « Tunnel ouvert (pid …) — Chrome/… — http://127.0.0.1:9334 ».
 
-À la première connexion, stephane enregistre l'empreinte de rog. Comparez-la à celle
-du contrôle final :
+**Avant** la première connexion, enregistrez l'empreinte de rog après l'avoir comparée
+à celle du contrôle final (sinon la première connexion l'accepte sans comparaison) :
 
-    ssh-keygen -lf C:\Users\steph\.ssh\orchestrateur-rog\known_hosts
+    C:\Windows\System32\OpenSSH\ssh-keyscan.exe -t ed25519 <IP Tailscale de rog> > C:\Users\steph\.ssh\orchestrateur-rog\known_hosts
+    C:\Windows\System32\OpenSSH\ssh-keygen.exe -lf C:\Users\steph\.ssh\orchestrateur-rog\known_hosts
+
+Les deux `SHA256:…` doivent être identiques ; sinon, supprimez ce `known_hosts` et
+n'allez pas plus loin.
 
 ## 5. Premier essai : une page dans le Chrome de rog, et une capture
 
@@ -138,17 +153,17 @@ Dans un script Playwright d'un musicien :
     // … puis page.close() ; ne fermez pas le navigateur de rog.
 
 Adresse seule (pour un autre outil) :
-`node scripts\remote-browser.mjs endpoint --ensure` → `http://127.0.0.1:9333` ou `local`.
+`node scripts\remote-browser.mjs endpoint --ensure` → `http://127.0.0.1:9334` ou `local`.
 
 MCP chrome-devtools (session Claude interactive de stephane ; les musiciens tournent
 sans MCP externe, `--strict-mcp-config`) :
 
-    claude mcp add chrome-devtools-rog -- npx chrome-devtools-mcp@latest --browserUrl=http://127.0.0.1:9333
+    claude mcp add chrome-devtools-rog -- npx chrome-devtools-mcp@latest --browserUrl=http://127.0.0.1:9334
 
 ## 8. Risques — à lire
 
 - **Qui contrôle stephane contrôle ce Chrome de rog**, et tout compte qui y est
-  connecté (n'importe quel programme de stephane peut joindre `127.0.0.1:9333` quand
+  connecté (n'importe quel programme de stephane peut joindre `127.0.0.1:9334` quand
   le tunnel est ouvert). **Ne connectez dans le Chrome piloté que les comptes utiles
   aux tâches**, jamais votre messagerie, votre banque ou votre gestionnaire de mots
   de passe.
@@ -181,7 +196,7 @@ installé (`-KeepOpenSsh` pour le garder). Sur stephane : supprimer
 | 2 | rog injoignable | rog allumé ? `tailscale status` sur stephane : rog en ligne ? sshd démarré sur rog ? |
 | 3 | Chrome piloté ne répond pas | lancer le raccourci sur rog ; le tunnel reste ouvert |
 | 4 | rog refuse la clé | relancer `setup-rog.ps1 -PublicKey …` avec la bonne `.pub` |
-| 5 | port local pris | un autre programme utilise 9333 sur stephane : `init rog --host … --local-port 9334` |
+| 5 | port local pris | un autre programme utilise 9334 sur stephane : `init rog --host … --local-port 9335` |
 | 6 | clé d'hôte changée | rog réinstallé ? comparer l'empreinte, puis retirer la ligne de `known_hosts` |
 | 64 | réglage manquant | suivre le message (`keygen`, `init`) |
 

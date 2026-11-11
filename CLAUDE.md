@@ -4238,7 +4238,9 @@ seulement : **rien n'est lancé sur rog par un musicien** ; l'utilisateur y lanc
 
 - rog : sshd sur son adresse Tailscale seulement, pare-feu `100.64.0.0/10`, clé
   seulement, compte `orchestrateur` non administrateur, clé limitée au transfert
-  vers `127.0.0.1:9333` ; « Chrome pilote » à profil dédié, DevTools en boucle locale
+  vers `127.0.0.1:9333` et à **aucune commande** (`restrict` ne suffit pas :
+  `command="exit 1"` sur la clé + `ForceCommand exit 1`, 0.176.2) ; « Chrome pilote »
+  à profil dédié, DevTools en boucle locale
   (ni `--remote-debugging-address`, ni `--remote-allow-origins`). **Jamais fermer
   tous les Chrome** : seulement celui du profil dédié (`chrome-pilote.ps1 -Stop`).
   `remove-rog.ps1` défait tout (`C:\ProgramData\orchestrateur-rog\state.json`).
@@ -4248,7 +4250,13 @@ seulement : **rien n'est lancé sur rog par un musicien** ; l'utilisateur y lanc
   son chemin est passé à ssh, jamais son contenu dans un log ou un prompt) ; config
   ssh propre (`-F`), `~/.ssh/config` ne s'applique jamais ; état
   `logs/remote-browser/`. Choix : tâche (`--browser`, `ORCH_BROWSER`) > projet
-  (`projects[].browser`) > `defaults.browser` > local.
+  (`projects[].browser`) > `defaults.browser` > local. Port local par défaut **9334**
+  (9333 est tenu par un Chrome local de stephane). Empreinte de rog enregistrée dans
+  le `known_hosts` dédié APRÈS comparaison (`ssh-keyscan`), jamais `accept-new` à
+  l'aveugle.
+- `sshd -T -C user=…` échoue hors SYSTEM (« ga_init, unable to resolve user ») : le
+  contrôle final de `setup-rog.ps1` le dit et retombe sur `sshd -T` ; seule la
+  connexion depuis stephane fait foi. Premier essai réussi le 2026-11-11.
 - Recette : `_test_remote_browser.mjs` (faux DevTools et faux sshd locaux,
   `tests/fake_ssh`, `ORCH_REMOTE_BROWSER_*`).
 

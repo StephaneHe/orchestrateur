@@ -54,7 +54,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const DEFAULTS = Object.freeze({ user: 'orchestrateur', sshPort: 22, remotePort: 9333, localPort: 9333 });
+// localPort differs from remotePort: stephane's own debug Chrome already holds 127.0.0.1:9333 (seen 2026-11-11).
+export const DEFAULTS = Object.freeze({ user: 'orchestrateur', sshPort: 22, remotePort: 9333, localPort: 9334 });
 export const CODES = Object.freeze({ ok: 0, failed: 1, unreachable: 2, chromeAbsent: 3, auth: 4, portBusy: 5, hostKey: 6, usage: 64 });
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -175,7 +176,7 @@ const unreachableText = (cfg, why) =>
   `${cfg.name} injoignable sur ${cfg.host}:${cfg.sshPort} (${why}) : ${cfg.name} est éteint ou en veille, hors Tailscale, ou sshd n'y tourne pas. ` +
   `Vérifie « tailscale status » sur stephane et que ${cfg.name} y apparaît en ligne.`;
 const chromeAbsentText = (cfg) =>
-  `tunnel ouvert, mais le Chrome piloté ne répond pas sur ${cfg.name} (port ${cfg.remotePort}) : lance le raccourci « Chrome piloté (orchestrateur) » sur ${cfg.name}. ` +
+  `tunnel ouvert, mais le Chrome piloté ne répond pas sur ${cfg.name} (port ${cfg.remotePort}) : lance le raccourci « Chrome pilote (orchestrateur) » sur ${cfg.name}. ` +
   `Le tunnel reste ouvert ; « check » dira quand Chrome répond.`;
 
 export function probeTcp(host, p, timeoutMs) {

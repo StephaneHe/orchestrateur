@@ -11,6 +11,38 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.176.2] - 2026-11-11
+
+### Security
+- (server) rog: the tunnel key can no longer run commands. First real try on rog
+  (2026-11-11): with `restrict,port-forwarding,permitopen=…` alone, `ssh … whoami`
+  ran as the non-administrator `orchestrateur` account. `setup-rog.ps1` now adds
+  `command="exit 1"` to the key and `ForceCommand exit 1` to the account's `Match`
+  block (exec and sftp blocked; `ssh -N` forwarding unaffected). Re-run
+  `setup-rog.ps1` on rog to apply.
+
+### Fixed
+- (server) `setup-rog.ps1` final check: `sshd -T -C user=…` fails when run as an
+  administrator instead of SYSTEM (« ga_init, unable to resolve user orchestrateur »,
+  default `Match Group administrators`) and printed empty values. The failure is now
+  detected and said; the check falls back to `sshd -T` (global settings, now with
+  `listenaddress`, `port`, `forcecommand`) and prints the account's `Match` block as
+  written. An old `Port` line is explained (no effect: our `ListenAddress` carries
+  its port).
+- (server) `remote-browser.mjs`: default local port 9334 (stephane's own debug
+  Chrome already holds 127.0.0.1:9333); error message names the real shortcut
+  « Chrome pilote (orchestrateur) ».
+- (server) `docs/rog/MODE-EMPLOI.md`: pin rog's host key (`ssh-keyscan` +
+  comparison) before the first connection; explanations above.
+
+## [0.176.1] - 2026-11-11
+
+### Fixed
+- (server) `setup-rog.ps1`: account description within the 48-character limit of
+  `New-LocalUser` (« Le nombre de caractères de l'argument 62 est trop élevé »),
+  cmdlet length limits checked by `_test_remote_browser.mjs`, safe re-run after a
+  partial failure. (Entry added in 0.176.2: it was missing.)
+
 ## [0.176.0] - 2026-11-11
 
 ### Added

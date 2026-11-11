@@ -267,6 +267,19 @@ try {
   ok(/PasswordAuthentication no/.test(setup) && /AuthenticationMethods publickey/.test(setup) && /AllowUsers \$sshUser/.test(setup), 'sshd : clé seulement, comptes limités');
   ok(/ListenAddress \$\{TailscaleIp\}/.test(setup) && /-RemoteAddress '100\.64\.0\.0\/10'/.test(setup), 'sshd : adresse Tailscale seulement, pare-feu limité à 100.64.0.0/10');
   ok(/restrict,port-forwarding,permitopen=/.test(setup) && /PermitOpen 127\.0\.0\.1:\$ChromePort/.test(setup), 'clé limitée au tunnel vers le port Chrome par défaut');
+  // First real try on rog (2026-11-11): "restrict" let `ssh … whoami` run; sshd -T -C printed nothing
+  // ("ga_init, unable to resolve user"); stephane's own Chrome held 127.0.0.1:9333.
+  ok(/permitopen=`"127\.0\.0\.1:\$ChromePort`",command=`"exit 1`"/.test(setup), 'clé : aucune commande exécutable (command= en plus de restrict)');
+  const matchCode = /\$match \+= @\('    AllowTcpForwarding local'[\s\S]*?\)\r?\n/.exec(setup);
+  ok(matchCode && /'    ForceCommand exit 1'/.test(matchCode[0]) && /if \(-not \$AllowShell\) \{\s*#[^\n]*\n\s*\$match \+= @\('    AllowTcpForwarding local'/.test(setup),
+    'sshd : ForceCommand dans le bloc Match du compte, sauf -AllowShell (ni commande ni sftp)');
+  const finalCheck = setup.slice(setup.indexOf('CONTROLE FINAL'));
+  ok(/-T -C [^\n]*2>\$null/.test(finalCheck) && /\$LASTEXITCODE -eq 0/.test(finalCheck) && /& \$SshdExe -T 2>\$null/.test(finalCheck),
+    'contrôle final : échec de sshd -T -C détecté, repli sur les réglages globaux (jamais des valeurs vides muettes)');
+  ok(/'listenaddress', 'port',/.test(finalCheck) && /'forcecommand'/.test(finalCheck) && /\(non affiche\)/.test(finalCheck), 'contrôle final : écoute, port et ForceCommand affichés, valeur absente dite');
+  ok(/Port : sans effet, notre ListenAddress porte son port/.test(finalCheck), 'contrôle final : un ancien « Port » expliqué (sans effet sur l\'écoute)');
+  ok(RB.DEFAULTS.localPort !== RB.DEFAULTS.remotePort && RB.DEFAULTS.localPort === 9334, 'port local par défaut 9334, distinct du port Chrome de rog (9333 pris sur stephane)');
+  ok(/Chrome pilote \(orchestrateur\)/.test(fs.readFileSync(path.join(REPO, 'scripts', 'remote-browser.mjs'), 'utf8')), 'message d\'erreur : nom exact du raccourci de rog');
   ok(/administrators_authorized_keys/.test(setup) && /\*S-1-5-32-544:F/.test(setup) && /\*S-1-5-18:F/.test(setup), 'compte administrateur : administrators_authorized_keys, droits Administrateurs et SYSTEM');
   ok(/sshd.*-t -f/.test(setup.replace(/\$SshdExe/g, 'sshd')), 'configuration vérifiée par sshd -t avant de la mettre en place');
   ok(/CONTROLE FINAL/.test(setup), 'contrôle final affiché');

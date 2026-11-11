@@ -150,7 +150,8 @@ $state.mode = $Mode; $state.sshUser = $sshUser; $state.keysFile = $keysFile
 Save-State
 
 # --- 3. public key (one line per key, replaced if already there) --------------
-$options = $(if ($AllowShell) { '' } else { "restrict,port-forwarding,permitopen=`"127.0.0.1:$ChromePort`" " })
+# "restrict" does not stop command execution (seen on rog 2026-11-11: whoami ran), hence command=.
+$options = $(if ($AllowShell) { '' } else { "restrict,port-forwarding,permitopen=`"127.0.0.1:$ChromePort`",command=`"exit 1`" " })
 $line = "$options$PublicKey"
 $existing = @()
 if (Test-Path $keysFile) { $existing = @(Get-Content $keysFile | Where-Object { $_ -and -not $_.Contains($keyBlob) }) }
@@ -194,7 +195,9 @@ $top = @(
 $match = @($BlockMatch, "Match User $sshUser")
 if ($Mode -eq 'Dedicated') { $match += '    AuthorizedKeysFile __PROGRAMDATA__/ssh/orchestrateur_authorized_keys' }
 if (-not $AllowShell) {
-  $match += @('    AllowTcpForwarding local', "    PermitOpen 127.0.0.1:$ChromePort", '    PermitTTY no', '    X11Forwarding no')
+  # ForceCommand also covers exec and subsystems (sftp); the tunnel (ssh -N) opens no session.
+  $match += @('    AllowTcpForwarding local', "    PermitOpen 127.0.0.1:$ChromePort", '    PermitTTY no', '    X11Forwarding no',
+    '    ForceCommand exit 1')
 }
 $match += $BlockMatchEnd
 $new = @($top) + @($lines) + @('') + @($match)
@@ -244,10 +247,29 @@ $sshdPid = (Get-CimInstance Win32_Service -Filter "Name='sshd'").ProcessId
 Get-NetTCPConnection -State Listen -OwningProcess $sshdPid -ErrorAction SilentlyContinue | ForEach-Object {
   Write-Host "sshd ecoute sur        : $($_.LocalAddress):$($_.LocalPort)"
 }
-$eff = & $SshdExe -T -C "user=$sshUser,host=stephane,addr=100.100.100.100"
-foreach ($k in 'passwordauthentication', 'authenticationmethods', 'allowusers', 'permitopen', 'allowtcpforwarding', 'authorizedkeysfile') {
+# Per-user view (-C) fails outside SYSTEM on Windows: the default "Match Group administrators"
+# needs a token of the user (seen on rog: "ga_init, unable to resolve user orchestrateur",
+# no output). Then show the global settings and our Match block as written; the real
+# connection from stephane is the proof.
+$eff = @(& $SshdExe -T -C "user=$sshUser,host=stephane,addr=100.100.100.100" 2>$null)
+$perUser = ($LASTEXITCODE -eq 0) -and ($eff | Where-Object { $_ -like 'allowusers *' })
+if (-not $perUser) {
+  Write-Host "Vue par compte (sshd -T -C) : impossible hors SYSTEM (Match Group administrators) ; reglages globaux :"
+  $eff = @(& $SshdExe -T 2>$null)
+}
+foreach ($k in 'listenaddress', 'port', 'passwordauthentication', 'authenticationmethods', 'allowusers', 'permitopen', 'allowtcpforwarding', 'forcecommand', 'authorizedkeysfile') {
   $v = ($eff | Where-Object { $_ -like "$k *" }) -join ' ; '
+  if (-not $v) { $v = '(non affiche)' }
   Write-Host ("{0,-22} : {1}" -f $k, $v)
+}
+if (-not $perUser) {
+  Write-Host "Bloc Match User $sshUser (tel qu ecrit) :"
+  $in = $false
+  foreach ($l in Get-Content $SshdConfig) {
+    if ($l -eq $BlockMatch) { $in = $true; continue }
+    if ($l -eq $BlockMatchEnd) { $in = $false }
+    if ($in) { Write-Host "    $l" }
+  }
 }
 $r = Get-NetFirewallRule -Name $RuleName
 $a = $r | Get-NetFirewallAddressFilter
@@ -260,7 +282,9 @@ if ($others.Count) {
   Write-Host ''
   Write-Host 'A SAVOIR : sshd_config contient aussi ces reglages, laisses tels quels :'
   $others | ForEach-Object { Write-Host "    $_" }
-  Write-Host '  (AllowUsers et ListenAddress s ajoutent aux notres ; PasswordAuthentication : le notre, en tete, prime.)'
+  Write-Host '  (AllowUsers s ajoute aux notres ; PasswordAuthentication : le notre, en tete, prime ;'
+  Write-Host '   Port : sans effet, notre ListenAddress porte son port ; une autre ListenAddress, elle, ouvrirait une ecoute de plus.'
+  Write-Host '   L ecoute reelle est celle de la ligne "sshd ecoute sur" ci-dessus.)'
 }
 Write-Host ''
 Write-Host "Etape suivante : double-clique sur le raccourci 'Chrome pilote (orchestrateur)' du bureau, puis lance sur stephane :"
