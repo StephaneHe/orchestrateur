@@ -1642,6 +1642,19 @@
         "http",
         "browser"
       ]
+    },
+    {
+      "id": "navigateur-distant",
+      "label": "Chrome d'une autre machine (rog) piloté par un tunnel SSH",
+      "files": [
+        "scripts/remote-browser.mjs",
+        "tests/fake_ssh/**"
+      ],
+      "suites": [
+        "_test_remote_browser.mjs"
+      ],
+      "uses": [],
+      "stages": []
     }
   ]
 }

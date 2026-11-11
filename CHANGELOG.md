@@ -11,6 +11,33 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.176.0] - 2026-11-11
+
+### Added
+- (server) Drive a Chrome running on another machine (rog) from stephane, preparation
+  only (nothing is run on rog). User request (2026-11-11): « Je voudrais réfléchir à
+  donner la possibilité à l'orchestrateur qui est sur stephane de contrôler ROG » ;
+  « Par exemple, que l'orchestrateur depuis stephane puisse controler une session
+  chrome sur rog » ; « Lances la préparation ».
+  - `scripts/remote-browser.mjs`: dedicated key (`keygen`, outside the repository,
+    never read nor logged), settings (`init`), SSH local forward 127.0.0.1:9333 →
+    rog 127.0.0.1:9333 (`open`, `check`, `close`; own ssh config, key only, the
+    recorded pid only is ever stopped), clear failures with exit codes (rog off or
+    out of Tailscale 2, driven Chrome not started 3, key refused 4, local port
+    busy 5, host key changed 6). Browser choice: task (`--browser`, `ORCH_BROWSER`)
+    > project (`config.json` `projects[].browser`) > `defaults.browser` > local;
+    `connectBrowser()` for Playwright `connectOverCDP`, `endpoint` for the
+    chrome-devtools MCP `--browserUrl`; `screenshot` for the first try.
+  - `docs/rog/setup-rog.ps1` (run by the user, elevated, idempotent): OpenSSH
+    Server, listening on rog's Tailscale address only, firewall limited to
+    100.64.0.0/10, key only, dedicated non-administrator account by default, key
+    restricted to the Chrome port forward, final check; `docs/rog/remove-rog.ps1`
+    undoes each recorded change; `docs/rog/chrome-pilote.ps1`: "Chrome pilote"
+    shortcut with a dedicated profile, DevTools on loopback only, stop that one
+    Chrome only (never every Chrome). User guide: `docs/rog/MODE-EMPLOI.md`.
+  - Test double `tests/fake_ssh/fake_ssh.mjs`; suite `_test_remote_browser.mjs`
+    (fake DevTools server playing rog).
+
 ## [0.175.0] - 2026-11-09
 
 ### Added

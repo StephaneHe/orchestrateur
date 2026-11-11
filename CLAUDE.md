@@ -4229,6 +4229,29 @@ statut de chaque fonctionnalité : `docs/ANDROID-PARITY.md`.
 - Recettes : `_test_android_parity.mjs`, `_test_pipeline_run_view.mjs`, HTTP
   `pipeline-runs-pause`.
 
+## Chrome d'une autre machine (rog) piloté depuis stephane (0.176.0)
+
+Demande utilisateur (2026-11-11) : « que l'orchestrateur depuis stephane puisse
+controler une session chrome sur rog » ; « Lances la préparation ». Préparation
+seulement : **rien n'est lancé sur rog par un musicien** ; l'utilisateur y lance
+`docs/rog/setup-rog.ps1` (mode d'emploi : `docs/rog/MODE-EMPLOI.md`).
+
+- rog : sshd sur son adresse Tailscale seulement, pare-feu `100.64.0.0/10`, clé
+  seulement, compte `orchestrateur` non administrateur, clé limitée au transfert
+  vers `127.0.0.1:9333` ; « Chrome pilote » à profil dédié, DevTools en boucle locale
+  (ni `--remote-debugging-address`, ni `--remote-allow-origins`). **Jamais fermer
+  tous les Chrome** : seulement celui du profil dédié (`chrome-pilote.ps1 -Stop`).
+  `remove-rog.ps1` défait tout (`C:\ProgramData\orchestrateur-rog\state.json`).
+- stephane : `scripts/remote-browser.mjs` (`keygen`, `init`, `open|check|close`,
+  `endpoint`, `screenshot`, `connectBrowser()`). Clé dans
+  `%USERPROFILE%\.ssh\orchestrateur-rog\` (hors dépôt, sans phrase de passe ; seul
+  son chemin est passé à ssh, jamais son contenu dans un log ou un prompt) ; config
+  ssh propre (`-F`), `~/.ssh/config` ne s'applique jamais ; état
+  `logs/remote-browser/`. Choix : tâche (`--browser`, `ORCH_BROWSER`) > projet
+  (`projects[].browser`) > `defaults.browser` > local.
+- Recette : `_test_remote_browser.mjs` (faux DevTools et faux sshd locaux,
+  `tests/fake_ssh`, `ORCH_REMOTE_BROWSER_*`).
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
