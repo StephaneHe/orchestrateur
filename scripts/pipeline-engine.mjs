@@ -675,7 +675,7 @@ export function missingCitedPaths(text, cwd, { exists = null } = {}) {
 /** File names the orchestrator itself writes (run artefacts, logs), lower case:
  *  cited by a turn that read them, never a file of the project (lever 1). */
 export function orchArtefactNames() {
-  const names = new Set(['demande.md', 'contexte.md', 'conversation.md', 'diff.patch', 'run.json', 'dispatch.json', 'handoff.json',
+  const names = new Set(['demande.md', 'contexte.md', 'conversation.md', 'conversation.json', 'diff.patch', 'run.json', 'dispatch.json', 'handoff.json',
     'routage-pending.json', 'routage-released.ndjson', 'pipeline-observe.ndjson', 'pipeline-classify.ndjson', 'model-routing.json',
     'backoff-control.json', 'scans-sortie.txt', 'item-review.idx', 'tests.md', 'plan.md', 'comprehension.md', 'revue.json']);
   for (const s of Object.values(devCatalog())) if (s.artefact) names.add(s.artefact.toLowerCase());
@@ -1430,11 +1430,23 @@ function userSaid(ctx, quote) {
   // musician must never authorize itself.
   const relayed = (s) => /\[(NEEDS_CHEF_INPUT_FROM:|CALLBACK_WAKE)/.test(s);
   const demande = readArtefact(ctx, 'demande.md') || '';
-  const userText = [
-    relayed(demande) ? '' : demande,
-    ...String(readArtefact(ctx, 'conversation.md') || '').split(/\n\n+/).filter(l => /^\*\*utilisateur\*\*/.test(l) && !relayed(l)),
-  ].join('\n');
-  return norm(userText).includes(q);
+  return norm([relayed(demande) ? '' : demande, ...userLines(ctx).filter(l => !relayed(l))].join('\n')).includes(q);
+}
+
+/**
+ * The user's own messages of the recent conversation. Read from the structured
+ * record (conversation.json, one entry per message with its author), never by
+ * cutting conversation.md on blank lines: a relayed message that contains a
+ * paragraph starting with « **utilisateur** : » would pass for the user, and
+ * only the first paragraph of a real user message would be seen.
+ * A run started by an older engine has no record: its conversation.md is read
+ * as before.
+ */
+function userLines(ctx) {
+  let record = null;
+  try { record = JSON.parse(readArtefact(ctx, 'conversation.json')); } catch { /* older run, or unreadable */ }
+  if (Array.isArray(record)) return record.filter(m => m && m.who === 'utilisateur' && typeof m.text === 'string').map(m => m.text);
+  return String(readArtefact(ctx, 'conversation.md') || '').split(/\n\n+/).filter(l => /^\*\*utilisateur\*\*/.test(l));
 }
 
 /** Les derniers échanges du fil (demandes, réponses du chef, résultats), pour l'étape Lire. */
@@ -1463,7 +1475,10 @@ function promptAuthor(e) {
   return `message de ${e.source}`;
 }
 
-export function conversationExcerpt(logFile, { max = 30, maxChars = 30_000, perMessage = EXCERPT_MESSAGE_MAX, fullDir = null } = {}) {
+export function conversationExcerpt(logFile, opts = {}) { return conversationRecord(logFile, opts).md; }
+
+/** The excerpt (`md`) and the same messages with their author (`messages`: [{who, text}], whole texts). */
+export function conversationRecord(logFile, { max = 30, maxChars = 30_000, perMessage = EXCERPT_MESSAGE_MAX, fullDir = null } = {}) {
   let lines = [];
   let firstLine = 1;
   try {
@@ -1475,7 +1490,7 @@ export function conversationExcerpt(logFile, { max = 30, maxChars = 30_000, perM
     fs.closeSync(fd);
     lines = buf.toString('utf8').split('\n');
     if (len < st.size) { lines.shift(); firstLine = 0; }   // partial first line; line numbers unknown then
-  } catch { return '# Conversation récente\n\n(aucune)\n'; }
+  } catch { return { md: '# Conversation récente\n\n(aucune)\n', messages: [] }; }
   const msgs = [];
   lines.forEach((l, i) => {
     let e; try { e = JSON.parse(l); } catch { return; }
@@ -1511,7 +1526,8 @@ export function conversationExcerpt(logFile, { max = 30, maxChars = 30_000, perM
   }
   const omitted = msgs.length - kept.length;
   const head = omitted > 0 ? `⚠ [${omitted} message(s) plus ancien(s) non repris ici — journal complet : ${logFile}]\n\n` : '';
-  return `# Conversation récente (extraite du log par l'orchestrateur)\n\n${head}${kept.join('\n\n') || '(aucune)'}\n`;
+  const messages = recent.slice(recent.length - kept.length).map(m => ({ who: m.who, text: m.text }));
+  return { md: `# Conversation récente (extraite du log par l'orchestrateur)\n\n${head}${kept.join('\n\n') || '(aucune)'}\n`, messages };
 }
 
 // ── Helpers of the generic pipelines (phase 1) ─────────────────────────────
@@ -4708,7 +4724,9 @@ export async function runPipeline(o) {
     }
     // Contexte du chef : la conversation récente, extraite de son log par le code.
     if (step.prerun === 'conversation') {
-      fs.writeFileSync(path.join(artDir, 'conversation.md'), conversationExcerpt(projectLog, { fullDir: path.join(artDir, 'conversation') }));
+      const conv = conversationRecord(projectLog, { fullDir: path.join(artDir, 'conversation') });
+      fs.writeFileSync(path.join(artDir, 'conversation.md'), conv.md);
+      fs.writeFileSync(path.join(artDir, 'conversation.json'), JSON.stringify(conv.messages));
       fs.writeFileSync(path.join(artDir, 'contexte.md'), routingContext(root, { logsDir, chefLog: projectLog, chefDir: cwd }));
     }
     // Étapes exécutées par le CODE (Routage : affecter, dispatcher) — aucun tour de model.
