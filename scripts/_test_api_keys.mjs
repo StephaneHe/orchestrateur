@@ -102,5 +102,25 @@ console.log('\n── 4. Jamais transmise aux processus qui n’en ont pas besoi
   t('aucune journalisation de req.body dans les routes de clés', !/api-keys[\s\S]{0,600}console\.log\([^)]*req\.body/.test(srv));
 }
 
+console.log('\n── La copie temporaire du .env ne reste jamais, et git l’ignore');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keys-tmp-'));
+  const k = createApiKeys({ root: dir, statusFile: path.join(dir, 'status.json'), fetch: async () => ({ ok: true, status: 200 }) });
+  const name = Object.keys(KEY_DEFS)[0];
+  const r = k.set(name, 'valeur-de-test-0123456789-valid');
+  t('après une écriture : aucun fichier .env.*.tmp dans le dossier', r.ok && fs.readdirSync(dir).every(f => !/\.tmp$/.test(f)), fs.readdirSync(dir).join(' '));
+  // Rename refused (the target is a non-empty directory): the temporary copy holding the keys is removed all the same.
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'keys-tmp2-'));
+  fs.mkdirSync(path.join(dir2, '.env'));
+  fs.writeFileSync(path.join(dir2, '.env', 'occupant'), 'x');
+  const k2 = createApiKeys({ root: dir2, statusFile: path.join(dir2, 'status.json'), fetch: async () => ({ ok: true, status: 200 }) });
+  let threw = false; try { k2.set(name, 'valeur-de-test-0123456789-valid'); } catch { threw = true; }
+  t('écriture impossible : la copie temporaire est supprimée quand même', threw && fs.readdirSync(dir2).every(f => !/\.tmp$/.test(f)), fs.readdirSync(dir2).join(' '));
+  const src = fs.readFileSync(path.join(ROOT, 'scripts', 'api-keys.mjs'), 'utf8');
+  t('renommage avec nouveaux essais (lecture concurrente sous Windows)', /renameRetry\(tmp, envFile\)/.test(src) && /renameRetry\(tmp, statusFile\)/.test(src) && !/fs\.renameSync/.test(src));
+  t('.gitignore : .env.<pid>.tmp ignoré', /^\.env\.\*\.tmp\r?$/m.test(fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8')));
+  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(dir2, { recursive: true, force: true });
+}
+
 console.log(`\n${ok} ok, ${ko} KO`);
 process.exit(ko ? 1 : 0);

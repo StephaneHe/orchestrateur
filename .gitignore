@@ -20,6 +20,7 @@ lanes/
 .env
 .env.local
 .env.*.local
+.env.*.tmp
 config.local.json
 secrets/
 

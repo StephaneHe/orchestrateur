@@ -18,6 +18,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { renameRetry } from './atomic-file.mjs';
 
 export const KEY_DEFS = {
   nvidia: {
@@ -60,8 +61,13 @@ export function createApiKeys({ root, statusFile, env = {}, fetch: fetchImpl = g
   function writeLines(lines) {
     const text = lines.map(l => l.line).join('\n').replace(/\n*$/, '\n');
     const tmp = `${envFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
-    fs.renameSync(tmp, envFile);
+    // dispatch.mjs and the server read .env while it is replaced (EPERM on
+    // Windows): retried, and the temporary copy, which holds the keys, never
+    // stays behind (it is git-ignored as well: « .env.*.tmp »).
+    try {
+      fs.writeFileSync(tmp, text, { mode: 0o600 });
+      renameRetry(tmp, envFile);
+    } finally { fs.rmSync(tmp, { force: true }); }
   }
   /** Valeur courante (interne au module). .env d'abord, puis l'environnement du démarrage. */
   function valueOf(name) {
@@ -79,7 +85,7 @@ export function createApiKeys({ root, statusFile, env = {}, fetch: fetchImpl = g
       fs.mkdirSync(path.dirname(statusFile), { recursive: true });
       const tmp = `${statusFile}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
-      fs.renameSync(tmp, statusFile);
+      renameRetry(tmp, statusFile);
     } catch { /* l'état est un confort, pas une garantie */ }
   }
 
