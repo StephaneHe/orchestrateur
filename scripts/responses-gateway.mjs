@@ -27,6 +27,9 @@
 // ============================================================================
 
 import crypto from 'node:crypto';
+import net from 'node:net';
+import dns from 'node:dns/promises';
+import { parseCidr, ipInCidr } from './network-guard.mjs';
 import { derivedToken } from './local-secret.mjs';
 
 /** Outils de fonction que codex déclare mais qui n'ont pas de sens ici. */
@@ -165,16 +168,45 @@ export function htmlToText(html) {
     .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
 }
 
-async function defaultWebFetch(url, fetchImpl) {
+/** Loopback, private, link-local, Tailscale and unspecified addresses, IPv4 or IPv6 (mapped forms included). */
+const LOCAL_CIDRS = ['127.0.0.0/8', '0.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10',
+  '::1/128', '::/128', 'fc00::/7', 'fe80::/10'].map(parseCidr);
+export function isLocalAddress(addr) {
+  if (!net.isIP(String(addr || '').replace(/^::ffff:/i, ''))) return true;   // unreadable: refused
+  return LOCAL_CIDRS.some(c => ipInCidr(addr, c));
+}
+
+/** Why `u` must not be fetched (the server listens on this machine and its networks), or null. */
+export async function localTargetProblem(u, lookup = dns.lookup) {
+  if (!/^https?:$/.test(u.protocol)) return 'seules les URL http(s) sont acceptées';
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (/(^|\.)localhost$/i.test(host)) return 'adresse locale refusée';
+  if (net.isIP(host)) return isLocalAddress(host) ? 'adresse locale refusée' : null;
+  // A public name may resolve to this machine or its networks.
+  let addrs;
+  try { addrs = await lookup(host, { all: true }); } catch { return null; }   // unresolvable: the fetch itself will say so
+  return addrs.some(x => isLocalAddress(x.address)) ? 'adresse locale refusée' : null;
+}
+
+const WEB_FETCH_MAX_REDIRECTS = 5;
+export async function defaultWebFetch(url, fetchImpl, lookup) {
   let u;
   try { u = new URL(url); } catch { return 'URL invalide'; }
-  if (!/^https?:$/.test(u.protocol)) return 'seules les URL http(s) sont acceptées';
-  // Jamais vers la machine elle-même ni le réseau local (le serveur y écoute).
-  if (/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|\[::1\]|::1)/i.test(u.hostname) || /^172\.(1[6-9]|2\d|3[01])\./.test(u.hostname)) return 'adresse locale refusée';
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 15_000);
   try {
-    const r = await fetchImpl(u, { signal: ctl.signal, headers: { 'user-agent': 'orchestrateur-gateway/1.0' }, redirect: 'follow' });
+    // Redirections are followed by hand and each hop is checked: a public page
+    // cannot send the fetch back to this machine, where the server listens.
+    let r;
+    for (let hop = 0; ; hop++) {
+      const why = await localTargetProblem(u, lookup);
+      if (why) return hop ? `${why} (redirection vers ${u.host})` : why;
+      r = await fetchImpl(u, { signal: ctl.signal, headers: { 'user-agent': 'orchestrateur-gateway/1.0' }, redirect: 'manual' });
+      const loc = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+      if (!loc) break;
+      if (hop >= WEB_FETCH_MAX_REDIRECTS) return 'trop de redirections';
+      try { u = new URL(loc, u); } catch { return 'redirection invalide'; }
+    }
     const type = r.headers.get('content-type') || '';
     const raw = await r.text();
     const text = /html/i.test(type) ? htmlToText(raw) : raw;
@@ -333,10 +365,12 @@ export function mountGatewayRoutes(app, express, { root, upstreams, log = () => 
     if (!/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(ip)) { res.status(403).json({ error: { message: 'passerelle : boucle locale seulement' } }); return null; }
     const want = `Bearer ${derivedToken(root, 'gateway')}`;
     const got = String(req.get('authorization') || '');
-    if (got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) { res.status(401).json({ error: { message: 'passerelle : jeton invalide' } }); return null; }
+    // Digests, not the raw strings: timingSafeEqual throws on different BYTE lengths (non-ASCII header).
+    const digest = (x) => crypto.createHash('sha256').update(x).digest();
+    if (!crypto.timingSafeEqual(digest(got), digest(want))) { res.status(401).json({ error: { message: 'passerelle : jeton invalide' } }); return null; }
     const name = String(req.params.provider || '');
     const base = name.replace(/-web$/, '');
-    if (!upstreams[base]) { res.status(404).json({ error: { message: `passerelle : fournisseur inconnu « ${name} »` } }); return null; }
+    if (!Object.hasOwn(upstreams, base)) { res.status(404).json({ error: { message: `passerelle : fournisseur inconnu « ${name} »` } }); return null; }
     return { base, web: name.endsWith('-web') };
   }
   app.get('/api/llm-gateway/:provider/v1/models', (req, res) => {
@@ -349,7 +383,16 @@ export function mountGatewayRoutes(app, express, { root, upstreams, log = () => 
     const up = upstreams[g.base]();
     if (!up.key) return res.status(503).json({ error: { message: `passerelle : clé ${g.base.toUpperCase()} absente (page Models → Clés API)` } });
     const t0 = Date.now();
-    const r = await handleResponses({ body: req.body || {}, upstream: up, res, webFetch: g.web, log, ...(fetchImpl ? { fetch: fetchImpl } : {}), ...(webFetchImpl ? { webFetchImpl } : {}) });
+    let r;
+    try {
+      r = await handleResponses({ body: req.body || {}, upstream: up, res, webFetch: g.web, log, ...(fetchImpl ? { fetch: fetchImpl } : {}), ...(webFetchImpl ? { webFetchImpl } : {}) });
+    } catch (e) {
+      // Express 4 does not catch a rejected async handler: without this the request would hang.
+      log(`[passerelle] ${g.base} erreur interne : ${e?.message || e}`);
+      if (!res.headersSent) res.status(500).json({ error: { message: `passerelle : erreur interne (${e?.message || e})` } });
+      else { try { res.end(); } catch { /* closed */ } }
+      return;
+    }
     log(`[passerelle] ${g.base} ${req.body?.model} → ${r.ok ? `servi ${r.served || '?'}, ${r.usage?.input_tokens || 0}+${r.usage?.output_tokens || 0} tokens` : `échec ${r.status} ${r.message}`} (${Date.now() - t0} ms)`);
   });
 }

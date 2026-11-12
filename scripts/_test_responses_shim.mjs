@@ -18,7 +18,7 @@ import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { toChatRequest, handleResponses, htmlToText, mountGatewayRoutes, WEB_FETCH_TOOL } from './responses-gateway.mjs';
+import { toChatRequest, handleResponses, htmlToText, mountGatewayRoutes, WEB_FETCH_TOOL, defaultWebFetch, isLocalAddress } from './responses-gateway.mjs';
 import { derivedToken, readOrCreateSecret } from './local-secret.mjs';
 import { AGENT_HARNESS } from './model-routing.mjs';
 
@@ -347,6 +347,42 @@ console.log('\n── 9. Bac à sable : rien dans %TEMP% du poste, rien laissé 
   t('bac à sable supprimé en fin de suite (aucun harnais-* laissé dans %TEMP%)', !fs.existsSync(sb), sb);
   const src = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8');
   t('suppression aussi en sortie anormale (exception non interceptée)', /process\.on\('exit', removeSandbox\)/.test(src));
+}
+
+console.log('\n── web_fetch : jamais vers cette machine, même par une redirection ou un nom public');
+{
+  const page = (status, headers, body = '') => ({ status, headers: { get: (h) => headers[h.toLowerCase()] || null }, text: async () => body });
+  const publicDns = async () => [{ address: '93.184.216.34', family: 4 }];
+  const seen = [];
+  const hop = async (u) => { seen.push(String(u)); return String(u).includes('exemple.org') ? page(302, { location: 'http://127.0.0.1:7777/api/config' }) : page(200, { 'content-type': 'text/plain' }, 'SECRET DU SERVEUR'); };
+  const out = await defaultWebFetch('https://exemple.org/doc', hop, publicDns);
+  t('redirection d’une page publique vers 127.0.0.1 : refusée, la cible n’est jamais lue', /adresse locale refusée \(redirection vers 127\.0\.0\.1:7777\)/.test(out) && seen.length === 1 && !/SECRET/.test(out), out);
+  const out2 = await defaultWebFetch('http://interne.exemple.org/x', async () => page(200, {}, 'SECRET'), async () => [{ address: '127.0.0.1', family: 4 }]);
+  t('nom public qui résout vers la boucle locale : refusé', /adresse locale refusée/.test(out2), out2);
+  t('adresses locales reconnues : boucle, réseaux privés, Tailscale, IPv6, formes mappées', ['127.0.0.1', '10.0.0.5', '172.20.1.1', '192.168.1.9', '169.254.1.1', '100.101.102.103', '::1', 'fd7a:115c:a1e0::1', 'fe80::1', '::ffff:127.0.0.1', '0.0.0.0', ''].every(isLocalAddress) && !isLocalAddress('93.184.216.34') && !isLocalAddress('2606:2800:220:1::1'));
+  for (const u of ['http://[::1]:7777/', 'http://[::ffff:7f00:1]/', 'http://100.64.0.1/', 'http://app.localhost/']) {
+    const r = await defaultWebFetch(u, async () => page(200, {}, 'SECRET'), publicDns);
+    t(`refusé sans lecture : ${u}`, /adresse locale refusée/.test(r), r);
+  }
+  const ok200 = await defaultWebFetch('https://exemple.org/a', async (u) => String(u).endsWith('/a') ? page(301, { location: '/b' }) : page(200, { 'content-type': 'text/plain' }, 'bonjour'), publicDns);
+  t('redirection publique ordinaire : suivie', /HTTP 200[\s\S]*bonjour/.test(ok200), ok200);
+
+  // Guard of the mounted routes: a malformed token or provider never throws.
+  const express = (await import('express')).default;
+  const http = await import('node:http');
+  const sb = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-guard-'));
+  const app = express();
+  mountGatewayRoutes(app, express, { root: sb, upstreams: { nvidia: () => ({ url: 'http://x', key: 'k' }) } });
+  const srv = http.createServer(app);
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const get = (p, auth) => new Promise((resolve) => { const rq = http.request({ host: '127.0.0.1', port: srv.address().port, path: p, headers: { authorization: auth } }, (rs) => { rs.resume(); rs.on('end', () => resolve(rs.statusCode)); }); rq.on('error', () => resolve('erreur')); rq.setTimeout(5000, () => { rq.destroy(); resolve('délai'); }); rq.end(); });
+  const { derivedToken } = await import('./local-secret.mjs');
+  const good = `Bearer ${derivedToken(sb, 'gateway')}`;
+  t('jeton de même longueur avec un caractère accentué : 401, jamais une exception', await get('/api/llm-gateway/nvidia/v1/models', good.slice(0, -1) + '\u00e9') === 401);
+  t('fournisseur « __proto__ » avec un jeton valide : 404, jamais une exception', await get('/api/llm-gateway/__proto__/v1/models', good) === 404);
+  t('bon jeton, bon fournisseur : servi', await get('/api/llm-gateway/nvidia/v1/models', good) === 200);
+  srv.close();
+  fs.rmSync(sb, { recursive: true, force: true });
 }
 
 console.log(`\n${ok} ok, ${ko} KO`);
