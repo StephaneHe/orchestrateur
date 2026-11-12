@@ -82,6 +82,16 @@
 .sysbanner[data-kind="limited"] { background: color-mix(in srgb, var(--st-input) 12%, var(--bg-1)); color: var(--st-input); }
 .sysbanner[data-kind="stale"]   { background: color-mix(in srgb, var(--st-input) 8%, var(--bg-1));  color: var(--fg-1); }
 .sysbanner .sb-more { margin-left: auto; color: var(--fg-3); font-size: 0.625rem; }
+.sysbanner .sb-action {
+  margin-left: auto; flex-shrink: 0; cursor: pointer;
+  font: inherit; font-size: 0.6875rem; letter-spacing: 0.04em;
+  padding: 3px 10px; min-height: 28px;
+  color: var(--st-input); background: transparent;
+  border: 1px solid currentColor; border-radius: 3px;
+}
+.sysbanner .sb-more + .sb-action { margin-left: 8px; }
+.sysbanner .sb-action:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 720px) { .sysbanner .sb-action { min-height: 44px; } }
 
 /* ---------- Bande d'attention ---------- */
 .attention {

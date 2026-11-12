@@ -81,7 +81,7 @@ out({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
 const LOG = path.join(T, 'logs', 'M.jsonl');
 const LIMIT = path.join(T, 'logs', 'claude-limited.until');
 function reset() {
-  for (const f of [LOG, LIMIT, CODEX_MARK, path.join(T, 'logs', 'M.session')]) { try { fs.rmSync(f); } catch {} }
+  for (const f of [LOG, LIMIT, CODEX_MARK, path.join(T, 'logs', 'M.session'), path.join(T, 'logs', 'claude-limit.json')]) { try { fs.rmSync(f); } catch {} }
 }
 function run(args, env = {}, project = 'M') {
   const LOG = path.join(T, 'logs', `${project}.jsonl`);
@@ -107,8 +107,12 @@ const futureIso = () => new Date(Date.now() + 3600_000).toISOString();
 // ---------- 1. limite simulée AU DÉMARRAGE ---------------------------------
 
 scenario('limite Claude active au démarrage');
+// 0.177.0: the marker is checked against the account before it refuses
+// anything (scripts/claude-limit.mjs); here the limit is REAL (STUB_LIMIT=1:
+// the check also gets the limit message). A marker with the quota back is
+// covered by _test_claude_limit_lift.mjs.
 reset(); fs.writeFileSync(LIMIT, futureIso());
-let r = run(['--model', 'claude-opus-5']);
+let r = run(['--model', 'claude-opus-5'], { STUB_LIMIT: '1' });
 ok(r.code === 1 && !fs.existsSync(CODEX_MARK), 'avec --model explicite : aucun failover (ni NVIDIA ni codex lancé)');
 ok(r.events.some(e => e.type === 'system' && e.subtype === 'fallback_refused' && e.model_requested === 'claude-opus-5'),
    'la décision est journalisée : system/fallback_refused, model demandé');
@@ -120,7 +124,7 @@ ok(r.last && !r.last.synthetic, 'result NON synthétique ⇒ le serveur notifie 
 ok(/fallback refusé : model explicite claude-opus-5/.test(r.err), 'trace console « fallback refusé : model explicite X »');
 
 reset(); fs.writeFileSync(LIMIT, futureIso());
-r = run([]);
+r = run([], { STUB_LIMIT: '1' });
 ok(r.events.some(e => e.type === 'system' && e.subtype === 'failover' && e.to === 'nvidia-cascade'),
    'SANS --model : failover inchangé (bascule vers la cascade NVIDIA)');
 ok(fs.existsSync(CODEX_MARK) && /--model gpt-5\.6-sol/.test(fs.readFileSync(CODEX_MARK, 'utf8')),
@@ -209,7 +213,7 @@ scenario('côté serveur : le ✕ part bien au chef');
   const reduce = new Function('musicianAutoStates', 'isPhantomResult', 'isQuestionResolved', 'NEEDS_CHEF_RE', 'isAcknowledged', 'isConductorStop', 'stopInfo',
     `${SRV.slice(a, SRV.indexOf('\n}\n', a) + 2)}\nreturn reduceMusician;`)(new Map(), isPhantomResult, isQuestionResolved, /NEEDS_CHEF_INPUT:\s*([^\n]+)/i, TC.isAcknowledged, TC.isConductorStop, TC.stopInfo);
   reset(); fs.writeFileSync(LIMIT, futureIso());
-  const rr = run(['--model', 'claude-opus-5', '--callback', 'chef']);
+  const rr = run(['--model', 'claude-opus-5', '--callback', 'chef'], { STUB_LIMIT: '1' });
   let out = null;
   for (const e of rr.events) out = reduce('M', e);
   ok(!isPhantomResult(rr.last), 'le result d’échec n’est jamais pris pour un « result fantôme »');

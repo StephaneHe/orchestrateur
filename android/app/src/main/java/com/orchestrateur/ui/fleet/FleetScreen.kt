@@ -306,6 +306,25 @@ private fun SystemBanner(vm: FleetViewModel, connected: Boolean) {
                 fontFamily = FontFamily.Monospace,
             )
         }
+        // « Quota rétabli » (server 0.177.0): reachable while the marker is active,
+        // even under a more serious banner.
+        if (limitedUntil != null) {
+            val env = com.orchestrateur.ui.common.LocalEnv.current
+            val scope = rememberCoroutineScope()
+            Text(
+                "✓ Quota rétabli", color = Palette.StInput, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .clickable {
+                        scope.launch {
+                            val r = clearClaudeLimit(env.api)
+                            if (r.ok) vm.markClaudeLimitCleared()
+                            env.toast(if (r.ok) "Limite Claude levée : les messages en file repartent" else r.errorText())
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+            )
+        }
     }
 }
 

@@ -11,6 +11,36 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.177.0] - 2026-11-12
+
+### Fixed
+- (server) A recorded Claude limit (`logs/claude-limited.until`) no longer blocks
+  anything once the quota is back. User report (2026-11-12): the chef's messages
+  stayed queued and an explicit-model turn (`claude-fable-5-2`) was refused until
+  the announced reset time, although the user had reset the quota. The marker was
+  trusted blindly until its date by `dispatch.mjs` (explicit model refused,
+  `no-failover` turn stopped, otherwise rerouted to NVIDIA/codex) and by
+  `server.js` (chef queue scheduler, wake, musician queue sweep).
+- (server) Dashboard: the Claude limit banner never showed (the server sends an
+  ISO date, the banner read it as a number).
+
+### Added
+- (server) `scripts/claude-limit.mjs`: before the marker refuses, queues or
+  reroutes anything, ONE minimal real call checks the account, at most once per
+  5 min for the whole machine (`ORCH_CLAUDE_PROBE_MS`, shared state and lock).
+  Quota available ⇒ marker lifted; limit message ⇒ kept (protection unchanged);
+  a doubtful answer never lifts it. Used by `dispatch.mjs` (with the turn's own
+  model) and by a server sweep (every 30 s, only while something waits; chef's
+  model). Any successful Claude turn also lifts the marker. Each check and lift
+  is recorded (`logs/claude-limit.json`, `logs/claude-limit.ndjson`).
+- (server) Whoever lifts the marker, the server relaunches at once what was
+  waiting: chef queue, wake, idle musicians' queues, and pipeline runs held on a
+  « limit » infrastructure pause (`infra-retry.mjs`).
+- (server) « ✓ Quota rétabli » button on the limit banner (dashboard), `POST
+  /api/claude-limit/clear` (same origin), `GET /api/claude-limit`; the banner
+  says the announced reset and the last real check; `/api/pupitre.claudeLimit`.
+- (android) App 1.9.0: same « ✓ Quota rétabli » button on the system banner.
+
 ## [0.176.2] - 2026-11-11
 
 ### Security

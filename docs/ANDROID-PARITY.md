@@ -4,7 +4,7 @@ Demande utilisateur du 2026-10-20 : « Fais une nouvelle application android
 Orchestrateur, qui prend en compte toutes les fonctionalites. Une fois faite,
 mets la sur la page d'exposition des applications http://stephane:7777/downloads ».
 
-App **1.5.0** (`versionCode` 33), même `applicationId` (`com.orchestrateur`) :
+App **1.9.0** (`versionCode` 37), même `applicationId` (`com.orchestrateur`) :
 elle s'installe par-dessus la 1.0.0 et la 0.13.0. Serveur **0.161.0**
 (`/api/media` sert aussi les sons, lus par le lecteur audio de l'app 1.4.0) ;
 le serveur 0.131.0 a apporté l'onglet « 🧠 Mémoire » (graphe de connaissances
@@ -52,7 +52,7 @@ section : `projets`, `pipelines`, `non-regressions`, `todo`, `git`,
 | 11 | File de direction du chef : bande, « Retirer » (texte rendu au composer), « Interrompre le chef avec ce message » | `app.js` | oui | `ui/fleet/ChefExtras.kt#PoolBand` | `jvm:ChefExtrasTest#poolBand` `jvm:ChefExtrasTest#emptyPool` | |
 | 12 | « ✎ Éditer et renvoyer » une demande | `app.js` | oui | `ui/fleet/MainPane.kt#ChatBubble` | — | appui long sur la bulle |
 | 13 | En-tête : version de l'app et du serveur, « ⚠ redémarrage requis (dépôt vY) », état du chef, fraîcheur | `app.js` | oui | `ui/fleet/FleetScreen.kt#JournalHeader` | `jvm:SettingsLogicTest#serverVersionAndRestartNotice` | |
-| 14 | Bandeau système (processus perdu, limite Claude, flux coupé) | `app.js` `salle.js` | oui | `ui/fleet/FleetScreen.kt#SystemBanner` | — | |
+| 14 | Bandeau système (processus perdu, limite Claude, flux coupé) ; « ✓ Quota rétabli » (`POST /api/claude-limit/clear`) tant qu’une limite Claude est enregistrée | `app.js` `salle.js` | oui | `ui/fleet/FleetScreen.kt#SystemBanner` `ui/fleet/ChefExtras.kt#clearClaudeLimit` | — | app 1.9.0 (0.177.0) |
 | 15 | Bande « ⚠ À votre attention » : autorisations, questions, processus perdus, échecs ; « 🔐 Décider », « ✓ Vu », « ✓ Marquer comme répondue », « Répondre via le chef », « En parler au chef » | `app.js` `salle.js` | oui | `ui/fleet/FleetScreen.kt#AttentionBand` `ui/fleet/ChefExtras.kt#AckButtons` | — | |
 | 16 | Questions des musiciens : bulle, « Répondre via le chef », « Répondre directement à X », « ✓ Marquer comme répondue » ; « ↻ reprise — plus de réponse attendue » dès qu'un tour du musicien démarre après la question (0.134.0) | `app.js` | oui | `ui/fleet/MainPane.kt#QuestionBubble` `data/QuestionRule.kt#QuestionRule` | `jvm:QuestionRuleTest#questionStaysOpenUntilAnewTurnOrAResolution` `jvm:QuestionRuleTest#turnStartsAreTheServerOnes` `jvm:QuestionRuleTest#musicianRemembersTheLatestTurnStart` | app 1.1.1, serveur 0.134.0 : `lastTurnStartAt` dans `/api/config` et `/api/pupitre` |
 | 17 | Pauses de pipeline : cause, choix intelligents en boutons, recommandation, réponse à l'exécution | `activite.js` | oui | `ui/ops/PipelineRunsScreen.kt#PauseChoices` `ui/ops/PipelineRunsScreen.kt#PauseBlock` | `jvm:PipelineRunsModelTest#pauseReplyForAMusicianTargetsTheRun` `jvm:PipelineRunsModelTest#latestPausedRunWithAPause` | serveur 0.127.0 : `pause` dans `/api/pipeline-runs` |
@@ -115,6 +115,7 @@ Routes `/api` que l'app n'appelle pas directement, avec la raison (le test
 
 | Route | Raison |
 |---|---|
+| `GET /api/claude-limit` | état détaillé de la limite Claude (dernière vérification, dernière levée) ; l’app lit `limitedUntil` dans `/api/pupitre` |
 | `GET /api/lanes/:project` | lecture des couloirs pour le CLI et les tests ; le dashboard web ne l'affiche pas non plus |
 | `GET /api/model-tests/:name` | ouverte dans le navigateur par le lien « voir le journal du test » (URL construite à partir du nom) |
 | `GET /api/pipeline-enforcement` | état de mise en service lu par les scripts du chef ; non affiché par le web |

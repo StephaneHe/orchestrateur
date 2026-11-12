@@ -13,7 +13,8 @@
 // Registry `logs/infra-retry.json` (owner: this module only; lock + atomic
 // write). Relaunch = `dispatch.mjs <project> --pipeline-resume <run>
 // "continuer"` (queued if the musician is busy), decided by `dueRetries`:
-//   - limit: at the reset time given by the CLI (+1 min), else 5, 15, 30 min;
+//   - limit: at the reset time given by the CLI (+1 min), else 5, 15, 30 min,
+//     or as soon as the limit marker is lifted (claude-limit.mjs, 0.177.0);
 //   - exit (no result, 5xx, timeout, after the in-run back-off): 5, 15, 30 min;
 //   - auth: as soon as the Claude credentials file changed (`claude /login`),
 //     never by blind retries;
@@ -30,6 +31,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from './atomic-file.mjs';
+import { lastLiftAt } from './claude-limit.mjs';
 
 export const RETRY_FILE = 'infra-retry.json';
 /** Automatic relaunch delays after the first one (minutes). */
@@ -91,12 +93,15 @@ export function holdForRetry(logsDir, { run, project, cause, step = null, until 
  */
 export function dueRetries(logsDir, { now = Date.now(), env = process.env } = {}) {
   const due = [], stale = [];
+  const liftedAt = lastLiftAt(logsDir);   // 0.177.0: Claude limit lifted (quota back early)
   for (const e of readRetries(logsDir)) {
     const st = readJson(path.join(logsDir, 'runs', e.run, 'run.json'));
     if (!st || st.status !== 'paused' || !['infra', 'launch'].includes(st.pausedLimit)) { stale.push(e.run); continue; }
     if (e.cause === 'auth') {
       const m = mtimeOf(credentialsFile(env));
       if (m != null && (e.credentialsMtime == null || m > e.credentialsMtime)) due.push({ ...e, why: 'connexion Claude renouvelée' });
+    } else if (e.cause === 'limit' && liftedAt != null && liftedAt > Math.max(Date.parse(e.at || 0) || 0, Date.parse(e.relaunchedAt || 0) || 0)) {
+      due.push({ ...e, why: 'limite Claude levée (quota de nouveau disponible)' });
     } else if (e.retryAt && Date.parse(e.retryAt) <= now) due.push({ ...e, why: e.cause === 'limit' ? 'fin de la limite' : `nouvel essai automatique n° ${e.tries + 1}` });
   }
   return { due, stale };

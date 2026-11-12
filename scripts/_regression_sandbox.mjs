@@ -331,6 +331,8 @@ export function serverEnv(root, port) {
     ORCH_QUEUE_HOLD_ALERT_MS: '2000',
     // Chef alerts (0.138.0): one sweep per second.
     ORCH_CHEF_ALERTS_SWEEP_MS: '1000',
+    // Claude limit marker check (0.177.0): one sweep per second.
+    ORCH_CLAUDE_LIMIT_SWEEP_MS: '1000',
     // Automatic answer (0.121.0): short delays allowed, fast sweep, the fake
     // claude announces the model asked (claude-opus-5-5, explicit, checked).
     ORCH_AUTO_ANSWER_TESTING: '1',

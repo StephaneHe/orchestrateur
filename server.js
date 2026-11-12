@@ -68,6 +68,7 @@ import { readRuns as readRegressionRuns, progressText as regressionProgressText,
 import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scripts/lanes.mjs';
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { rotateIfBig } from './scripts/log-rotate.mjs';
+import * as ClaudeLimit from './scripts/claude-limit.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
 import { chefAnswerRelay, unappliedChefAnswers, unappliedText } from './scripts/chef-relay.mjs';
 import * as ChefAlerts from './scripts/chef-alerts.mjs';
@@ -1140,6 +1141,62 @@ async function sweepInfraRetries() {
 }
 sweepInfraRetries = loopMon.wrap('sweepInfraRetries', sweepInfraRetries);
 setInterval(sweepInfraRetries, 60_000).unref();
+
+// ---------- Claude limit marker: never trusted blindly (0.177.0) ------------
+// User report (2026-11-12): the chef's queue stayed frozen behind
+// logs/claude-limited.until after the user had reset the quota. While the
+// marker is active and something waits (chef queue, wake, musician queue),
+// one minimal real call checks the account, at most once per interval for the
+// whole machine (scripts/claude-limit.mjs). Whoever lifts the marker (this
+// check, a successful Claude turn in dispatch.mjs, the « Quota rétabli »
+// button), what was waiting is relaunched at once.
+const CLAUDE_LIMIT_SWEEP_MS = Number(process.env.ORCH_CLAUDE_LIMIT_SWEEP_MS) || 30_000;
+let claudeLimitSeen = !!ClaudeLimit.readLimit(LOGS_DIR);
+let claudeLimitChecking = false;
+function claudeLimitBlocksSomething() {
+  if (pool.queue.length || wake.pending.length) return true;
+  for (const q of dispatchQueue.values()) if (q?.length) return true;
+  return false;
+}
+function conductorModel() {
+  const c = config.projects.find(p => p.name === conductorName());
+  const m = c?.model || config.defaults?.model;
+  return typeof m === 'string' && /^claude/i.test(m) ? m : ClaudeLimit.PROBE_MODEL;
+}
+function onClaudeLimitLifted(why) {
+  claudeLimitSeen = false;
+  const msg = `[claude-limit] limite levée (${why}) — relance de ce qui attendait`;
+  console.log(msg); debugLog(msg);
+  try { schedulePool('limit-lifted', 0); } catch (e) { debugLog(`[claude-limit] file du chef : ${e.message}`); }
+  try { tryFireWake(); } catch (e) { debugLog(`[claude-limit] réveil : ${e.message}`); }
+  for (const [name, q] of dispatchQueue) {
+    if (!q?.length || drainPending.has(name) || dispatchPidAlive(name)) continue;
+    const st = musicianAutoStates.get(name)?.state ?? 'idle';
+    if (st === 'live' || st === 'think') continue;
+    if (q[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: 'limit-lifted' }).blocked) continue;
+    drainQueue(name, 'limit-lifted');
+  }
+  sweepInfraRetries();
+  broadcastClaudeLimit();
+}
+function broadcastClaudeLimit() {
+  try { broadcastPool('claude-limit'); } catch { /* the 5 s snapshot carries it anyway */ }
+}
+async function sweepClaudeLimit() {
+  const active = ClaudeLimit.readLimit(LOGS_DIR);
+  if (!active) { if (claudeLimitSeen) onClaudeLimitLifted('marqueur absent ou expiré'); return; }
+  claudeLimitSeen = true;
+  if (claudeLimitChecking || !claudeLimitBlocksSomething()) return;
+  claudeLimitChecking = true;
+  try {
+    const v = await ClaudeLimit.verifyLimit(LOGS_DIR, { model: conductorModel(), by: 'serveur' });
+    if (v.probed) { const m = `[claude-limit] vérification réelle : ${v.status}${v.why ? ` (${v.why})` : ''}`; console.log(m); debugLog(m); }
+    if (!v.limited) onClaudeLimitLifted('quota de nouveau disponible');
+  } catch (e) { debugLog(`[claude-limit] vérification : ${e.message}`); }
+  finally { claudeLimitChecking = false; }
+}
+sweepClaudeLimit = loopMon.wrap('sweepClaudeLimit', sweepClaudeLimit);
+setInterval(sweepClaudeLimit, CLAUDE_LIMIT_SWEEP_MS).unref();
 
 // Requests registry (Routage v3, phase 1, scripts/requests.mjs): chef turns
 // whose process died, task acknowledgements and results read in the logs and
@@ -3778,15 +3835,16 @@ app.post('/api/model-routing/:task/suggestion', sameOriginOnly, express.json({ l
 
 // Fleet-global provider availability, read cheaply per request.
 function readNoFailover() { return fs.existsSync(path.join(LOGS_DIR, 'no-failover')); }
-function readLimitedUntil() {
-  try {
-    const raw = fs.readFileSync(path.join(LOGS_DIR, 'claude-limited.until'), 'utf8').trim();
-    if (!raw) return null;
-    const t = Date.parse(raw);
-    if (Number.isFinite(t) && t <= Date.now()) return null;   // expired
-    return raw;
-  } catch { return null; }
-}
+function readLimitedUntil() { return ClaudeLimit.readLimit(LOGS_DIR)?.raw ?? null; }
+
+// « Quota rétabli » (0.177.0): state of the Claude limit marker, and the
+// user's manual lift, which relaunches at once what was waiting.
+app.get('/api/claude-limit', (req, res) => res.json(ClaudeLimit.limitView(LOGS_DIR)));
+app.post('/api/claude-limit/clear', sameOriginOnly, (req, res) => {
+  const r = ClaudeLimit.clearLimit(LOGS_DIR, { by: 'utilisateur', reason: 'bouton « Quota rétabli »' });
+  if (r.cleared) onClaudeLimitLifted('« Quota rétabli » par l’utilisateur');
+  res.json({ ok: true, ...r, ...ClaudeLimit.limitView(LOGS_DIR) });
+});
 
 app.get('/api/pupitre', (req, res) => {
   const conductor = config.conductor || 'chef';
@@ -3817,6 +3875,7 @@ app.get('/api/pupitre', (req, res) => {
     conductor,
     noFailover: readNoFailover(),
     limitedUntil: readLimitedUntil(),
+    claudeLimit: ClaudeLimit.limitView(LOGS_DIR),
     fleet,
     pool: poolSnapshot(stateOf),
     ui: uiFlags(),

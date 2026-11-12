@@ -144,6 +144,8 @@ class FleetViewModel(
     /** Fleet-wide availability from the last snapshot (banner, never a bubble). */
     private val _limitedUntil = MutableStateFlow<String?>(null)
     val limitedUntil: StateFlow<String?> = _limitedUntil
+    /** « Quota rétabli » accepted by the server: hide the banner until the next snapshot. */
+    fun markClaudeLimitCleared() { _limitedUntil.value = null }
     private val _noFailover = MutableStateFlow(false)
     val noFailover: StateFlow<Boolean> = _noFailover
 

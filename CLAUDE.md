@@ -365,6 +365,35 @@ non visible » du journal d'activité).
     avertissement) et `ORCH_TURN_LOCK_POLL_MS`.
 - Recette : `_test_turn_logs.mjs`.
 
+## Limite Claude enregistrée : vérifiée avant de bloquer (0.177.0)
+
+Incident (2026-11-12) : « Tu etais bloque a cause de
+I:\orchestrateur\logs\claude-limited.until, alors que j'avais reinitialise le
+quota. Tu refusais mes messages en les laissant en queue. Trouves un moyen pour
+que ca n'arrive plus ».
+
+- `scripts/claude-limit.mjs`, **seul module** qui lit, lève et vérifie le
+  marqueur (`readLimit`, `clearLimit`, `verifyLimit`, `detectClaudeLimit`).
+  Avant que le marqueur refuse, mette en file ou fasse basculer quoi que ce soit,
+  UN appel minimal (`[LIMIT_PROBE]`, `--max-turns 1`) vérifie le compte, au plus
+  une fois par 5 min pour toute la machine (`ORCH_CLAUDE_PROBE_MS`, état
+  `logs/claude-limit.json` + verrou). Quota disponible ⇒ levé ; message de limite
+  ⇒ gardé ; réponse douteuse ⇒ gardé (jamais levé sur un doute).
+- Appelants : `dispatch.mjs` (au départ du tour, avec le model du tour) ; le
+  balayage du serveur (`sweepClaudeLimit`, 30 s, `ORCH_CLAUDE_LIMIT_SWEEP_MS`,
+  seulement si quelque chose attend : file du chef, réveil, file d'un musicien).
+  Tout tour Claude réussi lève aussi le marqueur.
+- Levée, d'où qu'elle vienne (vérification, tour réussi, bouton) : le serveur
+  relance aussitôt file du chef, réveil, files des musiciens libres
+  (`onClaudeLimitLifted`) ; les exécutions retenues sur une limite repartent
+  (`infra-retry.mjs`, `lastLiftAt`). Journal `logs/claude-limit.ndjson`.
+- « ✓ Quota rétabli » : bandeau système du dashboard (`salle.js`) et de l'app
+  (1.9.0), `POST /api/claude-limit/clear` (`sameOriginOnly`), `GET
+  /api/claude-limit`, `/api/pupitre.claudeLimit`. Redémarrage nécessaire
+  (balayage, routes) ; `dispatch.mjs` est actif tout de suite.
+- Recettes : `_test_claude_limit_lift.mjs`, `_test_explicit_model.mjs`, HTTP
+  `claude-limit`.
+
 ## Fin de tour, file par musicien, results fantômes (0.24.1)
 
 - **Un tour `claude -p` s'arrête à son `result`, et ses tâches d'arrière-plan

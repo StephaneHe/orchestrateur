@@ -852,6 +852,42 @@ async function apiChecks(sb) {
     const p = await json('/api/pupitre');
     assert(p.restartRequired === false && Array.isArray(p.routagePending), `pupitre : ${JSON.stringify({ r: p.restartRequired, n: p.routagePending })}`);
   });
+  // 0.177.0 — une limite Claude enregistrée ne bloque plus la file du chef
+  // quand le quota est revenu : vérification réelle, ou « Quota rétabli ».
+  await check(S, 'claude-limit', 'Limite Claude enregistrée, quota disponible : file du chef relancée (bouton « Quota rétabli », puis vérification réelle automatique)', async () => {
+    const probe = await get('/api/claude-limit');
+    if (probe.status === 404) NA('route /api/claude-limit absente de cet état du code');
+    const LOGS = path.join(sb.root, 'logs');
+    const MARK = path.join(LOGS, 'claude-limited.until');
+    const STATE = path.join(LOGS, 'claude-limit.json');
+    const future = () => new Date(Date.now() + 3 * 3600_000).toISOString();
+    const queued = async (head) => (await json('/api/pupitre')).pool.queue.some(t => t.head?.includes(head));
+    // 1. Manual lift. A recent check is recorded, so no automatic check runs.
+    fs.writeFileSync(STATE, JSON.stringify({ lastProbe: { at: new Date().toISOString(), status: 'limited', by: 'regression' } }));
+    fs.writeFileSync(MARK, future());
+    let p = await json('/api/pupitre');
+    assert(p.limitedUntil && p.claudeLimit?.limitedUntil, `marqueur visible dans /api/pupitre (${JSON.stringify(p.claudeLimit)})`);
+    const d1 = await post('/api/dispatch', { project: 'chef', prompt: 'Recette limite A : message au chef' });
+    assert(d1.status < 300, `dispatch au chef : ${d1.status}`);
+    await sleep(2500);
+    assert(await queued('Recette limite A') && fs.existsSync(MARK), 'sous limite (vérification récente) : le message attend en file, le marqueur reste');
+    const c = await post('/api/claude-limit/clear', {});
+    const cj = await c.json();
+    assert(c.status === 200 && cj.cleared === true && !fs.existsSync(MARK) && cj.limitedUntil === null, `« Quota rétabli » : ${c.status} ${JSON.stringify(cj)}`);
+    assert(await until(async () => !(await queued('Recette limite A')), 10_000), 'le message en file repart aussitôt après « Quota rétabli »');
+    assert(JSON.parse(fs.readFileSync(STATE, 'utf8')).lastLift?.by === 'utilisateur', 'la levée est enregistrée (par l’utilisateur)');
+    // 2. Automatic: no recent check, the quota answers (fake claude) ⇒ lifted.
+    await until(async () => (await json('/api/pupitre')).pool.slots.every(s => !s.ticket), 30_000);
+    fs.writeFileSync(STATE, '{}');
+    fs.writeFileSync(MARK, future());
+    await post('/api/dispatch', { project: 'chef', prompt: 'Recette limite B : message au chef' });
+    assert(await until(async () => !fs.existsSync(MARK) && !(await queued('Recette limite B')), 20_000), 'marqueur levé par la vérification réelle et message relancé, sans geste');
+    const st = JSON.parse(fs.readFileSync(STATE, 'utf8'));
+    assert(st.lastProbe?.status === 'available' && st.lastLift?.by === 'serveur', `vérification enregistrée : ${JSON.stringify(st)}`);
+    p = await json('/api/pupitre');
+    assert(!p.limitedUntil, 'plus de limite affichée');
+    return `levée manuelle puis automatique (${st.lastProbe.model})`;
+  });
   // 0.31.0 — arrêt par le chef présenté comme tel, « vu » persistant sans relance.
   await check(S, 'ack-stopped', 'Arrêt par le chef (motif, result parasite ignoré) puis « vu » : 200, 409, idle, événement dans le log', async () => {
     const probe = await post('/api/ack/nope', {});

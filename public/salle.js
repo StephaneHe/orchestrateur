@@ -263,6 +263,25 @@
   // anciennes. « flux interrompu » ne grise JAMAIS les cartes si l'instantané
   // est bon : les états restent actualisés.
   // ------------------------------------------------------------------------
+  /** Claude limit marker → ms (ISO string or number), 0 when absent or unreadable. */
+  function limitUntilMs(v) {
+    if (v == null || v === "") return 0;
+    const n = typeof v === "number" ? v : Date.parse(String(v));
+    return Number.isFinite(n) ? n : 0;
+  }
+  /** Banner text: announced reset, and the last real check of the account. */
+  function limitBannerText(untilMs, info) {
+    let t = `⚡ limite Claude enregistrée — reprise annoncée à ${hhmm(untilMs)}`;
+    const p = info?.lastProbe;
+    const at = p ? Date.parse(p.at) : NaN;
+    if (Number.isFinite(at)) {
+      t += p.status === "limited" ? ` · vérifiée à ${hhmm(at)} : toujours limitée`
+        : p.status === "en cours" ? " · vérification en cours"
+        : ` · vérification à ${hhmm(at)} non concluante`;
+    } else t += " · vérification automatique dès qu’un message attend";
+    return t;
+  }
+
   function renderSysBanner() {
     const el = document.getElementById("sysbanner");
     if (!el) return;
@@ -274,11 +293,11 @@
     if (dead.length) {
       banners.push({ kind: "lost", text: `✗ processus perdu — ${dead.map(r => r.name).join(", ")}` });
     }
-    const lim = snap?.limitedUntil ? Number(snap.limitedUntil) : 0;
+    // The server sends an ISO string: Number() of it was NaN and the banner
+    // never showed (fixed 0.177.0).
+    const lim = limitUntilMs(snap?.limitedUntil);
     if (lim && lim > Date.now()) {
-      const d = new Date(lim);
-      const hh = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-      banners.push({ kind: "limited", text: `⚡ limite Claude — reprise annoncée à ${hh}` });
+      banners.push({ kind: "limited", text: limitBannerText(lim, snap?.claudeLimit) });
     }
     if (App._sseUp === false) {
       banners.push({
@@ -295,8 +314,30 @@
     const top = banners[0];
     el.hidden = false;
     el.dataset.kind = top.kind;
+    // « Quota rétabli » stays reachable while the marker is active, even
+    // under a more serious banner (0.177.0).
+    const limited = banners.some(b => b.kind === "limited");
     el.innerHTML = `<span>${esc(top.text)}</span>` +
-      (banners.length > 1 ? `<span class="sb-more">+${banners.length - 1} autre${banners.length > 2 ? "s" : ""}</span>` : "");
+      (banners.length > 1 ? `<span class="sb-more">+${banners.length - 1} autre${banners.length > 2 ? "s" : ""}</span>` : "") +
+      (limited ? `<button type="button" class="sb-action" data-claude-limit-clear title="Le quota Claude est de nouveau disponible : lever la limite et relancer les messages en file">✓ Quota rétabli</button>` : "");
+    const btn = el.querySelector("[data-claude-limit-clear]");
+    if (btn) btn.addEventListener("click", () => clearClaudeLimit(btn));
+  }
+
+  async function clearClaudeLimit(btn) {
+    btn.disabled = true;
+    btn.textContent = "Levée…";
+    try {
+      const resp = await fetch("/api/claude-limit/clear", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: "{}" });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.ok) throw new Error(data?.error || (resp.status === 404 ? "serveur à redémarrer (route absente)" : `HTTP ${resp.status}`));
+      if (App.pupitreSnapshot) App.pupitreSnapshot = { ...App.pupitreSnapshot, limitedUntil: null, claudeLimit: data };
+      renderSysBanner();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = "✓ Quota rétabli";
+      btn.title = `Échec : ${err.message || err}`;
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -1840,7 +1881,7 @@
   global.Salle = {
     init, router, openDive, closeDive, renderDive, onLiveEvent, backfillDive,
     renderPoolBand, ticketStatusHtml, poolQueue, poolSlots, poolFreeSlots,
-    renderChefStatus, renderSysBanner, renderAttention, renderRail, renderMobilePilot,
+    renderChefStatus, renderSysBanner, limitUntilMs, limitBannerText, renderAttention, renderRail, renderMobilePilot,
     syncRailVisibility, toggleRailSheet, openSearch, renderSearch,
     missionsHtml, orchestraActivityHtml, extractDispatches, findMission,
     label, glyph, fmtAge, snapRow, snapStale, snapAgeMs, healthFlag, alarming, railRank,

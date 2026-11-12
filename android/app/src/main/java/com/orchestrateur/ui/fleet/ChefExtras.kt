@@ -54,6 +54,10 @@ suspend fun resolveQuestion(api: Api, project: String, note: String = "répondu 
 suspend fun ackProject(api: Api, project: String): RestResult =
     api.postJson("/api/ack/${enc(project)}", buildJsonObject { put("by", "utilisateur") })
 
+/** POST /api/claude-limit/clear — « Quota rétabli »: lifts the Claude limit marker, the server relaunches what was waiting (server 0.177.0). */
+suspend fun clearClaudeLimit(api: Api): RestResult =
+    api.postJson("/api/claude-limit/clear", buildJsonObject { put("by", "android") })
+
 /** Shared action row: ✓ Vu / ✓ Marquer comme répondue (with an optional note). */
 @Composable
 fun AckButtons(project: String, question: Boolean, error: Boolean, onDone: () -> Unit = {}) {

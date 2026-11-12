@@ -129,6 +129,7 @@ import { fileURLToPath } from 'node:url';
 import { derivedToken } from './local-secret.mjs';
 import { readPending, releaseReady, textHash as taskTextHash } from './routage-pending.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
+import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit } from './claude-limit.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // DISPATCH_ROOT_FOR_TESTS : racine alternative (config.json, logs/, .env)
@@ -785,28 +786,8 @@ const LIMIT_FALLBACK_MS = 60 * 60 * 1000;
 // misparse pinning the whole fleet on codex for days.
 const LIMIT_MAX_MS = 24 * 60 * 60 * 1000;
 
-/** Phrases that mean "the Claude session/usage budget is exhausted".
- *  Kept narrow on purpose: a false positive routes a healthy turn to codex. */
-const LIMIT_PATTERNS = [
-  /you'?ve\s+hit\s+your\s+(?:session|usage)\s+limit/i,
-  /you\s+have\s+hit\s+your\s+(?:session|usage)\s+limit/i,
-  /(?:session|usage)\s+limit\s+reached/i,
-  /\d+\s*-?\s*hour\s+limit\s+reached/i,
-  /claude\s+(?:ai\s+)?usage\s+limit\s+reached/i,
-  /rate[_\s-]?limit[_\s-]?(?:error|exceeded)/i,
-  /\bupgrade_required\b/i,
-];
-
-// "You're approaching your session limit" is a WARNING on a healthy turn.
-// Treating it as exhaustion would fail over while Claude still works.
-const LIMIT_NEGATIVE_PATTERN = /approaching|will\s+reach|about\s+to\s+(?:hit|reach)/i;
-
-/** True when `text` states the Claude budget is actually exhausted. */
-function detectClaudeLimit(text) {
-  if (typeof text !== 'string' || !text) return false;
-  if (LIMIT_NEGATIVE_PATTERN.test(text)) return false;
-  return LIMIT_PATTERNS.some(re => re.test(text));
-}
+// Limit phrases and detectClaudeLimit live in scripts/claude-limit.mjs (0.177.0),
+// shared with the real-availability check that lifts a stale marker.
 
 /**
  * Extract the reset instant from a limit message.
@@ -3561,6 +3542,12 @@ function runClaude() {
     // l'arrêt volontaire passait pour un échec.
     if (killedByConductor(dispatchStartedAt)) { endLogAndExit(1); return; }
 
+    // 0.177.0: Claude has just answered, so a recorded limit is stale.
+    if (!turnFailed && !limitDetected && resultAtMs != null) {
+      const lifted = liftClaudeLimit(LOGS, { by: `dispatch:${projectName}`, reason: 'tour Claude réussi' });
+      if (lifted.cleared) console.error(`[LIMIT] marker until ${lifted.until} lifted: a Claude turn succeeded`);
+    }
+
     // ---------- MODEL EXPLICITE : jamais de repli (0.26.0) -------------------
     if (EXPLICIT_MODEL) {
       if (modelMismatch) {
@@ -3674,7 +3661,20 @@ function runClaude() {
 if (provider === 'codex' || HARNESS_PROVIDER) {
   runCodex(false);
 } else {
-  const limitedUntil = readClaudeLimitFlag();
+  let limitedUntil = readClaudeLimitFlag();
+  if (limitedUntil) {
+    // 0.177.0: the marker is checked against the real account before it refuses
+    // or reroutes this turn (one minimal call, at most once per interval for the
+    // whole machine). A quota reset early by the user lifts it here.
+    const v = await verifyLimit(LOGS, { env: process.env, model, by: `dispatch:${projectName}` });
+    if (!v.limited) {
+      console.error(`[LIMIT] marker until ${limitedUntil.toISOString()} lifted: Claude answers again — routing Claude normally`);
+      try { logStream.write(JSON.stringify({ type: 'system', subtype: 'claude_limit_lifted', reason: 'quota_available', limited_until: limitedUntil.toISOString(), timestamp: new Date().toISOString() }) + '\n'); } catch {}
+      limitedUntil = null;
+    } else if (v.probed) {
+      console.error(`[LIMIT] real check: ${v.status} (${v.why || ''}) — marker kept until ${limitedUntil.toISOString()}`);
+    }
+  }
   if (limitedUntil && EXPLICIT_MODEL) {
     // Model demandé explicitement et Claude limité : ni NVIDIA ni codex.
     failExplicitModel(`limite de session Claude active jusqu'à ${limitedUntil.toISOString()}`,
