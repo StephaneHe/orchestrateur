@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import '../public/permission-core.js';
+import { renameRetry } from './atomic-file.mjs';
 
 const PC = globalThis.PermissionCore;
 const DECIDED_KEEP_MS = 15 * 60_000;
@@ -39,7 +40,7 @@ export function createPermissionStore({ rulesFile, writeEvent, projectInfo, now 
   function saveRules(j) {
     const tmp = `${rulesFile}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + '\n');
-    fs.renameSync(tmp, rulesFile);
+    renameRetry(tmp, rulesFile);   // dispatch.mjs and the dashboard read this file: plain rename fails with EPERM on Windows
   }
   function listRules(project) {
     const j = loadRules();
@@ -116,7 +117,12 @@ export function createPermissionStore({ rulesFile, writeEvent, projectInfo, now 
 
     const key = `${project}\u0000${toolUseId || crypto.createHash('sha1').update(tool + JSON.stringify(input)).digest('hex')}`;
     const existing = byKey.get(key) && byId.get(byKey.get(key));
-    if (existing) {
+    // A decided request is only handed back to the SAME call (same tool_use_id,
+    // re-posted by the MCP after a server restart). Without that identifier the
+    // key is a hash of tool + input: an identical later command is a NEW call,
+    // and « allow once » must not approve it.
+    if (existing && existing.status === 'decided' && !toolUseId) { byKey.delete(key); }
+    else if (existing) {
       return existing.status === 'decided'
         ? { ok: true, status: 'decided', id: existing.id, decision: existing.decision }
         : { ok: true, status: 'pending', id: existing.id };

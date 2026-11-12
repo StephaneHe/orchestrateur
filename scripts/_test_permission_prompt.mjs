@@ -286,6 +286,23 @@ console.log('\n── 9. Chaque demande porte une explication EN PLUS de la comm
   t('dashboard : explication sur la carte (.pc-explain) et dans l’overlay (.po-explain)', /class="pc-explain"/.test(ui) && /class="po-explain"/.test(ui) && /explainHtml\(r\.explanation\)/.test(ui));
 }
 
+// « Allow once » is for ONE call: an identical later request without a call
+// identifier is a new request, never answered by the earlier decision.
+{
+  const body = { project: 'labo', tool: 'Bash', input: { command: 'echo une-seule-fois | sort' } };
+  const a = store.request(body);
+  store.decide(a.id, { decision: 'allow_once' });
+  const b = store.request(body);
+  t('« une fois » sans identifiant d’appel : une demande identique est posée de nouveau', a.status === 'pending' && b.status === 'pending' && b.id !== a.id, JSON.stringify(b));
+  store.decide(b.id, { decision: 'deny' });
+  const withId = { ...body, toolUseId: 'toolu_same_call' };
+  const c = store.request(withId);
+  store.decide(c.id, { decision: 'allow_once' });
+  const d = store.request(withId);
+  t('même appel reposé (même identifiant, serveur redémarré) : la décision prise est rendue', d.status === 'decided' && d.id === c.id && d.decision?.decision === 'allow_once', JSON.stringify(d));
+  t('règles permanentes écrites par renommage avec nouveaux essais (verrou Windows)', /renameRetry\(tmp, rulesFile\)/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'permission-store.mjs'), 'utf8')));
+}
+
 srv.close();
 console.log(`\n${ok} ok, ${ko} KO`);
 process.exit(ko ? 1 : 0);
