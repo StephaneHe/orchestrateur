@@ -23,7 +23,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createNetworkGuard, ipInCidr, allowedCidrs, normalizeAddr, DEFAULT_ALLOWED_CIDRS } from './network-guard.mjs';
+import { spawnSync } from 'node:child_process';
+import { createNetworkGuard, ipInCidr, allowedCidrs, normalizeAddr, DEFAULT_ALLOWED_CIDRS, isCrossOrigin, crossSiteWriteGuard, upgradeOriginAllowed } from './network-guard.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
@@ -106,6 +107,48 @@ section('4. Serveur SFTP (port des builds) : même règle, avant toute authentif
   const SSH = fs.readFileSync(path.join(ROOT, 'ssh-server.js'), 'utf8');
   const conn = SSH.slice(SSH.indexOf('new Server('));
   ok(conn.indexOf('sftpClientAllowed(remoteAddr)') > 0 && conn.indexOf('sftpClientAllowed(remoteAddr)') < conn.indexOf("client.on('authentication'"), 'le contrôle a lieu à la connexion, avant l’authentification');
+}
+
+// ---------------------------------------------------------------------------
+section('5. Une page d’un autre site, ouverte sur cette machine, ne peut rien écrire ni ouvrir le terminal');
+{
+  ok(!isCrossOrigin(undefined, '127.0.0.1:7777') && !isCrossOrigin('', 'x') && !isCrossOrigin('http://127.0.0.1:7777', '127.0.0.1:7777') && !isCrossOrigin('http://Stephane:7777', 'stephane:7777'), 'sans origine (scripts, app Android) ou même site : accepté');
+  ok(isCrossOrigin('http://evil.example', '127.0.0.1:7777') && isCrossOrigin('http://127.0.0.1:8080', '127.0.0.1:7777') && isCrossOrigin('null', '127.0.0.1:7777') && isCrossOrigin('pas une url', '127.0.0.1:7777'), 'autre site, autre port, origine « null » ou illisible : autre origine');
+  const app = express();
+  app.use(crossSiteWriteGuard());
+  app.all('/x', (_req, res) => res.json({ ok: true }));
+  const srv = http.createServer(app);
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const call = (method, origin) => new Promise((resolve) => { const rq = http.request({ host: '127.0.0.1', port, path: '/x', method, headers: origin ? { origin } : {} }, (rs) => { rs.resume(); rs.on('end', () => resolve(rs.statusCode)); }); rq.on('error', () => resolve(0)); rq.end(); });
+  ok(await call('POST', 'http://evil.example') === 403 && await call('DELETE', 'http://evil.example') === 403 && await call('PUT', 'http://evil.example') === 403 && await call('PATCH', 'http://evil.example') === 403, 'écriture depuis un autre site : 403 (POST, PUT, PATCH, DELETE)');
+  ok(await call('POST') === 200 && await call('POST', `http://127.0.0.1:${port}`) === 200 && await call('GET', 'http://evil.example') === 200, 'script sans origine, tableau de bord lui-même, lecture : servis');
+  srv.close();
+  ok(upgradeOriginAllowed({ headers: { host: '127.0.0.1:7777' } }) && upgradeOriginAllowed({ headers: { host: '127.0.0.1:7777', origin: 'http://127.0.0.1:7777' } }) && !upgradeOriginAllowed({ headers: { host: '127.0.0.1:7777', origin: 'http://evil.example' } }), 'WebSocket : ouvert par le tableau de bord ou un outil, refusé depuis un autre site');
+
+  const SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const guardAt = SRC.indexOf('app.use(networkGuard.middleware);');
+  const writeAt = SRC.indexOf('app.use(crossSiteWriteGuard(');
+  ok(writeAt > guardAt && writeAt - guardAt < 600, 'server.js : contrôle d’origine juste après la garde réseau, avant toute route');
+  const ws = SRC.slice(SRC.indexOf('function wsVerifyClient('), SRC.indexOf('function wsVerifyClient(') + 700);
+  ok(ws.indexOf('upgradeOriginAllowed(info.req)') > 0 && ws.indexOf('upgradeOriginAllowed(info.req)') < ws.indexOf('if (!TOKEN_GATE_ENABLED) return true'), 'server.js : origine du WebSocket contrôlée même jeton coupé');
+}
+
+// ---------------------------------------------------------------------------
+section('6. Notification de bureau : le texte d’un musicien n’est jamais du code ; chemin réseau refusé avant le disque');
+{
+  const SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const fn = SRC.slice(SRC.indexOf('function fireDesktopNotification('), SRC.indexOf('function fireDesktopNotification(') + 1800);
+  ok(/\$n\.BalloonTipTitle = \$env:ORCH_NOTIFY_TITLE;/.test(fn) && /\$n\.BalloonTipText = \$env:ORCH_NOTIFY_BODY;/.test(fn) && /env: \{ \.\.\.process\.env, ORCH_NOTIFY_TITLE: title, ORCH_NOTIFY_BODY: body \}/.test(fn), 'titre et texte passés par l’environnement');
+  ok(!/\$\{title\}|\$\{body\}/.test(fn.slice(fn.indexOf('const psCmd'))), 'aucun texte interpolé dans la commande PowerShell');
+  if (process.platform === 'win32') {
+    // The text that used to run a command (typographic quotes close a PowerShell string) is now inert data.
+    const evil = 'x\u2019; Write-Output INJECTE; $y=\u2018z';
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$t = $env:ORCH_NOTIFY_BODY; Write-Output ("LU:" + $t.Length)'], { env: { ...process.env, ORCH_NOTIFY_BODY: evil }, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    ok(r.status === 0 && new RegExp('LU:' + evil.length).test(r.stdout) && !/INJECTE/.test(r.stdout), 'PowerShell réel : le texte piégé est lu comme une donnée, rien n’est exécuté', `${r.stdout} ${r.stderr}`);
+  } else ok(true, 'PowerShell réel : non applicable hors Windows');
+  const media = SRC.slice(SRC.indexOf("app.get('/api/media'"), SRC.indexOf("app.get('/api/media'") + 900);
+  ok(media.indexOf('/^[\\\\/]{2}/.test(raw.trim())') > 0 && media.indexOf('/^[\\\\/]{2}/.test(raw.trim())') < media.indexOf('fs.realpathSync('), '/api/media : un chemin réseau (\\\\hôte\\partage) est refusé avant tout accès au disque');
 }
 
 console.log(`\n${fail === 0 ? '✓' : '✗'} ${pass} réussis, ${fail} échoués`);

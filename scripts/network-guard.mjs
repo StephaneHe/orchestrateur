@@ -88,6 +88,32 @@ export function allowedCidrs(env = process.env) {
   return [...DEFAULT_ALLOWED_CIDRS, ...extra];
 }
 
+// ---------------------------------------------------------------------------
+// Requests sent by ANOTHER web site through the user's browser. The network
+// guard only looks at the remote address: a page open in a browser of this
+// machine reaches 127.0.0.1 like the dashboard does. A browser states where a
+// request comes from (Origin); scripts, the CLI tools and the Android app send
+// none and are not concerned.
+// ---------------------------------------------------------------------------
+/** True when `origin` is present and is not the site that serves `host`. */
+export function isCrossOrigin(origin, host) {
+  if (origin == null || origin === '') return false;
+  try { return new URL(String(origin)).host.toLowerCase() !== String(host || '').toLowerCase(); } catch { return true; }
+}
+const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/** Express middleware: 403 for a state-changing request sent from another site. */
+export function crossSiteWriteGuard(log = () => {}) {
+  return (req, res, next) => {
+    if (!STATE_CHANGING.has(req.method) || !isCrossOrigin(req.headers.origin, req.headers.host)) return next();
+    log(`[origin-guard] refusé : ${req.method} ${req.path} depuis ${String(req.headers.origin).slice(0, 120)}`);
+    res.status(403).json({ ok: false, error: 'origine refusée' });
+  };
+}
+/** WebSocket upgrade: a socket opened by another site's page is refused (sockets ignore the same-origin policy). */
+export function upgradeOriginAllowed(req) {
+  return !isCrossOrigin(req?.headers?.origin, req?.headers?.host);
+}
+
 export function createNetworkGuard({ env = process.env, log = () => {} } = {}) {
   const cidrs = allowedCidrs(env).map(c => ({ text: c, parsed: parseCidr(c) }));
   const refusedOnce = new Set();

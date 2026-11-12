@@ -77,7 +77,7 @@ import * as IdleRegression from './scripts/idle-regression.mjs';
 // Registre /downloads relu à chaud depuis downloads.json (0.23.0).
 import { createDownloadsRegistry, VERSION_NAME_RE } from './scripts/downloads-registry.mjs';
 import { trustWorkspace } from './scripts/workspace-trust.mjs';
-import { createNetworkGuard } from './scripts/network-guard.mjs';
+import { createNetworkGuard, crossSiteWriteGuard, upgradeOriginAllowed } from './scripts/network-guard.mjs';
 import { requestControl as requestBackoffControl } from './scripts/model-backoff.mjs';
 import { isModelTestLog } from './scripts/model-test.mjs';
 import { readPending, dependencyResult, releaseReady, staleEntries, markNotified, idOf as pendingIdOf, pendingLabel } from './scripts/routage-pending.mjs';
@@ -1836,6 +1836,9 @@ httpServer.requestTimeout = 60 * 60 * 1000;
 function wsVerifyClient(info) {
   // 0.59.0: loopback / Tailscale only, whatever the token gate says.
   if (!networkGuard.verifyUpgrade(info.req)) return false;
+  // WebSockets are not bound by the same-origin policy: without this, any web
+  // page could open the central terminal and type into it.
+  if (!upgradeOriginAllowed(info.req)) return false;
   if (!TOKEN_GATE_ENABLED) return true;   // gate disabled — Tailscale-only access (enforced above)
   // Allowlist disabled 2026-05-13 — token check below is the sole gate.
   const urlQ = /[?&]token=([^&#]+)/.exec(info.req.url || '');
@@ -1862,6 +1865,9 @@ _expressWsInstance.getWss().on('error', () => {});
 // (scripts/network-guard.mjs); anything else gets 403, before any route.
 // Emergency widening: ORCH_ALLOW_CIDRS (add-only, server env).
 app.use(networkGuard.middleware);
+// A page of another site, open in a browser of this machine, passes the network
+// guard (its requests come from 127.0.0.1): no write from another origin.
+app.use(crossSiteWriteGuard((m) => console.warn(m)));
 app.use((req, res, next) => { loopMon.noteRoute(`${req.method} ${req.path}`); next(); });
 
 // ---------- Public routes (no token gate) ------------------------------------
@@ -2932,6 +2938,9 @@ app.get('/api/media', (req, res) => {
   const raw = typeof req.query.path === 'string' ? req.query.path : '';
   const type = MEDIA_TYPES[path.extname(raw).toLowerCase()];
   if (!raw || raw.includes('\0') || !type) return res.status(404).end();
+  // A network path (\\host\share, //host/share) is refused BEFORE the disk is
+  // touched: resolving it would open a connection to that host.
+  if (/^[\\/]{2}/.test(raw.trim())) return res.status(404).end();
   let real;
   try { real = fs.realpathSync(path.resolve(raw)); } catch { return res.status(404).end(); }
   let uploads;
@@ -5709,14 +5718,17 @@ app.delete('/api/projects/:name/attach', (req, res) => {
 function fireDesktopNotification(source, text) {
   // Best-effort Windows balloon/toast — silently ignored on non-Windows or
   // if PowerShell is unavailable.
-  const title = `Orchestre — ${source}`.replace(/'/g, '`');
-  const body  = text.replace(/[\r\n]+/g, ' ').replace(/'/g, '`').slice(0, 180);
+  // Title and body travel in the environment, never in the command text: they
+  // come from musicians and from /api/notify, and PowerShell also closes a
+  // string on the typographic quotes (’ ‘ ‚ ‛), so no escaping is safe.
+  const title = `Orchestre — ${source}`.replace(/[\r\n]+/g, ' ').slice(0, 120);
+  const body  = String(text).replace(/[\r\n]+/g, ' ').slice(0, 180);
   const psCmd = [
     'Add-Type -AssemblyName System.Windows.Forms;',
     `$n = New-Object System.Windows.Forms.NotifyIcon;`,
     `$n.Icon = [System.Drawing.SystemIcons]::Information;`,
-    `$n.BalloonTipTitle = '${title}';`,
-    `$n.BalloonTipText = '${body}';`,
+    `$n.BalloonTipTitle = $env:ORCH_NOTIFY_TITLE;`,
+    `$n.BalloonTipText = $env:ORCH_NOTIFY_BODY;`,
     `$n.BalloonTipIcon = 'Info';`,
     `$n.Visible = $true;`,
     `$n.ShowBalloonTip(8000);`,
@@ -5726,6 +5738,7 @@ function fireDesktopNotification(source, text) {
   try {
     spawn(psExe, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCmd], {
       detached: true, stdio: 'ignore', windowsHide: true,
+      env: { ...process.env, ORCH_NOTIFY_TITLE: title, ORCH_NOTIFY_BODY: body },
     }).unref();
   } catch { /* non-Windows or PS unavailable — ignore */ }
 }
