@@ -96,5 +96,17 @@ section('3. server.js : premier middleware, et aussi sur la montée WebSocket');
   ok(/httpServer\.listen\(PORT, '0\.0\.0\.0'/.test(SRC) && !/portproxy/i.test(SRC.replace(/\/\/.*$/gm, '')), 'aucun portproxy ; le bind reste 0.0.0.0, filtré par la règle');
 }
 
+// ---------------------------------------------------------------------------
+section('4. Serveur SFTP (port des builds) : même règle, avant toute authentification');
+{
+  const { sftpClientAllowed } = await import('../ssh-server.js');
+  ok(sftpClientAllowed('127.0.0.1') && sftpClientAllowed('::ffff:100.101.102.103') && sftpClientAllowed('fd7a:115c:a1e0::5'), 'boucle locale et Tailscale : servis');
+  ok(!sftpClientAllowed('192.168.1.20') && !sftpClientAllowed('10.0.0.7') && !sftpClientAllowed('8.8.8.8') && !sftpClientAllowed('?') && !sftpClientAllowed(undefined), 'réseau de la maison, internet, adresse inconnue : refusés');
+  ok(sftpClientAllowed('10.0.0.7', { ORCH_ALLOW_CIDRS: '10.0.0.0/24' }), 'ORCH_ALLOW_CIDRS élargit aussi ce port (ajout seulement)');
+  const SSH = fs.readFileSync(path.join(ROOT, 'ssh-server.js'), 'utf8');
+  const conn = SSH.slice(SSH.indexOf('new Server('));
+  ok(conn.indexOf('sftpClientAllowed(remoteAddr)') > 0 && conn.indexOf('sftpClientAllowed(remoteAddr)') < conn.indexOf("client.on('authentication'"), 'le contrôle a lieu à la connexion, avant l’authentification');
+}
+
 console.log(`\n${fail === 0 ? '✓' : '✗'} ${pass} réussis, ${fail} échoués`);
 process.exitCode = fail ? 1 : 0;

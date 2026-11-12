@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 // ssh2 is a CJS package; must import via default export in ESM context.
 import ssh2pkg from 'ssh2';
+import { createNetworkGuard } from './scripts/network-guard.mjs';
 const { Server, utils } = ssh2pkg;
 const { STATUS_CODE } = utils.sftp;
 
@@ -217,20 +218,34 @@ function handleSftp(sftp, logger) {
 
 // ── Public ────────────────────────────────────────────────────────────────────
 
+/** Same rule as the HTTP server: loopback and Tailscale only (hard rule, 0.59.0). */
+export function sftpClientAllowed(addr, env = process.env) {
+  return createNetworkGuard({ env }).isAllowed(addr);
+}
+
 export function startSshServer(logger = console) {
   fs.mkdirSync(BUILDS_ROOT, { recursive: true });
   const hostKey = getOrCreateHostKey();
 
-  const server = new Server({ hostKeys: [hostKey] }, (client) => {
+  const server = new Server({ hostKeys: [hostKey] }, (client, info) => {
     // Log at TCP level (before SSH handshake) so we can distinguish
     // "TCP never arrives" from "SSH handshake fails".
-    const remoteAddr = client._sock?.remoteAddress
+    const remoteAddr = info?.ip
+      ?? client._sock?.remoteAddress
       ?? client.socket?.remoteAddress
       ?? '?';
     const remotePort = client._sock?.remotePort
       ?? client.socket?.remotePort
       ?? '?';
     sshLog(`[ssh] TCP connection from ${remoteAddr}:${remotePort}`);
+    // The port listens on every interface: the network guard is the access
+    // control here too, before any authentication (the home LAN is refused).
+    if (!sftpClientAllowed(remoteAddr)) {
+      sshLog(`[ssh] refused ${remoteAddr}: only loopback and Tailscale clients are served`);
+      client.on('error', () => {});
+      try { client.end(); } catch { /* already gone */ }
+      return;
+    }
 
     client.on('authentication', (ctx) => {
       try {
