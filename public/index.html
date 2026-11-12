@@ -161,10 +161,10 @@
             <option value="dev:complet">Dév. complet</option>
             <option value="reunion">Réunion</option>
           </select>
-          <textarea id="composer-input"
+          <textarea id="composer-input" aria-label="Message au chef"
                     placeholder="Écrivez au chef — tape @ pour citer un musicien"
                     rows="1"></textarea>
-          <button id="composer-send" class="composer-send" disabled>
+          <button id="composer-send" class="composer-send" aria-label="Envoyer le message" title="Envoyer" disabled>
             <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
               <path d="M1 8 L14 1.5 L11 8 L14 14.5 Z"/>
             </svg>
@@ -283,7 +283,7 @@
   <div class="overlay-scrim"></div>
   <div class="panel-search" role="dialog" aria-modal="true" aria-label="Chercher un musicien">
     <header class="psr-head">
-      <input class="psr-input" placeholder="Chercher un musicien… (parkés inclus)" autocomplete="off">
+      <input class="psr-input" placeholder="Chercher un musicien…" aria-label="Chercher un musicien" autocomplete="off">
       <button class="psr-close" aria-label="Fermer">✕</button>
     </header>
     <div class="psr-list"></div>

@@ -151,5 +151,22 @@ const index = read('public/index.html');
 const at = (f) => index.indexOf(`src="./${f}`);
 ok(at('html-render.js') > 0 && at('html-render.js') < at('tts.js') && at('html-render.js') < at('turn-core.js') && at('html-render.js') < at('app.js'), 'html-render.js chargé avant turn-core.js, tts.js et app.js');
 
+console.log('7. Revue du 2026-11-12 : liens, attributs, clavier, toucher, animations réduites');
+{
+  // A Markdown link to « //host » is another site, never a local path.
+  ok(!/href="\/\/evil\.example/.test(md('[doc](//evil.example/x)')) && /href="\/docs\/a"/.test(md('[doc](/docs/a)')) && /href="https:\/\/exemple\.org"/.test(md('[site](https://exemple.org)')), 'lien Markdown « //hôte » neutralisé ; chemin local et https gardés');
+  // Attachment URLs and file names come from the log or from a dropped file: always escaped in attributes.
+  ok(/src="\$\{esc\(url\)\}" alt="image jointe"/.test(app) && /cv-attach-thumb--video" src="\$\{esc\(url\)\}"/.test(app) && /title="\$\{esc\(att\.blob\?\.name \|\| "vidéo"\)\}"/.test(app), 'pièces jointes : adresse et nom de fichier échappés dans les attributs');
+  ok(!/src="\$\{url\}"/.test(app), 'plus aucune adresse de pièce jointe interpolée telle quelle');
+  const css = read('public/styles.css');
+  const rm = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+  ok(/\*, \*::before, \*::after \{[\s\S]*animation-duration: 0\.01ms !important;[\s\S]*animation-iteration-count: 1 !important;[\s\S]*transition-duration: 0\.01ms !important;/.test(rm), 'réglage système « réduire les animations » respecté par tout le tableau de bord');
+  ok(/\.cv-bubble\.is-conductor:focus-within \.cv-reply-btn/.test(css) && /\.cv-bubble\.is-user:focus-within \.cv-edit-btn/.test(css) && /@media \(hover: none\) \{\s*\.cv-byline \.cv-reply-btn, \.cv-byline \.cv-edit-btn \{ opacity: 1; \}/.test(css), '« répondre » et « éditer » visibles au clavier et sur écran tactile, pas seulement au survol');
+  ok(/id="composer-send" class="composer-send" aria-label="Envoyer le message"/.test(index) && /id="composer-input" aria-label="Message au chef"/.test(index), 'bouton d’envoi et zone de saisie nommés pour un lecteur d’écran');
+  ok(!/parkés inclus/.test(index), 'plus de mention du concept supprimé « mis de côté » dans la recherche');
+  const act = read('public/activite.js');
+  ok(/if \(st\.loading && st\.name === name\) \{ st\.again = true; return; \}/.test(act) && /if \(st\.again\) \{ st\.again = false; if \(st\.name === name\) load\(name\); \}/.test(act), 'journal d’activité : un rechargement demandé pendant un chargement est rejoué, jamais perdu');
+}
+
 console.log(`\n${pass} OK, ${fail} KO`);
 process.exit(fail ? 1 : 0);

@@ -1043,7 +1043,13 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   opacity: 0;
   order: -1;   /* sits left of "toi · 14:32" */
 }
-.cv-bubble.is-user:hover .cv-edit-btn { opacity: 1; }
+.cv-bubble.is-user:hover .cv-edit-btn,
+.cv-bubble.is-user:focus-within .cv-edit-btn,
+.cv-byline .cv-edit-btn:focus-visible { opacity: 1; }
+/* No hover on a touch screen: the two buttons would never show. */
+@media (hover: none) {
+  .cv-byline .cv-reply-btn, .cv-byline .cv-edit-btn { opacity: 1; }
+}
 .cv-byline .cv-edit-btn:hover {
   color: var(--fg-0);
   border-color: var(--card-border);
@@ -1114,7 +1120,9 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   transition: all 0.12s;
   opacity: 0;
 }
-.cv-bubble.is-conductor:hover .cv-reply-btn { opacity: 1; }
+.cv-bubble.is-conductor:hover .cv-reply-btn,
+.cv-bubble.is-conductor:focus-within .cv-reply-btn,
+.cv-byline .cv-reply-btn:focus-visible { opacity: 1; }
 .cv-byline .cv-reply-btn:hover {
   color: var(--accent);
   border-color: var(--card-border);
@@ -2875,3 +2883,17 @@ html.anim-paused *::after {
 .ml-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
 .ml-table td, .ml-table th { border-bottom: 1px solid var(--card-border); padding: 4px 6px; text-align: left; vertical-align: top; }
 .ml-lang { white-space: nowrap; margin-right: 6px; }
+
+/* ============================================================
+   Reduced motion (system setting). Every sheet of the dashboard is
+   covered: pulsing, blinking and spinning indicators stop, transitions
+   are instant. States stay readable without motion (colour and label).
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

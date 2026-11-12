@@ -1859,7 +1859,7 @@ const App = {
     strip.hidden = false;
     strip.innerHTML = this.composer.images.map((att, i) => {
       const preview = att.isVideo
-        ? `<video src="${att.objectUrl}" class="cis-video-preview" muted preload="metadata" title="${att.blob?.name || "vidéo"}"></video>`
+        ? `<video src="${att.objectUrl}" class="cis-video-preview" muted preload="metadata" title="${esc(att.blob?.name || "vidéo")}"></video>`
         : `<img src="${att.objectUrl}" alt="image ${i + 1}">`;
       return `<div class="cis-thumb${att.isVideo ? " cis-thumb--video" : ""}" data-idx="${i}">${preview}` +
         `<button class="cis-del" data-idx="${i}" aria-label="Supprimer">✕</button>` +
@@ -1949,10 +1949,10 @@ const App = {
         ? `<div class="cv-body-reply-quote">↩ ${esc(String(b.replyingTo).replace(/\s+/g, " ").slice(0, 140))}${b.replyingTo.length > 140 ? "…" : ""}</div>`
         : "";
       const imgThumbs = (b.images || []).map(url =>
-        `<img class="cv-attach-thumb" src="${url}" alt="image jointe" loading="lazy">`
+        `<img class="cv-attach-thumb" src="${esc(url)}" alt="image jointe" loading="lazy">`
       );
       const vidThumbs = (b.videos || []).map(url =>
-        `<video class="cv-attach-thumb cv-attach-thumb--video" src="${url}" muted preload="metadata"></video>`
+        `<video class="cv-attach-thumb cv-attach-thumb--video" src="${esc(url)}" muted preload="metadata"></video>`
       );
       const attachHtml = (imgThumbs.length || vidThumbs.length)
         ? `<div class="cv-attach-strip">${imgThumbs.join("") + vidThumbs.join("")}</div>`
@@ -3992,7 +3992,7 @@ function mdToHtml(src, opts) {
   //    as plain <a> with target=_blank rel=noopener to keep the dashboard
   //    stable if the user ever clicks.
   s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => {
-    const safe = /^(https?:\/\/|\/|#)/.test(url) ? url : "#";
+    const safe = /^(https?:\/\/|\/(?!\/)|#)/.test(url) ? url : "#";   // « //host » is another site, not a local path
     return `<a href="${safe}" target="_blank" rel="noopener noreferrer">${text}</a>`;
   });
 

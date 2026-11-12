@@ -106,7 +106,9 @@
   // Chargement
   // ------------------------------------------------------------------------
   async function load(name) {
-    if (st.loading && st.name === name) return;
+    // A reload asked while one is in flight is not dropped: the event that ends
+    // a turn often lands during the fetch, and no later event would come.
+    if (st.loading && st.name === name) { st.again = true; return; }
     if (st.name !== name) { st.name = name; st.data = null; st.error = ""; }
     st.loading = true;
     st.lastFetch = Date.now();
@@ -123,6 +125,7 @@
     } finally {
       st.loading = false;
       if (global.Salle?.diveName === name) paint();
+      if (st.again) { st.again = false; if (st.name === name) load(name); }
     }
   }
 
