@@ -4289,6 +4289,42 @@ seulement : **rien n'est lancé sur rog par un musicien** ; l'utilisateur y lanc
 - Recette : `_test_remote_browser.mjs` (faux DevTools et faux sshd locaux,
   `tests/fake_ssh`, `ORCH_REMOTE_BROWSER_*`).
 
+## Revue du 2026-11-12 : origine des requêtes, notifications, relevé de conversation (0.177.1)
+
+Demande utilisateur : « demandes lui de faire une revue complète du projet
+orchestrateur (version dev peut-être ?) et de faire des améliorations ou
+corrections dans le code et l'UI ». Revue, restes à faire et décisions
+demandées : `docs/REVUE-FABLE-5.2.md`.
+
+- **Origine** (`scripts/network-guard.mjs`) : `crossSiteWriteGuard`, juste
+  après la garde réseau, refuse (403) tout POST, PUT, PATCH ou DELETE dont
+  l'en-tête `Origin` désigne un autre site ; `upgradeOriginAllowed` fait de
+  même à la montée WebSocket (terminal central). Sans `Origin` (scripts,
+  outils, app Android) : servi. `sameOriginOnly` reste sur ses routes.
+  **Un client web servi par un autre hôte que le serveur est refusé : c'est
+  voulu.**
+- **Notification de bureau** : titre et texte passent par l'environnement
+  (`ORCH_NOTIFY_TITLE`, `ORCH_NOTIFY_BODY`). **Ne jamais interpoler un texte
+  dans une commande PowerShell** : ’ ‘ ‚ ‛ ferment aussi une chaîne.
+- **Mots de l'utilisateur** (`userSaid` du moteur) : lus dans
+  `conversation.json` (`conversationRecord` : un message par auteur), écrit
+  à côté de `conversation.md` ; jamais en découpant le texte sur les lignes
+  vides. Une exécution d'un moteur antérieur garde l'ancienne lecture.
+- **Port SFTP** (`ssh-server.js`, `sftpClientAllowed`) : même garde réseau,
+  avant l'authentification. **Lecture web de la passerelle**
+  (`localTargetProblem`) : chaque redirection contrôlée, noms résolus.
+- `/api/media` : chemin réseau refusé avant tout accès au disque.
+- `.env.*.tmp` ignoré par git ; `api-keys.mjs` et `permission-store.mjs`
+  écrivent par `renameRetry`. « Autoriser une fois » : rendue au même appel
+  (`toolUseId`) seulement.
+- Interface : règle globale `prefers-reduced-motion` en fin de `styles.css`
+  (toute nouvelle animation est couverte ; ne pas l'excepter).
+- Redémarrage nécessaire (`server.js`, `ssh-server.js`, passerelle) ; le
+  moteur est actif tout de suite.
+- Recettes : `_test_network_guard.mjs` §4 à 6, `_test_hors_pipeline_task.mjs`
+  §3, `_test_responses_shim.mjs`, `_test_api_keys.mjs`,
+  `_test_permission_prompt.mjs`, `_test_html_output.mjs` §7.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
