@@ -323,10 +323,12 @@ private fun ResultTab(m: Musician) {
                 (res?.totalCostUsd?.let { String.format(java.util.Locale.US, "$%.2f", it) } ?: "coût non fourni"),
             color = Palette.Fg1, fontSize = 13.sp, fontFamily = FontFamily.Monospace,
         )
-        if (m.state == MState.input && m.lastLine.isNotBlank()) {
+        // The whole question, every line (never the one-line card excerpt).
+        val asked = m.question?.takeIf { it.isNotBlank() } ?: m.lastLine
+        if (m.state == MState.input && asked.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             DrKey("Question posée")
-            androidx.compose.foundation.text.selection.SelectionContainer { Text(m.lastLine, color = Palette.StInput, fontSize = 13.sp) }
+            androidx.compose.foundation.text.selection.SelectionContainer { Text(asked, color = Palette.StInput, fontSize = 13.sp) }
         }
         Spacer(Modifier.height(6.dp))
         DrKey("Texte servi")

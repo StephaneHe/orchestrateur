@@ -67,6 +67,9 @@ data class RawEvent(
     @SerialName("session_id") val sessionId: String? = null,
     val result: String? = null,
     @SerialName("duration_ms") val durationMs: Long? = null,
+    // Both exactly 0 on a "phantom" result replayed by the CLI at --resume (ResultRule).
+    @SerialName("num_turns") val numTurns: Long? = null,
+    @SerialName("duration_api_ms") val durationApiMs: Double? = null,
     // Synthetic user_prompt injected by scripts/dispatch.mjs
     val text: String? = null,
     val timestamp: String? = null,

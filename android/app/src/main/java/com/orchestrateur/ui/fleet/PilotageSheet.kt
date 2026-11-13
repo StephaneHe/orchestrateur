@@ -251,7 +251,7 @@ private fun PilotRow(m: Musician, onClick: () -> Unit) {
                 m.activity?.takeIf { it.isNotBlank() }?.let { add(it.take(34)) }
                 m.turnElapsedMs?.let { add(fmtAgeShort(it)) }
             }
-            m.state == MState.input -> add(m.lastLine.take(48).ifBlank { "question sans texte" })
+            m.state == MState.input -> add(com.orchestrateur.data.QuestionText.excerpt(m.question ?: m.lastLine, 48).shown().ifBlank { "question sans texte" })
             m.state == MState.unread -> add(if (m.awaitingChef) "⇄ attend une décision du chef" else "✓ résultat non lu")
             else -> m.lastLine.takeIf { it.isNotBlank() }?.let { add(it.take(42)) }
         }

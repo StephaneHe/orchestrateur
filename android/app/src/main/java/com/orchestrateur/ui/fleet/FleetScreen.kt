@@ -45,6 +45,7 @@ import coil.compose.AsyncImage
 import com.orchestrateur.BuildConfig
 import com.orchestrateur.data.Musician
 import com.orchestrateur.data.PipelineChoice
+import com.orchestrateur.data.QuestionText
 import com.orchestrateur.data.State as MState
 import com.orchestrateur.ui.theme.Palette
 import kotlinx.coroutines.Dispatchers
@@ -151,13 +152,12 @@ fun JournalScreen(
             onPickImage = { mediaLauncher.launch(arrayOf("image/*", "video/*")) },
             onRemoveImage = vm::removeImage,
             onClearReply = { replyTo = null },
+            onRestoreReply = { replyTo = it },
             onSend = { prompt, displayText ->
-                vm.dispatch(prompt, displayText) { r ->
-                    // A failed send keeps the draft (web: #composer-error, draft kept).
-                    r.exceptionOrNull()?.let { e ->
-                        vm.prepareChefMessage(displayText)
-                        env.toast("envoi impossible : ${e.message ?: "erreur"} — brouillon gardé")
-                    }
+                // A failed send loses nothing: the view model removes the bubble and
+                // hands text, attachments, quote, context and pipeline back (SendFailure).
+                vm.dispatch(prompt, displayText, reply = replyTo) { r ->
+                    r.exceptionOrNull()?.let { e -> env.toast(SendFailure.message(e)) }
                 }
             },
         )
@@ -337,7 +337,9 @@ private fun SystemBanner(vm: FleetViewModel, connected: Boolean) {
 private fun AttentionBand(vm: FleetViewModel, onOpenMusician: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
 
-    data class Item(val rank: Int, val name: String, val mark: String, val text: String, val question: Boolean, val perm: Boolean = false)
+    // `full`: the whole question (never cut in data); `text` is what one line shows.
+    data class Item(val rank: Int, val name: String, val mark: String, val text: String, val question: Boolean, val perm: Boolean = false, val full: String = text)
+    var readQuestion by remember { mutableStateOf<Pair<String, String>?>(null) }
     val env = com.orchestrateur.ui.common.LocalEnv.current
     val items = vm.musicians
         .filter { it.name != FleetViewModel.CONDUCTOR }
@@ -346,8 +348,10 @@ private fun AttentionBand(vm: FleetViewModel, onOpenMusician: (String) -> Unit) 
             val perm = vm.rows[m.name]?.awaitingPermission
             when {
                 perm != null -> Item(-1, m.name, "🔐", "${perm.s("tool") ?: "outil"} ${perm.s("preview").orEmpty().take(60)}", false, perm = true)
-                m.state == MState.input ->
-                    Item(0, m.name, "?", m.lastLine.ifBlank { "question sans texte" }, true)
+                m.state == MState.input -> {
+                    val asked = m.question?.takeIf { it.isNotBlank() } ?: m.lastLine
+                    Item(0, m.name, "?", QuestionText.excerpt(asked, 140).shown().ifBlank { "question sans texte" }, true, full = asked)
+                }
                 health != null && health.second -> Item(1, m.name, "✗", health.first, false)
                 m.state == MState.error -> Item(2, m.name, "✕", m.lastLine.ifBlank { "échec du tour" }, false)
                 health != null -> Item(3, m.name, "!", health.first, false)
@@ -370,6 +374,23 @@ private fun AttentionBand(vm: FleetViewModel, onOpenMusician: (String) -> Unit) 
         if (ns > 0) add("$ns sans progrès")
     }
     val top = items.first()
+
+    readQuestion?.let { (who, full) ->
+        AlertDialog(
+            onDismissRequest = { readQuestion = null },
+            title = { Text("Question de $who") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Markdown(full, Palette.Fg0)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { readQuestion = null; vm.applyAnswerContext(AnswerContext(who, full)) }) { Text("Répondre via le chef") }
+            },
+            dismissButton = { TextButton(onClick = { readQuestion = null }) { Text("Fermer") } },
+            containerColor = Palette.Bg2,
+        )
+    }
 
     Column(Modifier.fillMaxWidth().background(blend(Palette.StInput, Palette.Bg0, 0.07f))) {
         Row(
@@ -437,7 +458,11 @@ private fun AttentionBand(vm: FleetViewModel, onOpenMusician: (String) -> Unit) 
                                 ActionChip("🔐 Décider", primary = true) { env.prefs.updateDockCollapsed(false) }
                             } else if (it2.question) {
                                 ActionChip("Répondre via le chef", primary = true) {
-                                    vm.applyAnswerContext(AnswerContext(it2.name, it2.text))
+                                    vm.applyAnswerContext(AnswerContext(it2.name, it2.full))
+                                }
+                                // The line above is one line of the question: the whole text is one tap away.
+                                if (QuestionText.excerpt(it2.full, 140).cut || it2.full.trim().contains('\n')) {
+                                    ActionChip("Lire la question entière") { readQuestion = it2.name to it2.full }
                                 }
                             } else {
                                 ActionChip("En parler au chef", primary = true) {
@@ -463,6 +488,7 @@ private fun Composer(
     onPickImage: () -> Unit,
     onRemoveImage: (Int) -> Unit,
     onClearReply: () -> Unit,
+    onRestoreReply: (ChatMsg) -> Unit,
     onSend: (prompt: String, displayText: String) -> Unit,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -477,12 +503,24 @@ private fun Composer(
         vm.chefDraft = null
     }
 
+    // A send failed: text, quoted message and answer context come back (the
+    // view model already restored attachments and the pipeline choice). The text
+    // is set BEFORE the context, so the context effect below finds its prefix.
+    LaunchedEffect(vm.failedSend) {
+        val f = vm.failedSend ?: return@LaunchedEffect
+        val back = SendFailure.restore(ComposerDraft(text = field.text, reply = replyTo, context = vm.answerContext), f)
+        field = TextFieldValue(back.text, TextRange(back.text.length))
+        if (replyTo == null) back.reply?.let(onRestoreReply)
+        if (vm.answerContext == null) vm.applyAnswerContext(back.context)
+        vm.failedSend = null
+    }
+
     // « Répondre via le chef » / « En parler au chef » préremplissent le
     // composer : le message part au CHEF, en citant la question et en nommant X.
     LaunchedEffect(ctx) {
         val c = ctx ?: return@LaunchedEffect
         val prefix = if (c.about) "À propos de ${c.musician} : "
-        else "Réponse pour ${c.musician} à sa question « ${c.question.take(160)} » : "
+        else QuestionText.answerPrefix(c.musician, c.question)
         if (!field.text.startsWith(prefix)) {
             val rest = field.text.replace(Regex("^@\\S+\\s*"), "")
             field = TextFieldValue(prefix + rest, TextRange((prefix + rest).length))
@@ -548,6 +586,16 @@ private fun Composer(
                     contentAlignment = Alignment.Center,
                 ) { Text("×", color = Palette.Fg2, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
             }
+        }
+        vm.sendError?.let { err ->
+            Text(
+                "✕ $err", color = Palette.StError, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { vm.sendError = null }
+                    .semantics { contentDescription = "Erreur d'envoi : $err. Appuyer pour masquer." }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
         if (replyTo != null) {
             QuotePreview(

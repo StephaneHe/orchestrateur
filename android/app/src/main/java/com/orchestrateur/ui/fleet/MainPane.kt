@@ -475,7 +475,10 @@ private fun QuestionBubble(msg: ChatMsg, vm: FleetViewModel?, onOpenMusician: (S
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             ActionChip("Répondre via le chef", primary = true) {
-                vm?.applyAnswerContext(AnswerContext(who, msg.text))
+                // Quote the whole question when the musician still asks it (web:
+                // snapshot needsInput first), else what the bubble shows.
+                val asked = m?.takeIf { it.state == com.orchestrateur.data.State.input }?.question?.takeIf { it.isNotBlank() }
+                vm?.applyAnswerContext(AnswerContext(who, asked ?: msg.text))
             }
             ActionChip("Répondre directement à $who") { vm?.prepareChefMessage("@$who ") }
             if (vm?.musicians?.find { it.name == who }?.state == com.orchestrateur.data.State.input) {

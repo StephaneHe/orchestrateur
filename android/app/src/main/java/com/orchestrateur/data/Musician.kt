@@ -78,6 +78,11 @@ class Musician(
     var lastTurnStartMs: Long? by mutableStateOf(null)
         private set
 
+    /** The WHOLE question asked to the user while the state is `input` (every
+     *  line of it, never cut: QuestionText). Null when nothing is asked. */
+    var question: String? by mutableStateOf(null)
+        private set
+
     fun noteTurnStart(ms: Long?) {
         if (ms != null && ms > (lastTurnStartMs ?: 0L)) lastTurnStartMs = ms
     }
@@ -112,6 +117,10 @@ class Musician(
         } else {
             disagreeStreak = 0; lastDisagreement = null
         }
+        // The snapshot carries the whole question (`needsInput`), never an excerpt.
+        val asked = (row.needsInput as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()
+        if (state != State.input) question = null
+        else if (!asked.isNullOrEmpty()) question = asked
     }
     private var disagreeStreak = 0
     private var lastDisagreement: State? = null
@@ -162,6 +171,9 @@ class Musician(
         // ring (they'd evict the real assistant/tool/result events and the card
         // would look empty). Stitch them into the live-streaming buffer instead.
         if (raw.type == "stream_event") { ingestStreamEvent(raw); return }
+        // A phantom result is not an end of turn: no state change, no cost, not
+        // even a line in the ring (same as the web client, which drops it).
+        if (ResultRule.isPhantom(raw)) return
 
         ring.add(raw)
         if (ring.size > RING_MAX) ring.removeAt(0)
@@ -173,6 +185,7 @@ class Musician(
             // resume writes no init (« 1 en cours » while 2 were running).
             state = LiveStateRule.stateAtTurnStart(state)
             lastAssistantText = ""
+            question = null
             awaitingChef = false
             stalled = false
             deadInFlight = false
@@ -230,9 +243,9 @@ class Musician(
                 liveActivity = ""
                 val isErr = (raw.isError == true) ||
                     (raw.subtype?.startsWith("error") == true)
-                val needsMatch = NEEDS_RE.find(lastAssistantText)
+                val needs = QuestionText.questionOf(lastAssistantText)
                 // Finished but blocked on a chef decision — NOT the same as "terminé".
-                awaitingChef = !isErr && needsMatch == null &&
+                awaitingChef = !isErr && needs == null &&
                     (NEEDS_CHEF_RE.containsMatchIn(lastAssistantText) ||
                         NEEDS_CHEF_RE.containsMatchIn(raw.result.orEmpty()))
                 state = when {
@@ -243,9 +256,8 @@ class Musician(
                     isErr && raw.synthetic == true ->
                         State.idle.also { lastLine = syntheticCause(raw.subtype) }
                     isErr -> State.error.also { lastLine = raw.subtype ?: "échec du tour" }
-                    needsMatch != null -> State.input.also {
-                        lastLine = needsMatch.groupValues[1].trim().take(140)
-                    }
+                    // The data keeps the whole question; the card line is an excerpt that says so.
+                    needs != null -> State.input.also { lastLine = QuestionText.excerpt(needs, 140).shown() }
                     else -> {
                         val evTs = raw.timestamp?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                             ?: System.currentTimeMillis()
@@ -257,6 +269,7 @@ class Musician(
                         }
                     }
                 }
+                question = if (state == State.input) needs else null
                 // Authoritative denied-tool list for this turn.
                 raw.permissionDenials?.let { denials ->
                     Log.d(TAG, "[$name] result: ${denials.size} denials: ${denials.map { it.toolName }}")
@@ -345,7 +358,8 @@ class Musician(
 
     /** Bulk-load historical events into the ring without touching state or counters.
      *  Repopulates pendingDenials from the last result event's permission_denials. */
-    fun loadHistory(events: List<RawEvent>) {
+    fun loadHistory(history: List<RawEvent>) {
+        val events = ResultRule.withoutPhantoms(history)
         ring.clear()
         pendingDenials.clear()
         val slice = if (events.size > RING_MAX) events.takeLast(RING_MAX) else events
@@ -367,6 +381,7 @@ class Musician(
         state = State.idle
         lastLine = ""
         lastAssistantText = ""
+        question = null
         lastToolUseName = null
         unreadCount = 0
         lastTurnUsage = null
@@ -388,6 +403,8 @@ class Musician(
         this.unreadCount = unreadCount
         this.lastLine = lastLine
         this.readAt = readAt
+        // The server gives the whole question as `lastLine` of an `input` state.
+        question = if (state == State.input) (lastLine.takeIf { it.isNotBlank() } ?: question) else null
     }
 
     fun markRead() {
@@ -399,7 +416,6 @@ class Musician(
     }
 
     companion object {
-        private val NEEDS_RE = Regex("^NEEDS_USER_INPUT:\\s*(.*)$", RegexOption.MULTILINE)
         private val NEEDS_CHEF_RE = Regex("NEEDS_CHEF_INPUT:", RegexOption.IGNORE_CASE)
         // Matches "Claude requested permissions to use WebSearch, but you haven't granted it yet"
         // (\w+) stops at the comma/period so we get "WebSearch" not "WebSearch,"

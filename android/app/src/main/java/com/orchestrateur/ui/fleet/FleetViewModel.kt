@@ -381,6 +381,9 @@ class FleetViewModel(
                             try {
                                 val prevState = m.state
                                 val raw = api.json.decodeFromString(RawEvent.serializer(), ev.envelope.line)
+                                // A phantom result (replayed mini-turn) ends nothing: neither the
+                                // musician's turn nor the chef's (held results stay held).
+                                if (com.orchestrateur.data.ResultRule.isPhantom(raw)) return@collect
                                 if (raw.type == "result" && !raw.permissionDenials.isNullOrEmpty()) {
                                     Log.d(TAG, "SSE result for ${m.name}: denials=${raw.permissionDenials.map { it.toolName }}")
                                 }
@@ -996,24 +999,32 @@ class FleetViewModel(
     /** Pipeline selector of the composer; back to AUTO after each send. */
     var pipelineChoice by mutableStateOf(PipelineChoice.AUTO)
 
-    fun dispatch(prompt: String, displayText: String = prompt, onDone: (Result<Unit>) -> Unit = {}) {
+    /** A send that failed: consumed once by the composer, which gets its text,
+     *  quoted message and answer context back (SendFailure). */
+    var failedSend: SentDraft<PendingAttachment, ChatMsg>? by mutableStateOf(null)
+
+    /** Why the last send failed; shown in the composer until the next send. */
+    var sendError: String? by mutableStateOf(null)
+
+    fun dispatch(prompt: String, displayText: String = prompt, reply: ChatMsg? = null, onDone: (Result<Unit>) -> Unit = {}) {
         val target = activeTab
         val attachments = pendingImages.toList()
         pendingImages.clear()
         val choice = pipelineChoice
         pipelineChoice = PipelineChoice.AUTO
+        sendError = null
 
         val imageUris = attachments.filter { !it.isVideo }.map { it.uri }
         val videoUris = attachments.filter { it.isVideo }.map { it.uri }
 
-        if (target == CONDUCTOR) {
-            chat.add(ChatMsg(
-                role = ChatMsg.Role.user,
-                text = displayText,
-                imageUris = imageUris,
-                videoUris = videoUris,
-            ))
-        }
+        val bubble = if (target == CONDUCTOR) ChatMsg(
+            role = ChatMsg.Role.user,
+            text = displayText,
+            imageUris = imageUris,
+            videoUris = videoUris,
+        ) else null
+        bubble?.let { chat.add(it) }
+        val sent = SentDraft(bubble?.id, displayText, attachments, reply, answerContext, choice)
 
         viewModelScope.launch {
             val r = runCatching {
@@ -1024,6 +1035,20 @@ class FleetViewModel(
                     .filter { it.isVideo }
                     .map { api.uploadFile(appContext, it.uri, it.mimeType) }
                 api.dispatch(target, prompt, attachmentPaths, videoPaths, choice)
+            }
+            r.exceptionOrNull()?.let { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // The message never left: no bubble, and the composer gets everything back.
+                val at = SendFailure.bubbleIndex(chat.map { it.id }, sent.bubbleId)
+                if (at >= 0) { chat.removeAt(at); if (currentMissionsIdx > at) currentMissionsIdx-- }
+                val back = SendFailure.restore(
+                    ComposerDraft(attachments = pendingImages.toList(), pipeline = pipelineChoice), sent,
+                )
+                pendingImages.clear()
+                pendingImages.addAll(back.attachments)
+                pipelineChoice = back.pipeline
+                failedSend = sent
+                sendError = SendFailure.message(e)
             }
             onDone(r)
         }
