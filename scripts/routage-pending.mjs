@@ -416,6 +416,9 @@ export function launchTask(root, t, dispatchScript, { released = false } = {}) {
   // demand. dispatch.mjs carries it into the queue entry when the musician is
   // busy, and ignores it (saying so) with codex or inside a pipeline run.
   if (t.sessionNeuve === true) args.push('--new-session');
+  // Resources the task declared (closed list of lane-rules.mjs, 0.178.0): the
+  // lane rules make the tasks that would hinder each other wait.
+  if (!t.reprise && Array.isArray(t.ressources) && t.ressources.length) args.push('--ressources', t.ressources.join(','));
   // Requests registry (Routage v3 phase 2): a released waiter is launched as the
   // task its request registered when the Routage decided it.
   if (released && t.taskId) args.push('--task-id', t.taskId);

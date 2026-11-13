@@ -56,6 +56,8 @@ import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
 import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
 import { readFragments } from './lanes.mjs';
+import { DECLARED_RESOURCES } from './lane-rules.mjs';
+import * as Swarm from './swarm.mjs';
 import { cleanTuning, runTuning, readTuning, tuningFor, cleanValues, runTuningValues } from './pipeline-tuning.mjs';
 import * as Speed from './pipeline-speed.mjs';
 import { runIdleRegression } from './idle-regression.mjs';
@@ -1089,6 +1091,9 @@ export function nothingHint(c, exact = false) {
 function catalogStepPrompt(L, ctx, step, art, T) {
   const c = step.checks || {};
   L.push(`Ton rôle : ${step.role}`);
+  // 0.178.0: while the swarm switch is on, the Découper step is told that
+  // independent works of one musician may leave together (swarm.mjs).
+  if (step.id === 'decomposer') { const rule = Swarm.swarmRule(Swarm.swarmScope(ctx.root)); if (rule) L.push(rule); }
   // Lever 3: exact corrections are applied by the program, without a model turn.
   if (ctx.tuning?.codeFormat && step.id === 'relire' && c.json?.corrections) {
     L.push('CORRECTIONS_EXACTES=oui');
@@ -1247,6 +1252,11 @@ export function validateUnitTasks(root, tasks) {
     }
     // 0.99.0: « meme_tache » = this task continues the musician's current task,
     // so its session (that task's history) is resumed; without it, fresh.
+    // 0.178.0: resources that cannot be shared, from the closed list of the lane
+    // rules (the --ressources flag exists since 0.101.0; the Routage now fills it).
+    if (t?.ressources != null && (!Array.isArray(t.ressources) || t.ressources.some(r => !DECLARED_RESOURCES.includes(r)))) {
+      return `tâche ${i + 1} : « ressources » doit être une liste prise dans : ${DECLARED_RESOURCES.join(', ')}`;
+    }
     if (t?.meme_tache != null) {
       if (t.meme_tache !== true && t.meme_tache !== false) return `tâche ${i + 1} : « meme_tache » doit valoir true (ou être absent)`;
       if (t.meme_tache && t.session_neuve) return `tâche ${i + 1} : « meme_tache » et « session_neuve » s’excluent`;
@@ -2104,7 +2114,7 @@ const CODE_STEPS = {
     for (const [i, t] of units.entries()) {
       const n = i + 1;
       const imp = t.impose && typeof t.impose === 'object' ? t.impose : {};
-      const base = { n, projet: t.projet, titre: cleanTitle(t.titre), demande: t.demande, ...(t.rattache ? { rattache: t.rattache } : {}), ...(t.apres ? { apres: t.apres } : {}), ...(t.reprise ? { reprise: t.reprise } : {}), ...(t.ne_pas_dispatcher ? { ne_pas_dispatcher: true } : {}), ...(t.session_neuve === true ? { sessionNeuve: true } : {}), ...(t.meme_tache === true ? { memeTache: true } : {}) };
+      const base = { n, projet: t.projet, titre: cleanTitle(t.titre), demande: t.demande, ...(t.rattache ? { rattache: t.rattache } : {}), ...(t.apres ? { apres: t.apres } : {}), ...(t.reprise ? { reprise: t.reprise } : {}), ...(Array.isArray(t.ressources) && t.ressources.length ? { ressources: [...t.ressources] } : {}), ...(t.ne_pas_dispatcher ? { ne_pas_dispatcher: true } : {}), ...(t.session_neuve === true ? { sessionNeuve: true } : {}), ...(t.meme_tache === true ? { memeTache: true } : {}) };
       // Explicitly marked « not for a musician » (0.71.0, n° 8): never dispatched,
       // not even classified — the user says what it is (never guess).
       if (t.ne_pas_dispatcher) {
@@ -2249,6 +2259,7 @@ const CODE_STEPS = {
         // `n` + `run` identify this Routage task (deduplication, 0.68.0).
         return { run, n: w.n, projet: w.projet, ...(w.titre ? { titre: w.titre } : {}), pipeline: w.pipeline, mode: w.mode || null, ...(w.kind ? { kind: w.kind } : {}), ...(w.horsPipeline ? { horsPipeline: w.horsPipeline } : {}), served: w.served, demande: w.demande, rattache: w.rattache || null,
           ...(w.reprise ? { reprise: w.reprise } : {}), ...(w.sessionNeuve === true ? { sessionNeuve: true } : {}), ...(w.memeTache === true ? { memeTache: true } : {}),
+          ...(Array.isArray(w.ressources) && w.ressources.length ? { ressources: w.ressources } : {}),
           after: { projet: w.after, offset: dep ? dep.offset : logOffset(logsDir, w.after), key: taskKey(depTask.demande), hash: textHash(depTask.demande), since: dep?.at || new Date().toISOString() } };
       });
       // Requests registry (Routage v3 phase 2, the known limit of phase 1): each
@@ -2275,6 +2286,17 @@ const CODE_STEPS = {
         if (e?.taskId) { try { const c = Req.cmdCancel({ logsDir, id: e.taskId, by: 'code' }); void c; } catch {} }
       }
     }
+    // 0.178.0 — swarm (swarm.mjs): several tasks of this request for ONE musician
+    // form a followed group. Only a record: every task left above exactly as any
+    // task does (its pipeline, the models and prompts of its steps).
+    let swarms = [];
+    try {
+      swarms = Swarm.registerFromRoutage({ root, logsDir, run, tasks, done, waiting: queued.map(q => ({ n: q.n, projet: q.projet })), title: String(ctx.request || '').replace(/\s+/g, ' ').trim().slice(0, 140) });
+      for (const sw of swarms) {
+        writeEvent?.({ type: 'system', subtype: 'swarm_start', pipeline: { run }, swarm: sw.id, projet: sw.project, lanes: sw.lanes, members: sw.members.map(m => ({ n: m.n, titre: m.titre })),
+          text: `🐝 essaim ${sw.id} — ${sw.project} : ${sw.members.length} tâches menées en parallèle (${sw.lanes} couloirs ; au-delà, elles attendent en file et partent dès qu’un couloir se libère) : ${sw.members.map(m => `tâche ${m.n} « ${m.titre} »`).join(', ')}` });
+      }
+    } catch (e) { console.error(`[routage] registre des essaims : ${e.message}`); }
     // The chef's own actions (0.70.0): run by the code, never sent to a musician.
     const tj = parseJsonArtefact(readArtefact(ctx, 'taches.json') || '') || {};
     let actions = [];
@@ -2301,6 +2323,7 @@ const CODE_STEPS = {
     fs.writeFileSync(path.join(artDir, 'dispatch.json'), JSON.stringify({ dispatched: done,
       waiting: queued.map(q => ({ id: q.id, titre: pendingLabel(q).titre, n: q.n, projet: q.projet, apres: waiting.find(w => w.n === q.n)?.apres ?? null, after: q.after?.projet || null, ...(q.reprise ? { reprise: q.reprise } : {}) })),
       ...(duplicates.length ? { duplicates } : {}),
+      ...(swarms.length ? { swarms: swarms.map(s => ({ id: s.id, projet: s.project, couloirs: s.lanes, taches: s.members.map(m => m.n) })) } : {}),
       ...(actions.length ? { actions } : {}),
       ...(handoff ? { handoff: { ...handoff, tasks: handTasks.map(t => ({ n: t.n, titre: t.titre, projet: t.projet, raison: t.raison })) } } : {}),
       ...(tj.aucun_dispatch && !done.length && !waiting.length ? { aucun_dispatch: String(tj.aucun_dispatch).slice(0, 500) } : {}) }, null, 2));

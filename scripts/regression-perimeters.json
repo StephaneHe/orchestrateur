@@ -540,6 +540,8 @@
         "scripts/claude-limit.mjs",
         "scripts/lanes.mjs",
         "scripts/lane-rules.mjs",
+        "scripts/lane-capacity.mjs",
+        "scripts/swarm.mjs",
         "scripts/context-policy.mjs",
         "scripts/code-principles.mjs",
         "scripts/question-rule.mjs",
@@ -596,6 +598,8 @@
         "_test_wake_report_only.mjs",
         "_test_busy_never_ready.mjs",
         "_test_lane_busy_state.mjs",
+        "_test_lane_queue_drain.mjs",
+        "_test_swarm.mjs",
         "_test_workspace_trust.mjs",
         "_test_new_project_service.mjs",
         "_test_downloads_register.mjs",
@@ -616,6 +620,12 @@
           ]
         },
         {
+          "perimeter": "kg",
+          "suites": [
+            "_test_swarm.mjs"
+          ]
+        },
+        {
           "perimeter": "noyau",
           "suites": [
             "_test_activity_journal.mjs",
@@ -632,6 +642,7 @@
             "_test_lane_busy_state.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_pipeline.mjs",
+            "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
@@ -643,6 +654,7 @@
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_swarm.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -655,6 +667,7 @@
             "_test_clean_copy_check.mjs",
             "_test_copy_setup.mjs",
             "_test_lane_changelog_rule.mjs",
+            "_test_lane_queue_drain.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_order.mjs"
           ]
@@ -675,6 +688,7 @@
             "_test_explicit_model.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_pipeline.mjs",
+            "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
@@ -686,6 +700,7 @@
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_swarm.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -711,6 +726,7 @@
             "_test_explicit_model.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_pipeline.mjs",
+            "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
@@ -723,6 +739,7 @@
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_swarm.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -749,6 +766,7 @@
             "_test_explicit_model.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_pipeline.mjs",
+            "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
@@ -761,6 +779,7 @@
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_swarm.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -778,6 +797,7 @@
             "_test_downloads_register.mjs",
             "_test_examine_after_chef.mjs",
             "_test_explicit_model.mjs",
+            "_test_lane_queue_drain.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
             "_test_question_full.mjs",

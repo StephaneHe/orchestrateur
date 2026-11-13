@@ -128,6 +128,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { derivedToken } from './local-secret.mjs';
 import { readPending, releaseReady, textHash as taskTextHash } from './routage-pending.mjs';
+import { listSwarms } from './swarm.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit } from './claude-limit.mjs';
 
@@ -654,6 +655,14 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && process.env.ORCH_NO_PENDING_
     try {
       if (readRetries(LOGS).length) for (const l of sweepRetries({ root: ROOT, logsDir: LOGS }).launched) console.error(`[dispatch] exécution en attente de relance relancée : ${l.run} (${l.project}) — ${l.why}`);
     } catch (e) { console.error(`[dispatch] relance des exécutions en attente (pannes d’infrastructure) : ${e.message}`); }
+    // 0.178.0: a swarm whose last member just ended is closed and reported once
+    // to the chef (swarm.mjs sweep, detached: this hook cannot wait for it).
+    try {
+      if (listSwarms(LOGS).length) {
+        const c = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'swarm.mjs'), 'sweep'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+        c.on('error', () => {}); c.unref();
+      }
+    } catch (e) { console.error(`[dispatch] clôture des essaims : ${e.message}`); }
     try {
       if (!readPending(LOGS).length) return;
       const r = releaseReady({ root: ROOT, logsDir: LOGS, dispatchScript: fileURLToPath(import.meta.url) });
@@ -1539,7 +1548,9 @@ if (TURN_LOCK && LANES_MAX > 1) {
     console.error(`[dispatch] ${projectName} : ${got.rule ? `⛓ en série — ${got.text} (règle ${got.rule})` : got.text}`);
     if (queueIfBusy) {
       releaseAll();
-      const r = await postQueueIfBusy();
+      // 0.178.0: no lane and no rule = capacity. The server is told so, and never
+      // spawns this task again at once (it would find the same lanes busy).
+      const r = await postQueueIfBusy(got.rule ? {} : { noLane: true });
       if (r?.queued) { console.log(`[dispatch] ${projectName} — mis en file (position ${r.position ?? r.queueLength})${got.rule ? `, justification : règle ${got.rule}` : ''}`); process.exit(0); }
       if (r?.direct) { console.log(`[dispatch] ${projectName} — lancé par le serveur (pid=${r.pid})`); process.exit(0); }
       console.error(`[dispatch] ${projectName} : serveur injoignable — attente sur place`);

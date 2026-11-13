@@ -103,7 +103,8 @@ import { createApiKeys } from './scripts/api-keys.mjs';
 import { createPermissionStore, mountPermissionRoutes } from './scripts/permission-store.mjs';
 // 0.121.0 — Opus 5.5 answers in place of an inactive user (mandatory guardrails).
 import * as AutoAnswer from './scripts/auto-answer.mjs';
-import { laneFiles as autoLaneFiles } from './scripts/lanes.mjs';
+import { laneFiles as autoLaneFiles, pipelineLanesInfo } from './scripts/lanes.mjs';
+import * as LaneCapacity from './scripts/lane-capacity.mjs';
 import { pidAlive as autoPidAlive } from './scripts/fleet-status-core.mjs';
 // Pipelines, phase 1 (0.41.0) : chaque entrée est classée et journalisée, sans effet.
 import { createObserver, TerminalLineBuffer, ENTRY_KINDS, explicitChoice } from './scripts/pipeline-observe.mjs';
@@ -960,6 +961,32 @@ function spawnDirectDispatch(name, prompt, attachmentPaths = [], videoPaths = []
 // its `--callback chef`: the chef kept waiting for a report the musician was
 // never told to send. Old entries rehydrated from disk simply have the fields
 // undefined and behave exactly as before.
+// 0.178.0 — lane-aware queue (scripts/lane-capacity.mjs). User request
+// (2026-11-13): « la mise en parallele des process au sein d'un meme musicien,
+// s'il peut l'ameliorer ». A musician with lanes is busy only when NO lane can
+// take the head of its queue: the drain no longer waits for the main checkout
+// while a worktree lane is free, the end of a lane task drains too, and several
+// heads start when several lanes are free. null = no lanes: the legacy rule
+// (process of the main checkout) applies, unchanged.
+const laneLaunches = new Map();   // name → launch times whose lane lock may not be visible yet
+const LANE_LAUNCH_GRACE_MS = Number(process.env.ORCH_LANE_LAUNCH_GRACE_MS) || 8000;
+const LANE_CHAIN_MS = Number(process.env.ORCH_LANE_CHAIN_MS) || 1500;
+function laneRoom(name, head) {
+  try {
+    const proj = config.projects.find(p => p.name === name);
+    if (!proj || name === conductorName()) return null;
+    const cap = LaneCapacity.laneCapacity({ logsDir: LOGS_DIR, config, project: proj, conductor: conductorName(), lane0Busy: !!dispatchPidAlive(name) });
+    if (!cap.laned) return null;
+    const now = Date.now();
+    const recent = (laneLaunches.get(name) || []).filter(t => now - t < LANE_LAUNCH_GRACE_MS);
+    if (recent.length) laneLaunches.set(name, recent); else laneLaunches.delete(name);
+    const pipelineBound = !!head && head.horsPipeline == null && (!!head.pipeline || !!head.pipelineResume || isEnforced(readEnforcement(__dirname), name));
+    const room = LaneCapacity.headRoom(head, cap, { pipelineBound, pipelineLanes: pipelineLanesInfo(config, proj).value,
+      runLane: head?.pipelineResume ? LaneCapacity.runLane(LOGS_DIR, head.pipelineResume) : null, pending: recent.length });
+    return { ...room, cap };
+  } catch (e) { debugLog(`[queue] ${name} : couloirs illisibles (${e.message}) — règle d'avant`); return null; }
+}
+
 function drainQueue(name, reason = 'result') {
   if (drainPending.has(name)) return;       // un drain attend déjà la fin du processus
   const q = dispatchQueue.get(name);
@@ -983,10 +1010,13 @@ function drainAttempt(name, reason) {
   const since = drainPending.get(name) ?? Date.now();
   const q = dispatchQueue.get(name);
   if (!q || !q.length) { drainPending.delete(name); return; }    // retirée entre-temps
-  if (dispatchPidAlive(name)) {
+  const room = laneRoom(name, q[0]);
+  if (room ? !room.ok : dispatchPidAlive(name)) {
     if (Date.now() - since < DRAIN_WAIT_MAX_MS) { setTimeout(() => drainAttempt(name, reason), DRAIN_WAIT_STEP_MS).unref?.(); return; }
     drainPending.delete(name);
-    const msg = `[queue] ${name} : processus toujours vivant après ${DRAIN_WAIT_MAX_MS / 1000} s — ` +
+    const msg = room
+      ? `[queue] ${name} : aucun couloir pour la tête après ${DRAIN_WAIT_MAX_MS / 1000} s (${room.why}) — la fin d'une tâche drainera (ou le balayage)`
+      : `[queue] ${name} : processus toujours vivant après ${DRAIN_WAIT_MAX_MS / 1000} s — ` +
       `un tour tourne, son result drainera (ou le balayage)`;
     console.log(msg); debugLog(msg);
     return;
@@ -999,8 +1029,14 @@ function drainAttempt(name, reason) {
   drainLaunchedAt.set(name, Date.now());
   const msg = `[queue] auto-dispatch to ${name} (${dispatchQueue.get(name)?.length ?? 0} remaining) ` +
     `id=${id || '—'} via=${reason}` + (callback ? ` callback=${callback}` : '') +
-    ` attente-pid=${Date.now() - since}ms`;
+    ` attente-pid=${Date.now() - since}ms` + (room ? ` couloirs=${LaneCapacity.capacityText(room.cap)}` : '');
   console.log(msg); debugLog(msg);
+  if (room) {
+    // The child takes its lane lock a moment after it starts: count it until then,
+    // then look at the next head — several free lanes, several tasks at once.
+    laneLaunches.set(name, [...(laneLaunches.get(name) || []), Date.now()]);
+    if (dispatchQueue.get(name)?.length) setTimeout(() => drainQueue(name, reason), LANE_CHAIN_MS).unref?.();
+  }
   spawnDirectDispatch(name, prompt, attachmentPaths, videoPaths,
     { callback, source, model, provider, slot, ticket, newSession, sameTask, resumeSession, obsId, secondModel, secondProvider, dualMode, pipeline, pipelineResume, horsPipeline, pipelineMode, lane, ressources, taskId, noQueueIfBusy: true });
 }
@@ -1011,7 +1047,8 @@ function drainAttempt(name, reason) {
 const queueHeldLogged = new Map();   // name → id of the held head last reported
 function queueHeadHeld(name, head, reason) {
   if (!head?.heldBy) return false;
-  const v = QueueRequeue.heldBlocks(head, { logsDir: LOGS_DIR, reason });
+  // The end of a lane task frees a lane like a result does (0.178.0).
+  const v = QueueRequeue.heldBlocks(head, { logsDir: LOGS_DIR, reason: reason === 'lane-end' ? 'result' : reason });
   if (!v.blocked) {
     if (queueHeldLogged.get(name) === head.id) queueHeldLogged.delete(name);
     const m = `[queue-held] ${name} ${head.id} : tête libérée (${v.released})`; console.log(m); debugLog(m);
@@ -1043,9 +1080,12 @@ function sweepQueues() {
   const now = Date.now();
   for (const [name, q] of dispatchQueue) {
     const st = musicianAutoStates.get(name)?.state ?? 'idle';
+    // 0.178.0: with lanes, « busy » = no lane for the head (a live main checkout
+    // no longer holds a queue that a free worktree lane can serve).
+    const room = q?.length ? laneRoom(name, q[0]) : null;
     const blocked = !q?.length || drainPending.has(name) ||
       now - (drainLaunchedAt.get(name) || 0) < QUEUE_STALL_MS ||
-      st === 'live' || st === 'think' || dispatchPidAlive(name) ||
+      (room ? !room.ok : (st === 'live' || st === 'think' || dispatchPidAlive(name))) ||
       (q[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: 'sweep' }).blocked);
     if (blocked) { queueStalledSince.delete(name); continue; }
     if (!queueStalledSince.has(name)) { queueStalledSince.set(name, now); continue; }
@@ -3943,6 +3983,24 @@ app.get('/api/queue/:project', async (req, res) => {
 
 // 0.101.0 — lanes of a musician (parallel tasks of the same musician): each
 // lane's turn and task, resources held, the task running alone if any. GET only.
+// 0.178.0 — swarms (scripts/swarm.mjs): the tasks of one request that run side
+// by side inside ONE musician, with the state of each. GET only; the registry is
+// written by swarm.mjs alone.
+app.get('/api/swarms', async (req, res) => {
+  try {
+    const S = await import('./scripts/swarm.mjs');
+    const list = S.listSwarms(LOGS_DIR, { all: req.query.all === '1' }).slice(-50).map(sw => S.swarmStatus(LOGS_DIR, sw));
+    res.json({ enabled: S.swarmScope(__dirname), max: S.SWARM_MAX, swarms: list });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// A swarm whose members are all over is closed and reported once to the chef.
+setInterval(async () => {
+  try {
+    const S = await import('./scripts/swarm.mjs');
+    if (!S.listSwarms(LOGS_DIR).length) return;
+    for (const c of (await S.sweepSwarms({ root: __dirname, logsDir: LOGS_DIR })).closed) debugLog(`[essaim] ${c.id} (${c.project}) clos — ${JSON.stringify(c.counts)}`);
+  } catch (e) { debugLog(`[essaim] balayage : ${e.message}`); }
+}, Number(process.env.ORCH_SWARM_SWEEP_MS) || 60_000).unref();
 app.get('/api/lanes/:project', async (req, res) => {
   const proj = config.projects.find(p => p.name === req.params.project);
   if (!proj) return res.status(404).json({ error: `unknown project "${req.params.project}"` });
@@ -6172,7 +6230,7 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
   // par musicien qui existe déjà (`dispatchQueue`) fait le travail — en
   // portant désormais le callback, la source et le model du dispatch.
   if (req.body?.queueIfBusy === true && name !== conductorName()) {
-    const busy = await dispatchPidAliveAsync(name);
+    let busy = await dispatchPidAliveAsync(name);
     const entry = {
       prompt, attachmentPaths, videoPaths,
       callback: typeof req.body?.callback === 'string' ? req.body.callback : undefined,
@@ -6202,11 +6260,17 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
     };
     // Lanes (0.101.0): a lane rule kept this task serial — it waits in the
     // queue, with its justification, even when lane 0 happens to be free.
-    if (busy || entry.exclusive || entry.heldBy) {
+    // 0.178.0: a musician with lanes is busy when no lane can take this task; a
+    // dispatch.mjs that already found no lane (`noLane`) is never spawned again
+    // right away (it would come straight back here).
+    const noLane = req.body?.noLane === true;
+    const room = laneRoom(name, entry);
+    if (room) busy = room.ok ? null : (busy || `couloirs : ${room.why}`);
+    if (busy || entry.exclusive || entry.heldBy || noLane) {
       const front = req.body?.front === true && !!entry.heldBy;
       const len = queuePush(name, entry, { front });
       const id = dispatchQueue.get(name)[len - 1].id;
-      const why = entry.heldBy ? `retenue (${entry.heldBy.kind}${entry.heldBy.run ? ` ${entry.heldBy.run}` : ''})${front ? ', remise en tête' : ''}` : entry.pauseReply ? `réponse à une pause, prioritaire (${busy ? `occupé pid=${busy}` : 'en série'})` : busy ? `occupé (pid=${busy})` : `en série (règle ${entry.exclusive.rule})`;
+      const why = entry.heldBy ? `retenue (${entry.heldBy.kind}${entry.heldBy.run ? ` ${entry.heldBy.run}` : ''})${front ? ', remise en tête' : ''}` : entry.pauseReply ? `réponse à une pause, prioritaire (${busy ? `occupé ${busy}` : 'en série'})` : busy ? `occupé (${typeof busy === 'number' ? `pid=${busy}` : busy})` : noLane ? 'aucun couloir libre (constaté par dispatch.mjs)' : `en série (règle ${entry.exclusive.rule})`;
       console.log(`[queue] ${name} ${why} — dispatch mis en file (pos=${len}, id=${id})`);
       if (entry.heldBy) debugLog(`[queue-held] ${name} ${id} : ${entry.heldBy.why}`);
       return res.status(202).json({ ok: true, queued: true, project: name, queueLength: dispatchQueue.get(name).length, position: len, id, ...(entry.heldBy ? { held: true } : {}) });
@@ -7092,6 +7156,10 @@ function startBackgroundNotifyWatchers() {
           // indisponible ». Sous limite Claude, l'entrée suivante échouerait
           // pareil (ou basculerait) sans rien produire — même raison que la
           // garde B1. Le balayage de secours la reprendra (jamais sous limite).
+          // 0.178.0: the end of a task in a worktree lane frees that lane — the
+          // queue is drained then too (its result is in the lane's own log, which
+          // this pump does not read). Never under a Claude limit (same guard as B1).
+          if (LaneCapacity.isLaneEnd(ev) && dispatchQueue.get(name)?.length && !readLimitedUntil()) drainQueue(name, 'lane-end');
           if (ev.type === 'result' && !ev.synthetic && !ev.model_unavailable &&
               (newState === 'unread' || newState === 'idle' || newState === 'error' || newState === 'input') &&
               (prevState === 'live' || prevState === 'think')) {

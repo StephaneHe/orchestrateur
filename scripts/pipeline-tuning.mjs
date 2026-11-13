@@ -45,6 +45,8 @@ export const TUNING_LEVERS = {
   reuseContext: 'une exécution qui cite l’exécution précédente de la même demande reprend sa compréhension et son plan, sauf si le code a divergé',
   targetedTests: 'tests ciblés à chaque étape (tests de l’item, tests qui importent ou nomment les fichiers modifiés, exigences comprises) ; suite complète seulement à Livrer',
   extraTests: '« N tests annoncés, N+1 écrits » accepté (et noté) quand le test en plus est dans le même fichier que ceux de l’item',
+  // 0.178.0 (swarm.mjs), « introduire la notion d'essaim d'agents » (2026-11-13).
+  swarm: 'essaim : plusieurs tâches d’une même demande pour un même musicien forment un groupe suivi (état de chaque tâche, un seul compte rendu final au chef) ; chaque tâche garde son pipeline, ses models et ses prompts (swarm.mjs launch, étape Découper du Routage)',
 };
 export const LEVER_IDS = Object.keys(TUNING_LEVERS);
 

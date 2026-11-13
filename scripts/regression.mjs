@@ -749,6 +749,26 @@ async function apiChecks(sb) {
     const w = await fetch(sb.url + '/api/lanes/alpha', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: '{}' });
     assert(w.status === 404, `POST /api/lanes → ${w.status} (lecture seule)`);
   });
+  await check(S, 'swarms-api', 'Essaims (0.178.0) : GET /api/swarms donne les essaims en cours d’un musicien et l’état de chaque membre ; interrupteur coupé et aucun essaim = liste vide ; lecture seule', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'scripts', 'swarm.mjs'))) NA('essaims absents de cet état du code');
+    const d = await json('/api/swarms');
+    assert(d.enabled === null && d.max === 8 && Array.isArray(d.swarms) && d.swarms.length === 0, `état de départ : ${JSON.stringify(d)}`);
+    // Fixture only: in real life scripts/swarm.mjs alone writes this registry.
+    const id = 'e-20261113T000000-abcdef';
+    const file = path.join(sb.root, 'logs', 'swarms', `${id}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const after = (h) => ({ projet: 'alpha', offset: 1e12, key: h, hash: h, since: new Date().toISOString() });
+    fs.writeFileSync(file, JSON.stringify({ id, project: 'alpha', title: 'recette des essaims', origin: { kind: 'cli' }, lanes: 2, createdAt: new Date().toISOString(),
+      members: [{ n: 1, titre: 'premier membre', head: 'x', after: after('h1') }, { n: 2, titre: 'second membre', head: 'y', after: after('h2') }] }));
+    try {
+      const e = await json('/api/swarms');
+      const sw = e.swarms.find(x => x.id === id);
+      assert(sw && sw.project === 'alpha' && sw.total === 2 && sw.finished === false && sw.members.map(m => `${m.n}:${m.titre}:${m.state}`).join() === '1:premier membre:lancée,2:second membre:lancée', `essaim : ${JSON.stringify(sw)}`);
+      const w = await fetch(sb.url + '/api/swarms', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: '{}' });
+      assert(w.status === 404, `POST /api/swarms → ${w.status} (lecture seule)`);
+      assert(JSON.parse(fs.readFileSync(file, 'utf8')).closedAt === undefined, 'la lecture a modifié le registre');
+    } finally { fs.rmSync(file, { force: true }); }
+  });
   await check(S, 'question', 'Question acquittée sans relancer (200 puis 409), événement dans le log', async () => {
     const a = await post('/api/question/mu/resolve', { note: 'recette', by: 'regression' });
     assert(a.status === 200, `1er acquittement ${a.status}`);

@@ -29,7 +29,9 @@
       "scripts/regression.mjs",
       "--targeted",
       "--since",
-      "{base}"
+      "{base}",
+      "--timeout-min",
+      "55"
     ],
     "releaseCheckTimeoutMin": 60
   },
