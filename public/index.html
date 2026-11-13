@@ -314,17 +314,26 @@
       <button class="pa-close" aria-label="Fermer">✕</button>
     </header>
     <section class="pa-section">
-      <div class="pa-section-lbl">Un dossier sous <code>I:\Dev</code></div>
+      <div class="pa-section-lbl">Un dossier sous <span class="pa-roots-inline"><code>I:\Dev</code></span></div>
       <div class="pa-candidates"></div>
     </section>
     <section class="pa-section">
-      <div class="pa-section-lbl">Ou un chemin ailleurs</div>
+      <div class="pa-section-lbl">Ou un autre chemin, dans un dossier autorisé</div>
       <div class="pa-manual">
         <input class="pa-manual-name" placeholder="nom (lettres/chiffres/_.-)">
         <input class="pa-manual-path" placeholder="chemin absolu, doit exister">
         <button class="pa-manual-add">AJOUTER</button>
       </div>
       <div class="pa-manual-err" hidden></div>
+    </section>
+    <section class="pa-section pa-roots-section">
+      <div class="pa-section-lbl">Dossiers autorisés pour un nouveau musicien</div>
+      <ul class="pa-roots" aria-label="Dossiers autorisés"></ul>
+      <div class="pa-roots-add">
+        <input class="pa-root-input" aria-label="Dossier à autoriser" placeholder="dossier à autoriser (ex. I:\Dev), doit exister">
+        <button type="button" class="pa-root-add">AUTORISER</button>
+      </div>
+      <div class="pa-roots-err" role="alert" hidden></div>
     </section>
     <section class="pa-section pa-conductor-section">
       <label class="pa-conductor-row">

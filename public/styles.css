@@ -2250,6 +2250,24 @@ html.anim-paused *::after {
 }
 .pa-manual-add:hover { background: var(--st-think); color: var(--bg-0); }
 .pa-manual-err { margin-top: 8px; color: var(--st-input); font-size: 0.75rem; }
+/* Allowed roots for a new project (2.B, 2026-11-13) */
+.pa-roots { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pa-root { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--font-mono); font-size: 0.75rem; color: var(--fg-1); }
+.pa-root code { overflow-wrap: anywhere; }
+.pa-root-remove { border: 1px solid var(--card-border); border-radius: 6px; padding: 3px 9px; font-size: 0.6875rem; color: var(--fg-1); }
+.pa-root-remove:hover { border-color: var(--st-input); color: var(--st-input); }
+.pa-root-last { font-size: 0.6875rem; color: var(--fg-2); }
+.pa-roots-add { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.pa-roots-add input { background: var(--bg-2); border: 1px solid var(--card-border); padding: 8px 10px; border-radius: 8px; font-family: var(--font-mono); font-size: 0.75rem; color: var(--fg-0); }
+.pa-roots-add input:focus { outline: none; border-color: var(--st-think); }
+.pa-root-add { padding: 0 14px; border: 1px solid var(--card-border); border-radius: 8px; font-family: var(--font-display); font-size: 0.6875rem; letter-spacing: 0.2em; color: var(--fg-1); }
+.pa-root-add:hover { border-color: var(--st-think); color: var(--st-think); }
+.pa-roots-err { margin-top: 8px; color: var(--st-input); font-size: 0.75rem; }
+.pa-roots-err[hidden] { display: none; }
+@media (max-width: 767.98px) {
+  .pa-manual, .pa-roots-add { grid-template-columns: 1fr; }
+  .pa-manual input, .pa-roots-add input, .pa-manual-add, .pa-root-add, .pa-root-remove { min-height: 44px; }
+}
 
 /* ============================================================
    SESSION PICKER PANEL
@@ -2859,6 +2877,10 @@ html.anim-paused *::after {
 @media (max-width: 767.98px) {
   /* ⚙ (réglages, dont la voix) redevient accessible sur mobile. */
   #btn-tweaks { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
+  /* 3.A (2026-11-13): the auto-answer switch and the ⋮ menu are reachable on a phone too. */
+  #btn-auto:not([hidden]), #btn-menu { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
+  .topmenu { position: fixed; top: auto; left: 10px; right: 10px; bottom: 10px; min-width: 0; max-height: 80vh; overflow-y: auto; z-index: 190; }
+  .topmenu .tm-item { min-height: 44px; display: flex; align-items: center; font-size: 0.875rem; }
   .tweaks { position: fixed; left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 80vh; overflow-y: auto; z-index: 190; }
   .cv-tts-btn { min-height: 32px; padding: 0 10px; font-size: 0.75rem; }
   .tts-bar { right: 10px; left: 10px; bottom: 88px; justify-content: space-between; }

@@ -3319,6 +3319,18 @@ const App = {
 
     // add-project manual row
     $(".pa-manual-add", $("#overlay-add")).addEventListener("click", () => this.submitManualAdd());
+    // allowed roots (2.B, 2026-11-13): add one, remove one
+    $(".pa-root-add", $("#overlay-add"))?.addEventListener("click", () => {
+      const input = $(".pa-root-input", $("#overlay-add"));
+      const value = input.value.trim();
+      if (!value) return;
+      this.saveProjectRoots([...(this._projectRoots || []), value]).then(ok => { if (ok) input.value = ""; });
+    });
+    $(".pa-roots", $("#overlay-add"))?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-root-remove]");
+      if (!btn) return;
+      this.saveProjectRoots((this._projectRoots || []).filter(r => r !== btn.dataset.rootRemove));
+    });
 
     // Delegated handler for "add tool" buttons rendered inside permission-denied events.
     document.addEventListener("click", (e) => {
@@ -3665,17 +3677,70 @@ const App = {
   },
 
   // ---------- Add project ----------
+  /** Allowed roots for a new project: the list, each with a remove button
+   *  (never the last one), and the label of the candidates section. */
+  renderProjectRoots(roots) {
+    const ov = $("#overlay-add");
+    this._projectRoots = [...roots];
+    const list = $(".pa-roots", ov);
+    if (list) {
+      list.innerHTML = roots.map(r => `
+        <li class="pa-root">
+          <code>${esc(r)}</code>
+          ${roots.length > 1
+            ? `<button type="button" class="pa-root-remove" data-root-remove="${esc(r)}" aria-label="Ne plus autoriser ${esc(r)}">Retirer</button>`
+            : `<span class="pa-root-last">seul dossier autorisé</span>`}
+        </li>`).join("");
+    }
+    const inline = $(".pa-roots-inline", ov);
+    if (inline) inline.innerHTML = roots.map(r => `<code>${esc(r)}</code>`).join(" · ");
+  },
+
+  async loadProjectRoots() {
+    try {
+      const resp = await fetch("/api/project-roots");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      this.renderProjectRoots((await resp.json()).roots || []);
+    } catch { /* server not restarted yet: the list stays as it was */ }
+  },
+
+  async saveProjectRoots(roots) {
+    const err = $(".pa-roots-err", $("#overlay-add"));
+    err.hidden = true;
+    try {
+      const resp = await fetch("/api/project-roots", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roots }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(resp.status === 404 ? "réglage indisponible : le serveur doit être redémarré" : (data.error || `HTTP ${resp.status}`));
+      this.renderProjectRoots(data.roots || roots);
+      this.loadAddCandidates();
+      return true;
+    } catch (e) {
+      err.textContent = e.message || String(e);
+      err.hidden = false;
+      return false;
+    }
+  },
+
   async openAdd() {
+    $("#overlay-add").hidden = false;
+    this.loadProjectRoots();
+    return this.loadAddCandidates();
+  },
+
+  async loadAddCandidates() {
     const ov = $("#overlay-add");
     const cands = $(".pa-candidates", ov);
     cands.innerHTML = `<div class="pa-cand-path">scan en cours…</div>`;
-    ov.hidden = false;
     try {
       const resp = await fetch("/api/projects/candidates");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       if (!data.candidates.length) {
-        cands.innerHTML = `<div class="pa-cand-path">Aucun nouveau dossier sous ${esc(data.root)}.</div>`;
+        cands.innerHTML = `<div class="pa-cand-path">Aucun nouveau dossier sous ${esc((data.roots || [data.root]).join(", "))}.</div>`;
       } else {
         cands.innerHTML = data.candidates.map(c => `
           <button class="pa-cand" data-name="${esc(c.name)}" data-path="${esc(c.path)}">

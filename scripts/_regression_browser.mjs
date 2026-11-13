@@ -3233,6 +3233,44 @@ export async function browserChecks(sb, t) {
       }
       await m.click('#dive .dive-back');
     });
+    // 0.179.0 — décision « 3. A » (2026-11-13) : sur téléphone, 🤖 et ⋮ sont là.
+    await check(B, 'mobile-menu', 'Mobile : ⋮ visible (≥ 44 px) et son menu tient dans l’écran ; 🤖 visible quand la réponse automatique est servie ; dossiers autorisés listés dans « + Projet »', async () => {
+      const css = await m.evaluate(async () => (await (await fetch('/styles.css')).text()).includes('#btn-auto:not([hidden]), #btn-menu'));
+      if (!css) NA('règle absente de cet état du code');
+      await setHash(m, '#/');
+      assert(await visible(m, '#btn-menu'), '⋮ masqué sur mobile');
+      const mb = await m.locator('#btn-menu').boundingBox();
+      assert(mb && mb.width >= 44 && mb.height >= 44 && mb.x + mb.width <= 390.5, `⋮ : ${mb && Math.round(mb.width)}×${mb && Math.round(mb.height)} px, bord droit ${mb && Math.round(mb.x + mb.width)}`);
+      const autoServed = await m.evaluate(() => { const b = document.getElementById('btn-auto'); return !!b && !b.hidden; });
+      if (autoServed) {
+        const ab = await m.locator('#btn-auto').boundingBox();
+        assert(ab && ab.width >= 44 && ab.height >= 44 && ab.x + ab.width <= 390.5, `🤖 : ${ab && Math.round(ab.width)}×${ab && Math.round(ab.height)} px`);
+      }
+      assert(await overflowX(m) <= 0, `barre du haut : débordement horizontal ${await overflowX(m)} px`);
+      await m.click('#btn-menu');
+      assert(await until(async () => visible(m, '#topmenu'), 3000), 'le menu ne s’ouvre pas');
+      const box = await m.locator('#topmenu').boundingBox();
+      const vp = m.viewportSize();
+      assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + 0.5 && box.y + box.height <= vp.height + 0.5, `menu hors écran : ${JSON.stringify(box)}`);
+      const item = await m.locator('#topmenu .tm-item[data-act="add"]').boundingBox();
+      assert(item && item.height >= 44, `ligne du menu : ${item && item.height} px`);
+      await shot(m, 'menu-mobile');
+      await m.click('#topmenu .tm-item[data-act="add"]');
+      assert(await until(async () => visible(m, '#overlay-add'), 3000), '« + Projet » ne s’ouvre pas');
+      assert(await until(async () => (await m.locator('#overlay-add .pa-roots .pa-root').count()) >= 1, 4000), 'aucun dossier autorisé listé');
+      const only = await m.locator('#overlay-add .pa-roots .pa-root').count();
+      if (only === 1) assert(await m.locator('#overlay-add .pa-root-last').count() === 1 && await m.locator('#overlay-add [data-root-remove]').count() === 0, 'le seul dossier autorisé peut être retiré');
+      await m.fill('#overlay-add .pa-root-input', 'pas-un-chemin');
+      await m.click('#overlay-add .pa-root-add');
+      assert(await until(async () => visible(m, '#overlay-add .pa-roots-err'), 3000), 'dossier invalide : aucune erreur affichée');
+      assert(await m.locator('#overlay-add .pa-roots .pa-root').count() === only, 'dossier invalide ajouté à la liste');
+      assert(await m.inputValue('#overlay-add .pa-root-input') === 'pas-un-chemin', 'saisie refusée effacée');
+      const addBtn = await m.locator('#overlay-add .pa-root-add').boundingBox();
+      assert(addBtn.height >= 44, `AUTORISER : ${addBtn.height} px`);
+      assert(await overflowX(m) <= 0, 'fenêtre « + Projet » : débordement horizontal');
+      await shot(m, 'projet-dossiers-mobile');
+      await m.click('#overlay-add .pa-close');
+    });
     await check(B, 'text-size-mobile', 'Taille du texte · mobile : réglage dans la barre (≥ 44 px), 150 % et 85 % sans débordement', async () => {
       if (!(await m.locator('#text-size').count())) NA('réglage absent de cet état du code');
       await setHash(m, '#/');

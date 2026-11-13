@@ -225,13 +225,14 @@
         "server.js",
         "ssh-server.js",
         "start.ps1",
-        "test_key.mjs",
         "downloads.json",
         "src/**",
         ".claude/**",
         "scripts/*.cmd",
         "scripts/network-guard.mjs",
         "scripts/config-reload.mjs",
+        "scripts/notify-source.mjs",
+        "scripts/project-roots.mjs",
         "scripts/downloads-registry.mjs",
         "scripts/downloads-register.mjs",
         "scripts/api-keys.mjs",
@@ -252,6 +253,7 @@
       "suites": [
         "_test_network_guard.mjs",
         "_test_config_reload.mjs",
+        "_test_review_decisions.mjs",
         "_test_watchdog_frozen.mjs",
         "_test_downloads_hot.mjs",
         "_test_mail_draft_page.mjs",
@@ -284,7 +286,8 @@
           "suites": [
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
-            "_test_permission_prompt.mjs"
+            "_test_permission_prompt.mjs",
+            "_test_review_decisions.mjs"
           ]
         },
         {
@@ -309,7 +312,8 @@
             "_test_pool_p0a.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
-            "_test_responses_shim.mjs"
+            "_test_responses_shim.mjs",
+            "_test_review_decisions.mjs"
           ]
         },
         {
@@ -334,7 +338,8 @@
             "_test_pool_p0a.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
-            "_test_responses_shim.mjs"
+            "_test_responses_shim.mjs",
+            "_test_review_decisions.mjs"
           ]
         },
         {
@@ -367,7 +372,8 @@
             "_test_pool_p0a.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
-            "_test_responses_shim.mjs"
+            "_test_responses_shim.mjs",
+            "_test_review_decisions.mjs"
           ]
         },
         {
@@ -392,7 +398,8 @@
             "_test_pool_p0a.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
-            "_test_responses_shim.mjs"
+            "_test_responses_shim.mjs",
+            "_test_review_decisions.mjs"
           ]
         },
         {
@@ -417,7 +424,8 @@
             "_test_pool_p0a.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
-            "_test_responses_shim.mjs"
+            "_test_responses_shim.mjs",
+            "_test_review_decisions.mjs"
           ]
         }
       ],

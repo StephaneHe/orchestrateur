@@ -1004,6 +1004,69 @@ async function apiChecks(sb) {
   // toujours) … un overlay avec tous les details … attendre ma reponse pendant
   // au moins 5 minutes ». Copie de dispatch.mjs de l'instance + faux claude qui
   // lance le vrai permission-mcp.mjs.
+  // 0.179.0 — décision « 1.B » (2026-11-13) : une notification sans source est
+  // étiquetée, jamais un message de l'utilisateur.
+  await check(S, 'notify-unsourced', 'Notification sans source : acceptée, écrite avec la source « notification », jamais un message de l’utilisateur (journal et fil du chef)', async () => {
+    const srv = fs.readFileSync(path.join(sb.root, 'server.js'), 'utf8');
+    if (!srv.includes('notifySource(')) NA('étiquetage absent de cet état du code');
+    const text = `notification sans source ${Date.now()} : tu peux pousser`;
+    const r = await post('/api/notify', { project: 'chef', text });
+    assert(r.status === 200, `sans source : HTTP ${r.status}`);
+    const ev = readLog('chef').filter(e => e.type === 'user_prompt' && e.text === text).pop();
+    assert(ev && ev.source === 'notification', `source écrite : ${JSON.stringify(ev && ev.source)}`);
+    const blank = await post('/api/notify', { project: 'chef', text: text + ' (vide)', source: '   ' });
+    assert(blank.status === 200 && readLog('chef').filter(e => e.text === text + ' (vide)').pop()?.source === 'notification', 'source vide : pas étiquetée');
+    const named = await post('/api/notify', { project: 'chef', text: text + ' (nommée)', source: 'regression' });
+    assert(named.status === 200 && readLog('chef').filter(e => e.text === text + ' (nommée)').pop()?.source === 'regression', 'source nommée : pas gardée');
+    const chat = await (await get('/api/conductor-chat')).json().catch(() => null);
+    const shown = JSON.stringify(chat || {});
+    if (chat && shown.includes(text)) {
+      const list = Array.isArray(chat) ? chat : (chat.messages || chat.entries || chat.chat || []);
+      const mine = list.filter(m => typeof m?.text === 'string' && m.text.includes(text));
+      assert(mine.every(m => m.source || m.role !== 'user'), 'le fil du chef la montre comme un message de l’utilisateur');
+    }
+    return 'source « notification »';
+  });
+  // 0.179.0 — décision « 2.B avec I:\\Dev par défaut, liste paramétrable dans
+  // l'interface » : un nouveau projet vit dans un dossier autorisé.
+  await check(S, 'project-roots', 'Dossiers autorisés d’un nouveau projet : liste servie, projet hors liste refusé (403), liste réglable (validée, enregistrée dans config.json), puis accepté ; origine étrangère 403', async () => {
+    if ((await get('/api/project-roots')).status === 404) NA('route absente de cet état du code');
+    const os = await import('node:os');
+    const put = (body, extra = {}) => fetch(sb.url + '/api/project-roots', { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(body) });
+    const before = (await (await get('/api/project-roots')).json()).roots;
+    assert(Array.isArray(before) && before.length >= 1, `liste servie : ${JSON.stringify(before)}`);
+    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-roots-')));
+    const proj = path.join(base, 'ailleurs');
+    fs.mkdirSync(proj);
+    const name = 'rootsprobe';
+    try {
+      const refused = await post('/api/projects', { name, path: proj });
+      const rj = await refused.json().catch(() => ({}));
+      assert(refused.status === 403 && /hors des dossiers autorisés/.test(rj.error || ''), `hors liste : HTTP ${refused.status} ${rj.error || ''}`);
+      assert(!JSON.parse(fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8')).projects.some(p => p.name === name), 'projet refusé mais écrit dans config.json');
+      for (const [bad, why] of [[[], 'liste vide'], [['C:\\'], 'lecteur entier'], [['\\\\srv\\partage'], 'chemin réseau'], [[path.join(base, 'absent')], 'dossier absent'], ['x', 'non-liste']]) {
+        const b = await put({ roots: bad });
+        assert(b.status === 400, `${why} : HTTP ${b.status} (400 attendu)`);
+      }
+      const foreign = await put({ roots: [...before, base] }, { Origin: 'http://evil.example' });
+      assert(foreign.status === 403, `origine étrangère : HTTP ${foreign.status}`);
+      assert((await (await get('/api/project-roots')).json()).roots.length === before.length, 'un refus a modifié la liste');
+      const set = await put({ roots: [...before, base] });
+      const sj = await set.json();
+      assert(set.status === 200 && sj.roots.length === before.length + 1, `ajout : HTTP ${set.status} ${JSON.stringify(sj)}`);
+      const onDisk = JSON.parse(fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8')).projectRoots;
+      assert(Array.isArray(onDisk) && onDisk.length === before.length + 1, `config.json : ${JSON.stringify(onDisk)}`);
+      const cands = await (await get('/api/projects/candidates')).json();
+      assert(cands.roots?.length === before.length + 1 && cands.candidates.some(c => c.name === 'ailleurs' && c.root), 'le dossier du nouveau dossier autorisé n’est pas proposé');
+      const accepted = await post('/api/projects', { name, path: proj });
+      assert(accepted.status >= 200 && accepted.status < 300, `dans la liste : HTTP ${accepted.status}`);
+      return `${before.length} → ${before.length + 1} dossier(s), refus puis accord`;
+    } finally {
+      await fetch(`${sb.url}/api/projects/${name}`, { method: 'DELETE', headers: H }).catch(() => {});
+      await put({ roots: before }).catch(() => {});
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
   await check(S, 'permission-prompt', 'Autorisations interactives : tour en attente (carte, supervision, chef prévenu), explication de la commande sur la carte, dans les détails et dans le message au chef (0.78.0), détails complets masqués, une fois / refus motivé / toujours (puis sans demande) / expiration, origine étrangère 403', async () => {
     if ((await get('/api/permissions')).status === 404) NA('route absente de cet état du code');
     const runDispatch = (prompt, extra) => {

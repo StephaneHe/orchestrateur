@@ -78,6 +78,8 @@ import * as IdleRegression from './scripts/idle-regression.mjs';
 import { createDownloadsRegistry, VERSION_NAME_RE } from './scripts/downloads-registry.mjs';
 import { trustWorkspace } from './scripts/workspace-trust.mjs';
 import { topLevelSync } from './scripts/config-reload.mjs';
+import { notifySource, notifyHasCaller } from './scripts/notify-source.mjs';
+import { projectRootsOf, validateRoots, withProjectRoots, pathInsideRoots, outsideRootsMessage, DEFAULT_PROJECT_ROOTS } from './scripts/project-roots.mjs';
 import { createNetworkGuard, crossSiteWriteGuard, upgradeOriginAllowed } from './scripts/network-guard.mjs';
 import { requestControl as requestBackoffControl } from './scripts/model-backoff.mjs';
 import { isModelTestLog } from './scripts/model-test.mjs';
@@ -5894,7 +5896,9 @@ app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => 
     type: 'user_prompt',
     text: text.trim(),
     timestamp: new Date().toISOString(),
-    ...(source && typeof source === 'string' ? { source } : {}),
+    // 1.B (2026-11-13): a call without a source is labelled, never left as a
+    // source-less prompt, which everything reads as a message of the user.
+    source: notifySource(source),
   };
   try {
     fs.appendFileSync(logPath, '\n' + JSON.stringify(ev) + '\n');
@@ -5902,8 +5906,8 @@ app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => 
     return res.status(500).json({ error: `could not write log: ${err.message}` });
   }
 
-  if (source) fireDesktopNotification(String(source), text.trim());
-  observeEntry({ entry: 'notify', project, text, caller: typeof source === 'string' ? source.slice(0, 64) : undefined });
+  if (notifyHasCaller(source)) fireDesktopNotification(ev.source, text.trim());
+  observeEntry({ entry: 'notify', project, text, caller: notifyHasCaller(source) ? ev.source : undefined });
 
   res.json({ ok: true });
 });
@@ -6527,7 +6531,6 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
 // mutation so nothing is lost if the process dies mid-write.
 
 const PROJECT_NAME_RE = /^[A-Za-z][A-Za-z0-9_.\-]{0,63}$/;
-const DEV_ROOT = 'I:\\Dev';  // per the global disk-usage policy
 
 function atomicWriteJson(filePath, obj) {
   // Rename with retries: on Windows a concurrent reader (a dispatch reading
@@ -6537,26 +6540,54 @@ function atomicWriteJson(filePath, obj) {
 
 // Scan I:\Dev for directories and return those not yet registered in config.
 app.get('/api/projects/candidates', (req, res) => {
-  let entries;
-  try { entries = fs.readdirSync(DEV_ROOT, { withFileTypes: true }); }
-  catch (err) { return res.status(500).json({ error: String(err.message) }); }
+  // 2.B (2026-11-13): every allowed root is scanned; one that cannot be read is
+  // reported, the others are still listed.
+  const roots = projectRootsOf(config);
+  const scans = roots.map(root => {
+    try { return { root, entries: fs.readdirSync(root, { withFileTypes: true }) }; }
+    catch (err) { return { root, error: String(err.code || err.message) }; }
+  });
+  const unreadable = scans.filter(s => s.error).map(({ root, error }) => ({ root, error }));
+  if (unreadable.length === roots.length) {
+    return res.status(500).json({ error: unreadable.map(u => `${u.root} : ${u.error}`).join(' ; ') });
+  }
+  const listed = scans.flatMap(s => (s.entries || []).map(e => ({ root: s.root, e })));
 
   const taken = new Set(config.projects.map(p => path.resolve(p.path).toLowerCase()));
   const candidates = [];
-  for (const e of entries) {
+  for (const { root, e } of listed) {
     if (!e.isDirectory()) continue;
     if (e.name.startsWith('.')) continue;   // skip .claude, .claude-history, etc.
-    const full = path.join(DEV_ROOT, e.name);
+    const full = path.join(root, e.name);
     if (taken.has(path.resolve(full).toLowerCase())) continue;
     // Bonus metadata: does it have a .git or a CLAUDE.md?
     let hasGit = false, hasClaudeMd = false, hasClaude = false;
     try { hasGit = fs.statSync(path.join(full, '.git')).isDirectory(); } catch {}
     try { hasClaudeMd = fs.statSync(path.join(full, 'CLAUDE.md')).isFile(); } catch {}
     try { hasClaude = fs.statSync(path.join(full, '.claude')).isDirectory(); } catch {}
-    candidates.push({ name: e.name, path: full, hasGit, hasClaudeMd, hasClaude });
+    candidates.push({ name: e.name, path: full, root, hasGit, hasClaudeMd, hasClaude });
   }
   candidates.sort((a, b) => a.name.localeCompare(b.name));
-  res.json({ root: DEV_ROOT, candidates });
+  res.json({ root: roots[0], roots, unreadable, candidates });
+});
+
+// Allowed roots for a new project (config.json → projectRoots, hot-reloaded).
+app.get('/api/project-roots', (req, res) => {
+  res.json({ roots: projectRootsOf(config), default: [...DEFAULT_PROJECT_ROOTS] });
+});
+
+app.put('/api/project-roots', sameOriginOnly, express.json({ limit: '8kb' }), (req, res) => {
+  const v = validateRoots(req.body?.roots);
+  if (!v.ok) return res.status(400).json({ ok: false, error: v.error });
+  const missing = v.roots.find(r => { try { return !fs.statSync(r).isDirectory(); } catch { return true; } });
+  if (missing) return res.status(400).json({ ok: false, error: `${missing} : dossier introuvable` });
+  const before = projectRootsOf(config);
+  // The in-memory config is the server's confined mutable state: only this key changes.
+  config.projectRoots = withProjectRoots(config, v.roots).projectRoots;
+  try { atomicWriteJson(CONFIG_PATH, config); }
+  catch (err) { return res.status(500).json({ ok: false, error: `config.json non écrit : ${err.message}` }); }
+  debugLog(`[project-roots] ${JSON.stringify(before)} → ${JSON.stringify(v.roots)}`);
+  res.json({ ok: true, roots: v.roots });
 });
 
 // Add a project. Body: { name, path, model?, tools? }
@@ -6568,12 +6599,8 @@ app.post('/api/projects', express.json({ limit: '4kb' }), (req, res) => {
   if (typeof projPath !== 'string' || projPath.length < 3) {
     return res.status(400).json({ error: 'invalid path' });
   }
-  // Previously we restricted every project to live under I:\Dev per the
-  // global disk-usage policy.  That still holds as a *default* for the
-  // candidate scanner, but the user has legitimate cases where the
-  // source of truth for a project lives elsewhere (external drive, a
-  // worktree, etc.) — we accept any existing directory and leave the
-  // policy as guidance.
+  // The directory must exist; a NEW project must also live inside an allowed
+  // root (checked below, once we know it is not a promotion of an existing one).
   const normalized = path.resolve(projPath);
   const normalizedLower = normalized.toLowerCase();
   let stat;
@@ -6619,6 +6646,14 @@ app.post('/api/projects', express.json({ limit: '4kb' }), (req, res) => {
     }
     if (byName) return res.status(409).json({ error: `project name "${name}" already exists` });
     return res.status(409).json({ error: `path is already registered under "${byPath.name}"` });
+  }
+
+  // 2.B (2026-11-13): a new project lives strictly inside an allowed root
+  // (config.json → projectRoots, I:\Dev by default). Existing entries are
+  // never re-judged: the promotion above stays possible for them.
+  const roots = projectRootsOf(config);
+  if (!pathInsideRoots(normalized, roots)) {
+    return res.status(403).json({ error: outsideRootsMessage(roots), roots });
   }
 
   const entry = { name, path: normalized };
