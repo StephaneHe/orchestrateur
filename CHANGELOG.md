@@ -11,6 +11,64 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.178.0] - 2026-11-13
+
+Parallel work inside one musician, and swarms (user request of 2026-11-13).
+Study, findings and decisions asked: `docs/PLAN-parallel-tasks-same-musician.md` §13.
+
+### Added
+
+- (server) **Swarm of agents inside one musician** (`scripts/swarm.mjs`, tuning
+  lever `swarm`, off by default). The tasks of ONE request that go to the SAME
+  musician form a followed group: one identity (`e-…`), the state of every
+  member read where the task really is (lane, queue, waiting behind another
+  task, question, done, failed), and ONE closing report to the chef when the
+  last member ends. Each member is an ordinary task launched through
+  `dispatch.mjs`: it runs the pipeline its project is served by, every step
+  with the model of its case of the Models page and the prompt of its slot;
+  `swarm.mjs` never names a model, a provider, a prompt nor an « off pipeline »
+  flag (a member that carries one is refused, never ignored).
+  - Routage: with the lever on, the « Découper » step is told that independent
+    works of one musician may leave together, and the Dispatcher registers one
+    swarm per musician that receives several tasks (`system/swarm_start`,
+    `dispatch.json.swarms`).
+  - Chef / CLI: `node scripts/swarm.mjs launch <projet> --file <taches.json>`,
+    `list`, `show <id>`, `sweep`, `close <id>`. A swarm closes by itself at the
+    end of its last member's turn (and by the server's sweep).
+  - `GET /api/swarms` (read-only).
+- (server) Routage, « Découper »: a task may declare `ressources` (closed list of
+  the lane rules: `serveur`, `appareil`, `base`, `migration`, `poste`); the
+  list travels to `dispatch.mjs --ressources`, also for a task released later.
+  The flag existed since 0.101.0 but nothing filled it.
+
+### Fixed
+
+- (server) **A musician's queue now uses every free lane**
+  (`scripts/lane-capacity.mjs`). The server only looked at the main checkout: a
+  task queued while both lanes were busy waited for the MAIN checkout to end,
+  even with the worktree lane free; the end of a task in a worktree lane drained
+  nothing; one entry left per result. Now a musician with lanes is « busy » only
+  when no lane can take the head of its queue, the end of a lane task drains the
+  queue, and several heads start when several lanes are free. Affinity (answer
+  to a lane, paused run), pipelines kept outside lanes, tasks that must run
+  alone and lanes waiting for an answer are respected; a musician without lanes
+  keeps the former rule, unchanged.
+- (server) A `dispatch.mjs` that found no lane tells the server (`noLane`): the
+  task is queued and never spawned again at once (with a chef slot, the server
+  could spawn it straight back while the main checkout looked free).
+- (dev instance) The lane release check of this repository gets its own
+  deadline (`--timeout-min 55`, under the launcher's 60): in production the
+  three lane integrations of the pilot that reached the release check all
+  stopped on the 25-minute default of the targeted regression.
+
+### Notes
+
+- Server restart needed for the queue and `/api/swarms`; `dispatch.mjs`, the
+  engine and `swarm.mjs` are active at once.
+- Not changed, user decisions asked (§13 of the design document): pipeline runs
+  in lanes for the whole fleet (today the dev instance only), the number of
+  lanes per musician, parallel items inside one pipeline run.
+
 ## [0.177.2] - 2026-11-13
 
 Full review of the dev copy by Fable 5.2 (user requests of 2026-11-12 and
@@ -8560,4 +8618,5 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.178.0]: ./
 [0.2.0]: ./

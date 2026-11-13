@@ -5,6 +5,8 @@ in, what is not, and the decisions taken by default; Q2/Q3 applied in 0.101.1
 (§8); Q4 (version/CHANGELOG rule) and Q5 (pilot = orchestrateur-dev) applied
 in 0.102.0 (§9); Q1 (default `maxParallel` = 2, user decision) applied in
 0.103.0 (§10). An explicit `maxParallel: 1` keeps a project serial.
+Study of 2026-11-13 (0.178.0, §13): the server's queue uses every free lane,
+swarms of tasks inside one musician, resources declared by the Routage.
 Requested by the user (verbatim):
 
 > « Il faut que ce soit assez fin (d'ou la question sur git) pour que les
@@ -399,7 +401,8 @@ detected since 0.101.0; `planned` = documented, detector not written yet.
 field per task: `ressources: [...]` from a closed list (`migration`,
 `serveur`, `appareil`, `base`, `poste`), with a one-line `raison`. It is the
 meaning of the task as judged by the model; code then maps it to rules.
-Absent ⇒ only code detectors apply.
+Absent ⇒ only code detectors apply. Filled by the Routage since 0.178.0
+(`validateUnitTasks`, `launchTask --ressources`), §13.
 
 **Learning, never forgetting silently.** A runtime detection (port, adb,
 outside write) on a task that ran in parallel writes
@@ -776,3 +779,118 @@ keeps its branch and diff, nothing to undo. Code: `git revert` to the tag
   setting `PIPELINE_LANES_PILOT_ONLY` to false. Permanent requirement test:
   `_test_dev_pipeline_lanes.mjs` (two pipeline runs of the dev instance in two
   lanes at once; the production project and an ordinary project stay serial).
+
+## 13. Study of 2026-11-13 — the queue uses every free lane, swarms (0.178.0)
+
+- **User request** (2026-11-13), verbatim: « Il faudrait que fable 5.2 se penche
+  sur la mise en parallele des process au sein d'un meme musicien, s'il peut
+  l'ameliorer, et introduire la notion d'essaim d'agents si ce n'est pas deja le
+  cas. Il faut toujours garder les pipelines, et les modeles assignes, et les
+  respecter, tout comme les prompts a toutes les étapes. »
+
+### 13.1 What the study found
+
+Read in the code and, read-only, in the production logs (`system/lane_*`
+events of every musician, `logs/lanes/`):
+
+1. **Same-musician parallelism is almost never used in production.** Every
+   project in service sends every request through a pipeline, and rule
+   `pipeline-pilot` keeps pipeline runs in the main checkout for every project
+   but the dev instance: 123 « ⛓ en série » events carry that rule, 67 more
+   `pipeline-engine`. Lanes exist and work; a switch decided on 2026-10-18 keeps
+   them for the pilot.
+2. **On the pilot, no lane task was ever integrated.** Its lane ends, counted in
+   the log: 4 questions, 3 « nothing to integrate », 2 failed turns, and 3
+   integrations stopped at the release check — all three on « DÉLAI DÉPASSÉ
+   (25 min) »: the targeted regression's default deadline (0.148.1) is shorter
+   than the HTTP and browser stages a `server.js` change selects, while
+   `releaseCheckTimeoutMin` allowed 60. Fixed: the release check passes
+   `--timeout-min 55`. Two of the three logs also show a red suite or route in
+   the lane (`_test_user_requirements.mjs`, HTTP « terminal routé »): to watch on
+   the next lane integration, not explained yet.
+3. **The server ignored lanes when draining a queue.** « Busy » meant « the
+   process of the main checkout lives »; the drain fired on the main checkout's
+   result only, waited for that process to die, and launched one entry. So a
+   task queued while both lanes were busy waited for the MAIN checkout even when
+   the worktree lane had been free for long, and the end of a worktree lane's
+   task drained nothing (the 60 s safety sweep was blocked too while the main
+   checkout was live). Fixed (§13.2).
+4. **A spawn loop was possible**: a `dispatch.mjs` with a chef slot that found no
+   lane posted to the queue; the server, seeing the main checkout free, spawned
+   it again at once; it came straight back. Fixed (`noLane`).
+5. **No notion of swarm existed.** The Routage could already split a request
+   into several tasks for one musician, but nothing grouped them, nothing told
+   the « Découper » model that independent works may leave together, and the
+   `ressources` field of §3 was never filled (the flag existed, the Routage did
+   not use it).
+6. Still missing from the plan, unchanged: host limit and memory guard (§4),
+   per-lane state on the dashboard (P7/P11), model-driven conflict turn (P5),
+   runtime detectors (P10).
+
+### 13.2 The queue uses every free lane (`scripts/lane-capacity.mjs`)
+
+- `laneCapacity` reads the lane locks (plus what the server knows about the
+  main checkout's process): free, busy and reserved lanes, task running alone.
+  `headRoom(entry, cap, ctx)` says whether the head of the queue may start:
+  affinity (`lane`, paused run → its lane, same task → its lane), pipeline runs
+  of a project outside lanes → main checkout only, second model outside a
+  pipeline → main checkout, task that must run alone → every lane free, lanes
+  waiting for an answer never given away, launches made a moment ago counted.
+  Facts only; the real decision stays `lane-rules.mjs decide` in
+  `dispatch.mjs`, and a drained task that finds no lane goes back to the head
+  of the queue (0.144.0).
+- `server.js` (`laneRoom`): `drainAttempt`, the safety sweep and the
+  `queueIfBusy` branch of `/api/dispatch` use it for a musician with lanes; the
+  end marker of a lane task (`system/lane_task` with `turnEnd`) drains the
+  queue; after a launch the next head is looked at (`ORCH_LANE_CHAIN_MS`), so
+  two free lanes start two tasks. A musician without lanes (no git, `maxParallel`
+  1, the chef) keeps the former rule exactly.
+- Test: `_test_lane_queue_drain.mjs` (pure rules, wiring, private server
+  instance: main checkout busy the whole time, three queued tasks run in the
+  worktree lane; two lanes free, two tasks at once; `noLane`).
+
+### 13.3 Swarm (`scripts/swarm.mjs`)
+
+- **Definition.** A swarm = the tasks of ONE request that go to the SAME
+  musician and can run side by side. Each member is an ordinary task of that
+  musician: own lane (worktree, branch, session), queue when every lane is busy,
+  integration one at a time as its own release (§1.4, §2.8).
+- **What is guaranteed** (the user's condition). A member leaves through
+  `dispatch.mjs` (`routage-pending launchTask`) with its text only: the door of
+  `dispatch.mjs` gives it the pipeline its project is served by, the engine
+  takes the model of each case of the Models page and the prompt of each slot.
+  `swarm.mjs` builds no model, provider, pipeline nor off-pipeline flag; a member
+  that carries such a field is refused (64), never ignored. Checked statically
+  and end to end by `_test_swarm.mjs` §2 and §4 (three members, each a pipeline
+  run, every step served by the model of its case, slot prompt received at its
+  step only).
+- **What the swarm adds**: an identity (`e-…`, `logs/swarms/<id>.json`, written
+  by `swarm.mjs` alone), the state of every member read where the task is
+  (`routage-pending dependencyResult`, queue file, pending tasks), and ONE
+  closing report to the chef (`source: swarm`) when the last member ends — sent
+  by a detached `swarm.mjs sweep` at the end of each turn, or by the server's
+  sweep. The members keep their own reports.
+- **Entries**: the Routage's Dispatcher (`registerFromRoutage`, several tasks of
+  the run for one musician; `system/swarm_start`, `dispatch.json.swarms`), and
+  `node scripts/swarm.mjs launch <projet> --file <taches.json>` for a chef that
+  dispatches by command. With the lever on, the « Découper » step receives
+  `swarmRule` (independent works → one task each, `apres` for a dependency,
+  `ressources` from the closed list).
+- **Switch**: tuning lever `swarm` (`pipeline-enforce.mjs tuning swarm on
+  [<projet>]`), off by default; off = nothing registered, nothing written, the
+  prompt of « Découper » unchanged. Limits: 2 to 8 members; a musician with one
+  lane has no swarm.
+- **Not a new way to run models.** Native sub-agents, agent teams and the like
+  stay rejected (CLAUDE.md « Do-not »): a swarm is a group of pipeline runs.
+
+### 13.4 Decisions asked to the user
+
+| # | Decision | Today | Recommendation |
+|---|---|---|---|
+| D1 | Pipeline runs in lanes for the whole fleet (lift `pipeline-pilot`) | dev instance only (decision of 2026-10-18) | lift for two or three projects first (`"pipelineLanes": true` on their entry, no restart), then `defaults` — without it, a swarm on a project in service runs one member at a time |
+| D2 | Lanes per musician (`maxParallel`) | 2 (Q1), cap 4 | keep 2 until the host limit of §4 exists; then 3 for projects that use swarms |
+| D3 | Turn the `swarm` lever on | off | on for the dev instance and one project after the jump and a server restart |
+| D4 | Parallel items INSIDE one pipeline run (several agents on the test list of a « Développement complet ») | not designed | not now: items build on each other, each one would need its own worktree and merge; measure D1–D3 first |
+
+- **Rollback** (no restart for the lever): `pipeline-enforce.mjs tuning swarm
+  off`. Code: `git revert` to the tag `pre-swarm-v0.177.2`.

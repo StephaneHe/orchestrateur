@@ -4342,6 +4342,59 @@ demandées : `docs/REVUE-FABLE-5.2.md`.
   `_test_turn_logs.mjs` §4, `_test_config_reload.mjs`,
   `_test_parallel_lanes.mjs` §5, navigateur `send-failed-keeps-all` et `kg-tab`.
 
+## File d'un musicien : tout couloir libre sert ; essaims (0.178.0)
+
+Demande utilisateur (2026-11-13) : « Il faudrait que fable 5.2 se penche sur la
+mise en parallele des process au sein d'un meme musicien, s'il peut l'ameliorer,
+et introduire la notion d'essaim d'agents si ce n'est pas deja le cas. Il faut
+toujours garder les pipelines, et les modeles assignes, et les respecter, tout
+comme les prompts a toutes les étapes. » Étude, constats et décisions demandées :
+`docs/PLAN-parallel-tasks-same-musician.md` §13.
+
+- **File** (`scripts/lane-capacity.mjs`, `laneRoom` de `server.js`) : un musicien
+  à couloirs n'est « occupé » que si AUCUN couloir ne peut prendre la tête de sa
+  file (`laneCapacity`, `headRoom` : affinité, exécution en pause, pipelines hors
+  couloirs, tâche seule, couloir qui attend une réponse). La fin d'une tâche de
+  couloir (`system/lane_task` avec `turnEnd`) draine la file ; plusieurs couloirs
+  libres ⇒ plusieurs têtes lancées (`ORCH_LANE_CHAIN_MS`,
+  `ORCH_LANE_LAUNCH_GRACE_MS`). Sans couloirs (pas de git, `maxParallel` 1, chef) :
+  règle d'avant, inchangée. **Toute nouvelle décision « ce musicien est-il libre
+  pour sa file ? » passe par `laneRoom`**, jamais par `dispatchPidAlive` seul.
+- `dispatch.mjs` sans couloir libre et sans règle poste `noLane: true` : mise en
+  file, jamais relancée aussitôt par le serveur.
+- **Essaim** (`scripts/swarm.mjs`, seul écrivain de `logs/swarms/<e-…>.json`,
+  **jamais édité à la main**) : les tâches d'UNE demande pour UN musicien, suivies
+  en groupe (état de chaque membre, UN compte rendu final au chef, `source:
+  swarm`). Un membre est une tâche ordinaire lancée par `launchTask`
+  (`dispatch.mjs`) : pipeline de son projet, model de chaque case, prompt de
+  chaque emplacement. **`swarm.mjs` ne construit jamais de drapeau de model, de
+  fournisseur, de pipeline ni « hors pipeline »** ; un membre qui porte un champ
+  de `FORBIDDEN_FIELDS` est refusé (64). Ne pas y ajouter d'appel à un model.
+  - Entrées : Dispatcher du Routage (`registerFromRoutage`, `system/swarm_start`,
+    `dispatch.json.swarms`) ; `node scripts/swarm.mjs launch <projet> --file
+    <taches.json>` (`[{titre, demande, ressources?}]`, 2 à 8), `list`, `show`,
+    `sweep`, `close`. Clôture : `swarm.mjs sweep` détaché à la fin de chaque tour
+    (`dispatch.mjs`), et balayage du serveur (`ORCH_SWARM_SWEEP_MS`).
+  - Interrupteur : levier `swarm` (`pipeline-enforce.mjs tuning swarm on
+    [<projet>]`), coupé par défaut ; coupé = rien d'enregistré, consigne de
+    Découper inchangée, `launch` refusé (64).
+  - `GET /api/swarms` (lecture seule). Aucun affichage dans le dashboard ni
+    l'app pour l'instant.
+- **Ressources déclarées** : l'étape Découper peut rendre `ressources` (liste
+  fermée `DECLARED_RESOURCES` de `lane-rules.mjs`), validée par
+  `validateUnitTasks`, portée par `launchTask --ressources`.
+- **Contrôle de release des couloirs de ce dépôt** : `--timeout-min 55` dans
+  `lanes.releaseCheck` (le défaut de 25 min de la ciblée arrêtait chaque
+  intégration qui touchait `server.js`).
+- **État réel en prod (2026-11-13)** : les pipelines ne tournent en couloir que
+  pour la dev (`pipeline-pilot`) ; un essaim sur un autre projet en service
+  avance donc un membre à la fois tant que `pipelineLanes` n'y est pas posé
+  (décision de l'utilisateur, D1 du §13.4).
+- Redémarrage nécessaire (file, `/api/swarms`) ; `dispatch.mjs`, le moteur et
+  `swarm.mjs` sont actifs tout de suite.
+- Recettes : `_test_lane_queue_drain.mjs` (instance privée, série),
+  `_test_swarm.mjs` (série), HTTP `swarms-api`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
