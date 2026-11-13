@@ -24,7 +24,9 @@ const jvm = read('android/app/src/test/java/com/orchestrateur/ui/fleet/CopyTextT
 // Selection
 ok(/SelectionContainer \{ MarkdownBlocks\(/.test(md), 'every Markdown text (chef, musician, question, panels) is selectable');
 ok(/SelectionContainer \{\s*Text\(msg\.text/.test(pane), 'a user message is selectable');
-ok(/SelectionContainer \{ Text\(body/.test(pane), 'a result card body is selectable');
+// Since app 1.8.0 the body is rendered by Markdown(), whose blocks sit in a SelectionContainer (checked above).
+ok((/SelectionContainer \{ Text\(body/.test(pane) || /\bMarkdown\(body\b/.test(pane)) && /SelectionContainer \{ MarkdownBlocks\(/.test(md),
+  'a result card body is selectable');
 ok(!/onLongClick = \{ showMenu = true \}/.test(pane), 'no long-press menu on a bubble steals the selection gesture');
 ok(/ClickableText\(/.test(md), 'links and identifiers stay tappable inside the selection');
 

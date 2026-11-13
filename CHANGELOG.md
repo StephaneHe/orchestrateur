@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.177.1] - 2026-11-13
+
+### Fixed
+- (tests) Two suites turned red by the idle full regression on 1f3afc7:
+  `_test_queue_api.mjs` loads the real drain block of `server.js`, which since
+  0.177.0 also holds the Claude-limit sweep (top-level `ClaudeLimit.readLimit(LOGS_DIR)`):
+  the sandbox now passes a `ClaudeLimit` double (no marker) and `LOGS_DIR`.
+  `_test_android_copy.mjs` still requires the result card body to be selectable,
+  and now also accepts the app 1.8.0 form (`Markdown(body …)`, whose blocks sit in a
+  `SelectionContainer`). No product code changed.
+
 ## [0.177.0] - 2026-11-12
 
 ### Fixed
