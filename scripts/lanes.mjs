@@ -660,6 +660,18 @@ export function unionMergeArgs(logsDir, projectName, dir) {
 }
 
 /**
+ * True when a turn's final text asks something, by the SAME rule as the rest of
+ * the system (TurnCore.questionOf: the user sentinel opens a line; the chef
+ * sentinel is relayed wherever it stands). A report that merely QUOTES the user
+ * sentinel inside a sentence kept the lane « waiting for an answer » while no
+ * question was shown anywhere. Pure.
+ */
+export function turnAsks(text) {
+  const t = String(text || '');
+  return /^NEEDS_USER_INPUT:/m.test(t) || /NEEDS_CHEF_INPUT:/i.test(t);
+}
+
+/**
  * Integrates the task of lane k into the integration branch. Synchronous (it
  * runs in dispatch.mjs after the turn, lane lock still held). Never pushes,
  * never stashes nor overwrites the user's work, never resolves a conflict by

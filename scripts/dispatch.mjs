@@ -2396,7 +2396,7 @@ async function finishLane(code, opts = {}) {
   // A paused pipeline run ends its turn with code 2 and a question (P9): the
   // lane is kept for the answer, its work left uncommitted for the engine.
   const pipelinePaused = !!(res && !res.is_error && res.pipeline_paused);
-  const asked = res && !res.is_error && (code === 0 || pipelinePaused) && /NEEDS_(USER|CHEF)_INPUT\s*:/.test(text);
+  const asked = res && !res.is_error && (code === 0 || pipelinePaused) && lanesMod.turnAsks(text);
   const end = opts.end || (asked ? 'input' : !res || res.is_error || code !== 0 ? 'error' : 'done');
   const laneLog = (ev) => { try { fs.appendFileSync(logPath, JSON.stringify({ orch_turn: TURN_ID, ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
   const r = lanesMod.finishTask({ logsDir: LOGS, project, k: LANE.k, dir: LANE.dir, turnEnd: end, title: LANE.title, log: laneLog, commitOnInput: !pipelinePaused });
@@ -3197,6 +3197,12 @@ function runCodex(isFailover = false) {
  * watch: output is scanned for exhaustion, and if the turn dies from it we
  * hand the SAME prompt to runCodex(true) instead of exiting.
  */
+// Pure: true when the prompt cannot safely travel as a command-line argument.
+const ARGV_PROMPT_MAX = 12_000;
+function promptTooLongForArgv(text) {
+  return String(text || '').length > ARGV_PROMPT_MAX;
+}
+
 function runClaude() {
 
   // ── Claude path (original) ─────────────────────────────────────────────────
@@ -3206,7 +3212,10 @@ function runClaude() {
   // --image flag (verified against v2.1.113); stream-json input is the only way.
   // Videos are not supported as content blocks by the Claude API; they are
   // referenced as text (path) so the sub-agent knows a video exists on disk.
-  const useStreamJsonInput = imagePaths.length > 0 || videoPaths.length > 0;
+  // A long prompt goes the same way: Windows refuses a command line beyond
+  // 32 767 characters (spawn throws, the turn died without a result), and each
+  // quote of the prompt is escaped into two characters.
+  const useStreamJsonInput = imagePaths.length > 0 || videoPaths.length > 0 || promptTooLongForArgv(prompt);
 
   const args = [
     '--print',
@@ -3300,13 +3309,27 @@ function runClaude() {
     spawnCmd  = claudeBin;
     spawnArgs = args;
   }
-  const child = spawn(spawnCmd, spawnArgs, {
-    cwd: WORK_DIR,          // project CLAUDE.md and .claude/ load from here
-    env,
-    stdio: [useStreamJsonInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    shell: false,
-    windowsHide: true,
-  });
+  let child;
+  try {
+    child = spawn(spawnCmd, spawnArgs, {
+      cwd: WORK_DIR,          // project CLAUDE.md and .claude/ load from here
+      env,
+      stdio: [useStreamJsonInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: true,
+    });
+  } catch (err) {
+    // A synchronous spawn failure used to leave the request without any result:
+    // the musician stayed « en cours » until someone noticed.
+    console.error(`[dispatch] spawn failed: ${err.message}`);
+    logStream.write(JSON.stringify({
+      type: 'result', subtype: 'error_spawn', is_error: true,
+      result: `✕ lancement impossible : ${err.message}`,
+      usage: {}, timestamp: new Date().toISOString(),
+    }) + '\n');
+    endLogAndExit(1);
+    return;
+  }
 
   // Record the claude child PID so fleet-status.mjs can check if a stalled
   // turn's process is still alive. Removed on clean exit below.

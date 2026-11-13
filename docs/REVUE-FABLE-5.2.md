@@ -1,6 +1,7 @@
 # Revue complète de l'orchestrateur (copie de développement) — Fable 5.2
 
-Date : 2026-11-12. Base relue : `dev` à 0.177.0 (commit 1f3afc7).
+Dates : 2026-11-12, reprise le 2026-11-13. Base relue : `dev` à 0.177.0 (commit 1f3afc7).
+Corrections livrées dans `dev` en 0.177.2.
 
 Demande de l'utilisateur : « demandes lui de faire une revue complète du projet
 orchestrateur (version dev peut-être ?) et de faire des améliorations ou
@@ -53,8 +54,7 @@ a un test. Limites à connaître :
 
 ## 3. Corrigé dans cette revue
 
-Tout est commité sur la branche de la tâche, sans push. Version et CHANGELOG :
-fragment `changelog.d/`, attribués à l'intégration.
+Tout est commité dans `dev`, sans push, en version 0.177.2 (entrée du CHANGELOG).
 
 ### Sécurité
 
@@ -75,7 +75,7 @@ fragment `changelog.d/`, attribués à l'intégration.
 |---|--------|------------|------|
 | 9 | Passerelle : un en-tête d'autorisation avec un caractère accentué, ou un fournisseur nommé `__proto__`, levait une exception ; la requête restait sans réponse. | Comparaison d'empreintes, recherche stricte du fournisseur, réponse 500 en cas d'erreur interne. | `_test_responses_shim.mjs` |
 | 10 | Fichier des règles permanentes d'autorisation écrit par un renommage simple (échec possible sous Windows quand un autre processus le lit). | Renommage avec nouveaux essais. | `_test_permission_prompt.mjs` |
-| 11 | Non-régression complète rouge sur 955ce3e : le contrôle « corps de carte de résultat sélectionnable » cherchait le code d'avant l'app 1.8.0. | Le contrôle suit le rendu actuel (l'exigence est toujours tenue). | `_test_android_copy.mjs` |
+| 11 | Non-régression complète rouge sur 955ce3e : le contrôle « corps de carte de résultat sélectionnable » cherchait le code d'avant l'app 1.8.0. | Réparé entre-temps dans `dev` (0.177.1) ; ma correction, identique, n'a pas été reprise. | `_test_android_copy.mjs` |
 
 ### Interface web
 
@@ -87,7 +87,30 @@ fragment `changelog.d/`, attribués à l'intégration.
 | 15 | Adresse et nom de fichier des pièces jointes insérés sans échappement dans trois attributs ; un lien Markdown `//hôte` traité comme un chemin local. | Échappement ; `//hôte` neutralisé. | idem |
 | 16 | Bouton d'envoi sans nom pour un lecteur d'écran ; zone de saisie et recherche sans libellé ; la recherche citait encore le concept supprimé « parkés ». | Libellés ajoutés, mention retirée. | idem |
 
+### Reprise du 2026-11-13
+
+| # | Défaut | Conséquence | Correction | Test |
+|---|--------|-------------|------------|------|
+| 17 | Le prompt entier passait en un seul argument de ligne de commande. | Au-delà d'environ 32 000 caractères (un réveil du chef avec plusieurs comptes rendus longs), le lancement levait une erreur après l'écriture de la demande : tour mort sans résultat, musicien « en cours » puis « bloqué ». | Au-delà de 12 000 caractères, le prompt part par l'entrée standard (chemin déjà utilisé pour les images). Un lancement qui échoue écrit maintenant un résultat d'erreur. | `_test_turn_logs.mjs` §4 |
+| 18 | Le rechargement à chaud de `config.json` ne relisait que `projects`, `conductor` et `ui`. | `defaults` restait celui du démarrage, et chaque écriture du serveur le réécrivait : le retour arrière `"defaults": {"maxParallel": 1}` « sans redémarrage » pouvait être annulé par un clic. | Toutes les clés de premier niveau sont relues ; les écritures de `config.json` renomment avec nouveaux essais. | `_test_config_reload.mjs` |
+| 19 | La fin d'une tâche de couloir cherchait `NEEDS_USER_INPUT:` n'importe où dans le texte. | Un compte rendu qui cite cette sentinelle bloquait le couloir « en attente de réponse » sans qu'aucune question ne s'affiche. | Même règle que le reste du système (début de ligne). | `_test_parallel_lanes.mjs` §5 |
+| 20 | Envoi en échec dans le tableau de bord. | Pièces jointes, citation et pipeline choisi perdus ; la bulle restait affichée comme envoyée. | Tout est rétabli, la bulle est retirée. | navigateur `send-failed-keeps-all` |
+| 21 | Onglet Mémoire : le rafraîchissement automatique reconstruisait le formulaire. | Le texte saisi dans « Corriger / Périmer / Rejeter » était effacé toutes les 30 à 60 secondes. | Saisie, focus et curseur gardés. | navigateur `kg-tab` |
+
+### Les vérifications HTTP rouges du 2026-11-12
+
+La non-régression ciblée du 2026-11-12 avait fini en « délai dépassé » avec quatre
+vérifications HTTP rouges (processus encore vivant, file retenue, terminal routé,
+pièce jointe de 500 Mo). Rejoué le 2026-11-13 sur les mêmes corrections, machine
+au repos : étage HTTP entier vert (78 réussies, 0 rouge). Les quatre échecs étaient
+des dépassements d'attente dus à la charge de la machine ce jour-là, pas à mes
+corrections ; la garde d'origine n'intervient dans aucune de ces vérifications.
+
 ## 4. Trouvé, non corrigé : à faire dans des tâches dédiées
+
+Corrigés depuis (0.177.2), gardés ici pour mémoire : serveur 1 et la partie
+`config.json` de 4 ; lancement des tours 6 et 7 ; interface web 12 (envoi en
+échec) et 13.
 
 Classé par importance. Rien ici ne demande une décision de produit ; ce sont des
 corrections à planifier.
@@ -217,7 +240,12 @@ de version, et tout build de l'app exige un `versionCode` incrémenté.
    `reports/PHASE_RUN_2026-05-09*.md` (comptes rendus d'une ancienne session).
    Je propose de supprimer le premier ; pour les seconds, supprimer ou déplacer
    dans `docs/`.
-6. **Priorité des tâches de la section 4.** Ma recommandation, dans l'ordre : le
-   prompt long qui tue un tour (6), le rechargement de `config.json` (1), les
-   résultats fantômes et les questions coupées de l'app (18, 19), l'envoi en
-   échec web et app (12, 22), puis le reste.
+6. **Priorité des tâches restantes de la section 4.** Ma recommandation, dans
+   l'ordre : les résultats fantômes et les questions coupées de l'app (18, 19),
+   l'envoi en échec dans l'app (22), la demande qui double la file (2), les
+   verrous et `kill-stalled.mjs` (8, 9), puis le reste.
+7. **Travail mis de côté dans `dev`.** Une mise de côté git nommée
+   « user-wip-android-copy (not mine, restore after 0.177.0 commit) » est restée
+   dans la copie de développement (une modification de `_test_android_copy.mjs`).
+   Je n'y ai pas touché. Son contenu semble repris par 0.177.1 ; à confirmer
+   avant de la supprimer.

@@ -198,6 +198,33 @@ section('3. Un musicien, un tour : un second lancement attend la fin du premier 
   ok(rc.code === 0 && !/attente de sa fin/.test(rc.out), 'verrou d’un processus mort : repris aussitôt, pas d’attente');
 }
 
+// ---------------------------------------------------------------------------
+// Review of 2026-11-12/13 (« faire une revue complète du projet orchestrateur …
+// et de faire des améliorations ou corrections dans le code »): a prompt beyond
+// the Windows command-line limit made spawn throw after the request was
+// written; the turn died without any result.
+section('4. Un prompt très long arrive entier au model, et le tour a son result');
+{
+  const dump = path.join(T, 'long-prompt.ndjson');
+  const END = 'FIN-DU-PROMPT-LONG';
+  const long = `Demande longue « avec "guillemets" »\n${'ligne de compte rendu, avec "citation" et accents éà\n'.repeat(1400)}${END}`;
+  const n0 = lines('P').length;
+  const r = await new Promise((resolve) => {
+    const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', '--prompt-stdin'], { env: { ...baseEnv, FAKE_CLAUDE_DUMP_PROMPT: dump }, windowsHide: true });
+    let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+    const t = setTimeout(() => c.kill(), 180_000);
+    c.on('exit', code => { clearTimeout(t); resolve({ code, out }); });
+    c.stdin.end(long);
+  });
+  const evs = lines('P').slice(n0).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const result = evs.filter(e => e.type === 'result').pop();
+  const got = (() => { try { return fs.readFileSync(dump, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).prompt).pop() || ''; } catch { return ''; } })();
+  ok(long.length > 60_000 && r.code === 0 && result && !result.is_error, `tour de ${long.length} caractères terminé avec son result (code ${r.code})`, r.out.slice(-600));
+  ok(got.includes(END) && got.includes('Demande longue « avec "guillemets" »') && got.length >= long.length, `le model a reçu le prompt entier (${got.length} caractères)`);
+  const short = await path_('prompt court (chemin inchangé)', 'P', ['Demande courte'], { FAKE_CLAUDE_DUMP_PROMPT: dump }, 'Demande courte');
+  ok(short.r.code === 0, 'un prompt court part toujours');
+}
+
 try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
 console.log(`\n${fail === 0 ? '✓' : '✗'} ${pass} réussis, ${fail} échoués`);
 process.exitCode = fail ? 1 : 0;

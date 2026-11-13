@@ -302,6 +302,11 @@ export async function browserChecks(sb, t) {
         assert(await until(async () => { const x = await kgState(page); return x.facts === 1 && /Enregistré/.test(x.notice); }, 8000), `validation : ${JSON.stringify(await kgState(page))}`);
         await page.click('#side-panel .kg-item[data-kind="fact"] .kg-ask[data-action="reject"]');
         await page.fill('#side-panel .kg-form .kg-in', 'lien faux (recette)');
+        // Review of 2026-11-13: the periodic refresh used to erase what was typed.
+        await page.focus('#side-panel .kg-form .kg-in');
+        await page.evaluate(() => KgPanel.reload());
+        const typed = await page.evaluate(() => { const i = document.querySelector('#side-panel .kg-form .kg-in'); return { v: i?.value ?? null, focused: document.activeElement === i }; });
+        assert(typed.v === 'lien faux (recette)' && typed.focused, `le rafraîchissement a effacé la saisie ou pris le focus : ${JSON.stringify(typed)}`);
         await page.click('#side-panel .kg-form button[type="submit"]');
         assert(await until(async () => (await kgState(page)).facts === 0, 8000), 'rejet avec motif sans effet');
         await page.click('#side-panel .kg-item[data-kind="conflict"] .kg-open-src');
@@ -1663,6 +1668,35 @@ export async function browserChecks(sb, t) {
       assert(/MKV/.test(err) && /500 Mo/.test(err) && /notes\.txt/.test(err), `message de type : ${err}`);
       assert((await page.evaluate(() => App.composer.images.length)) === 1, 'un fichier refusé a été ajouté');
       await page.click('#composer-image-strip .cis-del');
+    });
+    // Review of 2026-11-12/13 (« faire des améliorations ou corrections dans le
+    // code et l'UI »): a failed send lost the attachments and the chosen
+    // pipeline, and left a bubble displayed as if the message had been sent.
+    await check(B, 'send-failed-keeps-all', 'Envoi en échec : texte, pièce jointe et pipeline choisi sont gardés, aucune bulle ne passe pour envoyée', async () => {
+      if (!(await page.evaluate(() => /indexOf\(bubble\)/.test(String(App.sendMessage))))) return 'NA';
+      const refuse = (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'serveur indisponible (recette)' }) });
+      await page.route('**/api/dispatch', refuse);
+      try {
+        const TEXT = 'Message de recette jamais parti';
+        await page.setInputFiles('#composer-file', { name: 'capture.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
+        assert(await until(async () => (await page.evaluate(() => App.composer.images.length)) === 1, 5000), 'pièce jointe non ajoutée');
+        const pipe = await page.evaluate(() => { const s = document.querySelector('#composer-pipeline'); if (!s) return null; const o = [...s.options].find(x => x.value !== 'auto'); if (o) s.value = o.value; return s.value; });
+        await page.fill('#composer-input', TEXT);
+        await page.evaluate(() => App.sendMessage());
+        assert(await until(async () => /Envoi échoué/.test(await page.textContent('#composer-error') || ''), 8000), 'aucun message d’échec');
+        const st = await page.evaluate(() => ({ said: App.chat.some(e => e.role === 'user' && e.text === 'Message de recette jamais parti'),
+          images: App.composer.images.length, thumbs: document.querySelectorAll('#composer-image-strip .cis-thumb, #composer-image-strip img').length,
+          input: document.querySelector('#composer-input').value, pipe: document.querySelector('#composer-pipeline')?.value ?? null }));
+        assert(st.input === TEXT, `texte perdu : « ${st.input} »`);
+        assert(st.images === 1 && st.thumbs >= 1, `pièce jointe perdue : ${JSON.stringify(st)}`);
+        // (the thread itself may grow meanwhile: live events of other musicians)
+        assert(!st.said, `une bulle reste affichée comme envoyée : ${JSON.stringify(st)}`);
+        assert(st.pipe === pipe, `pipeline choisi perdu : ${st.pipe} (choisi : ${pipe})`);
+        return `texte, pièce jointe et pipeline « ${pipe} » gardés ; aucune bulle`;
+      } finally {
+        await page.unroute('**/api/dispatch', refuse);
+        await page.evaluate(() => { const s = document.querySelector('#composer-pipeline'); if (s) s.value = 'auto'; App.composer.images = []; App.renderComposerImages(); const i = document.querySelector('#composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); });
+      }
     });
     await check(B, 'realtime', 'Temps réel : un tour lancé par l\'API change l\'état côté client sans rechargement', async () => {
       const before = await page.evaluate(() => App.musicians.get('kappa').state);

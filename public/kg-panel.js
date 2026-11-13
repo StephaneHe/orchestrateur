@@ -177,8 +177,15 @@
     const body = pane.querySelector(".kg-body");
     if (!st.on) { body.innerHTML = `<p class="kg-empty">Onglet Mémoire désactivé (interrupteur kg.ui).</p>`; return; }
     if (st.error) { body.innerHTML = `<p class="kg-empty kg-unavailable">${esc(st.error)}</p>`; return; }
+    // The list is rebuilt on every refresh (30 to 60 s): what is being typed in
+    // the open form, the focus and the caret survive it.
+    const typing = body.querySelector(".kg-form .kg-in");
+    const keep = typing && st.form ? { focused: document.activeElement === typing, start: typing.selectionStart, end: typing.selectionEnd } : null;
+    if (typing && st.form) st.form.value = typing.value;
     body.innerHTML = (st.notice ? `<p class="kg-notice" role="status">${esc(st.notice)}</p>` : "") + statusLine()
       + (st.tab === "review" ? reviewHtml() : st.tab === "rules" ? rulesHtml() : statsHtml());
+    const again = keep?.focused ? body.querySelector(".kg-form .kg-in") : null;
+    if (again) { again.focus(); try { again.setSelectionRange(keep.start, keep.end); } catch { /* date input: no caret */ } }
   }
 
   /* ---- decisions ------------------------------------------------------------ */

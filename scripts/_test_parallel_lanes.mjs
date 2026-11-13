@@ -202,6 +202,17 @@ section('5. Une question posée dans un couloir le garde ; la réponse le repren
   ok(ans.code === 0 && l1.length === 2 && l1[1].lane?.rule === 'same-task' && l1[1].lane?.resumed && /intégrée/.test(ans.out), 'la réponse reprend le couloir 1 (règle same-task), puis la tâche est intégrée', ans.out);
   ok(fs.existsSync(path.join(dirOf('X'), 'notes', 'option.txt')) && fs.existsSync(path.join(dirOf('X'), 'notes', 'option-a.txt')), 'le travail des deux tours de la tâche arrive dans la copie principale');
   await a;
+  // Review of 2026-11-12/13: a report that only QUOTES the sentinel inside a
+  // sentence asks nothing (same rule as the panels): the lane is not kept.
+  const b = run(['X', 'Second dialogue direct pendant ce temps'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' });
+  await new Promise(r => setTimeout(r, 700));
+  const cite = await run(['X', 'Documente le protocole', '--source', 'chef'], { FAKE_CLAUDE_WRITE: 'notes/protocole.txt', FAKE_CLAUDE_REPLY: 'J’ai documenté la ligne « NEEDS_USER_INPUT: <question> » du protocole. Terminé.' });
+  ok(cite.code === 0 && /intégrée/.test(cite.out) && !/attente d'une réponse/.test(cite.out),
+    'un compte rendu qui cite la sentinelle dans une phrase ne retient pas le couloir : la tâche est intégrée', cite.out);
+  await b;
+  const { turnAsks } = await import(pathToFileURL(path.join(ROOT, 'scripts', 'lanes.mjs')).href);
+  ok(turnAsks('Fait.\n\nNEEDS_USER_INPUT: A ou B ?') && turnAsks('Bloqué. NEEDS_CHEF_INPUT: quel ordre ?') && !turnAsks('La ligne « NEEDS_USER_INPUT: … » est documentée.') && !turnAsks(''),
+    'règle : sentinelle de l’utilisateur en début de ligne, sentinelle du chef où qu’elle soit');
 }
 
 // ---------------------------------------------------------------------------

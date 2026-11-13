@@ -3044,16 +3044,21 @@ const App = {
     this.composer.images = [];
     this.renderComposerImages();
 
+    // Kept to undo the optimistic display if the send fails (below).
+    const answerFor = this.composer.answerFor;
+    const pipeSelEl = $("#composer-pipeline");
+    const pipeChoice = pipeSelEl ? pipeSelEl.value : null;
+    const bubble = {
+      role: "user",
+      text: displayText,
+      images: imageObjectUrls.length ? imageObjectUrls : undefined,
+      videos: videoObjectUrls.length ? videoObjectUrls : undefined,
+      _fullPrompt: prompt !== displayText ? prompt : undefined,
+      ts: Date.now(),
+      replyingTo: reply ? reply.text : null,
+    };
     if (isConductorMsg) {
-      this.chat.push({
-        role: "user",
-        text: displayText,
-        images: imageObjectUrls.length ? imageObjectUrls : undefined,
-        videos: videoObjectUrls.length ? videoObjectUrls : undefined,
-        _fullPrompt: prompt !== displayText ? prompt : undefined,
-        ts: Date.now(),
-        replyingTo: reply ? reply.text : null,
-      });
+      this.chat.push(bubble);
       if (this.chat.length > CHAT_MAX) this.chat.splice(0, this.chat.length - CHAT_MAX);
     }
     this.cancelReply();
@@ -3142,7 +3147,19 @@ const App = {
       $("#composer-send").disabled = true;
       this._syncComposerTarget();
     } catch (err) {
-      // Échec d'envoi : le brouillon est CONSERVÉ (rien n'est perdu).
+      // Échec d'envoi : RIEN n'est perdu et rien ne passe pour envoyé. Le texte
+      // est resté dans la saisie ; la bulle affichée d'avance est retirée, les
+      // pièces jointes, la citation, le contexte de réponse et le pipeline
+      // choisi reviennent tels qu'ils étaient.
+      const at = this.chat.indexOf(bubble);
+      if (at !== -1) this.chat.splice(at, 1);
+      this.composer.images = [...pendingImages, ...this.composer.images];
+      this.renderComposerImages();
+      if (reply && !this.composer.replyingTo) { this.composer.replyingTo = reply; this.renderReplyChip(); }
+      if (answerFor && !this.composer.answerFor) this.composer.answerFor = answerFor;
+      this.renderComposerContext();
+      if (pipeSelEl && pipeChoice !== null) pipeSelEl.value = pipeChoice;
+      this.renderChat();
       this.showComposerError("Envoi échoué : " + (err.message || err));
     } finally {
       input.disabled = false;

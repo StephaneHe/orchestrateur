@@ -77,6 +77,7 @@ import * as IdleRegression from './scripts/idle-regression.mjs';
 // Registre /downloads relu à chaud depuis downloads.json (0.23.0).
 import { createDownloadsRegistry, VERSION_NAME_RE } from './scripts/downloads-registry.mjs';
 import { trustWorkspace } from './scripts/workspace-trust.mjs';
+import { topLevelSync } from './scripts/config-reload.mjs';
 import { createNetworkGuard, crossSiteWriteGuard, upgradeOriginAllowed } from './scripts/network-guard.mjs';
 import { requestControl as requestBackoffControl } from './scripts/model-backoff.mjs';
 import { isModelTestLog } from './scripts/model-test.mjs';
@@ -4049,7 +4050,7 @@ app.post('/api/conductor', express.json({ limit: '1kb' }), (req, res) => {
   const prev = config.conductor;
   config.conductor = name;
   try {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n');
+    atomicWriteJson(CONFIG_PATH, config);
     // Drop the previous conductor's sidecar (it's not the chef anymore)
     // and the new conductor's too (fresh context so it sees the fleet).
     if (prev && prev !== name) {
@@ -5310,6 +5311,14 @@ function reloadConfigFromDisk() {
   if (typeof parsed.conductor === 'string') config.conductor = parsed.conductor;
   PROJECT_NAMES.clear();
   for (const p of config.projects) PROJECT_NAMES.add(p.name);
+  // Every other top-level key (`defaults` first) follows the file too: without
+  // this, the next write of the server put the boot-time values back on disk.
+  // In place: `config` is the shared object every route holds.
+  const other = topLevelSync(config, parsed);
+  for (const [k, v] of Object.entries(other.set)) config[k] = v;
+  for (const k of other.remove) delete config[k];
+  const otherChanged = [...Object.keys(other.set), ...other.remove];
+  if (otherChanged.length) console.log(`[config-reload] hot: ${otherChanged.join(', ')} relu`);
 
   // Reconcile per-project streams: ensure one per current project, drop the rest.
   for (const p of config.projects) fleetEnsureProject(p.name);
@@ -6457,9 +6466,9 @@ const PROJECT_NAME_RE = /^[A-Za-z][A-Za-z0-9_.\-]{0,63}$/;
 const DEV_ROOT = 'I:\\Dev';  // per the global disk-usage policy
 
 function atomicWriteJson(filePath, obj) {
-  const tmp = filePath + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n');
-  fs.renameSync(tmp, filePath);
+  // Rename with retries: on Windows a concurrent reader (a dispatch reading
+  // config.json) makes a plain rename fail with EPERM.
+  writeFileAtomic(filePath, JSON.stringify(obj, null, 2) + '\n');
 }
 
 // Scan I:\Dev for directories and return those not yet registered in config.

@@ -11,6 +11,79 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.177.2] - 2026-11-13
+
+Full review of the dev copy by Fable 5.2 (user requests of 2026-11-12 and
+2026-11-13); findings, remaining work and decisions asked: `docs/REVUE-FABLE-5.2.md`.
+
+### Security
+
+- (server) Desktop notifications no longer build a PowerShell command from the
+  text: a musician's text or a `/api/notify` call could run a command (the
+  typographic quotes ’ ‘ close a PowerShell string). Title and body now go
+  through the environment.
+- (server) A state-changing request or a WebSocket upgrade sent from another
+  web site is refused for every route (`crossSiteWriteGuard`,
+  `upgradeOriginAllowed` in `scripts/network-guard.mjs`): a page open in a
+  browser of the machine could reach the central terminal and the write routes.
+  Scripts, CLI tools and the Android app send no `Origin` and are not concerned.
+- (server) `/api/media` refuses a network path before touching the disk.
+- (server) The SFTP port (54782) obeys the network guard: loopback and
+  Tailscale only, checked before authentication.
+- (server) The user's words are read from a structured record of the
+  conversation (`conversation.json`): a relayed message that imitates a
+  « **utilisateur** » line no longer counts as the user's authorisation, and
+  the user's words are found in any paragraph of his message.
+- (server) Gateway `web_fetch`: every redirect hop is checked, names are
+  resolved, IPv6, mapped and Tailscale addresses are refused.
+- (server) The temporary copy of `.env` is always removed and is git-ignored
+  (`.env.*.tmp`).
+- (server) « Allow once » is never reused for a later identical request without
+  a call identifier.
+
+### Fixed
+
+- (server) A very long prompt no longer kills the turn: beyond 12 000 characters
+  it goes to the CLI through stdin (stream-json input, the path already used for
+  images) instead of the command line, which Windows refuses past 32 767
+  characters (`promptTooLongForArgv` in `scripts/dispatch.mjs`). A synchronous
+  spawn failure now writes a `result/error_spawn` instead of leaving the
+  musician « en cours » without any result.
+- (server) Hot reload of `config.json` refreshes every top-level key
+  (`scripts/config-reload.mjs`, `topLevelSync`), `defaults` first: the server
+  no longer writes its boot-time values back (the rollback
+  `"defaults": {"maxParallel": 1}` could be undone by one dashboard click).
+  Every server write of `config.json` goes through `writeFileAtomic` (rename
+  with retries).
+- (server) A lane task whose report merely quotes `NEEDS_USER_INPUT:` inside a
+  sentence is integrated instead of keeping the lane « waiting for an answer »
+  (`turnAsks` in `scripts/lanes.mjs`, same rule as `TurnCore.questionOf`).
+- (ui) A failed send keeps the text, the attachments, the quoted reply, the
+  answer context and the chosen pipeline, and removes the bubble shown in
+  advance: nothing looks sent when it was not.
+- (ui) Memory tab: the text being typed in « Corriger / Périmer / Rejeter »,
+  the focus and the caret survive the periodic refresh.
+- (server) Gateway route guard: a non-ASCII authorization header or a
+  `__proto__` provider no longer throws; an internal error answers 500 instead
+  of hanging.
+- (server) `permission-rules.json` and the API-key status file are renamed with
+  retries (EPERM on Windows under a concurrent reader).
+- (ui) The system setting « reduce motion » is honoured by the whole dashboard.
+- (ui) « ↩ répondre » and « ✎ éditer » are visible on keyboard focus and on
+  touch screens, not only on hover.
+- (ui) The activity journal no longer stays on a running turn when the end of
+  the turn lands during a reload.
+- (ui) Attachment URLs and file names are escaped in attributes; a Markdown
+  link to `//host` is no longer treated as a local path.
+- (ui) Accessible names for the send button, the composer and the musician
+  search; the search placeholder no longer mentions the removed « parked »
+  concept.
+
+### Added
+
+- `docs/REVUE-FABLE-5.2.md`: full review of the dev copy (what is sound, what
+  was fixed, what remains, decisions asked from the user).
+
 ## [0.177.1] - 2026-11-13
 
 ### Fixed

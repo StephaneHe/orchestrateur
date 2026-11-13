@@ -4289,7 +4289,7 @@ seulement : **rien n'est lancé sur rog par un musicien** ; l'utilisateur y lanc
 - Recette : `_test_remote_browser.mjs` (faux DevTools et faux sshd locaux,
   `tests/fake_ssh`, `ORCH_REMOTE_BROWSER_*`).
 
-## Revue du 2026-11-12 : origine des requêtes, notifications, relevé de conversation (0.177.1)
+## Revue du 2026-11-12 : origine des requêtes, notifications, relevé de conversation (0.177.2)
 
 Demande utilisateur : « demandes lui de faire une revue complète du projet
 orchestrateur (version dev peut-être ?) et de faire des améliorations ou
@@ -4319,11 +4319,28 @@ demandées : `docs/REVUE-FABLE-5.2.md`.
   (`toolUseId`) seulement.
 - Interface : règle globale `prefers-reduced-motion` en fin de `styles.css`
   (toute nouvelle animation est couverte ; ne pas l'excepter).
+- **Prompt long** (`dispatch.mjs`, `promptTooLongForArgv`, 12 000 caractères) :
+  envoyé au CLI par l'entrée standard (stream-json, comme les images), jamais
+  en argument : Windows refuse une ligne de commande de plus de 32 767
+  caractères. Un lancement qui échoue écrit `result/error_spawn`.
+- **Rechargement de `config.json`** (`scripts/config-reload.mjs`,
+  `topLevelSync`) : toutes les clés de premier niveau sont relues, `defaults`
+  compris ; `projects`, `conductor`, `ui` restent au rapprochement du serveur.
+  **Toute écriture de `config.json` par le serveur passe par
+  `atomicWriteJson`** (renommage avec nouveaux essais).
+- **Question dans un couloir** (`turnAsks` de `lanes.mjs`) : sentinelle de
+  l'utilisateur en début de ligne (règle de `TurnCore.questionOf`), sentinelle
+  du chef où qu'elle soit (règle du relais).
+- **Envoi en échec** (`App.sendMessage`) : bulle retirée, pièces jointes,
+  citation, contexte et pipeline rétablis. **Onglet Mémoire** : `render` garde
+  la saisie, le focus et le curseur.
 - Redémarrage nécessaire (`server.js`, `ssh-server.js`, passerelle) ; le
-  moteur est actif tout de suite.
+  moteur et `dispatch.mjs` sont actifs tout de suite.
 - Recettes : `_test_network_guard.mjs` §4 à 6, `_test_hors_pipeline_task.mjs`
   §3, `_test_responses_shim.mjs`, `_test_api_keys.mjs`,
-  `_test_permission_prompt.mjs`, `_test_html_output.mjs` §7.
+  `_test_permission_prompt.mjs`, `_test_html_output.mjs` §7,
+  `_test_turn_logs.mjs` §4, `_test_config_reload.mjs`,
+  `_test_parallel_lanes.mjs` §5, navigateur `send-failed-keeps-all` et `kg-tab`.
 
 ## Attachments
 
