@@ -38,7 +38,8 @@ Ce projet est hybride : **serveur Node.js** (`server.js` + `public/`) + **app An
   per-project opt-in in `config.json`.
 - **`logs/` and `.token` are always gitignored.** Never commit, never
   cloud-sync. stream-json events embed file content, tokens, secrets.
-- **Projects live in `I:\Dev`.** Code/data on `I:` only. `C:\` is
+- **Projects live in `I:\Dev`** (default allowed folder; the list is
+  `config.json` → `projectRoots`, set in « + Projet », 0.179.0). Code/data on `I:` only. `C:\` is
   tooling (`~/.claude/`, `~/.netrc`, system). Logs stay on `I:`.
 - **Token gate is mandatory.** Every HTTP route and every WS upgrade
   requires the 32-byte hex token from `./.token` via either
@@ -594,8 +595,7 @@ suivantes ».
   `scripts/question-rule.mjs`, ajoutée par `dispatch.mjs` hors de `stepRules` : tours
   des musiciens, étapes de pipeline, branches et relecture du mode double, tous
   fournisseurs ; jamais le chef ni ses slots.
-- **L'app Android** reçoit la question entière mais coupe encore sa citation à 160
-  caractères (`FleetScreen.kt`) : tâche séparée.
+- **L'app Android** (1.10.0) applique la même règle : `data/QuestionText.kt`.
 - Redémarrage nécessaire (`server.js`, `turn-core.js` servi).
 - Recettes : `_test_question_full.mjs`, HTTP et navigateur `question-full`.
 
@@ -4394,6 +4394,36 @@ comme les prompts a toutes les étapes. » Étude, constats et décisions demand
   `swarm.mjs` sont actifs tout de suite.
 - Recettes : `_test_lane_queue_drain.mjs` (instance privée, série),
   `_test_swarm.mjs` (série), HTTP `swarms-api`.
+
+## Décisions de la revue : source d'une notification, dossiers autorisés, téléphone (0.179.0)
+
+Réponses de l'utilisateur (2026-11-13) : « 1.B », « 2.B avec I:\Dev par défaut,
+liste paramétrable dans l'interface », « 3. A », « 4. ok », « 5. fais au plus
+pressant et au plus logique d'abord ». Suite : `docs/REVUE-FABLE-5.2.md` §6.
+
+- **Notification sans source** (`scripts/notify-source.mjs`) : `POST
+  /api/notify` écrit toujours une `source` (« notification » si l'appelant ne
+  se nomme pas). **Un `user_prompt` sans `source` = un message tapé par
+  l'utilisateur, partout** (bulle, ouverture de tour, `userSaid`) : ne jamais
+  en écrire un depuis une route joignable par un processus local.
+- **Dossiers autorisés** (`scripts/project-roots.mjs`, seule source) : un
+  NOUVEAU projet ajouté par `POST /api/projects` doit être strictement dans un
+  dossier de `config.json` → `projectRoots` (absent = `I:\Dev`), texte ET
+  chemin réel (une jonction ne sort pas) ; sinon 403. Les projets déjà inscrits
+  ne sont jamais rejugés. `GET` / `PUT /api/project-roots` (`sameOriginOnly`,
+  jamais de liste vide, ni lecteur entier, ni chemin réseau), fenêtre
+  « + Projet ». `new-project.mjs` (CLI du chef) n'est pas concerné.
+- **Téléphone, client web** : 🤖 et ⋮ affichés sous 768 px ; `.topmenu` en
+  feuille fixe. Toute nouvelle entrée du menu ⋮ est donc aussi sur téléphone.
+- **App Android 1.10.0** : `data/QuestionText.kt` (miroir de
+  `TurnCore.questionOf` / `answerPrefix`, la limite de 0.165.0 est levée),
+  `data/ResultRule.kt` (miroir de `isPhantomResult`), `ui/fleet/SendFailure.kt`
+  (même règle que `App.sendMessage`).
+- Redémarrage nécessaire (routes, source des notifications) ; le client web est
+  lu sur le disque.
+- Recettes : `_test_review_decisions.mjs`, HTTP `notify-unsourced` et
+  `project-roots`, navigateur `mobile-menu`, JVM `QuestionTextTest`,
+  `ResultRuleTest`, `SendFailureTest`.
 
 ## Attachments
 

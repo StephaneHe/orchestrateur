@@ -249,3 +249,23 @@ de version, et tout build de l'app exige un `versionCode` incrémenté.
    dans la copie de développement (une modification de `_test_android_copy.mjs`).
    Je n'y ai pas touché. Son contenu semble repris par 0.177.1 ; à confirmer
    avant de la supprimer.
+
+## 6. Suite donnée (2026-11-13, v0.179.0, app Android 1.10.0)
+
+Réponses de l'utilisateur : « 1.B », « 2.B avec I:\Dev par défaut, liste
+paramétrable dans l'interface », « 3. A », « 4. ok », « 5. fais au plus pressant
+et au plus logique d'abord ».
+
+- Décision 1 (B) : faite. Une notification sans source porte la source
+  « notification ».
+- Décision 2 (B) : faite. Dossiers autorisés dans `config.json`
+  (`projectRoots`, `I:\Dev` par défaut), réglables dans « + Projet ».
+- Décision 3 (A) : faite. 🤖 et ⋮ visibles sur téléphone.
+- Décision 5 (fichiers) : faite. `test_key.mjs` et les cinq comptes rendus
+  retirés du dépôt.
+- Section 4, app Android : n° 18, 19 et 22 corrigés (app 1.10.0).
+- Restent à faire, dans cet ordre : n° 2 (file doublée), 8 et 9 (verrous,
+  `kill-stalled.mjs`), 20, 21, 23 à 26 (app), 3 à 5, 10, 11, 14 à 17.
+- Sans réponse : décision 4 (jeton, rien à faire tant que le contrôle par jeton
+  est coupé), décision 7 (mise de côté git « user-wip-android-copy »), et la
+  mise en production.

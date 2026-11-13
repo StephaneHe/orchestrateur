@@ -11,6 +11,77 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+To be released as 0.179.0 once a targeted regression run is green on this
+content (four runs on 2026-11-13 each had a few timing failures, never the same,
+on a loaded machine).
+
+User decisions of 2026-11-13 on the review (`docs/REVUE-FABLE-5.2.md` §5):
+« 1.B », « 2.B avec I:\Dev par défaut, liste paramétrable dans l'interface »,
+« 3. A », « 4. ok », « 5. fais au plus pressant et au plus logique d'abord ».
+Android app 1.10.0 (versionCode 38).
+
+### Added
+
+- (server) **Allowed folders for a new project** (decision 2.B,
+  `scripts/project-roots.mjs`). `POST /api/projects` accepted any existing
+  directory; a NEW project must now live strictly inside an allowed folder
+  (`config.json` → `projectRoots`, `I:\Dev` when absent), else 403 with the
+  list. Both the text and the real path are checked: a junction placed inside
+  an allowed folder cannot lead outside. Projects already in `config.json` are
+  never re-judged. `GET /api/project-roots`, `PUT /api/project-roots {roots}`
+  (same origin; absolute folder with a drive letter, existing, never a whole
+  drive nor a network path, 16 at most, never an empty list), written to
+  `config.json` atomically. `GET /api/projects/candidates` scans every allowed
+  folder (`roots`, `unreadable`, `root` on each candidate).
+- (server) Dashboard, « + Projet »: the allowed folders are listed, one can be
+  added or removed there (the last one cannot be removed), errors are shown and
+  announced, the refused text is kept.
+- (server) **Phone, web client** (decision 3.A): the automatic-answer switch 🤖
+  and the ⋮ menu are shown under 768 px (44 px targets); the menu opens as a
+  sheet that fits the screen, 44 px rows.
+- (android) **A question is never cut** (review #18, `data/QuestionText.kt`,
+  mirror of `TurnCore.questionOf`): the app keeps the whole question (every
+  line), cards show an excerpt cut between two words that says it is one,
+  « Lire la question entière » opens it, the answer sent through the chef
+  quotes the whole question or says « extrait, n caractères sur N ».
+- (android) **A failed send loses nothing** (review #22,
+  `ui/fleet/SendFailure.kt`): the bubble of the message that never left is
+  removed; text, attachments, quoted message, answer context and pipeline
+  choice come back to the composer, what was typed meanwhile is kept, and the
+  reason stays visible above the input.
+
+### Changed
+
+- (server) **A notify call without a source is a notification, never the
+  user** (decision 1.B, `scripts/notify-source.mjs`). `POST /api/notify`
+  without `source` (or with an empty one) is still accepted, and now written
+  with `source: "notification"`. A source-less `user_prompt` is read
+  everywhere as typed by the user (bubble, start of turn, words that authorise
+  an irreversible operation or an off-pipeline task); any local process could
+  write one.
+
+### Fixed
+
+- (android) **Phantom results** (review #19, `data/ResultRule.kt`, mirror of
+  `isPhantomResult`): the empty mini-turn replayed by the CLI at `--resume`
+  (`num_turns: 0`, `duration_api_ms: 0`) no longer shows a working musician as
+  ready, no longer counts the cost twice, and no longer releases the results
+  held in the chef thread; history is loaded without them.
+- (server, tests) The three suites the a-posteriori full regression found red
+  on v0.178.0 were tests left behind by that release, not defects of the
+  served code: `_test_queue_api.mjs` loads the drain of `server.js` in a
+  sandbox that did not provide `laneRoom` (a musician without lanes keeps the
+  rule tested there); `_test_explicit_model.mjs` looked for the former text of
+  the lane queue decision; `_test_lane_changelog_rule.mjs` expected the release
+  check without its new `--timeout-min 55`. They were not selected by the
+  targeted run of 0.178.0 (cap of 15 covering suites).
+
+### Removed
+
+- (server) `test_key.mjs` (isolated debugging script at the root) and
+  `reports/PHASE_RUN_2026-05-09*.md` (reports of an old session), decision 4.
+  They remain in the git history.
+
 ## [0.178.0] - 2026-11-13
 
 Parallel work inside one musician, and swarms (user request of 2026-11-13).
