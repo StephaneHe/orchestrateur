@@ -458,6 +458,7 @@
         "public/**"
       ],
       "suites": [
+        "_test_chat_filter.mjs",
         "_test_html_output.mjs",
         "_test_tts_text.mjs",
         "_test_projects_view.mjs",

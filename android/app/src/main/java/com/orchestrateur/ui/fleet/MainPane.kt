@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -89,9 +91,23 @@ private fun ConductorTranscript(
     onOpenMusician: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    // Filter by musician (0.179.0): only what is attributed to it by data.
+    val prefs = com.orchestrateur.ui.common.LocalEnv.current.prefs
+    val filterChoices = ChatFilterRule.choices(vm.musicians.map { it.name }, CONDUCTOR)
+    val filter = prefs.chatFilter.takeIf { it.isNotBlank() && (filterChoices.isEmpty() || it in filterChoices) } ?: ""
+    LaunchedEffect(prefs.chatFilter, filterChoices.size) {
+        if (prefs.chatFilter.isNotBlank() && filterChoices.isNotEmpty() && prefs.chatFilter !in filterChoices) prefs.updateChatFilter("")
+    }
+    val fullChat = chat
+    @Suppress("NAME_SHADOWING")
+    val chat = ChatFilterRule.apply(fullChat, filter)
+    val filterBar: @Composable () -> Unit = {
+        if (filterChoices.isNotEmpty()) ChatFilterBar(filterChoices, filter) { prefs.updateChatFilter(it) }
+    }
+
     val liveText = conductor?.liveText.orEmpty()
     val liveActivity = conductor?.liveActivity.orEmpty()
-    val liveShown = (conductor?.state == MState.live || conductor?.state == MState.think) &&
+    val liveShown = filter.isEmpty() && (conductor?.state == MState.live || conductor?.state == MState.think) &&
         (liveText.isNotBlank() || liveActivity.isNotBlank())
 
     // One-shot flag: the FIRST time we land at the bottom (page open) we jump
@@ -113,6 +129,22 @@ private fun ConductorTranscript(
 
     val deniedTools = conductor?.pendingDenials?.toList() ?: emptyList()
 
+    if (filter.isNotEmpty() && chat.isEmpty()) {
+        Column(modifier.fillMaxSize()) {
+            filterBar()
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                    Text("Aucun message de $filter", color = Palette.Fg0, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Rien dans le fil chargé ne vient de ce musicien ni ne le concerne. « ✕ Tout afficher » rétablit le fil complet.",
+                        color = Palette.Fg2, fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+        return
+    }
     if (chat.isEmpty() && deniedTools.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
@@ -130,15 +162,16 @@ private fun ConductorTranscript(
         }
         return
     }
-    val isWaiting = conductor != null &&
+    val isWaiting = filter.isEmpty() && conductor != null &&
         (conductor.state == MState.live || conductor.state == MState.think) &&
         chat.lastOrNull()?.role?.let { it == ChatMsg.Role.user || it == ChatMsg.Role.callback } == true
 
     // Lu HORS du builder LazyListScope : la lecture d'état y est observée par la
     // mesure, mais l'intention est un calcul de composition, pas de layout.
-    val orchestraActivity = vm.orchestraActivity()
+    val orchestraActivity = if (filter.isEmpty()) vm.orchestraActivity() else emptyList()
 
     Column(modifier.fillMaxSize()) {
+        filterBar()
         if (deniedTools.isNotEmpty()) {
             DenialBanner(
                 denials = deniedTools,
@@ -205,6 +238,51 @@ private fun ConductorTranscript(
                     )
                 }
             }
+        }
+    }
+}
+
+/** « Messages de : tous les musiciens ▾ » + « ✕ Tout afficher » — same bar as the web (#cv-filter). */
+@Composable
+private fun ChatFilterBar(choices: List<String>, selected: String, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val active = selected.isNotEmpty()
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (active) Palette.CardBg else Palette.Bg1)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("MESSAGES DE", color = Palette.Fg3, fontSize = 10.sp, letterSpacing = 1.4.sp, fontFamily = FontFamily.Monospace)
+        Box(Modifier.weight(1f, fill = false)) {
+            Box(
+                Modifier.heightIn(min = 44.dp)
+                    .border(1.dp, if (active) Palette.Accent else Palette.CardBorder, RoundedCornerShape(8.dp))
+                    .clickable { open = true }
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .semantics { contentDescription = "Filtrer le fil par musicien : ${if (active) selected else "tous les musiciens"}" },
+            ) {
+                Text(
+                    "${if (active) selected else "tous les musiciens"} ▾",
+                    color = Palette.Fg0, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            androidx.compose.material3.DropdownMenu(open, { open = false }) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text("tous les musiciens") }, onClick = { open = false; onPick("") })
+                choices.forEach { n ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(n) }, onClick = { open = false; onPick(n) })
+                }
+            }
+        }
+        if (active) {
+            Box(
+                Modifier.heightIn(min = 44.dp)
+                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(8.dp))
+                    .clickable { onPick("") }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("✕ Tout afficher", color = Palette.Fg1, fontSize = 12.sp) }
         }
     }
 }

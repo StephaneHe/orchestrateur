@@ -132,6 +132,15 @@
       <!-- Mobile: the rail collapses to this single stable line -------- -->
       <button id="mobile-pilot" class="mobile-pilot" hidden></button>
 
+      <!-- Filter the thread by musician (0.179.0) ------------------------ -->
+      <div id="cv-filter" class="cv-filter" hidden>
+        <label for="cv-filter-select" class="cv-filter-k">Messages de</label>
+        <select id="cv-filter-select" class="cv-filter-select" aria-label="Filtrer le fil par musicien">
+          <option value="">tous les musiciens</option>
+        </select>
+        <button id="cv-filter-clear" class="cv-filter-clear" type="button" hidden>✕ Tout afficher</button>
+      </div>
+
       <div id="cv-scroll" class="cv-scroll">
         <div class="cv-empty">
           <div class="cv-empty-title">Salle de direction</div>
@@ -458,6 +467,7 @@
 <script src="./requests-panel.js?v=0.100.0"></script>
 <script src="./kg-panel.js?v=0.131.0"></script>
 <script src="./attach-policy.js?v=0.108.0"></script>
-<script src="./app.js?v=0.165.0"></script>
+<script src="./chat-filter.js?v=0.179.0"></script>
+<script src="./app.js?v=0.179.0"></script>
 </body>
 </html>

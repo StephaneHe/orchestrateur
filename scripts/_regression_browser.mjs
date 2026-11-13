@@ -1698,6 +1698,42 @@ export async function browserChecks(sb, t) {
         await page.evaluate(() => { const s = document.querySelector('#composer-pipeline'); if (s) s.value = 'auto'; App.composer.images = []; App.renderComposerImages(); const i = document.querySelector('#composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); });
       }
     });
+    // User request 2026-11-13: « application et web orchestrator : pouvoir
+    // filtrer les messages par musicien ».
+    await check(B, 'chat-filter', 'Fil du chef filtré par musicien : seuls ses messages, « Tout afficher », choix mémorisé', async () => {
+      if (!(await page.evaluate(() => !!window.ChatFilter && !!document.querySelector('#cv-filter-select')))) NA('filtre absent de cet état du code');
+      await setHash(page, '#/');
+      await page.evaluate(() => {
+        window.__chatBackup = App.chat;
+        App.chat = [
+          { role: 'user', text: 'Message de recette au chef', ts: 1 },
+          { role: 'results', items: [{ source: 'kappa', outcome: 'done', summary: 'Résultat kappa recette' }, { source: 'eps', outcome: 'failed', summary: 'Résultat eps recette' }], ts: 2 },
+          { role: 'question', source: 'eps', text: 'Question eps recette', ts: 3 },
+          { role: 'conductor', text: 'Point kappa recette', taking: [{ source: 'kappa', outcome: 'done' }], ts: 4 },
+        ];
+        App.renderChat();
+      });
+      try {
+        assert(await until(async () => visible(page, '#cv-filter'), 5000), 'barre « Messages de » absente');
+        const opts = await page.evaluate(() => [...document.querySelectorAll('#cv-filter-select option')].map(o => o.value));
+        assert(opts[0] === '' && opts.includes('kappa') && opts.includes('eps') && !opts.includes(App.composer.CONDUCTOR), `options : ${opts.join(',')}`);
+        await page.selectOption('#cv-filter-select', 'kappa');
+        const txt = await page.textContent('#cv-scroll');
+        assert(/Résultat kappa recette/.test(txt) && /Point kappa recette/.test(txt), `messages de kappa absents : ${txt.slice(0, 300)}`);
+        assert(!/Résultat eps recette|Question eps recette|Message de recette au chef/.test(txt), 'des messages d’autres musiciens restent affichés');
+        assert(await page.evaluate(() => localStorage.getItem('chat.filter')) === 'kappa', 'choix non mémorisé');
+        assert(await visible(page, '#cv-filter-clear'), '« ✕ Tout afficher » absent');
+        // Handlers read the full thread: the kept bubble keeps its original index.
+        assert(await page.locator('#cv-scroll .cv-bubble.is-conductor .cv-reply-btn[data-reply-idx="3"]').count() === 1, 'index de la bulle du chef faussé par le filtre');
+        await page.click('#cv-filter-clear');
+        const all = await page.textContent('#cv-scroll');
+        assert(/Résultat eps recette/.test(all) && /Question eps recette/.test(all) && /Message de recette au chef/.test(all), 'fil complet non rétabli');
+        assert(await page.evaluate(() => localStorage.getItem('chat.filter')) === null, 'filtre resté mémorisé');
+        return 'kappa : 2 messages ; « Tout afficher » rétablit les 4';
+      } finally {
+        await page.evaluate(() => { App.setChatFilter(''); App.chat = window.__chatBackup || []; App.renderChat(); });
+      }
+    });
     await check(B, 'realtime', 'Temps réel : un tour lancé par l\'API change l\'état côté client sans rechargement', async () => {
       const before = await page.evaluate(() => App.musicians.get('kappa').state);
       await fetch(`${sb.url}/api/dispatch`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'kappa', prompt: 'Tour de recette', queueIfBusy: true }) });

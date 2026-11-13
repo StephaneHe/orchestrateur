@@ -664,6 +664,34 @@
 .mobile-pilot .mp-k { color: var(--fg-3); letter-spacing: 0.14em; text-transform: uppercase; }
 .mobile-pilot .mp-caret { margin-left: auto; color: var(--fg-2); }
 
+/* ---------- Filtre du fil par musicien (0.179.0) ---------- */
+.cv-filter {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--card-border);
+  background: var(--bg-1);
+  font-family: var(--font-mono); font-size: 0.6875rem; color: var(--fg-2);
+  flex-shrink: 0;
+}
+.cv-filter[hidden] { display: none; }
+.cv-filter-k { letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-3); }
+.cv-filter-select {
+  background: var(--bg-0); color: var(--fg-1);
+  border: 1px solid var(--card-border); border-radius: 6px;
+  padding: 3px 6px; font: inherit; font-size: 0.75rem; min-height: 28px; max-width: 60vw;
+}
+.cv-filter.is-active { background: var(--card-bg-hover); }
+.cv-filter.is-active .cv-filter-select { border-color: var(--st-think); color: var(--fg-0); }
+.cv-filter-clear {
+  background: none; border: 1px solid var(--card-border); border-radius: 6px;
+  color: var(--fg-1); font: inherit; font-size: 0.6875rem; padding: 3px 8px; min-height: 28px; cursor: pointer;
+}
+.cv-filter-clear[hidden] { display: none; }
+@media (max-width: 767.98px) {
+  .cv-filter { padding: 6px 12px; }
+  .cv-filter-select, .cv-filter-clear { min-height: 44px; }
+}
+
 /* ============================================================================
    MOBILE — la conversation prend tout, le rail devient une feuille.
    ============================================================================ */

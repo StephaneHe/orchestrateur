@@ -49,6 +49,18 @@ Android app 1.10.0 (versionCode 38).
   removed; text, attachments, quoted message, answer context and pipeline
   choice come back to the composer, what was typed meanwhile is kept, and the
   reason stays visible above the input.
+- (server, android) **Filter the chef thread by musician** (user request
+  2026-11-13: « application et web orchestrator : pouvoir filtrer les messages
+  par musicien »). A « Messages de : tous les musiciens ▾ » bar above the thread
+  (web `#cv-filter`, app `ChatFilterBar`) keeps only what belongs to the chosen
+  musician, on data only (never a guess on free text): its result cards, its
+  mission lines, its questions and notifications, the relays it sent
+  (`[NEEDS_CHEF_INPUT_FROM:X]`), the messages addressed to it (`@X`), and the
+  chef replies that take its result into account; chef activity and the other
+  messages are hidden while filtering. « ✕ Tout afficher » returns to the whole
+  thread; the choice is remembered (browser `localStorage` `chat.filter`, app
+  preferences). Rules: `public/chat-filter.js`, mirrored by
+  `ui/fleet/ChatFilterRule.kt`. Web client read from disk: no restart needed.
 
 ### Changed
 

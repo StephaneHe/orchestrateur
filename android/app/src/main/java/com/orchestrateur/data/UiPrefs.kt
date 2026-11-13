@@ -32,6 +32,11 @@ class UiPrefs(context: Context) {
     fun updateTtsOff(v: Boolean) { ttsOff = v; p.edit().putBoolean("ttsOff", v).apply() }
     fun updateDockCollapsed(v: Boolean) { dockCollapsed = v; p.edit().putBoolean("dockCollapsed", v).apply() }
 
+    /** Musician the chef thread is filtered on ("" = all), like the web's localStorage chat.filter. */
+    var chatFilter by mutableStateOf(p.getString("chatFilter", "") ?: "")
+        private set
+    fun updateChatFilter(v: String) { chatFilter = v; p.edit().putString("chatFilter", v).apply() }
+
     companion object {
         /** Same names as the web palettes (body[data-palette]). */
         val PALETTES = listOf("amber", "matrix", "ghost", "crimson")

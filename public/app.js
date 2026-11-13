@@ -1891,6 +1891,7 @@ const App = {
   renderMainPane() {
     const scroll = $("#cv-scroll");
     if (!scroll) return;
+    const filter = this._syncChatFilter();
 
     if (!this.chat.length) {
       this._setPaneMode(scroll, "empty:conductor");
@@ -1906,7 +1907,22 @@ const App = {
     // AND the chef hasn't yet sent a result.
     const isWaitingConductor = this._awaitingConductorResponse;
 
-    const changedMode = this._setPaneMode(scroll, "conductor");
+    // Filter by musician (0.179.0): only the entries attributed to it by data;
+    // indices stay those of the full thread (handlers read this.chat[idx]).
+    const rows = filter && window.ChatFilter
+      ? window.ChatFilter.apply(this.chat, filter)
+      : this.chat.map((entry, idx) => ({ entry, idx }));
+    if (filter && !rows.length) {
+      this._setPaneMode(scroll, `empty:filter:${filter}`);
+      reconcileChildren(scroll, [`<div class="cv-empty cv-filter-empty">
+          <div class="cv-empty-title">Aucun message de ${esc(filter)}</div>
+          <div class="cv-empty-sub">Rien dans le fil chargé ne vient de ce musicien ni ne le concerne. « ✕ Tout afficher » rétablit le fil complet.</div>
+        </div>`]);
+      this._syncComposerTarget();
+      return;
+    }
+
+    const changedMode = this._setPaneMode(scroll, filter ? `conductor:filter:${filter}` : "conductor");
     // Only auto-scroll when already at (or near) the bottom, or when we just
     // switched into this pane.
     const wasAtBottom = changedMode || (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80);
@@ -1915,12 +1931,12 @@ const App = {
     // turn only the growing "reflection" bubble (and the waiting pill) change,
     // so every other bubble keeps its DOM node — no whole-transcript rebuild,
     // no blank frame.
-    const htmls = this.chat.map((b, idx) => this._conductorBubbleHtml(b, idx));
+    const htmls = rows.map(r => this._conductorBubbleHtml(r.entry, r.idx));
     // Un musicien en vol SANS dispatch du chef observé n'est pas une mission :
     // il va dans un bloc « Activité de l'orchestre » séparé, en pied de fil.
-    const activity = window.Salle?.orchestraActivityHtml() || "";
+    const activity = filter ? "" : (window.Salle?.orchestraActivityHtml() || "");
     if (activity) htmls.push(activity);
-    if (isWaitingConductor) {
+    if (isWaitingConductor && !filter) {
       htmls.push(`<div class="cv-thinking">le chef ${conductor && conductor.state === "think" ? "réfléchit" : "répond"}<span class="cv-dots"></span></div>`);
     }
     reconcileChildren(scroll, htmls);
@@ -1928,6 +1944,46 @@ const App = {
     if (wasAtBottom) requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; });
     this.renderReplyChip();
     this._syncComposerTarget();
+  },
+
+  /** Musician the thread is filtered on ("" = all). Remembered per browser. */
+  chatFilter: (() => { try { return localStorage.getItem("chat.filter") || ""; } catch { return ""; } })(),
+
+  setChatFilter(name) {
+    this.chatFilter = String(name || "");
+    try {
+      if (this.chatFilter) localStorage.setItem("chat.filter", this.chatFilter);
+      else localStorage.removeItem("chat.filter");
+    } catch { /* private mode: filter lives for the page only */ }
+    this.renderMainPane();
+  },
+
+  /** Keeps the « Messages de » bar in step with the fleet; returns the active
+   *  filter. A remembered musician gone from the fleet resets it to « all ». */
+  _syncChatFilter() {
+    const bar = $("#cv-filter");
+    const CF = window.ChatFilter;
+    if (!bar || !CF) return "";
+    const names = CF.choices([...this.musicians.keys()], this.composer.CONDUCTOR);
+    if (this.chatFilter && names.length && !names.includes(this.chatFilter)) this.setChatFilter("");
+    const sel = $("#cv-filter-select");
+    const key = names.join("\n");
+    if (sel && sel.dataset.names !== key) {
+      sel.dataset.names = key;
+      sel.innerHTML = `<option value="">tous les musiciens</option>` +
+        names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    }
+    if (sel && sel.value !== this.chatFilter) sel.value = this.chatFilter;
+    if (sel && !sel._wired) {
+      sel._wired = true;
+      sel.addEventListener("change", () => this.setChatFilter(sel.value));
+      $("#cv-filter-clear")?.addEventListener("click", () => this.setChatFilter(""));
+    }
+    const clear = $("#cv-filter-clear");
+    if (clear) clear.hidden = !this.chatFilter;
+    bar.classList.toggle("is-active", !!this.chatFilter);
+    bar.hidden = !names.length;
+    return this.chatFilter;
   },
 
   /** Clear the pane exactly once when its content MODE changes (tab switch,
