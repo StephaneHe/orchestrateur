@@ -250,7 +250,7 @@ section('10. Consigne du couloir et configuration du pilote orchestrateur-dev');
   const cfg = JSON.parse(read(path.join(ROOT, '.orchestrateur', 'pipeline.json'))).lanes || {};
   ok(['config.json', '.orchestrateur-instance.json', '.token'].every(f => cfg.copy?.includes(f)) && cfg.link?.includes('node_modules'),
     'pilote : un couloir reçoit config.json, .orchestrateur-instance.json, .token et node_modules', JSON.stringify(cfg));
-  ok(Array.isArray(cfg.releaseCheck) && cfg.releaseCheck.join(' ') === 'node scripts/regression.mjs --targeted --since {base}',
+  ok(Array.isArray(cfg.releaseCheck) && cfg.releaseCheck.join(' ') === 'node scripts/regression.mjs --targeted --since {base} --timeout-min 55',
     'pilote : non-régression ciblée sur l’arbre exact de chaque release avant son commit (le hook de livraison la vérifie)', JSON.stringify(cfg.releaseCheck));
   ok(cfg.dir === '../orchestrateur-dev-lanes' && lanes.laneBase(ROOT) === path.resolve(ROOT, '..', 'orchestrateur-dev-lanes')
     && path.relative('I:/orchestrateur', lanes.laneBase(ROOT)).startsWith('..'),

@@ -262,7 +262,7 @@ scenario('--new-session voyage avec l’entrée de file');
   const SRV = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   // 0.101.0: with lanes, the queue decision is taken at the lane acquisition — also before archiving.
   const qIdx = D.indexOf('if (queueIfBusy && projectName !== CONDUCTOR');
-  const laneQIdx = D.indexOf('const r = await postQueueIfBusy();', D.indexOf('if (TURN_LOCK && LANES_MAX > 1)'));
+  const laneQIdx = D.indexOf('const r = await postQueueIfBusy(got.rule ? {} : { noLane: true });', D.indexOf('if (TURN_LOCK && LANES_MAX > 1)'));
   const archIdx = D.indexOf('if (NEW_SESSION && provider === \'claude\')');
   ok(qIdx > 0 && archIdx > qIdx && laneQIdx > 0 && archIdx > laneQIdx, 'l’archivage n’a lieu qu’APRÈS la décision de file (une demande mise en file n’archive rien)');
   ok(/if \(NEW_SESSION\)\s+payload\.newSession = true;/.test(D), 'dispatch.mjs met newSession dans l’entrée postée au serveur');

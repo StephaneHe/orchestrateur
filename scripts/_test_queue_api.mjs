@@ -176,7 +176,7 @@ function drainSandbox() {
   const intervals = [];
   const api = new Function(
     'dispatchQueue', 'persistQueue', 'dispatchPidAlive', 'spawnDirectDispatch', 'readLimitedUntil',
-    'musicianAutoStates', 'debugLog', 'console', 'setInterval', 'loopMon', 'ClaudeLimit', 'LOGS_DIR',
+    'musicianAutoStates', 'debugLog', 'console', 'setInterval', 'loopMon', 'ClaudeLimit', 'LOGS_DIR', 'laneRoom', 'LaneCapacity',
     `${DRAIN_SRC}\nreturn { drainQueue, sweepQueues, queueStalledSince, drainLaunchedAt, drainPending };`)(
     dq, () => {}, () => (pid.alive ? 4242 : null),
     (name, prompt, a, v, opts) => { spawned.push({ name, prompt, opts }); return 1; },
@@ -184,7 +184,9 @@ function drainSandbox() {
     // server.js wraps its sweeps in the event-loop lag monitor (0.150.0): pass-through double.
     { wrap: (_n, fn) => fn, tracked: (_n, fn) => fn() },
     // The Claude-limit sweep (0.177.0) sits inside this slice: no marker, never probes.
-    { readLimit: () => null, verifyLimit: async () => ({ limited: false }), PROBE_MODEL: 'claude-haiku-5-5' }, LOGS_DIR);
+    { readLimit: () => null, verifyLimit: async () => ({ limited: false }), PROBE_MODEL: 'claude-haiku-5-5' }, LOGS_DIR,
+    // 0.178.0: a musician without lanes (laneRoom → null) keeps the rule tested here; lanes: _test_lane_queue_drain.mjs.
+    () => null, { capacityText: () => '' });
   return { api, dq, spawned, pid, states, setLimited: (v) => { limited = v; }, intervals };
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
