@@ -4,7 +4,7 @@ A local Windows dashboard where one "conductor" AI session pilots a fleet of
 headless coding agents, one per project, with a live web viewer and an
 Android companion app.
 
-`version 0.100.0` · `license MIT` · `platform Windows 10/11` · `Node.js ≥ 20` · `Android 10+ (companion)`
+`version 0.179.1` · `license MIT` · `platform Windows 10/11` · `Node.js ≥ 20` · `Android 10+ (companion)`
 
 > **Status: active, personal project.** Built and used daily on a single
 > Windows machine. Pre-1.0: internal APIs and file formats can still change
@@ -62,154 +62,280 @@ same isolated instance, stopped at the end).
 
 ## Features
 
+What is available as of version 0.179.1 (server) and 1.10.0 (Android app),
+grouped by area. Items marked *(switch)* are delivered but off by default:
+they are turned on per project or for the whole fleet with
+`scripts/pipeline-enforce.mjs`, without redeploying. The full history is in
+[`CHANGELOG.md`](CHANGELOG.md); the rules behind each feature are in
+[`CLAUDE.md`](CLAUDE.md).
+
+### Fleet and turns
+
 - **One agent per project.** Each project listed in `config.json` gets a
   headless sub-agent. One CLI invocation is one turn; continuity rides
   `--resume <session_id>`, persisted in a per-project sidecar file.
 - **Conductor ("chef").** A dedicated project whose session dispatches work,
-  relays answers and gets woken up when the results it waits for arrive.
-- **Multiple providers.** Claude Code (`claude -p`) and OpenAI Codex
-  (`codex exec`), chosen per project or per dispatch (`--provider`,
-  `--model`). On a Claude usage limit, dispatches without an explicit model
-  fail over to Codex or to NVIDIA-hosted models; an explicitly requested
-  model never falls back.
-- **Question protocol.** An agent ends its turn with
-  `NEEDS_USER_INPUT: …` (for you) or `NEEDS_CHEF_INPUT: …` (for the
-  conductor). The panel switches to the `input` state and the conductor
-  routes the reply. Questions can also be marked answered without
-  relaunching the agent.
-- **"To review" you can clear.** Failures, stops by the conductor (shown as
-  such, with their reason) and unread results can each be marked seen from
-  the dashboard. Opening an agent's panel counts as seen, except for an open
-  question. The acknowledgement is written to the log, so it survives a
-  restart and never starts a turn.
-- **Per-agent queue.** A message to a busy agent is queued (FIFO, persisted)
-  instead of starting a second concurrent session. In the agent's pane, each
-  queued task opens a detail view, and the tasks can be reordered by drag
-  and drop (or Alt+↑ / Alt+↓): the server drains them in that order.
-- **Live web viewer.** Vanilla JS + xterm.js, fed by Server-Sent Events from
-  the append-only stream-json logs: thread view, attention band, search,
-  briefing, queue management, image attachments, a "Projects" status view,
-  four colour palettes (`amber`, `matrix`, `ghost`, `crimson`), and an
-  adjustable text size (A− / A / A+, 85 % to 150 %, remembered per browser,
-  `Ctrl+Alt+=` / `Ctrl+Alt+-` / `Ctrl+Alt+0`).
-- **Activity journal per agent.** Each agent's panel opens on a timeline of
-  its turns: the request (without boilerplate), what it did (from its
-  result, plus detected commits, versions and URLs), outcome, duration, cost
-  and model. Each entry can be unfolded to read the full request and result
-  (rendered Markdown). The journal is built from the logs deterministically,
-  with no LLM call, and updates live. The raw log is one click away. The "Pilotage"
-  column shows what needs review, then every agent as a card: running turns
-  first (with turn duration and queue), then most recently active.
-- **Read-aloud of the conductor's replies.** A 🔊 button on each reply, a
-  pause / stop bar, optional auto-read of new replies, voice and speed
-  settings. It uses the browser's own speech synthesis (Web Speech API):
-  local, free, no cloud service. Markdown, code blocks, links and long
-  identifiers are cleaned up before speaking.
-- **Models per task type.** Thirteen pipelines in tabs: development (canonical
-  TDD), discussion, routing, incident, research, security audit, maintenance,
-  new project, data, writing, images, video and audio. Each pipeline is drawn as
-  a diagram of its steps, with its loops, returns and cross-pipeline links. Each
-  step (and each variant) gets a model from a drop-down grouped by provider
-  (Anthropic, OpenAI via codex, NVIDIA, OpenRouter, plus local tools such as
-  ffmpeg or a local Whisper). Media steps only offer models that have the
-  required capability (vision, image generation, speech in/out, video). The
-  lists come from the codex model cache, the public NVIDIA / OpenRouter
-  catalogues and the tools actually installed. Choices are saved, with history,
-  to a local `model-routing.json`. Keys are never displayed: only "present /
-  absent" is shown. A request that fits no pipeline is never forced into one:
-  a "gap" is reported with a concrete proposal (new pipeline, step or variant),
-  and accepting it adds the task. An "API keys" section stores the NVIDIA and
-  OpenRouter keys in the local `.env`, with save, test and delete. A key's
-  value is never returned or logged (only its last 4 characters are shown),
-  and no child process inherits it.
-- **Mandatory pipelines.** On the projects put in service
-  (`scripts/pipeline-enforce.mjs`), every entry (composer, direct message,
-  Android app, CLI dispatch, wake, relay, interactive terminal) runs as a
-  pipeline execution, never as a free turn. The pipeline is chosen by the
-  model assigned to the `routage.classifier` step, by meaning, never by
-  keywords; an explicit prefix (`/dev /complet /discussion…`) or flag still
-  wins. The engine (`scripts/pipeline-engine.mjs`) runs each step on its own
-  model and **checks each step's criteria in code** (tests red then green,
-  suite green, files really produced, read-only steps unchanged…); a refused
-  attempt is rolled back. Full development runs a TDD loop item by item, with
-  a review and a commit per item; any defect found blocks the delivery and is
-  reported at once. Limits (items, duration, review rounds) pause the run with
-  a plain-language question and four answers (continue, simplify, change the
-  model, abandon). Launch errors back off progressively, with "test the model /
-  retry" choices. The conductor's own turn can be a "Routage" pipeline:
-  understand the request, split it into unit tasks, classify **each task** on
-  its own, then dispatch them (or run the conductor's own whitelisted actions);
-  tasks ordered "after" another one are released mechanically when it ends.
-- **Side panel: TODO lists and git graphs.** A full-height toggle drawer
-  (pill, `t` key, edge tab, Escape; full screen on a phone) with two tabs,
-  both **read-only**:
-  - **TODO**: every agent's `TODO_LIST.md`, read from disk, as disabled
-    checkboxes, open items on top and done items below, each part newest entry
-    first, with the name of the agent that ticked each done item. Only the
-    agents write their list, through `scripts/todo.mjs`, which records their
-    name from the turn itself (refused outside a turn). Clicking an item (or
-    Enter / Space) opens an overlay with the whole item: status, project,
-    dates, the full detail and its indented continuation lines. You can add
-    your own notes to an item there; the server keeps them in
-    `todo-notes.json` (never in the agent's `TODO_LIST.md`), and the list
-    shows how many an item has (✎ n). « Envoyer au chef… » shows the exact
-    message and, once confirmed, puts it in your message to the conductor,
-    which you send as usual for it to run the item. Items can be reordered
-    by drag and drop (or Alt+↑ / Alt+↓); the order is kept by the server in
-    `todo-order.json`, and open items always stay above done ones. In a
-    message to the conductor, every line starting with `TODO:` is added to
-    the conductor's list by the router itself (no model involved); the rest
-    of the message is handled as usual. « Rejeter l'item… » (after a
-    confirmation) marks an open item « rejeté (date) par l'utilisateur » in
-    the agent's `TODO_LIST.md`; it then shows among the done items, struck
-    through.
-  - **Git**: each agent's repository as an SVG graph (commits, branches with
-    HEAD highlighted, remote branches, tags, merges). The server only runs
-    `git log` (GET routes only, the index is never rewritten).
-- **Discussion language.** A fixed discussion language (default and per
-  project) is injected into every prompt; a final answer in the wrong
-  language is detected and rephrased. Code and technical docs stay in
-  English.
-- **Dual model.** Each step can have a principal and an optional second model.
-  `dispatch.mjs --model A --second-model B` runs both in parallel, each in its
-  own git worktree. The principal then reviews both results, merges the best
-  of each into the real repo and explains what it kept from each model. It
-  never falls back to another model. If the second fails, the user is warned;
-  if the principal fails, the turn pauses with a question.
-- **Every model can act.** NVIDIA and OpenRouter models run inside the codex
-  harness, exactly like codex itself: they read and write files and run
-  commands, with the same sandbox, log format and "no fallback" rule.
-  OpenRouter is called directly; NVIDIA (chat/completions only) goes through a
-  Responses → chat gateway built into the server, on loopback, with a token
-  derived from a local secret. Provider keys never reach the model's commands.
-- **Model suggestions from a comparative study.** Each step and variant of the
-  Models page shows a suggested principal model, an alternative, the report's
-  confidence level and its justification, read from a versioned data file
-  (`data/model-recommendations.json`). Retired models are hidden (an existing
-  choice is kept and flagged as obsolete), dominated ones are dimmed with the
-  reason, and announced ones become selectable once codex lists them.
-  Nothing changes until the user clicks "apply" (per step, or "empty steps
-  only"), with confirmation and history.
-- **Interactive permission requests.** A tool that isn't allowed no longer
-  fails on the spot. Through the CLI's permission-prompt tool and a local MCP
-  server, the turn pauses (5 min by default, configurable) and a 🔐 card
-  appears with a countdown and three choices: allow once, always allow
-  (scoped rule, listed and revocable) or deny with a reason sent to the model.
-  Clicking the card opens an overlay with the full call (command, diff of a
-  write), the reason it was asked, a risk tag and the model's last message;
-  secrets are masked. Next to the command, the card and the overlay explain
-  it in plain words (in French): what each step does, described from the
-  command itself, plus the agent's own description of the call and the end
-  of its last message (why it needs it). The conductor gets the same
-  explanation to relay. With no answer, the request is denied as "expired"
-  and the model is told so. Works for every musician and the conductor, from
-  the dashboard and the Android app.
-- **Android companion app** (Kotlin + Jetpack Compose): fleet overview,
-  per-agent detail, chat with the conductor.
-- **`/downloads` page** listing the Android builds of your projects, driven
-  by a hot-reloaded `downloads.json`.
+  relays answers and is woken up when the results it waits for arrive. It
+  runs in a small pool of slots fed by a direction queue, so several things
+  can ask for it at once.
+- **Multiple providers.** Claude Code (`claude -p`), OpenAI Codex
+  (`codex exec`), and NVIDIA / OpenRouter models run inside the codex harness,
+  so every model can read and write files and run commands. Provider and
+  model are chosen per project, per pipeline step or per dispatch
+  (`--provider`, `--model`).
+- **Explicit model = no fallback.** A model asked for by name is the only one
+  that serves the turn; the model really served is verified, and the turn
+  fails clearly if it is unavailable. Without an explicit model, a Claude
+  usage limit fails over to Codex or NVIDIA-hosted models.
+- **Recorded usage limit, verified before it blocks.** A recorded Claude
+  limit is probed (one minimal call, at most every 5 minutes) before it
+  refuses or queues anything; when the quota is back, queues and wake-ups
+  restart at once. A "quota restored" button does the same by hand.
+- **Calibrated context.** A session is resumed only for the same task
+  (an answer to its question, a follow-up marked as such, a direct dialogue);
+  any other request starts a fresh session, the old one archived. A session
+  that grew too long restarts with a regenerated task brief.
+- **One turn at a time per agent, with a turn id on every log line.** A turn
+  lock per agent (the conductor excepted), `stderr` captured as structured
+  events, never raw bytes in the logs.
+- **Parallel tasks inside one agent ("lanes").** Besides its main checkout,
+  an agent can work in persistent git worktrees, one branch per task, merged
+  back in order (version and changelog computed at integration from a
+  fragment). Tasks that must not run together are held with a documented
+  reason. Default: two lanes per project.
+- **Swarms** *(switch)*. The tasks of one request for one agent are tracked
+  as a group, with a single final report to the conductor. Each member is an
+  ordinary task: its project's pipeline, each step's assigned model and
+  prompt are kept.
 - **Sub-agent isolation** from your global CLI config: project/local
-  settings only, no MCP servers, no slash commands.
+  settings only, no MCP server except the local permission server, no slash
+  commands. A new project is trusted and ready to run from its creation.
+
+### Questions, permissions and answers
+
+- **Question protocol.** An agent ends its turn with `NEEDS_USER_INPUT: …`
+  (for you) or `NEEDS_CHEF_INPUT: …` (for the conductor, relayed
+  automatically, the answer sent back to the agent). A question is kept
+  whole, shown as an excerpt with "read more", and can be marked answered
+  without relaunching the agent. A question stops waiting as soon as a new
+  turn of the same agent opens.
+- **Interactive permission requests.** A tool that isn't allowed pauses the
+  turn (5 min by default) and shows a 🔐 card with a countdown: allow once,
+  always allow (scoped rule, listed and revocable) or deny with a reason.
+  The overlay shows the full call (command, diff of a write), a risk tag and
+  a plain-language explanation built from the command itself; secrets are
+  masked.
+- **Permission denials explained.** A refusal is classified (tool not
+  granted, path outside the project, command refused by the CLI's safety
+  analysis); only the first kind offers "allow", and a handled refusal never
+  comes back.
+- **Automatic answer when you are away** *(switch in the dashboard)*. After
+  15 minutes without activity and 5 minutes of waiting, a designated model
+  may answer a pending question, pause or permission request in your place,
+  after an independent verification. Mandatory guardrails are always on
+  (money, secrets, sending or signing in your name, deletion without a way
+  back, publishing a private repository). A restore point is taken first,
+  every decision is listed on your return and can be undone, and a backlog
+  older than your last visit is never answered.
+- **"To review" you can clear.** Failures, stops by the conductor (shown as
+  such, with their reason, never as an alarm) and unread results can each be
+  marked seen. The acknowledgement is written to the log, so it survives a
+  restart and never starts a turn.
+
+### Queues and supervision
+
+- **Per-agent queue.** A message to a busy agent is queued (persisted)
+  instead of starting a second session. Each queued task opens a detail view,
+  can be edited while it waits, and the queue can be reordered by drag and
+  drop (or Alt+↑ / Alt+↓): the server runs it in that order. With lanes, a
+  queued task starts as soon as one lane can take it.
+- **Nothing queued is lost.** A task refused at launch goes back to the head
+  of the queue; an answer to a paused run goes before ordinary tasks; a queue
+  held by a lingering process is shown as held and reported after a delay,
+  never killed automatically.
+- **Honest states.** A process still alive after its result (a background
+  task) shows "running", never "ready"; a lane that works makes its agent
+  "running"; ghost results replayed by the CLI on resume are ignored
+  everywhere; red is reserved for a real incident (dead process, real stall).
+- **Conductor alerts** *(switch)*. A failed regression run, a process pause
+  nobody received, a stalled or dead turn each wake the conductor once.
+- **Fleet tools.** `fleet-status.mjs`, `queue.mjs`, `kill-stalled.mjs`
+  (records who stopped the turn and why), `resolve-question.mjs`,
+  `close-run.mjs`, `notify.mjs` (callbacks to the conductor, long summaries
+  by file).
+
+### Pipelines
+
+- **Nineteen pipelines** on the Models page, each drawn as a diagram of its
+  steps, loops and links: development (canonical TDD), discussion, routing
+  (the conductor's turn), incident, research, security audit, maintenance,
+  new project, data, writing, meeting minutes, images, video, audio,
+  operations, files, exploitation, design, and the memory graph.
+- **A model per step.** Each step and variant gets a model from a drop-down
+  grouped by provider (Anthropic, OpenAI via codex, NVIDIA, OpenRouter, local
+  tools such as ffmpeg or a local Whisper), filtered by capability (vision,
+  image generation, speech, video). Choices are saved with history.
+- **Dual model.** A step can have a principal and a second model: both run in
+  parallel, each in its own git worktree, then the principal reviews both
+  results and keeps the best of each.
+- **A prompt per model slot.** A specific prompt can be attached to the
+  principal, the second and the review of each step; it is added after the
+  step's own instructions, which keep priority. Suggested prompts can be
+  validated or refused one by one.
+- **Model suggestions** from a comparative study (versioned data file):
+  suggested principal, alternative, confidence and justification per step;
+  nothing changes until you apply.
+- **Mandatory pipelines.** On the projects put in service, every entry
+  (composer, direct message, Android app, CLI, wake-up, relay, terminal) runs
+  as a pipeline execution, never as a free turn. The pipeline is chosen by a
+  model, by meaning, **never by keywords**; an explicit prefix
+  (`/dev /complet /discussion…`) or flag still wins. If classification fails,
+  the request is kept and you are asked.
+- **Criteria checked in code.** The engine runs each step on its own model
+  and verifies the result itself (tests red then green, suite green, files
+  really produced, read-only steps unchanged, cited files really read…); a
+  refused attempt is rolled back.
+- **Full development** runs a TDD loop item by item, with a review and a
+  commit per item. Any defect found blocks the delivery and is reported at
+  once. A light mode handles small changes and escalates to full when the
+  change grows.
+- **Delivery by the program** *(switch)*: version bump, changelog entry
+  (with its reference line), requirement line, version mentions and commit
+  are written by code from the text the model provides; tests that read
+  release files run on the final tree before the commit.
+- **Pauses that state their cause.** Every pause says what happened and
+  offers only choices that act on that cause, each saying what it will do,
+  with one recommendation. Process pauses (limits, items set aside) can be
+  decided by the conductor *(switch)*; decisions that are yours stay yours.
+- **Failures that are not the model's fault.** Launch errors back off
+  progressively; infrastructure failures (expired login, usage limit,
+  refusal) hold the run and relaunch it automatically when the cause is gone.
+- **Generic and light pipelines** *(switches)*: typed operations (git push,
+  tag, install on a device, service restart… each with preconditions and its
+  effect read back, irreversible ones only with your exact words), file
+  handling done by code with a recycle folder, document editing, a one-turn
+  "exploitation" lane for small operational tasks, and a "design" pipeline
+  that takes real screenshots of the rendered screen (phone and desktop) and
+  has a vision model criticise them until no major issue remains.
+- **Media pipelines.** Images, video and audio steps verify the files
+  produced; the video pipeline has an editing mode driven by a reference,
+  with your validation of the editing plan and of the result.
+- **Routing (the conductor's turn).** Understand the request, split it into
+  titled unit tasks, classify each task on its own, then dispatch them. Tasks
+  ordered "after" another one are released mechanically when it really ends.
+  The conductor's own whitelisted actions are run by code, never delegated.
+  Lines starting with `TODO:` go straight to the TODO list, without a model.
+  Reports are never cut silently.
+- **Request registry.** Each request to the conductor is recorded with the
+  state of its tasks, reconciled from the logs, with commands to answer,
+  retry, fix or cancel.
+- **Pipeline gaps.** A request that fits no pipeline is reported with a
+  concrete proposal; accepting it adds the task locally.
+
+### Dashboard (web)
+
+- **Live viewer.** Vanilla JS + xterm.js, fed by Server-Sent Events from the
+  append-only stream-json logs: conductor thread, attention band, search,
+  briefing, a "Projects" status view, four colour palettes, adjustable text
+  size (85 % to 150 %), reduced-motion support, phone layout with the same
+  menu.
+- **Thread filter by agent.** A "Messages de" bar above the conductor thread
+  keeps only what belongs to the chosen agent (results, missions, questions,
+  relays, replies that take its result into account), decided on data, never
+  on words; the choice is remembered.
+- **Activity journal per agent.** A timeline of its turns: request, what it
+  did, commits, versions, URLs, outcome, duration, cost and model, built from
+  the logs with no LLM call. Each entry unfolds to the full request and
+  result; pipeline runs show their step timeline. The raw log is one click
+  away.
+- **Side panel** (full screen on a phone), with tabs:
+  - **TODO**: every agent's `TODO_LIST.md`, open items on top. An item opens
+    in an overlay; you can add your own notes, reject it, reorder items, send
+    it to the conductor to run it, or open a discussion about it. Only agents
+    tick their items (`scripts/todo.mjs`).
+  - **Git**: each agent's repository as a commit graph (branches, tags,
+    merges), read-only: the server only runs `git log`.
+  - **Release**: what is ready above the last published version, grouped by
+    release, leading to a release note you can copy or download.
+  - **Requests**: how each request to the conductor was split into tasks, and
+    the progress of each task, even detached.
+  - **Memory**: review of the knowledge-graph facts (below).
+- **Clickable identifiers.** Any identifier in a message (TODO item, pipeline
+  run, queue entry, commit, version, project, file, Models slot) is a link
+  that opens an explanation. A cited file opens in a viewer when it is inside
+  an allowed folder (also over Tailscale and from the app); text is always
+  served as plain text.
+- **HTML and Markdown output**, sanitised by an allow-list: a model's HTML
+  fragment can never leave its bubble.
+- **Attachments.** Images and videos (PNG, JPG, WEBP, GIF, MP4, WEBM, MOV,
+  MKV), up to 500 MB per file, by paste, drag and drop or file picker.
+- **Read-aloud of the conductor's replies.** Browser speech synthesis, local
+  and free: per-reply button, pause / stop bar, optional auto-read, voice and
+  speed settings.
+- **Discussion language.** A fixed discussion language (default, per project)
+  is injected into every prompt; a final answer in the wrong language is
+  detected and rephrased, with the original one click away. Code and
+  technical docs stay in English.
+- **Regression runs visible while they run**: stage, suites done, failures,
+  who launched it.
+- **API keys section.** NVIDIA and OpenRouter keys stored in the local
+  `.env`, with save, test and delete; a value is never returned or logged.
+- **Allowed project folders.** A project added from the dashboard must live
+  in an allowed folder (`I:\Dev` by default, list editable in the window).
+- **`/downloads` page** listing the Android builds and documents of your
+  projects, driven by a hot-reloaded `downloads.json`; builds register
+  themselves when published.
+
+### Memory (knowledge graph) *(switch)*
+
+- An index built by code from the configuration, decisions, requirement
+  register, changelog and run history, with verified provenance for every
+  fact and a list of contradictions and stale statements.
+- Optional extraction of links by a model: always proposed, never applied
+  without your review (validate, correct, expire, reject), never a duplicate,
+  and cut off automatically if too many proposals are wrong.
+- Queries from the command line (`scripts/kg.mjs`): project sheet, rules in
+  force, impact of a file, history of a Models slot, free port.
+
+### Tests, delivery and production
+
+- **Every user request becomes a test**, recorded in
+  [`docs/USER_REQUIREMENTS.md`](docs/USER_REQUIREMENTS.md); the same rule is
+  injected into every agent's prompt.
+- **Targeted regression during development**, selected deterministically
+  from the changed files; a delivery commit is refused by a git hook without
+  a green report on exactly the committed content.
+- **Full regression after the fact** *(switch)*, launched by the program
+  while you are inactive, never by an agent; a red run is bisected to the
+  faulty commit and a correction is requested once.
+- **One verification at a time per project** (suite lock), stale runs stop
+  as soon as the tested content changes, results are reused for an identical
+  tree.
+- **Development and production separated.** Production is frozen on a version
+  tag; a jump to a new tag is one command that checks the tests of the
+  development, tags a way back, fast-forwards and restarts when the fleet is
+  idle.
+
+### Android companion app (1.10.0)
+
+Kotlin + Jetpack Compose, following the dashboard feature by feature (the
+inventory, with what is still partial, is in
+[`docs/ANDROID-PARITY.md`](docs/ANDROID-PARITY.md)): fleet overview and live
+states, chat with the conductor (thread filter by agent, whole questions,
+attachments, pipeline choice), per-agent detail and journal, queue,
+permission requests, pause menus as buttons, automatic-answer switch,
+Projects view, pipeline runs, TODO, git graph, releases, requests, memory
+review, Models page, settings (language, text size), file viewer with video
+playback.
+
+### Security and remote access
+
+- **Network guard**: loopback and Tailscale only; writes coming from another
+  web origin are refused, as are WebSocket upgrades from another site.
+- **Remote browser.** A dedicated Chrome on another machine of the tailnet
+  can be driven through an SSH tunnel restricted to that single port and to
+  no command (`scripts/remote-browser.mjs`, setup scripts in `docs/rog/`).
+- See [Security](#security) for the details.
 
 ## Requirements
 
@@ -363,7 +489,7 @@ Further reading: [`docs/project-brief.md`](docs/project-brief.md),
 
 ```powershell
 node scripts/regression.mjs --targeted [--since <tag>]   # during development
-node scripts/regression.mjs --ref vX.Y.Z                 # full run on a tag, required before production
+node scripts/regression.mjs --ref vX.Y.Z                 # full run on a tag
 node scripts/regression.mjs --no-browser    # skip the Edge stage
 node scripts/regression.mjs --jobs 1        # suites one at a time (default: in parallel)
 node scripts/regression.mjs --compare before.json after.json --md report.md
@@ -384,11 +510,15 @@ node scripts/regression.mjs --compare before.json after.json --md report.md
 
 **Targeted** runs select, deterministically, the base suites plus the suites
 and stages that cover the changed files (a changed file covered by nothing
-triggers the full run). The **full** run is required before production. A git
-`pre-commit` hook (`node scripts/delivery-gate.mjs install-hook`) refuses a
-delivery commit (version changed) without a green report made on exactly the
-committed content; `node scripts/delivery-gate.mjs prod-check vX.Y.Z` checks
-a tag for production.
+triggers the full run). A git `pre-commit` hook
+(`node scripts/delivery-gate.mjs install-hook`) refuses a delivery commit
+(version changed) without a green report made on exactly the committed
+content. The **full** run can also be left to the program: with the
+`idleRegression` switch on, it is launched after the fact while the user is
+inactive, a red run is bisected to the faulty commit and a correction is
+requested. A jump to production is never blocked by a regression run: it only
+requires that the latest result of every test played during development is
+green.
 
 Each suite can also run alone, e.g. `node scripts/_test_tools_resolution.mjs`.
 `_test_readme_images.mjs` checks that every image of this README exists, is a
@@ -414,11 +544,14 @@ the before/after reports, so any regression is visible and revertible.
   continues in an independent clone (branch `dev`), whose live instance only
   runs in the test sandbox (`node scripts/regression.mjs --keep --no-suites
   --no-browser --port 7778`). Production moves by **jumps**: tag `vX.Y.Z` in
-  the dev, full green run on that tag, then
+  the dev, then
   `node scripts/prod-jump.mjs --tag vX.Y.Z --prod <production checkout>`
-  checks everything and prints the plan; `--apply` tags `prod-before-vX.Y.Z`
-  and fast-forwards (never restarts). Rollback: `git reset --hard
-  prod-before-vX.Y.Z`, restart, regression.
+  checks everything (production clean, no turn running, fast-forward, latest
+  development test results green) and prints the plan; `--apply` tags
+  `prod-before-vX.Y.Z` and fast-forwards; `--restart-when-idle` then restarts
+  the server once the fleet is idle and checks the version served. Rollback:
+  `git reset --hard prod-before-vX.Y.Z`, restart. Regression runs are never
+  launched in the production checkout.
 - **Android app**: from `android/`, `./gradlew assembleDebug` (JDK 17). The
   APK lands in `app/build/outputs/apk/debug/`. In the app, enter the server
   URL and, only if the token gate is on, the token. Details in
@@ -452,16 +585,22 @@ install paths and need adjusting; no automatic cleanup of `attachments/`.
 ## Security
 
 - **Network guard.** `scripts/network-guard.mjs` serves only loopback and
-  Tailscale addresses (HTTP and WebSocket); everything else gets `403`.
+  Tailscale addresses (HTTP, WebSocket and the SFTP port); everything else
+  gets `403`. A write request or a WebSocket upgrade whose `Origin` is
+  another site is refused.
   `ORCH_ALLOW_CIDRS` (server environment) can only add ranges. There is no
   port proxy.
 - **Token gate.** `TOKEN_GATE_ENABLED = false` in `server.js` is a
   deliberate choice behind the network guard. Set it to `true` to require
   the token from `.token` on every HTTP route and WebSocket upgrade, sent as
   `?token=<hex>` or the `X-Orchestrator-Token` header.
-- **Read-only views.** The TODO and git tabs have no write route: TODO lists
-  are written only by the agents (`scripts/todo.mjs`), and the git graph only
-  runs `git log`.
+- **Read-only views.** The git tab has no write route (the server only runs
+  `git log`). TODO lists are ticked only by the agents (`scripts/todo.mjs`);
+  from the dashboard you can only add your own notes, reorder, and reject an
+  item.
+- **Files.** A cited file is served only from an allowed folder, as plain
+  text or as a download; links, junctions and secrets are refused. A new
+  project must live in an allowed folder.
 - **Out of git**: `logs/`, `attachments/`, `builds/`, `.token`, `.env`,
   `secrets/`, `config.json` and UI screenshots. Logs embed file contents and
   conversation text; never sync them to a cloud folder.

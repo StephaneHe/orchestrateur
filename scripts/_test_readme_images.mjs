@@ -64,5 +64,33 @@ const sample = '![An overview](docs/a.png)\n<img src="docs/b.png" alt="Second on
 const parsed = readmeImages(sample);
 ok(parsed.length === 3 && parsed[0].src === 'docs/a.png' && parsed[1].alt === 'Second one' && parsed[2].src === 'https://example.org/c.png', 'markdown and <img> references are found');
 
+// User request 2026-11-13: « rajoutes une session de mise à jour du readme avec
+// la liste des features disponibles ». The README keeps a "Features" section
+// that lists what is available, grouped by area.
+console.log('feature list');
+const FEATURE_AREAS = ['Fleet and turns', 'Questions, permissions and answers', 'Queues and supervision', 'Pipelines',
+  'Dashboard (web)', 'Memory (knowledge graph)', 'Tests, delivery and production', 'Android companion app', 'Security and remote access'];
+export function featureSection(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex(l => l.trim() === '## Features');
+  if (start < 0) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex(l => /^## /.test(l));
+  const body = end < 0 ? rest : rest.slice(0, end);
+  return {
+    areas: body.filter(l => /^### /.test(l)).map(l => l.slice(4).trim()),
+    items: body.filter(l => /^- \*\*/.test(l)).length,
+    text: body.join('\n'),
+  };
+}
+const feat = featureSection(md);
+ok(!!feat, 'README has a "## Features" section');
+for (const a of FEATURE_AREAS) ok(!!feat && feat.areas.some(x => x.startsWith(a)), `feature area « ${a} »`);
+ok(!!feat && feat.items >= 40, `${feat ? feat.items : 0} features listed (≥ 40)`);
+ok(!!feat && /as of version \d+\.\d+\.\d+/.test(feat.text), 'the list says which version it describes');
+const noSection = featureSection('# x\n\n## Usage\n- **a**\n');
+const tiny = featureSection('## Features\n### One\n- **a.** x\n- plain\n## Next\n- **b**\n');
+ok(noSection === null && tiny.areas.join() === 'One' && tiny.items === 1, 'parser: section bounds, areas and bold items');
+
 console.log(`\n${pass} ok, ${fail} échec(s)`);
 process.exit(fail ? 1 : 0);

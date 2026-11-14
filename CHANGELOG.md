@@ -11,6 +11,27 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.179.1] - 2026-11-14
+
+User request of 2026-11-13: « rajoutes une session de mise à jour du readme
+avec la liste des features disponibles. ensuite seulement push ».
+
+### Changed
+
+- **README: list of the available features.** The "Features" section, last
+  written around 0.100.0, is rewritten from the code, this changelog and the
+  docs, as of server 0.179.1 and Android app 1.10.0. It is grouped by area
+  (fleet and turns; questions, permissions and answers; queues and
+  supervision; pipelines; dashboard; memory; tests, delivery and production;
+  Android app; security and remote access) and says which features are
+  delivered behind a switch that is off by default. The version line, the
+  tests, deployment and security sections follow today's rules (a jump to
+  production is one command and is never blocked by a regression run, the
+  full run can be left to the program during inactivity, cross-site writes are
+  refused, files are served from allowed folders only).
+- (tests) `_test_readme_images.mjs` also checks that the README keeps its
+  "Features" section, with every area and the version it describes.
+
 ## [0.179.0] - 2026-11-14
 
 User decisions of 2026-11-13 on the review (`docs/REVUE-FABLE-5.2.md` §5):
@@ -8706,6 +8727,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.179.1]: ./
 [0.179.0]: ./
 [0.178.0]: ./
 [0.2.0]: ./
