@@ -18,7 +18,8 @@
 //
 // Lock files live in `suiteLockDir()` (%TEMP%\orchestrateur-suite-locks, one
 // directory for the whole machine; ORCH_SUITE_LOCK_DIR for tests). A lock whose
-// pid is dead is taken over. Nothing is ever killed.
+// holder is gone is taken over: pid dead, or pid reused by a process started
+// after the lock was taken (`holderAlive`, 0.180.3). Nothing is ever killed.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -32,6 +33,47 @@ import { readTuningValues } from './pipeline-tuning.mjs';
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const safe = (s) => String(s || 'projet').replace(/[^A-Za-z0-9_.-]/g, '_');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+// A pid alone is not an identity: Windows reuses pids, and a live process that
+// merely got the dead holder's pid kept a waiter blocked 12 min (v0.180.0). The
+// holder necessarily started before it took the lock (`since`): a process with
+// that pid started later is someone else.
+const START_SLACK_MS = 2_000; // clock rounding between the OS start time and `since`
+const START_CACHE_MS = 30_000;
+const startCache = new Map();
+
+/** OS start time (ms) of `pid`, or null when it cannot be read (never guessed). Cached 30 s. */
+export function processStartMs(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  const c = startCache.get(n);
+  if (c && Date.now() - c.at < START_CACHE_MS) return c.ms;
+  let ms = null;
+  try {
+    const r = process.platform === 'win32'
+      ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${n} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', windowsHide: true, timeout: 15_000 })
+      : spawnSync('ps', ['-o', 'lstart=', '-p', String(n)], { encoding: 'utf8', timeout: 15_000 });
+    const v = r.status === 0 ? Date.parse(String(r.stdout || '').trim()) : NaN;
+    ms = Number.isFinite(v) ? v : null;
+  } catch { ms = null; }
+  startCache.set(n, { at: Date.now(), ms });
+  return ms;
+}
+
+/**
+ * Is the lock's holder still running? Its pid must be alive AND, when the OS
+ * tells it, that process must have started before the lock was taken. Unknown
+ * start time or lock without `since`: the pid alone decides (never takes over
+ * a lock on a doubt). Pure given `isAlive` and `startOf`.
+ */
+export function holderAlive(h, { isAlive = alive, startOf = processStartMs } = {}) {
+  if (!h || !isAlive(h.pid)) return false;
+  const since = Date.parse(h.since || '');
+  if (!Number.isFinite(since)) return true;
+  const start = startOf(h.pid);
+  if (start == null) return true;
+  return start <= since + START_SLACK_MS;
+}
 
 // ONE directory for the whole machine (not under a checkout's logs/): every runner
 // of every project, lane and checkout must see the same files, or neither the
@@ -77,11 +119,11 @@ function readHolder(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 /** Takes `file` (exclusive create); a dead holder's file is removed. Returns the live holder when busy, else null. */
-function tryTake(file, info) {
+function tryTake(file, info, liveness) {
   try { fs.writeFileSync(file, JSON.stringify(info), { flag: 'wx' }); return null; }
   catch {
     const h = readHolder(file);
-    if (h && !alive(h.pid)) { try { fs.rmSync(file, { force: true }); } catch { /* raced */ } return { retry: true }; }
+    if (h && !holderAlive(h, liveness)) { try { fs.rmSync(file, { force: true }); } catch { /* raced */ } return { retry: true }; }
     if (!h) { // being written, or garbage: only an old one is stale
       try { if (Date.now() - fs.statSync(file).mtimeMs > 10_000) fs.rmSync(file, { force: true }); } catch { /* raced */ }
       return { retry: true, who: '?' };
@@ -96,8 +138,9 @@ function tryTake(file, info) {
  * else `{reused:false, release(result)}`: the caller runs, then calls release —
  * with the JSON-serialisable result to leave for a waiter on the same tree.
  */
-export function acquireSuiteLock({ dir, project, label = project, who = 'inconnu', tree = '', key = '', full = false, maxFull = 1, pollMs = 500, repeatMs = 30_000, onWait = null }) {
+export function acquireSuiteLock({ dir, project, label = project, who = 'inconnu', tree = '', key = '', full = false, maxFull = 1, pollMs = 500, repeatMs = 30_000, onWait = null, startOf = processStartMs }) {
   fs.mkdirSync(dir, { recursive: true });
+  const liveness = { startOf };
   const info = { pid: process.pid, who, project, label, tree, since: new Date().toISOString() };
   const projFile = path.join(dir, `project-${safe(project)}.lock`);
   const lastFile = path.join(dir, `last-${safe(project)}.json`);
@@ -123,7 +166,7 @@ export function acquireSuiteLock({ dir, project, label = project, who = 'inconnu
 
   let waited = false;
   for (;;) {
-    const busy = tryTake(projFile, info);
+    const busy = tryTake(projFile, info, liveness);
     if (!busy) break;
     if (!busy.retry) { waited = true; say(busy, `(${busy.label || project}${busy.tree ? `, arbre ${String(busy.tree).slice(0, 8)}` : ''}, depuis ${String(busy.since || '').slice(11, 19)})`); }
     sleepSync(pollMs);
@@ -144,7 +187,7 @@ export function acquireSuiteLock({ dir, project, label = project, who = 'inconnu
       let got = null;
       for (;;) {
         let last = null;
-        for (const f of slots) { const b = tryTake(f, info); if (!b) { got = f; break; } if (!b.retry) last = b; }
+        for (const f of slots) { const b = tryTake(f, info, liveness); if (!b) { got = f; break; } if (!b.retry) last = b; }
         if (got) break;
         if (last) say(last, `(limite globale de ${slots.length} suite(s) complète(s), tenue pour ${last.label || last.project})`);
         sleepSync(pollMs);

@@ -11,6 +11,32 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.180.3] - 2026-11-14
+
+Two tooling defects reported by the chef and the review.
+
+### Fixed
+
+- (server) The « exact failure » handed to a fix step (Incident « corriger »,
+  Development « vert », and every red-suite reason) is a real failure only.
+  Run p-20261113T142948-efad77 looped 150 min: its suite was stopped by its
+  10 min timeout and printed only passing tests, and the last line of the
+  output (« ✔ … (1526.4209ms) ») was given as the failure to fix. The pause
+  diagnosis now reads the runner's report (`test-failures.mjs`: node --test
+  spec and TAP, pytest, unittest, gradle, dotnet), then a line that marks a
+  failure (✖, not ok, FAIL, ●, AssertionError, `E assert`), never a passing
+  line; node --test failures carry expected and actual values. With no
+  failure in the output, the new cause `no_failure` says so (timeout or not)
+  and recommends finding why the suite fails or never ends, instead of a
+  target. The step's reason (`suiteFailWhy`) lists the failing tests with
+  expected / actual, or states that none is named, without the raw tail of
+  passing tests.
+- (server) The suite lock no longer trusts the pid alone: a live process
+  that merely reused the dead holder's pid kept a run waiting 12 min
+  (v0.180.0). A holder must have started before it took the lock (`since`);
+  its start time is read from the OS (`processStartMs`, cached 30 s). Unknown
+  start time or a lock without `since`: the pid alone decides, as before.
+
 ## [0.180.2] - 2026-11-14
 
 A-posteriori full regression red on 4f02baf (two suites); the bisection named
@@ -8842,6 +8868,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.180.3]: ./
 [0.180.2]: ./
 [0.180.1]: ./
 [0.180.0]: ./

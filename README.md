@@ -4,7 +4,7 @@ A local Windows dashboard where one "conductor" AI session pilots a fleet of
 headless coding agents, one per project, with a live web viewer and an
 Android companion app.
 
-`version 0.180.2` · `license MIT` · `platform Windows 10/11` · `Node.js ≥ 20` · `Android 10+ (companion)`
+`version 0.180.3` · `license MIT` · `platform Windows 10/11` · `Node.js ≥ 20` · `Android 10+ (companion)`
 
 > **Status: active, personal project.** Built and used daily on a single
 > Windows machine. Pre-1.0: internal APIs and file formats can still change
@@ -62,7 +62,7 @@ same isolated instance, stopped at the end).
 
 ## Features
 
-What is available as of version 0.180.2 (server) and 1.10.0 (Android app),
+What is available as of version 0.180.3 (server) and 1.10.0 (Android app),
 grouped by area. Items marked *(switch)* are delivered but off by default:
 they are turned on per project or for the whole fleet with
 `scripts/pipeline-enforce.mjs`, without redeploying. The full history is in

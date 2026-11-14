@@ -913,6 +913,7 @@
         "_test_chef_process_pauses.mjs",
         "_test_limit_pause_cause.mjs",
         "_test_delivery_red_cause.mjs",
+        "_test_no_invented_failure.mjs",
         "_test_chef_pause_relay.mjs",
         "_test_chef_alerts.mjs",
         "_test_typed_operations.mjs",
@@ -926,7 +927,8 @@
         "_test_interface.mjs",
         "_test_pipeline_corpus.mjs",
         "_test_pipeline_speed.mjs",
-        "_test_suite_lock.mjs"
+        "_test_suite_lock.mjs",
+        "_test_suite_lock_pid_reuse.mjs"
       ],
       "uses": [
         {
@@ -973,6 +975,7 @@
             "_test_model_reco.mjs",
             "_test_model_routing.mjs",
             "_test_no_escalate.mjs",
+            "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_orphaned_run.mjs",
             "_test_pipeline_catalog.mjs",
@@ -1179,6 +1182,7 @@
             "_test_model_reco.mjs",
             "_test_model_routing.mjs",
             "_test_no_escalate.mjs",
+            "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_orphaned_run.mjs",
             "_test_pipeline_catalog.mjs",

@@ -30,6 +30,7 @@
 // ============================================================================
 
 import path from 'node:path';
+import { parseTestOutput, expectedActualText } from './test-failures.mjs';
 import { gateOptions } from './video-montage.mjs';
 import { gateOptions as interfaceGateOptions, GATE_LIMIT as INTERFACE_GATE } from './interface.mjs';
 
@@ -49,7 +50,11 @@ const PY_PKG_RE = /(?:ModuleNotFoundError|ImportError): No module named ['"]?([\
 const ENOENT_RE = /ENOENT[^\n]*?['"]([^'"\n]+)['"]|No such file or directory:? ['"]?([^'"\n]+?)['"]?(?:\n|$)|FileNotFoundError[^\n]*?['"]([^'"\n]+)['"]/;
 const TEST_FILE_RE = /(^|[\\/])(tests?|__tests__|spec)[\\/]|[._-](test|spec)\.[a-z]+$|^test_[\w-]+\.py$|[\\/]test_[\w-]+\.py$|Test\.(kt|java)$/i;
 const TEST_SELF_ERROR_RE = /\b(SyntaxError|ReferenceError|IndentationError|NameError)\b[^\n]*/;
-const ASSERT_RE = /(AssertionError[^\n]*|assert(?:ion)? failed[^\n]*|Expected[^\n]*|expected[^\n]*(?:to|but)[^\n]*|✖[^\n]*|FAIL[^\n]*|not ok \d+[^\n]*|E\s+assert[^\n]*)/;
+// A line that marks a failure (trimmed). « expected … to » alone is not one: a
+// passing test's title may say it.
+const FAILURE_LINE_RE = /^(?:● |AssertionError\b|assert(?:ion)? failed\b|✖ |not ok \d+|FAIL(?:ED)?\b|E\s+assert\b)/;
+// A line that reports a PASSING test: never an « exact failure ».
+const PASSED_LINE_RE = /^\s*(?:✔|ok \d+\b|PASS(?:ED)?\b|\[\s*OK\s*\])/;
 
 const clean = (s, n = 220) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 const firstLine = (s) => String(s || '').split('\n').map(l => l.trim()).find(Boolean) || '';
@@ -64,6 +69,7 @@ export const CAUSE_KINDS = Object.freeze({
   no_test: 'aucun test n’a été écrit ni modifié',
   test_wrong: 'le test lui-même est en erreur (syntaxe, nom inconnu), pas le code testé',
   code_wrong: 'le code ne fait pas encore passer le test (assertion en échec)',
+  no_failure: 'la suite de tests s’arrête en erreur sans nommer aucun test en échec (délai dépassé, processus arrêté, sortie sans échec)',
   no_change: 'l’étape n’a modifié aucun fichier',
   missing_sections: 'le compte rendu de l’étape n’a pas les sections exigées',
   scope_violation: 'l’étape a modifié des fichiers qu’elle n’a pas le droit de toucher',
@@ -151,9 +157,28 @@ export function readTestOutput(out) {
     if (inTest) return { kind: 'test_wrong', file: inTest.file, at: inTest.line, line: clean(m[0]) };
     return { kind: 'code_wrong', line: clean(m[0]) };
   }
-  // node --test prints a « ✖ failing tests: » header before the failures themselves.
-  if ((m = ASSERT_RE.exec(text.replace(/^\s*✖\s*failing tests:?\s*$/gim, '')))) return { kind: 'code_wrong', line: clean(m[1]) };
-  return { kind: 'code_wrong', line: clean(text.split('\n').filter(l => l.trim()).slice(-1)[0] || '') };
+  // A REAL failure only (run p-20261113T142948-efad77: a suite stopped by its
+  // timeout printed only ✔ lines, and its last one was handed to the fix step as
+  // « the exact failure », 150 min in a loop). The runners' own reports first
+  // (test-failures.mjs), then a line that marks a failure; never a passing line.
+  const f = parseTestOutput(text);
+  if (f.kind === 'tests' && f.failed.length) {
+    const first = f.failed[0];
+    const n = f.counts?.failed ?? f.failed.length;
+    return { kind: 'code_wrong', line: clean(failureText(first), 300), failures: f.failed.slice(0, 5).map(x => clean(failureText(x), 300)), failed: n,
+      ...(first.expected != null ? { expected: first.expected } : {}), ...(first.actual != null ? { actual: first.actual } : {}) };
+  }
+  const line = text.split('\n').map(l => l.trim()).find(l => FAILURE_LINE_RE.test(l) && !PASSED_LINE_RE.test(l) && !/^✖\s*failing tests:?$/i.test(l));
+  if (line) return { kind: 'code_wrong', line: clean(line) };
+  // No failing test in the output: said as such, never a target made up.
+  return { kind: 'no_failure', line: '', reason: f.kind === 'not-run' ? f.reason : null, tail: f.tail.filter(l => !PASSED_LINE_RE.test(l)).slice(-3) };
+}
+
+/** One failed test in one line: its runner line (or name), first error line, expected and actual. */
+function failureText(t) {
+  const ea = expectedActualText(t);
+  const err = t.error && !(t.raw || '').includes(t.error) ? ` — ${t.error}` : '';
+  return `${t.raw || `✖ ${t.name}`}${err}${ea ? ` — ${ea}` : ''}`;
 }
 
 /** A provider message read by the code (auth, limit, refusal, unknown model, outage). */
@@ -342,13 +367,23 @@ export function diagnosePause(input = {}) {
   // 2. Test output.
   const t = readTestOutput(input.testOutput || (/la suite échoue/i.test(motif) ? why : ''));
   if (t) {
-    ev.push({ source: 'sortie des tests', text: t.line });
+    if (t.line) ev.push({ source: 'sortie des tests', text: t.line });
     if (t.kind === 'env_disk') return out('env_disk', `Les tests échouent parce que le disque est plein (${t.line}).`);
     if (t.kind === 'env_port') return out('env_port', `Les tests échouent parce que le port ${t.port || '(voir la sortie)'} est déjà occupé par un autre processus (${t.line}).`, { port: t.port });
     if (t.kind === 'network') return out('network', `Les tests échouent à cause du réseau ou d’un service distant injoignable (${t.line}), pas d’un test cassé.`);
     if (t.kind === 'env_dependency') return out('env_dependency', `Les tests échouent parce que la dépendance « ${t.package} » n’est pas installée (${t.line}).`, { package: t.package, ecosystem: t.ecosystem });
     if (t.kind === 'missing_file') return withRepeat(out('missing_file', `Les tests échouent parce que le fichier \`${t.file}\` est introuvable (${t.line}).`, { file: t.file }), input);
     if (t.kind === 'test_wrong') return withRepeat(out('test_wrong', `Le test lui-même est en erreur (${t.line}, dans \`${t.file}${t.at ? `:${t.at}` : ''}\`), pas le code qu’il vérifie.`, { file: t.file }), input);
+    if (t.kind === 'no_failure' && (input.limit === 'green' || /la suite échoue/i.test(motif))) {
+      const ts = input.test || {};
+      const timedOut = !!ts.timedOut || (ts.code === null && /code null/.test(motif));
+      const mins = ts.ms ? ` (arrêtée après ${Math.round(ts.ms / 60_000)} min)` : '';
+      ev.push({ source: 'sortie des tests', text: timedOut ? 'délai dépassé, aucun test en échec dans la sortie' : `aucun test en échec dans la sortie${t.reason ? ` (${t.reason})` : ''}` });
+      return withRepeat(out('no_failure', timedOut
+        ? `La suite de tests n’a pas fini dans son délai${mins} : elle a été arrêtée sans qu’aucun test soit en échec dans sa sortie. Il n’y a donc pas d’échec précis à corriger ; ce qu’il faut trouver, c’est pourquoi elle ne se termine pas (un test qui ne finit pas, un processus ou un serveur resté ouvert, une suite devenue trop lente).`
+        : `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.`,
+      { failure: null, timedOut }), input);
+    }
     if (input.limit === 'green' || /la suite échoue encore/i.test(motif)) return withRepeat(out('code_wrong', `Le code ne fait pas encore passer le test${input.item?.text ? ` « ${clean(input.item.text, 80)} »` : ''} : ${t.line || 'la suite reste rouge'}.`, { failure: t.line }), input);
   }
 
@@ -503,6 +538,13 @@ export function smartMenu(d, ctx = {}) {
         { message: `CORRIGER LE CODE : ${d.cause} Pars de cet échec exact, lis la fonction en cause, et fais la plus petite modification qui le fait passer.` });
       if (d.repeated) approach('repartir de l’écart exact (valeur attendue contre valeur obtenue), écrire dans l’artefact l’hypothèse de cause AVANT de modifier, et ne modifier que la fonction en cause.');
       rec = d.repeated ? ['changer d’approche', 'la même correction a échoué à chaque essai : la refaire échouerait encore.'] : ['corriger le code', 'l’échec est précis : le donner tel quel à l’étape agit sur la cause.'];
+      break;
+    case 'no_failure':
+      // No failing test to hand over: the step is told so, never given a passing line as its target.
+      add('changer d’approche', `je relance « ${step} » en lui disant qu’aucun test n’est en échec dans la sortie${d.timedOut ? ' (la suite a été arrêtée à son délai)' : ''} : elle lance d’abord elle-même la suite, ${d.timedOut ? 'repère le test qui ne se termine pas (ou ce qui reste ouvert)' : 'établit pourquoi la commande échoue'}, l’écrit dans l’artefact, puis corrige cette cause.`,
+        { message: `AUCUN ÉCHEC PRÉCIS (décision prise à la pause, cause : ${d.cause}) — ne cherche pas à « faire passer » un test nommé : aucun ne l’est. Lance la suite toi-même${d.timedOut ? ' (fichier par fichier si besoin, avec un délai) pour trouver le test qui ne se termine pas ou le processus resté ouvert' : ' et lis sa sortie complète pour trouver pourquoi la commande échoue'}, écris cette cause dans l’artefact AVANT de modifier, puis corrige-la.` });
+      if (d.timedOut) add('relancer l’étape', `je relance « ${step} » telle quelle : utile seulement si la machine était chargée pendant le passage des tests.`);
+      rec = ['changer d’approche', 'la sortie ne nomme aucun test en échec : une correction « à l’aveugle » tournerait en boucle ; il faut d’abord trouver ce qui fait échouer ou bloquer la suite.'];
       break;
     case 'no_change':
       add('changer d’approche', `je relance « ${step} » avec une autre méthode : désigner d’abord dans l’artefact le fichier et la fonction à modifier, d’après l’erreur du test, puis les modifier réellement.`,

@@ -56,6 +56,17 @@ export function missingPaths(text) {
 
 const push = (list, seen, t) => { const k = `${t.name}\u0000${t.file || ''}`; if (seen.has(k) || list.length >= MAX_TESTS * 5) return; seen.add(k); list.push(t); };
 
+// assert's error object, printed by node --test (spec: `actual: 2,`; TAP YAML: `actual: 2`).
+const ACTUAL_RE = /^\s*actual:\s*(.+?),?\s*$/;
+const EXPECTED_RE = /^\s*expected:\s*(.+?),?\s*$/;
+
+/** Expected and actual values of one failure, read in its block of lines. */
+function expectedActual(block) {
+  const pick = (re) => { for (const l of block) { const m = re.exec(l); if (m) return clip(m[1], 160); } return null; };
+  const expected = pick(EXPECTED_RE), actual = pick(ACTUAL_RE);
+  return { ...(expected != null ? { expected } : {}), ...(actual != null ? { actual } : {}) };
+}
+
 function parseNode(lines) {
   const failed = [], seen = new Set();
   let total = null, fail = null, pass = null, found = false;
@@ -69,8 +80,12 @@ function parseNode(lines) {
       if (at) { file = `${at[1]}:${at[2]}`; continue; }
       const m = /^\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(lines[i]);
       if (m) {
-        const err = (lines[i + 1] || '').trim();
-        push(failed, seen, { name: m[1], file, error: err ? clip(err, 160) : null });
+        // The failure's own lines: up to the next failure, its location, or the summary.
+        let end = i + 1;
+        while (end < lines.length && !/^\s*(✖ |test at |ℹ tests )/.test(lines[end])) end++;
+        const block = lines.slice(i + 1, end);
+        const err = (block.find(l => l.trim()) || '').trim();
+        push(failed, seen, { name: m[1], raw: lines[i].trim(), file, error: err ? clip(err, 160) : null, ...expectedActual(block) });
         file = null;
       }
     }
@@ -81,15 +96,15 @@ function parseNode(lines) {
     if (!m) continue;
     found = true;
     if (sec >= 0) continue;
-    let parent = false, file = null, error = null;
-    for (let j = i + 1; j < Math.min(lines.length, i + 40); j++) {
+    let parent = false, file = null, error = null, j = i + 1;
+    for (; j < Math.min(lines.length, i + 40); j++) {
       const l = lines[j];
       if (/^\s*\.\.\.\s*$/.test(l)) break;
       if (/failureType: 'subtestsFailed'/.test(l)) parent = true;
       const loc = /location: '(.+?):(\d+):\d+'/.exec(l); if (loc) file = `${loc[1].replace(/\\\\/g, '\\')}:${loc[2]}`;
       const er = /^\s*error: '(.*)'\s*$/.exec(l); if (er) error = clip(er[1], 160);
     }
-    if (!parent) push(failed, seen, { name: m[2], file, error });
+    if (!parent) push(failed, seen, { name: m[2], raw: lines[i].trim(), file, error, ...expectedActual(lines.slice(i + 1, j)) });
   }
   for (const l of lines) {
     let m;
@@ -232,12 +247,18 @@ export function describeFailures(f) {
   return `échec sans test identifié${f.tail?.length ? ` — dernières lignes : ${f.tail.slice(-3).join(' | ')}` : ''}${miss}`;
 }
 
+/** « attendu …, obtenu … » of one failed test, or '' when the runner did not print them. */
+export function expectedActualText(t) {
+  const parts = [t?.expected != null ? `attendu ${t.expected}` : '', t?.actual != null ? `obtenu ${t.actual}` : ''].filter(Boolean);
+  return parts.join(', ');
+}
+
 /** Detailed lines (each failed test with its place and first error line, or the tail). */
 export function failureLines(f, { max = 10, indent = '' } = {}) {
   if (!f || f.kind === 'passed') return [];
   const L = [];
   if (f.kind === 'tests') {
-    for (const t of f.failed.slice(0, max)) L.push(`${indent}- ${t.name}${t.file ? ` (${t.file})` : ''}${t.error ? ` — ${t.error}` : ''}`);
+    for (const t of f.failed.slice(0, max)) { const ea = expectedActualText(t); L.push(`${indent}- ${t.name}${t.file ? ` (${t.file})` : ''}${t.error ? ` — ${t.error}` : ''}${ea ? ` — ${ea}` : ''}`); }
     const more = (f.failed.length - Math.min(max, f.failed.length)) + (f.truncated || 0);
     if (more > 0) L.push(`${indent}- … et ${more} autre(s)`);
   } else for (const l of (f.tail || []).slice(-max)) L.push(`${indent}| ${l}`);

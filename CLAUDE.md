@@ -994,7 +994,10 @@ ciblées d'un même projet, couloirs 0 et 1, le 30/10 à 00:34).
   `regression.mjs`, balayage a posteriori et copie propre passent par là
   (`regression.mjs` charge le module dynamiquement et s'en passe s'il est
   absent d'une copie partielle des scripts).
-  Verrou rendu à la sortie, repris si le PID est mort ; rien n'est jamais tué.
+  Verrou rendu à la sortie, repris si le PID est mort, ou réutilisé par un
+  processus démarré après la prise du verrou (`holderAlive`, heure de démarrage
+  lue au système, 0.180.3 ; illisible = PID seul) ; rien n'est jamais tué.
+  Recette : `_test_suite_lock_pid_reuse.mjs`.
 - **Par projet** : toute exécution de la commande de tests (étapes et livraison
   du moteur par `runTestCommand`, `regression.mjs`, balayage a posteriori
   `idle-regression-runner.mjs`, `clean-copy-check.mjs`) prend le verrou. Une
@@ -3752,6 +3755,13 @@ intelligent ».
   livraison soit du programme ou du model : « confier au model », puis
   « changer d'approche » (anti-boucle, mention périmée et suite rouge = même
   cause). Recette : `_test_delivery_red_cause.mjs`.
+- **L'échec transmis est un vrai échec** (0.180.3, exécution
+  p-20261113T142948-efad77 en boucle sur une ligne ✔) : `readTestOutput` lit
+  le rapport du lanceur (`parseTestOutput` de `test-failures.mjs`, attendu /
+  obtenu), puis une ligne d'échec (✖, not ok, FAIL, ●, AssertionError), jamais
+  une ligne réussie ; aucun échec ⇒ cause `no_failure` (délai dépassé dit), pas
+  de cible. Le motif d'une suite rouge passe par `suiteFailWhy` du moteur.
+  Recette : `_test_no_invented_failure.mjs`.
 - Rejeu des vraies pauses (lecture seule) : `node scripts/pause-replay.mjs
   --logs <dossier> [--md <fichier>]` (sortie hors dépôt : noms de projets).
 - Recette : `_test_smart_pause.mjs` (vrais cas `tests/pause-cases.json`,

@@ -73,6 +73,7 @@ import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { hasVersionLinks, missingVersionLink } from './changelog-links.mjs';
 import { cachedSuite } from './suite-cache.mjs';
 import * as Rework from './aside-rework.mjs';
+import { parseTestOutput, failureLines } from './test-failures.mjs';
 import * as CodePrinciples from './code-principles.mjs';
 import * as Exploit from './exploitation.mjs';
 import * as Design from './design.mjs';
@@ -553,6 +554,25 @@ function runCommand(cwd, command, env, timeoutMs = TEST_TIMEOUT_MS, tick = null)
   const r = spawnSync(command, { cwd, shell: true, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env, maxBuffer: 32 * 1024 * 1024 });
   const out = `${r.stdout || ''}${r.stderr || ''}`;
   return { ok: r.status === 0, code: r.status, out: out.slice(-12_000), ms: Date.now() - t0, timedOut: r.error?.code === 'ETIMEDOUT' };
+}
+
+/**
+ * Reason of a red suite, as handed to the next attempt and to the diagnosis:
+ * the failing tests (expected, actual) read from the runner's report, or the
+ * plain statement that none is named — never the raw tail, whose last lines
+ * may be PASSING tests (run p-20261113T142948-efad77: a suite stopped by its
+ * timeout, only ✔ lines, taken for « the exact failure » 150 min in a loop).
+ */
+export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
+  const f = parseTestOutput(t?.out || '', { code: t?.code ?? null });
+  const stop = t?.timedOut ? `, arrêtée à son délai après ${Math.round((t.ms || 0) / 60_000)} min` : '';
+  const first = `${head} (${cmd}${code ? `, code ${t?.code}` : ''}${stop}) :`;
+  if (f.kind === 'tests' && f.failed.length) return [first, `${f.counts?.failed ?? f.failed.length} test(s) en échec :`, ...failureLines(f, { max: 8 })].join('\n');
+  const none = t?.timedOut
+    ? 'aucun test en échec dans la sortie : la suite n’a pas fini dans son délai (un test qui ne se termine pas, un processus resté ouvert, une suite trop lente). Il n’y a pas d’échec précis à corriger.'
+    : `aucun test en échec nommé dans la sortie${f.reason ? ` (${f.reason})` : ''}.`;
+  const tail = f.tail.filter(l => !/^\s*(?:✔|ok \d+\b|PASS(?:ED)?\b)/.test(l)).slice(-8);
+  return [first, none, ...(tail.length ? ['Dernières lignes de la sortie (hors tests réussis) :', ...tail] : [])].join('\n');
 }
 
 /**
@@ -2979,7 +2999,7 @@ function checkCatalogCriteria(ctx, step, before, after) {
     if (ctx.cfg.testCommand && changed.length && !ctx.suiteRedAtStart) {
       for (let i = 0; i < (c.suiteTwice ? 2 : 1); i++) {
         const t = runTestCommand(ctx, cwd, ctx.cfg.testCommand);
-        if (!t.ok) return fail(`la suite échoue${c.suiteTwice ? ` (passage ${i + 1}/2)` : ''} (${ctx.cfg.testCommand}, code ${t.code}) :\n${t.out.slice(-1500)}`, { test: t });
+        if (!t.ok) return fail(suiteFailWhy(`la suite échoue${c.suiteTwice ? ` (passage ${i + 1}/2)` : ''}`, ctx.cfg.testCommand, t), { test: t });
       }
     }
   }
@@ -3220,7 +3240,7 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
   if (!Speed.failureCites(cwd, tests, red.out)) return { ok: false, why: `sans le code, la suite échoue, mais l’échec ne cite pas le test de l’item (cause sans rapport ? sortie : ${redRef})`, changed, test: red };
   // GREEN: the step's code back, every test must pass.
   const green = runSuite(ctx);
-  if (!green.ok) return { ok: false, why: `la suite échoue avec le code de l’étape (${cfg.testCommand}, code ${green.code}) :\n${green.out.slice(-1500)}`, changed, test: green };
+  if (!green.ok) return { ok: false, why: suiteFailWhy('la suite échoue avec le code de l’étape', cfg.testCommand, green), changed, test: green };
   return { ok: true, changed, test: green, red: { code: red.code, ms: red.ms, file: redRef, ...(red.targeted ? { targeted: red.targeted } : {}) }, ...extra };
 }
 
@@ -3347,7 +3367,7 @@ function checkCriteria(ctx, step, before, after) {
     const touched = [...tests.keys()].filter(f => after.get(f) !== tests.get(f));
     if (touched.length) return { ok: false, why: `fichiers de test modifiés (interdit à cette étape) : ${touched.slice(0, 8).join(', ')}`, changed };
     const t = runSuite(ctx);
-    if (!t.ok) return { ok: false, why: `la suite échoue encore (${cfg.testCommand}, code ${t.code}) :\n${t.out.slice(-1500)}`, changed, test: t };
+    if (!t.ok) return { ok: false, why: suiteFailWhy('la suite échoue encore', cfg.testCommand, t), changed, test: t };
     return { ok: true, changed, test: t };
   }
   if (step.id === 'refactor') {
@@ -3415,7 +3435,7 @@ function checkCriteria(ctx, step, before, after) {
     if (leaked.length) return { ok: false, why: `fichiers locaux commités (jamais livrés) : ${leaked.slice(0, 6).join(', ')}`, changed };
     if (cfg.requirements && !diffNames.includes(cfg.requirements)) return { ok: false, why: `${cfg.requirements} : pas de ligne pour cette demande`, changed };
     const t = runSuite(ctx);
-    if (!t.ok) return { ok: false, why: `la suite échoue après la livraison (${cfg.testCommand}) :\n${t.out.slice(-1500)}`, changed, test: t };
+    if (!t.ok) return { ok: false, why: suiteFailWhy('la suite échoue après la livraison', cfg.testCommand, t, { code: false }), changed, test: t };
     if (cfg.buildCommand) {
       const b = runCommand(cwd, cfg.buildCommand, ctx.testEnv, testTimeoutMs(cfg));
       if (!b.ok) return { ok: false, why: `le build échoue (${cfg.buildCommand}) :\n${b.out.slice(-1500)}`, changed };
@@ -4148,7 +4168,7 @@ export async function runPipeline(o) {
     if (!launched) return finish({ code: 1, isError: true, result: `✕ ${projectName} — la demande doit passer en Développement (${b.why}), mais son lancement a échoué. ${undone ? `Les ${undone} fichier(s) modifié(s) ont été remis à l’état d’avant.` : 'Rien n’a été modifié.'} Relancez-la avec /dev.` });
     return finish({ code: 0, result: `↪ ${projectName} — demande confiée au Développement : elle sort de la voie légère « Exploitation » (${byWhat}) — ${b.why}.\n\n- ${undone ? `${undone} fichier(s) modifié(s) par la voie légère remis à l’état d’avant` : 'rien n’avait été modifié dans le projet'} ;\n- la même demande est relancée avec le pipeline Développement, en file derrière ce tour${callbackTo ? ` (compte rendu à ${callbackTo})` : ''}.${b.out ? `\n\nSortie de la suite :\n\`\`\`\n${b.out.slice(-800)}\n\`\`\`` : ''}` });
   };
-  const pauseForLimit = async ({ limit, value, step, why, lastOutput, codeDelivery = null }) => {
+  const pauseForLimit = async ({ limit, value, step, why, lastOutput, lastTest = null, codeDelivery = null }) => {
     const its = parseItems(readArtefact(ctx, 'tests.md') || '');
     const left = its.filter(i => !i.done);
     const itemTxt = ctx.item ? ` pour le test « ${ctx.item.text} »` : '';
@@ -4186,7 +4206,7 @@ export async function runPipeline(o) {
     const canAccept = limit === 'review' || (limit === 'items_blocked' && (state.aside || []).some(a => a.limit === 'review'));
     const defects = limit === 'review' ? String(why || '').replace(/^la revue relève encore\s*:\s*/i, '').split(/\s*;\s*/).filter(Boolean) : [];
     return pauseWith({ limit, what: M.what, notice,
-      input: { step, why, testOutput: lastOutput, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
+      input: { step, why, testOutput: lastOutput, test: lastTest ? { code: lastTest.code ?? null, timedOut: !!lastTest.timedOut, ms: lastTest.ms || null } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
         written: limit === 'item_tests' ? value : undefined, defects, codeDelivery,
         aside: (state.aside || []).map(a => ({ group: a.group, limit: a.limit, reason: ASIDE_WORDS[a.limit] || a.limit, why: plainWhy(a.why) })),
         extra: { rounds: value, duration: fmtDur(limits.runMs) } },
@@ -5234,7 +5254,7 @@ export async function runPipeline(o) {
         // An item's own step (4a/4b/4c, its Review) stops only that item.
         const g = ctx.reviewScope ? ctx.reviewScope.group : ctx.item && ['rouge', 'vert', 'refactor'].includes(step.id) ? groupOf(ctx.item) : step.id === 'vert' && state.fixGroup != null ? state.fixGroup : null;
         if (state.itemDelivery && g != null && setAside(g, limit, r.rec.why)) continue steps;
-        return pauseForLimit({ limit, value: attempt, step, why: r.rec.why, lastOutput: r.crit?.test?.out, codeDelivery: r.rec.codeDelivery || null });
+        return pauseForLimit({ limit, value: attempt, step, why: r.rec.why, lastOutput: r.crit?.test?.out, lastTest: r.crit?.test || null, codeDelivery: r.rec.codeDelivery || null });
       }
     }
     // Exploitation (0.141.0): handed over to the Development, or paused for the user's authorization.
