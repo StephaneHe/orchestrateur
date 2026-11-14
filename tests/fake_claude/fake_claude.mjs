@@ -768,6 +768,8 @@ function catalogStep(text, step, artefact, bad, w, once) {
   try { spec0 = JSON.parse(process.env.FAKE_PIPE_JSON || '{}')[step] || {}; } catch { /* ignored */ }
   const designKind = (/^DESIGN=(\S+)/m.exec(text) || [])[1];
   if (designKind) return designStep(text, designKind, step, artefact, w);
+  const interfaceKind = (/^INTERFACE=(\S+)/m.exec(text) || [])[1];
+  if (interfaceKind) return interfaceStep(text, interfaceKind, step, artefact, w);
   // Exploitation (0.141.0): spec.commands = [{command, output}] are logged as Bash
   // tool uses of the turn (the proofs the engine looks for); spec.artefact alone
   // writes the artefact without touching the project (an operations task).
@@ -922,6 +924,62 @@ function designStep(text, kind, step, artefact, w) {
     { gravite: bad === 'gravite' ? 'grave' : 'P3', probleme: 'ombre des boutons un peu forte', correction: 'adoucir l’ombre' }] }));
   if (bad === 'missing') ecrans.pop();
   w(artefact, JSON.stringify({ ecrans, critere_arret: 'plus aucun P1 ni P2', arret: bad === 'arret' ? true : k === 0 }, null, 2));
+}
+
+// Interface pipeline (0.180.0). « INTERFACE=maquette »: one static page per screen
+// of FAKE_INTERFACE_FLOWS ("gerer:liste,liste-vide;consulter:detail" by default)
+// under MAQUETTE_DIR, and maquette.json; FAKE_INTERFACE_BAD=external|orphan breaks
+// the mockup once. « INTERFACE=decision »: FAKE_INTERFACE_DECISION="corriger,valider"
+// = the successive decisions taken in the user's place. « INTERFACE=realisation »:
+// writes site/<screen>.html for each screen of the flow named by « PARCOURS= »
+// (FAKE_INTERFACE_SKIP_SCREEN=<id> leaves one out; FAKE_INTERFACE_TOUCH_TEST=<file>
+// edits a test). Counters in FAKE_DESIGN_STATE; FAKE_DESIGN_LOG gets
+// {step, kind, images, flow?} for each turn.
+function interfaceStep(text, kind, step, artefact, w) {
+  let st = {};
+  const sf = process.env.FAKE_DESIGN_STATE;
+  if (sf) { try { st = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch { /* first call */ } }
+  const save = () => { if (sf) fs.writeFileSync(sf, JSON.stringify(st)); };
+  const flowId = (/^PARCOURS=(\S+)/m.exec(text) || [])[1] || null;
+  if (process.env.FAKE_DESIGN_LOG) fs.appendFileSync(process.env.FAKE_DESIGN_LOG, `${JSON.stringify({ step, kind, images: IMAGE_COUNT, ...(flowId ? { flow: flowId } : {}), remarks: /remarques-maquette\.md/.test(text) })}\n`);
+  const flows = String(process.env.FAKE_INTERFACE_FLOWS || 'gerer:liste,liste-vide;consulter:detail').split(';').filter(Boolean)
+    .map(x => { const [id, list] = x.split(':'); return { id, titre: `Parcours ${id}`, ecrans: list.split(',').filter(Boolean) }; });
+  if (kind === 'maquette') {
+    const dir = (/^MAQUETTE_DIR=(.+)$/m.exec(text) || [])[1].trim();
+    let bad = null;
+    if (process.env.FAKE_INTERFACE_BAD && !st.interfaceBadDone) { bad = process.env.FAKE_INTERFACE_BAD; st.interfaceBadDone = true; }
+    st.maquettes = (st.maquettes || 0) + 1;
+    save();
+    const ids = flows.flatMap(p => p.ecrans);
+    const page = (id) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${id}</title><style>body{font-family:sans-serif;margin:0}main{max-width:64rem;margin:0 auto;padding:1.5rem}.carte{border:1px solid #ccd;border-radius:.5rem;padding:1rem;margin:.75rem 0}</style>${bad === 'external' && id === ids[0] ? '<link rel="stylesheet" href="https://cdn.example.com/kit.css">' : ''}</head><body><main><h1>${id}</h1><div class="carte">Contenu réaliste de l’écran ${id}, version ${st.maquettes} de la maquette.</div></main></body></html>\n`;
+    for (const id of ids) w(path.join(dir, `${id}.html`), page(id));
+    w(artefact, JSON.stringify({
+      ecrans: ids.map(id => ({ id, titre: `Écran ${id}`, etat: id.includes('vide') ? 'aucun élément' : 'rempli', fichier: `maquette/${id}.html` })),
+      parcours: bad === 'orphan' ? flows.slice(0, -1) : flows, principes: 'colonne centrée, cartes, un bouton principal par écran',
+    }, null, 2));
+    return;
+  }
+  if (kind === 'decision') {
+    const n = st.decisions || 0;
+    st.decisions = n + 1;
+    save();
+    const seq = String(process.env.FAKE_INTERFACE_DECISION || 'valider').split(',');
+    const decision = seq[Math.min(n, seq.length - 1)];
+    w(artefact, JSON.stringify({ decision, raisons: 'les parcours demandés sont couverts et lisibles en téléphone comme en ordinateur, vu sur les captures',
+      remarques: decision === 'corriger' ? ['liste : plus d’air entre les cartes', 'détail : un seul bouton principal'] : [] }));
+    return;
+  }
+  // realisation
+  const flow = flows.find(p => p.id === flowId) || flows[0];
+  const skip = process.env.FAKE_INTERFACE_SKIP_SCREEN;
+  const done = [];
+  for (const id of flow.ecrans) {
+    if (id === skip) continue;
+    w(`site/${id}.html`, `<!doctype html><link rel="stylesheet" href="style.css"><main><h1>${id}</h1><div class="carte">écran réalisé d’après la maquette</div></main>\n`);
+    done.push(id);
+  }
+  if (process.env.FAKE_INTERFACE_TOUCH_TEST) fs.appendFileSync(path.join(process.cwd(), process.env.FAKE_INTERFACE_TOUCH_TEST), '\n// retouché par la réalisation\n');
+  w(artefact, `# Réalisation du parcours ${flow.id}\n\n## Écrans réalisés\n\n${done.map(id => `- ${id} : \`site/${id}.html\``).join('\n')}\n\n## Ressources externes\n\naucune\n`);
 }
 
 function meetingStep(kind, step, artefact, bad, w, wantNothing) {

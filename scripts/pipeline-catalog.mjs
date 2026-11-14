@@ -36,6 +36,7 @@ import { operationsCatalogText } from './typed-operations.mjs';
 import { DOC_OPERATIONS, DOC_ALREADY } from './document-check.mjs';
 import { EXPLOIT_ARTEFACT, EXPLOIT_ROLE, EXPLOIT_SECTIONS } from './exploitation.mjs';
 import { CRITIQUE_ROLE, SECOND_ROLE, CORRECT_ROLE, CORRECT_SECTIONS, CRITIQUE_JSON } from './design.mjs';
+import * as Interface from './interface.mjs';
 
 const DOC_GLOBS = ['**/*.md', 'docs/**', '**/*.txt', '**/*.rst', '**/*.adoc'];
 
@@ -413,6 +414,46 @@ S.design = {
       loop: { field: 'importants', back: ['corriger', 'capturer', 'second-avis'], budget: 'design' } },
     { id: 'verifier', title: '5 Vérifier les tests (par le programme)', chain: ['design.verifier'], group: 'design', artefact: 'verification.md', kind: 'code', handler: 'design-verifier' },
     { id: 'livrer', title: '6 Livrer', chain: ['design.livrer', 'dev.livrer.git', 'dev.livrer'], group: 'code', artefact: 'livraison.md', kind: 'deliver', crit: 'livrer', devRole: 'livrer', ifChanged: true },
+  ],
+};
+
+// ── Interface (0.180.0, scripts/interface.mjs) ──────────────────────────────
+// User request (2026-11-14), « ok go »: a pipeline written ONCE, used alone for
+// a pure overhaul (/interface) and by the Development when a feature touches
+// the interface (the engine puts these same steps around the Development's:
+// Interface.wrapDevPlan). Mockup of every screen and state first, validated by
+// the user (or, after the automatic answer's delay, by the model of the case
+// interface.decider, traced), realisation per screen flow — never per detail —,
+// visual review on the REAL captures before any delivery. `images`: which
+// captures go with the prompt (`captures` = the real screens of the last
+// round, `maquette` = the mockup's pages, `parcours` = those of the flow being
+// realised). « Réaliser » and « Décider » enter the plan through the code
+// (planifier, the stopping point), « Corriger » through the review's loop.
+const INTERFACE_REVIEW_CHECKS = { json: { ecrans: 'array', critere_arret: 'string' }, design: 'critique', interface: 'revue' };
+S.interface = {
+  needs: { git: true, clean: true },
+  final: 'verifier-ecrans',
+  modes: { complet: [...Interface.PLAN], leger: [...Interface.PLAN] },
+  steps: [
+    { id: 'capturer', title: 'I1 Capturer les écrans (par le programme)', chain: ['interface.capturer'], group: 'interface', artefact: 'captures.json', kind: 'code', handler: 'interface-capturer' },
+    { id: 'maquetter', title: 'I2 Maquetter tous les écrans et états', chain: ['interface.maquetter'], group: 'interface-maquette', artefact: 'maquette.json', kind: 'judge', images: 'captures',
+      role: Interface.MAQUETTE_ROLE, checks: { json: { ecrans: 'array', parcours: 'array' }, interface: 'maquette' }, jsonExample: Interface.MAQUETTE_JSON },
+    { id: 'capturer-maquette', title: 'I3 Capturer la maquette (par le programme)', chain: ['interface.capturer-maquette'], group: 'interface', artefact: Interface.MAQUETTE_CAPTURES, kind: 'code', handler: 'interface-capturer-maquette' },
+    { id: Interface.GATE_STEP, title: 'I4 Valider la maquette (vous)', chain: ['interface.valider-maquette'], group: 'interface', artefact: 'validation-maquette.json', kind: 'code', handler: 'interface-valider-maquette' },
+    { id: 'decider-maquette', title: 'I4b Décider à votre place (revue visuelle de la maquette)', chain: ['interface.decider'], group: 'interface-decision', artefact: 'decision-maquette.json', kind: 'judge', images: 'maquette',
+      role: Interface.DECIDE_ROLE, checks: { json: { decision: 'string', raisons: 'string' }, jsonEnum: { decision: ['valider', 'corriger'] }, interface: 'decision' }, jsonExample: Interface.DECISION_JSON },
+    { id: 'planifier', title: 'I5 Planifier la réalisation, parcours par parcours (par le programme)', chain: ['interface.planifier'], group: 'interface', artefact: 'realisation.json', kind: 'code', handler: 'interface-planifier' },
+    { id: 'realiser', title: 'I5 Réaliser un parcours', chain: ['interface.realiser'], group: 'interface-build', artefact: 'realisation.md', kind: 'action', images: 'parcours',
+      role: Interface.BUILD_ROLE, checks: { interface: 'realisation', sections: Interface.BUILD_SECTIONS, protectTests: true } },
+    { id: 'revue-visuelle', title: 'I6 Revue visuelle des écrans réalisés (vision)', chain: ['interface.revue', 'design.critiquer'], group: 'interface-revue', artefact: 'revue-visuelle.json', kind: 'judge', images: 'captures',
+      role: Interface.REVIEW_ROLE, checks: INTERFACE_REVIEW_CHECKS, jsonExample: Interface.REVIEW_JSON,
+      loop: { field: 'importants', back: ['corriger', 'capturer', 'revue-visuelle'], budget: 'design' } },
+    { id: 'corriger', title: 'I6b Corriger l’affichage', chain: ['interface.corriger', 'design.corriger'], group: 'code', artefact: 'corrections.md', kind: 'action', images: 'captures',
+      role: Interface.FIX_ROLE, checks: { design: 'correction', sections: Interface.FIX_SECTIONS, protectTests: true } },
+    { id: 'verifier-ecrans', title: 'I7 Vérifier les tests (par le programme)', chain: ['interface.verifier'], group: 'interface', artefact: 'verification-ecrans.md', kind: 'code', handler: 'interface-verifier' },
+    // Used by the Development only (per-item delivery): the screens get their own commit, by the program.
+    { id: 'integrer-ecrans', title: 'I8 Commit des écrans (par le programme)', chain: ['interface.integrer'], group: 'interface', artefact: 'integration-ecrans.json', kind: 'code', handler: 'interface-integrer' },
+    { id: 'livrer', title: 'I8 Livrer', chain: ['interface.livrer', 'dev.livrer.git', 'dev.livrer'], group: 'code', artefact: 'livraison.md', kind: 'deliver', crit: 'livrer', devRole: 'livrer', ifChanged: true },
   ],
 };
 

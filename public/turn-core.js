@@ -386,6 +386,10 @@
         } else if (ev.subtype === "pipeline_chef_decision" || ev.subtype === "pipeline_chef_pause_to_user") {
           p.chefDecisions = p.chefDecisions || [];
           p.chefDecisions.push(ev.text || "");
+        } else if (ev.subtype === "pipeline_interface_gate" && ev.delegated) {
+          // 0.180.0: the mockup decided in the user's place (delay of the automatic answer rule, or asked) — always visible.
+          p.delegated = p.delegated || [];
+          p.delegated.push(ev.text || "");
         } else if (ev.subtype === "pipeline_summary") {
           p.backoff = null;
           p.status = (q && q.status) || p.status;

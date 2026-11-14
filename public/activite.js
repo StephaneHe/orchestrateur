@@ -261,6 +261,7 @@
         ${p.limit ? `<div class="jt-warn" data-limit="${esc(p.limit.limit)}">${esc(p.limit.text)}</div>` : ""}
         ${p.chefPause ? `<div class="jt-chef-pause jt-dim">${esc(p.chefPause)}</div>` : ""}
         ${(p.chefDecisions || []).map(x => `<div class="jt-chef-decision">${esc(x)}</div>`).join("")}
+        ${(p.delegated || []).map(x => `<div class="jt-delegated">${esc(x)}</div>`).join("")}
         ${p.backoff && p.status === "running" ? `<div class="jt-backoff" data-run="${esc(p.run)}" data-tier="${esc(p.backoff.tier)}">
           <div>${esc(p.backoff.text)}</div>
           <div class="jt-backoff-actions">

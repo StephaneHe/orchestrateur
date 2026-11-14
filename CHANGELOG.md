@@ -11,6 +11,71 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.180.0] - 2026-11-14
+
+User request of 2026-11-14, built with the conductor, agreement verbatim:
+« ok go ». Starting point: on a project, a professional interface asked through
+the Development pipeline ran three times without delivering anything — cut into
+small tests reviewed one by one, each piece of a screen was refused for not
+standing without the others; no step designed the screen before the code, and
+the review never saw the rendering.
+
+### Added
+
+- (server) **« Interface » pipeline**, written once (`scripts/interface.mjs`,
+  catalogue entry `interface`), used two ways:
+  - alone, for a pure overhaul (`/interface`, `--pipeline interface`): capture
+    of the current screens → mockup of every screen and state, as static pages
+    in the run's folder (nothing changes in the project) → capture of the
+    mockup on phone and desktop → validation by the user → realisation, one
+    turn per user flow (« parcours »), never per detail → capture of the real
+    screens → visual review against the mockup (loop: correct, recapture,
+    review, bounded) → project tests → delivery. The existing behaviour tests
+    stay unchanged and green;
+  - by the Development when a feature touches the interface (classifier field
+    `"interface": true`, by meaning, or `--interface`): the SAME steps are put
+    around the Development's own — mockup validated before any code, screens
+    realised per flow once the behaviour is written and tested, visual review
+    before Livrer. With per-item delivery the screens get their own commit,
+    made by the program. Nothing is duplicated: same cases of the Models page
+    (`interface.maquetter`, `.decider`, `.realiser`, `.revue`, `.corriger`,
+    `.livrer`), same placement prompts, for both uses.
+- (server) **Validation of the mockup under the automatic-answer delay.** The
+  pause offers « valider la maquette », « corriger la maquette » (with
+  remarks; counted, 3 at most, then « prolonger ») and « décider à ma place ».
+  Without an answer within the existing rule's delay (idle for more than
+  15 min, then 5 min unanswered), `auto-answer.mjs` answers « décider à ma
+  place » itself — no Opus call: the model of the case `interface.decider`
+  judges the mockup on its captures and validates it or has it corrected. The
+  decision is traced and visible: « décidé à votre place après N min sans
+  réponse », with the model and its reasons, in the musician's log, in the
+  journal's timeline, in a message to the conductor and in the run's result.
+  At the limit of corrections the decision goes back to the user, never to an
+  automatic answer.
+- (server) **The visual review sees everything.** A screen of the validated
+  mockup that no real capture shows is a P1 added by the program, whatever the
+  model wrote; the realisation completes the project's capture declaration.
+- (server) Models page: « Interface » tab (six cases, vision required for five
+  of them); the Development's page says it calls these steps. Suggestions for
+  the six cases in `data/model-recommendations.json`.
+- (server) Switch `interface` (`pipeline-enforce.mjs tuning interface on
+  [<project>]`), off by default and frozen in `run.json.tuning`: off = exactly
+  the previous behaviour (pipeline refused, prefix ignored, not offered to the
+  classifier, `--interface` ignored with a warning).
+
+### Changed
+
+- (server) The capture step of the Design pipeline and the new one share one
+  function (`captureRound`); the Design pipeline behaves as before.
+
+### Fixed
+
+- (ui) Models page: the open « Langues des models » table no longer vanishes
+  when the page redraws itself (`Langue.renderModels` is called after each
+  full render). This was the cause of the intermittent failure of the browser
+  check `models-langs`.
+
+
 ## [0.179.1] - 2026-11-14
 
 User request of 2026-11-13: « rajoutes une session de mise à jour du readme
@@ -8727,6 +8792,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.180.0]: ./
 [0.179.1]: ./
 [0.179.0]: ./
 [0.178.0]: ./

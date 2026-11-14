@@ -836,6 +836,7 @@ div.jt-did { padding-left: 0; }
 .jt-pipeline .jt-covered { color: var(--fg-2); font-style: italic; }
 .jt-pipeline .jt-escalate { color: var(--st-live); font-weight: 600; }
 .jt-pipeline .jt-chef-decision { color: var(--st-live); }
+.jt-pipeline .jt-delegated { color: var(--st-input, var(--st-live)); font-weight: 600; }
 .jt-pipeline .jt-defects { color: var(--st-input); font-weight: 600; }
 .jt-pipeline .jt-why { font-family: var(--font-mono); font-size: 0.6875rem; }
 /* Placement prompts used by a step (0.168.0) */

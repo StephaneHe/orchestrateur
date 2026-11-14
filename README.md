@@ -4,7 +4,7 @@ A local Windows dashboard where one "conductor" AI session pilots a fleet of
 headless coding agents, one per project, with a live web viewer and an
 Android companion app.
 
-`version 0.179.1` · `license MIT` · `platform Windows 10/11` · `Node.js ≥ 20` · `Android 10+ (companion)`
+`version 0.180.0` · `license MIT` · `platform Windows 10/11` · `Node.js ≥ 20` · `Android 10+ (companion)`
 
 > **Status: active, personal project.** Built and used daily on a single
 > Windows machine. Pre-1.0: internal APIs and file formats can still change
@@ -62,7 +62,7 @@ same isolated instance, stopped at the end).
 
 ## Features
 
-What is available as of version 0.179.1 (server) and 1.10.0 (Android app),
+What is available as of version 0.180.0 (server) and 1.10.0 (Android app),
 grouped by area. Items marked *(switch)* are delivered but off by default:
 they are turned on per project or for the whole fleet with
 `scripts/pipeline-enforce.mjs`, without redeploying. The full history is in
@@ -217,6 +217,15 @@ they are turned on per project or for the whole fleet with
   "exploitation" lane for small operational tasks, and a "design" pipeline
   that takes real screenshots of the rendered screen (phone and desktop) and
   has a vision model criticise them until no major issue remains.
+- **Interface pipeline** *(switch)*. Screens are designed before they are
+  coded: the current screens are captured, a mockup of every screen and state
+  is written as static pages and captured on phone and desktop, and you
+  validate it (if you do not answer within the automatic-answer delay, a
+  vision model decides in your place and the decision is traced). The screens
+  are then built one user flow at a time, never one detail at a time, and
+  reviewed on real screenshots against the mockup before delivery. The same
+  steps run alone for a pure redesign and inside the Development pipeline
+  when a feature touches the interface; their models and prompts are set once.
 - **Media pipelines.** Images, video and audio steps verify the files
   produced; the video pipeline has an editing mode driven by a reference,
   with your validation of the editing plan and of the result.

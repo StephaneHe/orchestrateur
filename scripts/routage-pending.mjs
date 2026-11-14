@@ -411,6 +411,8 @@ export function launchTask(root, t, dispatchScript, { released = false } = {}) {
     else if (['document', 'verification', 'interne'].includes(t.mode)) args.push('--mode', t.mode);
     // The nature found when the task was classified on its own (0.69.0).
     if (t.pipeline === 'dev' && ['simple', 'bugfix', 'mecanique'].includes(t.kind)) args.push('--kind', t.kind);
+    // A feature that touches the interface (0.180.0): the Development runs the Interface steps around its own.
+    if (t.pipeline === 'dev' && t.interface === true) args.push('--interface');
   }
   // Fresh session asked for this task (0.95.0): a real flag, never words in the
   // demand. dispatch.mjs carries it into the queue entry when the musician is

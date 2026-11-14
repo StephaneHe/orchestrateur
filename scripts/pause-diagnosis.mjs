@@ -31,6 +31,7 @@
 
 import path from 'node:path';
 import { gateOptions } from './video-montage.mjs';
+import { gateOptions as interfaceGateOptions, GATE_LIMIT as INTERFACE_GATE } from './interface.mjs';
 
 // ---------------------------------------------------------------------------
 // Detection patterns (machine messages)
@@ -243,6 +244,14 @@ export function diagnosePause(input = {}) {
         : `Point d’arrêt : ${what} attend votre décision (validation ou corrections ; ${x.rounds || 0} correction(s) faite(s) sur ${x.max ?? '?'}).`,
       { point: x.point || null, rounds: x.rounds || 0, max: x.max ?? null, atLimit: !!x.atLimit });
     }
+    // Interface (0.180.0): the mockup waits for the user's validation (or, after the delay, the model's).
+    case INTERFACE_GATE: {
+      const x = input.extra || {};
+      return out('user_decision', x.atLimit
+        ? `Point d’arrêt : la maquette de l’interface a atteint sa limite de corrections (${x.max}) ; seule votre décision fait continuer.`
+        : `Point d’arrêt : la maquette de l’interface attend votre décision avant toute réalisation (validation ou corrections ; ${x.rounds || 0} correction(s) faite(s) sur ${x.max ?? '?'}).`,
+      { point: 'maquette', rounds: x.rounds || 0, max: x.max ?? null, atLimit: !!x.atLimit });
+    }
     case 'doutes': return out('missing_info', `Avant toute suppression, ${input.extra?.doubts || 'des'} fichier(s) sont en doute : seule votre réponse dit s’il faut les supprimer.`);
     case 'orphaned': return out('interrupted', `L’exécution s’est arrêtée sans finir : ${clean(why || 'son processus n’existe plus', 200)}.`);
     case 'items_blocked': return out('items_blocked', `${(input.aside || []).length} item(s) ont été mis de côté pour une raison précise (${(input.aside || []).map(a => `item ${a.group} : ${clean(a.reason || a.why, 80)}`).join(' ; ')}), les autres sont livrés.`, { aside: input.aside || [] });
@@ -426,6 +435,7 @@ export const OPTION_KEYS = Object.freeze({
   'reprendre les items': 'resume', 'écarter l’item': 'resume', 'relancer l’étape': 'resume', 'refaire le commit': 'resume',
   'autoriser': 'resume', 'relancer l’opération': 'resume',
   'valider le plan': 'resume', 'corriger le plan': 'resume', 'valider le montage': 'resume', 'corriger le montage': 'resume',
+  'valider la maquette': 'resume', 'corriger la maquette': 'resume', 'décider à ma place': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
   'abandonner': 'abandon', 'simplifier': 'abandon', 'livrer sans eux': 'abandon',
   'tester le model': 'test', 'changer le model': 'model',
@@ -678,6 +688,11 @@ export function smartMenu(d, ctx = {}) {
       break;
     case 'user_decision':
       // Only a known stopping point has its words; any other: ask again, or stop.
+      if (d.point === 'maquette') {
+        for (const x of interfaceGateOptions({ rounds: d.rounds, max: d.max ?? undefined, atLimit: d.atLimit })) add(x.key, x.does, x.effect);
+        rec = [O[0].key, 'si cette maquette vous convient, les écrans sont réalisés en la suivant ; sinon, « corriger la maquette » suivi de vos remarques. Sans réponse dans le délai de la règle de réponse automatique, le model décide à votre place et le dit.'];
+        break;
+      }
       if (!['plan', 'relecture'].includes(d.point)) { add('relancer l’étape', `je repose la question de « ${step} ».`); rec = ['relancer l’étape', 'la décision vous revient.']; break; }
       for (const x of gateOptions(d.point, { rounds: d.rounds, max: d.max ?? undefined, atLimit: d.atLimit })) add(x.key, x.does, x.effect);
       rec = [O[0].key, d.point === 'plan'

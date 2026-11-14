@@ -337,6 +337,14 @@ const NEW_SESSION = newSessionIdx !== -1;
 const noEscalateIdx = argv.indexOf('--no-escalate');
 if (noEscalateIdx !== -1) argv.splice(noEscalateIdx, 1);
 const NO_ESCALATE = noEscalateIdx !== -1;
+// --interface (0.180.0): this Development request touches the interface — the
+// engine runs the steps of the Interface pipeline around the Development's own
+// (mockup validated first, screens per flow, visual review). Without the flag,
+// the classifier model says it (field "interface"), never keywords. Ignored,
+// and said, when the switch `interface` is off for the project.
+const interfaceIdx = argv.indexOf('--interface');
+if (interfaceIdx !== -1) argv.splice(interfaceIdx, 1);
+const INTERFACE_FLAG = interfaceIdx !== -1;
 // Context calibration (0.99.0, scripts/context-policy.mjs): a musician's
 // session is resumed only when the request continues its task. --meme-tache:
 // the Routage says so (decided by the model); --resume-session: forced by hand.
@@ -1871,6 +1879,8 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
     if (retriedPending) writePendingCls(readPendingCls().filter(p => p.prompt !== retriedPending.prompt));
     classification = { pipeline: c.pipeline, mode: c.mode, kind: c.kind || null, confidence: c.confidence || 'explicite', classifier: c.classifier,
       ...(c.raison ? { raison: c.raison } : {}),
+      // 0.180.0: a Development request that touches the interface (the classifier's word, by meaning).
+      ...(c.interface ? { interface: true } : {}),
       // Pipelines phase 1: the operations named by the classifier (the engine then skips « Préparer »).
       ...(c.operations ? { operations: c.operations, ...(c.autorisation ? { autorisation: c.autorisation } : {}) } : {}) };
     if (!kind && c.kind) kind = c.kind;
@@ -1920,6 +1930,7 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
           'Elle est traitée en Discussion : ne modifie rien ; si elle demande une action, termine ta réponse en disant à l’utilisateur de la relancer avec /dev.]'
         : ''),
       promptForLog: prompt, pipeline: pipe, resumeRun, classification, mode, kind, acceptDefects, deleteDoubts, pauseOption, chefDecision, noEscalate: NO_ESCALATE,
+      interface: INTERFACE_FLAG || classification?.interface === true,
       ...(pipeNotes.length ? { modeNote: pipeNotes.join(' ; ') } : {}),
       callbackProject, chefCallback: CHEF_RESUME_CALLBACK, sourceProject, obsId, testLabel,
       dispatchScript: fileURLToPath(import.meta.url),

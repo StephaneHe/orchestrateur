@@ -4005,6 +4005,61 @@ regarde jamais l'écran rendu).
 - Recette : `_test_design.mjs` (capture réelle headless, commande de capture
   d'un projet, cas rejoué, anti-boucle, second avis, garde-fous, interrupteur).
 
+## Pipeline « Interface » : maquette validée, réalisation par parcours, revue visuelle (0.180.0)
+
+Demande utilisateur (2026-11-14), accord verbatim « ok go » : « donc un pipeline UI
+qui peut-être utilisé dans développement ? pour ne pas dupliquer ? » (une interface
+professionnelle demandée au Développement avait tourné trois fois sans rien livrer :
+morceaux d'écran refusés un par un à la relecture, aucun écran conçu avant le code,
+relecture qui ne voit pas le rendu).
+
+- **Une seule définition** (`scripts/interface.mjs`, catalogue `interface`), deux
+  usages :
+  - **seul** (`/interface`, `--pipeline interface`), refonte pure : Capturer
+    (programme) → Maquetter (une page HTML statique par écran ET par état, dans
+    `maquette/` du dossier d'artefacts : rien ne change dans le projet) → Capturer la
+    maquette (programme, téléphone et ordinateur) → Valider la maquette (vous) →
+    Réaliser, UN tour par parcours (`planifier` insère `realiser` × parcours) →
+    Capturer → Revue visuelle (boucle Corriger → Capturer → Revue, bornée par
+    `design.maxRounds`) → Vérifier (programme) → Livrer ;
+  - **dans le Développement**, quand la fonctionnalité touche l'interface (champ
+    `"interface": true` du classement, par le sens, ou `--interface`) :
+    `Interface.wrapDevPlan` met ces MÊMES étapes autour de celles du Développement
+    (maquette validée d'abord ; écrans après la boucle de tests, ou après 4b en léger ;
+    revue visuelle avant Livrer ; `integrer-ecrans` = commit des écrans par le
+    programme quand les items sont livrés un à un). Les étapes empruntées viennent du
+    catalogue (`SHARED_STEPS`, `devDefs` du moteur) : mêmes cases, mêmes prompts
+    d'emplacement. **Ne jamais copier une étape d'interface dans `devCatalog`.**
+- **Critères par le code** : `checkMaquette` (pages présentes, autonomes, chaque
+  écran dans UN parcours), `checkDecision`, réalisation (tests existants protégés,
+  suite verte, ressources externes déclarées, `## Écrans réalisés`), revue (celle du
+  Design, plus un **P1 ajouté par le programme** pour tout écran de la maquette sans
+  capture réelle : `uncapturedScreens`).
+- **Point d'arrêt** `interface_maquette` (`interfaceGate`, logique pure
+  `gateDecision`) : « valider la maquette », « corriger la maquette » + remarques
+  (compté, `interface.maxMaquettes` 1 à 5, défaut 3, puis « prolonger »), « décider
+  à ma place ». **Délai** : `auto-answer.mjs` (`DELEGATED_PAUSES`) répond « décider à
+  ma place » marqué « 🤖 auto » quand la règle existante est due (inactif > 15 min,
+  5 min sans réponse), **sans appel à Opus** ; le moteur lance alors `decider-maquette`
+  (case `interface.decider`, captures de la maquette jointes) et applique sa décision.
+  Trace : `system/pipeline_interface_gate` (« décidé à votre place après N min sans
+  réponse », model, raisons), frise du journal (`p.delegated`, `.jt-delegated`),
+  notify au chef, compte rendu final. À la limite de corrections : jamais de réponse
+  automatique (`decision-utilisateur`).
+- **Interrupteur** `interface` (`pipeline-tuning.mjs`, coupé par défaut, figé dans
+  `run.json.tuning`) : coupé = 0.179.1 exact. Mise en service par le chef : `node
+  scripts/pipeline-enforce.mjs tuning interface on [<projet>]`, relu à chaque
+  dispatch. Redémarrage nécessaire seulement pour la décision à l'échéance
+  (`auto-answer.mjs` chargé par le serveur) et la frise (`turn-core.js`) ; le moteur
+  et `dispatch.mjs` sont actifs tout de suite.
+- Projet : mêmes déclarations que le Design (`.orchestrateur/pipeline.json` →
+  `design.capture` ou `design.start` + `design.screens`). Test seulement :
+  `ORCH_INTERFACE_MAQUETTE_CAPTURE`. Faux claude : `INTERFACE=maquette|decision|
+  realisation`, `FAKE_INTERFACE_*`.
+- L'app Android n'a pas d'option « Interface » dans son sélecteur (le préfixe
+  suffit) ; les choix de la pause y sont des boutons, comme toute pause.
+- Recette : `_test_interface.mjs`.
+
 ## Leviers « vitesse » du Développement complet (0.143.0)
 
 Accord de l'utilisateur (2026-10-23) : « ok », sur la proposition du chef

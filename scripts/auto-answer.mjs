@@ -68,6 +68,24 @@ export const LIMIT_FORBIDDEN_EFFECTS = Object.freeze(['abandon', 'model']);
 /** Pauses only the user's own answer may close (pipelines phase 1): never answered automatically.
  *  The stopping points of the video montage are the user's by design (2026-11-09, « 7. oui »). */
 export const USER_ONLY_PAUSES = Object.freeze(['autoriser', 'montage_plan', 'montage_relecture']);
+/**
+ * Pauses whose answer, once the delay has passed, is to hand the decision to the
+ * model of the run's own case (0.180.0, user request 2026-11-14: the mockup of the
+ * Interface pipeline — « à l'échéance, le modèle décide lui-même par revue
+ * visuelle, et sa décision est tracée et visible »). No Opus call here: the
+ * answer is the pause's own menu word, marked; the engine then runs the step of
+ * the case « interface.decider » on the captures and traces its decision.
+ */
+export const DELEGATED_PAUSES = Object.freeze({
+  interface_maquette: Object.freeze({ key: 'décider à ma place', slot: 'interface.decider', what: 'validation de la maquette de l’interface' }),
+});
+export const delegatedPause = (w) => (w?.kind === 'pause' ? DELEGATED_PAUSES[w.context?.pausedLimit] || null : null);
+export const DELEGATED_MARK = '🤖 décision confiée au model (utilisateur inactif)';
+/** The marked answer of a delegated pause (the engine reads the mark: decided « après N min sans réponse »). */
+export function delegatedAnswer(wait, { waitedMin, idleMin }) {
+  const d = delegatedPause(wait);
+  return `${d.key}${wait.context?.run ? ` ${wait.context.run}` : ''} — ${LIMIT_MARK} (aucune réponse après ${waitedMin} min, vous étiez inactif depuis ${idleMin} min : le model de la case « ${d.slot} » décide par revue visuelle)`;
+}
 export const isLimitPause = (w) => w?.kind === 'pause' && LIMIT_PAUSES.includes(w.context?.pausedLimit);
 /** The options of a limit pause the automatic answer may choose (derived from the diagnosed cause). */
 export function limitOptions(diagnosis) {
@@ -308,6 +326,7 @@ export const BACKLOG_TEXT = {
   'non-presentee': 'lacune jamais présentée (page Models) : jamais traitée automatiquement',
   'limite-deja-repondue': 'limite de pipeline : la réponse automatique a déjà répondu une fois pour cette exécution, la suivante vous attend',
   'limite-sans-choix': 'limite de pipeline sans option autorisée (seulement abandonner ou changer le model) : elle vous attend',
+  'decision-utilisateur': 'point d’arrêt arrivé à sa limite de corrections : seule votre décision fait continuer, jamais une réponse automatique',
   'autorisation-utilisateur': 'autorisation d’une opération irréversible (push, installation, redémarrage…) : seule votre réponse l’accorde, jamais une réponse automatique',
 };
 
@@ -329,6 +348,8 @@ export function classifyWaits({ waits, settings, idle, presented = {}, ledger = 
     else if (w.kind === 'gap' && !presented[w.key]) reason = 'non-presentee';
     // Pipelines phase 1, decision 5: an irreversible operation is authorized by the user only.
     else if (w.kind === 'pause' && USER_ONLY_PAUSES.includes(w.context?.pausedLimit)) reason = 'autorisation-utilisateur';
+    // A delegated pause whose menu no longer offers the delegation (limit of corrections reached): the user's.
+    else if (delegatedPause(w) && !(w.context?.diagnosis?.options || []).some(o => o.key === delegatedPause(w).key)) reason = 'decision-utilisateur';
     else if (isLimitPause(w) && limitAnswered(w, ledger)) reason = 'limite-deja-repondue';
     else if (isLimitPause(w) && !limitOptions(w.context?.diagnosis).length) reason = 'limite-sans-choix';
     if (reason) backlog.push({ ...w, backlog: reason, backlogText: BACKLOG_TEXT[reason] });
@@ -871,6 +892,10 @@ const dur = (min) => (min >= 2 * 1440 ? `${Math.round(min / 1440)} jours` : min 
 
 /** What was decided, in words (« lacune proposée — lacune rejetée »…). */
 export function decisionWhat(rec) {
+  if (rec.delegated) {
+    const what = DELEGATED_PAUSES[rec.pausedLimit]?.what || 'décision';
+    return rec.status === 'applied' ? `${what} — décision confiée au model de la case « ${rec.delegated.slot} » (revue visuelle), tracée dans l’exécution` : `${what} : ${statusText(rec.status)}`;
+  }
   const k = rec.limitPause ? `limite de pipeline (« ${rec.pausedLimit} »)` : KIND_TEXT[rec.kind] || rec.kind;
   if (rec.status === 'submitted') return `${k} : soumise à votre décision (garde-fou), rien n’a été répondu`;
   if (rec.status === 'failed' || rec.status === 'abandoned' || rec.status === 'running') return `${k} : ${statusText(rec.status)}`;
@@ -905,7 +930,7 @@ export const statusText = (s) => STATUS_TEXT[s] || s;
 
 /** Card text (fil, journal, log of the process). */
 export function decisionText(rec) {
-  const head = `${MARK} — ${decisionWhat(rec)}`;
+  const head = `${rec.delegated ? DELEGATED_MARK : MARK} — ${decisionWhat(rec)}`;
   const lines = [head, `Élément : ${decisionTarget(rec).label}`, `Demande : ${String(rec.question || '').replace(/\s+/g, ' ')}`];
   if (rec.answer) lines.push(`Réponse : ${rec.decision ? `[${rec.decision}] ` : ''}${String(rec.answer).slice(0, 1200)}`);
   if (rec.reason) lines.push(`Raison : ${rec.reason}`);
@@ -963,6 +988,31 @@ export function createAutoAnswer(deps) {
       ...(isLimitPause(wait) ? { limitPause: true, pausedLimit: wait.context.pausedLimit } : {}),
       ...(wait.context?.id && wait.kind === 'permission' ? { permissionId: wait.context.id } : {}),
     };
+    // A delegated pause (the mockup of the Interface pipeline): no model call here — the
+    // run's own step decides. Same re-checks as any answer, same return point.
+    const del = delegatedPause(wait);
+    if (del) {
+      Object.assign(rec, { model: null, delegated: { slot: del.slot, key: del.key }, pausedLimit: wait.context.pausedLimit,
+        reason: `règle du délai : aucune réponse de votre part ; la décision est confiée au model de la case « ${del.slot} », qui juge les captures`,
+        answer: delegatedAnswer(wait, { waitedMin: rec.waitedMin, idleMin: rec.idleMin }) });
+      upsertDecision(deps.logsDir, rec);
+      const again = state();
+      if (again.idle.lastAt !== idle.lastAt || !again.settings.enabled || !(await deps.stillOpen(wait))) {
+        rec.status = 'abandoned';
+        rec.why = again.idle.lastAt !== idle.lastAt ? 'utilisateur revenu' : !again.settings.enabled ? 'règle coupée entre-temps' : 'demande déjà traitée';
+        upsertDecision(deps.logsDir, rec);
+        return rec;
+      }
+      rec.recovery = makeRecoveryPoint({ id: rec.id, logsDir: deps.logsDir, repo: deps.repoOf?.(wait) || null, files: deps.filesOf?.(wait) || [] });
+      rec.status = 'applied';
+      upsertDecision(deps.logsDir, rec);
+      let r;
+      try { r = await deps.apply(wait, { mode: 'answer', text: rec.answer, decision: null, hits: [], concerns: [] }, rec); } catch (e) { r = { ok: false, why: e.message }; }
+      if (!r?.ok) { rec.status = 'failed'; rec.why = `application impossible : ${r?.why || '?'}`; upsertDecision(deps.logsDir, rec); log(`[auto-answer] ${wait.key} : échec — ${rec.why}`); return rec; }
+      try { deps.report?.(rec); } catch (e) { log(`[auto-answer] carte : ${e.message}`); }
+      log(`[auto-answer] ${wait.key} → décision confiée au model (${rec.id})`);
+      return rec;
+    }
     upsertDecision(deps.logsDir, rec);
     const opts = { cwd: deps.cwdOf?.(wait) || deps.root, addDirs: deps.addDirs?.(wait) || [], env: deps.env || process.env };
     const fail = (why) => { rec.status = 'failed'; rec.why = why; upsertDecision(deps.logsDir, rec); log(`[auto-answer] ${wait.key} : échec — ${why}`); return rec; };

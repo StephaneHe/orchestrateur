@@ -63,6 +63,8 @@ export const PIPELINES = [
     ],
     advice: [
       'Conseil : faire écrire la liste de tests (3) et les tests (4a) par un model différent de celui qui écrit le code (4b) — la preuve reste indépendante.',
+      // 0.180.0 (user request 2026-11-14): one definition, two uses: the Development CALLS the Interface pipeline.
+      'Interface : quand la fonctionnalité ajoute ou change des écrans, le Développement appelle les étapes du pipeline Interface (maquette de tous les écrans validée avant le code, écrans réalisés parcours par parcours après les tests de comportement, revue visuelle sur captures avant de livrer). Ses models et ses prompts se règlent une seule fois, dans l’onglet Interface.',
     ],
     flow: [
       { id: 'comprendre', n: '1', title: 'Comprendre', what: 'Lire le code existant et les logs avant de toucher à quoi que ce soit.',
@@ -540,6 +542,51 @@ export const PIPELINES = [
     ],
   },
 
+  // ── Interface (0.180.0, interrupteur `interface`) ─────────────────────────
+  // User request (2026-11-14), « ok go »: written ONCE — used alone for a pure
+  // overhaul and by the Development when a feature touches the interface (its
+  // « Interface » step refers here: same cases, same prompts). scripts/interface.mjs.
+  {
+    id: 'interface', label: 'Interface', icon: '🖥',
+    purpose: 'Concevoir et réaliser des écrans professionnels : une maquette de TOUS les écrans et états (téléphone et ordinateur) validée avant le code, une réalisation par écran ou parcours entier — jamais par détail —, puis une revue visuelle sur des captures réelles avant de livrer. Utilisé seul pour une refonte, et par le Développement quand une fonctionnalité touche l’interface.',
+    when: 'Refondre l’interface elle-même : repenser ses écrans, leur structure, leurs états et leurs parcours, sans fonctionnalité nouvelle (les tests de comportement existants restent verts). Une fonctionnalité nouvelle qui touche les écrans : Développement, qui appelle ces mêmes étapes. Polir l’apparence d’écrans qui restent tels quels : Design.',
+    advice: ['Conseil : la revue visuelle (6a) et la décision à votre place (4b) par un model de vision exigeant ; la revue par une autre famille que la réalisation (5) voit d’autres défauts.'],
+    flow: [
+      { id: 'capturer', n: '1', title: 'Capturer les écrans actuels (par le programme)', code: true, what: 'Les écrans tels qu’ils sont, rendus par un navigateur headless en téléphone 390×844 et en ordinateur 1280×800 (déclaration de capture du projet, .orchestrateur/pipeline.json → design). Une interface nouvelle, sans écran à capturer, n’est pas un obstacle : c’est dit.',
+        example: '12 captures « avant » : accueil, liste, détail, en téléphone et en ordinateur.' },
+      { id: 'maquetter', n: '2', title: 'Maquetter tous les écrans et états', need: { llm: 'vision', local: [] }, what: 'Le model voit les captures actuelles et conçoit l’ENSEMBLE des écrans de la demande : une page HTML statique par écran et par état (rempli, vide, erreur, sélection…), lisible en téléphone et en ordinateur, regroupée en parcours. Rien n’est modifié dans le projet.',
+        example: '« liste d’intervenants », « renommage en cours », « sélection de texte → menu », « envoi d’audio » : 9 pages, 3 parcours.',
+        advice: 'Conseil : le meilleur model de conception disponible, avec vision (ex. claude-opus-5-5).' },
+      { id: 'capturer-maquette', n: '3', title: 'Capturer la maquette (par le programme)', code: true, what: 'Chaque page de la maquette est rendue par le navigateur headless, en téléphone et en ordinateur : ce sont ces captures que vous validez.',
+        example: '9 pages → 18 captures, citées dans la question de validation.' },
+      { id: 'valider-maquette', n: '4', title: 'Valider la maquette (vous)', user: true,
+        what: 'Point d’arrêt : l’exécution s’arrête et vous montre la maquette. « valider la maquette » lance la réalisation ; « corriger la maquette » suivi de vos remarques la fait refaire (3 corrections au plus, puis « prolonger ») ; « décider à ma place » confie la décision au model. Sans réponse dans le délai de la règle de réponse automatique (inactif depuis plus de 15 min, puis 5 min sans réponse), le model décide à votre place — c’est tracé et visible : « décidé à votre place après N min ».',
+        example: '« corriger la maquette : la liste à gauche sur ordinateur, plus d’air entre les cartes ».',
+        returns: [{ to: 'maquetter', label: 'corrections → retour à la maquette (compté, 3 au plus)' }] },
+      { id: 'decider', n: '4b', title: 'Décider à votre place (revue visuelle de la maquette)', optional: 'à l’échéance, ou à votre demande', need: { llm: 'vision', local: [] },
+        what: 'Le model voit les captures de la maquette et décide comme vous le feriez : la valider si elle répond à toute la demande à un niveau professionnel, sinon la faire corriger avec des remarques précises. Sa décision et ses raisons sont écrites dans le journal, envoyées au chef et reprises dans le compte rendu.',
+        example: '« 🤖 maquette validée — décidé à votre place après 6 min sans réponse : les trois parcours demandés sont couverts, lisibles en téléphone ».',
+        advice: 'Conseil : un model de vision exigeant, de préférence d’une autre famille que celui qui maquette.' },
+      { id: 'realiser', n: '5', title: 'Réaliser, un parcours à la fois', need: { llm: 'vision', local: [] },
+        what: 'Un tour par PARCOURS de la maquette validée (tous ses écrans et états d’un seul tenant, jamais un détail isolé), fidèle à la maquette, branché sur le comportement existant. Les tests existants restent inchangés et verts ; aucune ressource externe sans le dire ; la déclaration de capture du projet est complétée pour que chaque écran soit capturé.',
+        example: 'Parcours « Gérer les intervenants » (3 écrans) : liste, renommage, liste vide — en un tour.' },
+      { kind: 'loop', id: 'boucle-revue', n: '6', title: 'Revue visuelle → corriger, jusqu’à plus de problème important',
+        what: 'Les écrans RÉALISÉS sont capturés (téléphone et ordinateur) et jugés sur ces captures, contre la maquette validée : P1 (écran absent, cassé ou pas professionnel), P2 (écart net à la maquette), P3 (finition). Tant qu’il reste un P1 ou un P2 : corriger, recapturer, relire. Un écran de la maquette sans capture réelle est un P1, ajouté par le programme. Au plus 3 à 5 tours (design.maxRounds), puis une pause.',
+        back: { from: 'corriger', to: 'revue', label: 'recapturer et relire tant qu’il reste un P1 ou un P2' },
+        steps: [
+          { id: 'revue', n: '6a', title: 'Revue visuelle des écrans réalisés (vision)', need: { llm: 'vision', local: [] }, what: 'Le model reçoit les captures réelles en images et les compare à la maquette validée : écran manquant, écart, mise en page, hiérarchie, lisibilité en téléphone, états vides et d’erreur.',
+            example: '« mobile/intervenants-liste — P2 — les cartes n’ont pas l’espacement de la maquette ».',
+            advice: 'Conseil : le meilleur model de vision disponible, d’une autre famille que la réalisation si possible.' },
+          { id: 'corriger', n: '6b', title: 'Corriger l’affichage', need: { llm: 'vision', local: [] }, what: 'Corriger chaque P1 et P2 relevé : présentation seulement, tests inchangés et verts, aucune ressource externe sans le dire.',
+            example: 'Espacement des cartes, écran vide ajouté, capture déclarée pour l’écran d’erreur.' },
+        ] },
+      { id: 'verifier', n: '7', title: 'Vérifier les tests (par le programme)', code: true, what: 'La suite de tests du projet doit rester verte ; les captures avant, maquette et après sont gardées hors dépôt et citées dans le compte rendu, avec qui a validé la maquette.',
+        example: '« npm test » vert ; captures dans logs/runs/<exécution>/captures/ (avant, maquette, apres).' },
+      { id: 'livrer', n: '8', title: 'Livrer', what: 'Version, CHANGELOG et commit ; jamais de push. Dans le Développement, c’est son étape Livrer qui livre.',
+        example: '1.19.0 → 1.20.0, CHANGELOG « ### Changed — refonte de l’interface », un commit.' },
+    ],
+  },
+
   // ── 17. Exploitation (0.141.0, voie légère, interrupteur `exploitation`) ──
   {
     id: 'exploitation', label: 'Exploitation', icon: '🛠',
@@ -648,6 +695,8 @@ export const JUDGE_STEPS = new Set([
   'operations.preparer', 'fichiers.inventorier', 'discussion.verifier', 'redaction.cibler',
   // Design (0.146.0): the critique and the second opinion only look.
   'design.critiquer', 'design.second-avis',
+  // Interface (0.180.0): the mockup lives in the run's folder, the decision and the visual review only look.
+  'interface.maquetter', 'interface.decider', 'interface.revue',
   // Vidéo « montage » (2026-11-09): the editing plan is written from the earlier artefacts.
   'video.plan',
 ]);

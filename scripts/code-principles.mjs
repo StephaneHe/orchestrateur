@@ -10,6 +10,8 @@ const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data
 /** Pipeline step ids whose turn WRITES code (a model delivery included). */
 export const CODE_WRITING_STEPS = Object.freeze([
   'vert', 'rouge-vert', 'refactor', 'corriger-vert', 'corriger', 'contenir', 'tests-instables', 'dette', 'squelette', 'mvp', 'collecter', 'nettoyer', 'livrer', 'publication',
+  // Interface (0.180.0): the screens of a flow, realised from the validated mockup.
+  'realiser',
 ]);
 
 export function writesCode(stepId) {

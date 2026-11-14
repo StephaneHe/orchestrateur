@@ -39,7 +39,7 @@ export const GENERIC_PIPELINES = ['operations', 'fichiers'];
 export const GENERIC_MODES = { redaction: ['document'], discussion: ['verification'], recherche: ['interne'] };
 // Never a destination of a request: the chef's Routage and the knowledge index's model cases (0.131.0).
 const NOT_ROUTED = new Set(['routage', 'kg']);
-const CHOICES = PIPELINES.filter(p => !NOT_ROUTED.has(p.id) && !GENERIC_PIPELINES.includes(p.id) && p.id !== 'exploitation' && p.id !== 'design');
+const CHOICES = PIPELINES.filter(p => !NOT_ROUTED.has(p.id) && !GENERIC_PIPELINES.includes(p.id) && p.id !== 'exploitation' && p.id !== 'design' && p.id !== 'interface');
 export const GENERIC_RULE = 'Specialised pipelines first, then the generic ones, then discussion for a pure question. ' +
   'operations = running ONE or a few operations on the project or its environment, no code to write: git push, git tag, push a tag, restore files to the last commit, prepare the production jump (plan only), publish the APK on the downloads page, install an APK on the device, restart a declared service, run a declared script → operations, never maintenance (maintenance upkeeps code) nor dev. ' +
   `For operations, set "operations" to the ordered list of ALL the operations the task asks for — every one of them, e.g. publishing then installing is two — each {"id": one of ${OPERATION_IDS.join(', ')}, "params": the parameters the request gives (e.g. {"remote": "origin"}, {"tag": "v1.2.0"})}, and "autorisation" to the user's EXACT words that ask for or authorize them when the request quotes them. ` +
@@ -47,7 +47,7 @@ export const GENERIC_RULE = 'Specialised pipelines first, then the generic ones,
   'redaction with mode "document" = a one-off piece of work on an EXISTING document the request names: proofread, summarize, translate, reformat, complete (e.g. add two items to a TODO_LIST.md) or convert it; writing a NEW text stays redaction with its usual mode. ' +
   'discussion with mode "verification" = check or compare and answer with verified findings (« vérifie que… », « compare… »), nothing modified. ' +
   'recherche with mode "interne" = research in the repository and its logs only, without the web. ';
-const genericRule = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? GENERIC_RULE : '') + exploitationRule(choices) + designRule(choices) + montageRule(choices);
+const genericRule = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? GENERIC_RULE : '') + exploitationRule(choices) + designRule(choices) + interfaceRule(choices) + montageRule(choices);
 // The light Exploitation lane (0.141.0, switch `exploitation`): a rule of MEANING for the model, never keywords.
 export const EXPLOITATION_PIPELINE = 'exploitation';
 export const EXPLOITATION_RULE = 'exploitation = a small one-off OPERATIONS task on the project or its machine, no code to write and no new behaviour: install a tool, configure, start or restart a service, publish a local service on the tailnet (tailscale serve), a firewall rule, a scheduled task, change a configuration value, declare a service or a script in .orchestrateur/pipeline.json, a small fix of a doc or config file → exploitation, never dev (even with « puis » / several steps) nor maintenance. ' +
@@ -60,6 +60,15 @@ export const DESIGN_PIPELINE = 'design';
 export const DESIGN_RULE = 'design = the VISUAL quality of an EXISTING interface, judged on its rendered screens: it looks ugly, empty, cluttered, unprofessional or badly presented; redo the style, the layout, the presentation, the UI polish, colours, typography, spacing, readability on mobile — without a new feature nor a new behaviour → design, never dev nor redaction. ' +
   'A new screen, a new function, a fix of what the interface DOES (a button that does nothing, wrong data) → dev, never design. ';
 const designRule = (choices) => (choices.some(p => p.id === DESIGN_PIPELINE) ? DESIGN_RULE : '');
+// The Interface pipeline (0.180.0, switch `interface`): rules of MEANING for the model, never keywords.
+// Alone for a pure overhaul; inside the Development (field "interface") when a feature touches the screens.
+export const INTERFACE_PIPELINE = 'interface';
+export const INTERFACE_RULE = 'interface = an OVERHAUL of the user interface itself — rethink or rebuild its screens, their structure, navigation, states and flows, with a mockup the user validates first — WITHOUT any new function nor behaviour → interface, never dev. ' +
+  'For dev, also set "interface": true when the feature adds or changes SCREENS the user sees (a new screen, a new flow, new visible states, a professional interface asked for the feature): the screens are then designed as a mockup and validated before any code, built per flow and reviewed on real captures; false for a change with no visible screen (logic, API, script, data, tests) or a tiny visible tweak. ';
+const interfaceRule = (choices) => (choices.some(p => p.id === INTERFACE_PIPELINE)
+  ? `${INTERFACE_RULE}${choices.some(p => p.id === DESIGN_PIPELINE) ? 'design only polishes the look of the screens as they are (critique, then display corrections); rethinking the screens themselves → interface. ' : ''}`
+  : '');
+const interfaceField = (choices) => (choices.some(p => p.id === INTERFACE_PIPELINE) ? ',"interface":true|false' : '');
 const modeList = (choices) => `${choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? '"leger"|"complet"|"document"|"verification"|"interne"' : '"leger"|"complet"'}${choices.some(p => p.id === 'video') ? '|"montage"' : ''}`;
 // Modes of a media pipeline offered without a switch (2026-11-09, accord « 7. oui »): a rule of MEANING, never keywords.
 export const MEDIA_MODES = Object.freeze({ video: Object.freeze(['montage']) });
@@ -68,13 +77,13 @@ const montageRule = (choices) => (choices.some(p => p.id === 'video') ? MONTAGE_
 const opFields = (choices) => (choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? ',"operations":[{"id":"<optional>","params":{}}],"autorisation":"<optional>"' : '');
 
 /** Pipelines offered to the model: the Models page structure, accepted gaps included (their description, never keywords). */
-export function classifierChoices(root, { generic = false, exploitation = false, design = false } = {}) {
+export function classifierChoices(root, { generic = false, exploitation = false, design = false, interface: ui = false } = {}) {
   let custom = null;
   // Decision 7 (switch inertCleanup): non-executable pipelines and keyword attachments are not offered.
   try { custom = effectiveCustom(JSON.parse(fs.readFileSync(path.join(root, 'model-routing.json'), 'utf8'))) || null; } catch { /* no file */ }
   // Phase 1: the generic pipelines are offered only with the switch `generic` (off = exactly as before);
   // the Exploitation lane only with its own switch (0.141.0), the Design pipeline likewise (0.146.0).
-  const keep = (p) => !NOT_ROUTED.has(p.id) && (generic || !GENERIC_PIPELINES.includes(p.id)) && (exploitation || p.id !== EXPLOITATION_PIPELINE) && (design || p.id !== DESIGN_PIPELINE);
+  const keep = (p) => !NOT_ROUTED.has(p.id) && (generic || !GENERIC_PIPELINES.includes(p.id)) && (exploitation || p.id !== EXPLOITATION_PIPELINE) && (design || p.id !== DESIGN_PIPELINE) && (ui || p.id !== INTERFACE_PIPELINE);
   try { return applyCustom(custom).filter(keep); } catch { return CHOICES.filter(keep); }
 }
 
@@ -90,6 +99,11 @@ export function exploitationFor(root, project) {
 /** Is the switch `design` on for this project (0.146.0, re-read at each call)? */
 export function designFor(root, project) {
   try { return !!tuningFor(readTuning(root), project || '').design; } catch { return false; }
+}
+
+/** Is the switch `interface` on for this project (0.180.0, re-read at each call)? */
+export function interfaceFor(root, project) {
+  try { return !!tuningFor(readTuning(root), project || '').interface; } catch { return false; }
 }
 
 /** The assigned classifier model, or null when the slot is empty. */
@@ -123,7 +137,7 @@ export function classificationPrompt(text, fixed = {}, choices = CHOICES) {
     'For dev, also the nature: "bugfix" (a defect to reproduce then fix), "mecanique" (a mechanical edit that changes no behaviour: rename, replace, reformat), or "comportement" (a behaviour to add or change). ' +
     'Other pipelines: mode "complet" unless the request is clearly small.\n' +
     'If the request asks for an ACTION that no pipeline covers, answer "discussion" and set "lacune" to one sentence proposing the missing pipeline or step; otherwise leave it out.\n' +
-    `Answer with ONE JSON object and nothing else: {"pipeline":"<id>","mode":${modeList(choices)},"nature":"comportement"|"bugfix"|"mecanique","raison":"<one short sentence in French>","lacune":"<optional, French>"${opFields(choices)}}\n\n` +
+    `Answer with ONE JSON object and nothing else: {"pipeline":"<id>","mode":${modeList(choices)},"nature":"comportement"|"bugfix"|"mecanique","raison":"<one short sentence in French>","lacune":"<optional, French>"${interfaceField(choices)}${opFields(choices)}}\n\n` +
     `Request:\n<<<\n${normalizeText(text).slice(0, 6000)}\n>>>`;
 }
 
@@ -145,7 +159,9 @@ export function parseClassification(answer, fixed = {}, choices = CHOICES) {
   if (pipeline === 'dev' && !kind) return null;
   const raison = typeof j.raison === 'string' ? j.raison.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
   const lacune = typeof j.lacune === 'string' && j.lacune.trim() ? j.lacune.replace(/\s+/g, ' ').trim().slice(0, 400) : null;
-  return { pipeline, mode, kind, raison, lacune, ...(pipeline === 'operations' ? operationsOf(j) : {}) };
+  // A Development request that touches the interface (0.180.0): only when the Interface pipeline is offered.
+  const ui = pipeline === 'dev' && j.interface === true && choices.some(p => p.id === INTERFACE_PIPELINE);
+  return { pipeline, mode, kind, raison, lacune, ...(ui ? { interface: true } : {}), ...(pipeline === 'operations' ? operationsOf(j) : {}) };
 }
 
 /**
@@ -277,7 +293,8 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
   const generic = genericFor(root, project);
   const exploitation = exploitationFor(root, project);
   const design = designFor(root, project);
-  const e = explicitChoice({ text, entry, generic, exploitation, design });
+  const ui = interfaceFor(root, project);
+  const e = explicitChoice({ text, entry, generic, exploitation, design, interface: ui });
   const want = { pipeline: fixed.pipeline || e.pipeline || null, mode: fixed.mode || e.mode || null, kind: fixed.kind || null };
   if (e.system) return { pipeline: 'routage', mode: null, kind: null, explicit: true, classifier: 'explicite', reasons: [`entrée système « ${entry} »`] };
   // Complete explicit choice: dev needs its nature too; other pipelines take
@@ -289,7 +306,7 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
     return { pipeline: 'dev', mode: want.mode, kind: want.kind, explicit: true, classifier: 'explicite', reasons: ['choix explicite → dev'] };
   }
   const fixedForModel = { ...(want.pipeline ? { pipeline: want.pipeline } : {}), ...(want.mode ? { mode: want.mode } : {}) };
-  const choices = classifierChoices(root, { generic, exploitation, design });
+  const choices = classifierChoices(root, { generic, exploitation, design, interface: ui });
   const r = await askClassifier({ root, prompt: classificationPrompt(text, fixedForModel, choices), parse: (t) => parseClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
   if (!r.ok) {
     record(logsDir, { project, entry, provider: r.provider || null, model: r.model || null, ok: false, why: r.why, fixed: fixedForModel, ...traced(r) });
@@ -300,7 +317,7 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
   return {
     pipeline: v.pipeline, mode: v.mode, kind: v.kind, explicit: !!want.pipeline, confidence: 'model',
     reasons: [`${r.model} : ${v.raison || 'sans raison'}`], classifier: `model:${r.model}`,
-    raison: v.raison, ...(v.lacune ? { lacune: v.lacune } : {}),
+    raison: v.raison, ...(v.lacune ? { lacune: v.lacune } : {}), ...(v.interface ? { interface: true } : {}),
     ...(v.operations ? { operations: v.operations, ...(v.autorisation ? { autorisation: v.autorisation } : {}) } : {}),
   };
 }
@@ -329,7 +346,7 @@ export function routingTaskPrompt(task, fixed = {}, choices = CHOICES) {
     'If the task is ambiguous (you cannot tell what is wanted, or which of two pipelines), do NOT guess: set "question" to the question to ask the user. ' +
     'If the task asks for an ACTION that no pipeline covers, set "lacune" to one sentence proposing the missing pipeline or step.\n' +
     'If the task is NOT work for the project\'s agent but something the CONDUCTOR (chef) must do itself — restart the orchestrator server, stop a running or stalled turn, mark a question as answered, publish an APK, or any other direct supervision action — do NOT pick a pipeline: set "chef" to "restart-orchestrateur", "kill-stalled", "resolve-question", "copy-build", or "autre" if none of them fits. Such a task is never sent to a project agent.\n' +
-    `Answer with ONE JSON object and nothing else: {"pipeline":"<id>","mode":${modeList(choices)},"nature":"comportement"|"bugfix"|"mecanique","raison":"<one short sentence in French>","question":"<optional, French>","lacune":"<optional, French>","chef":"<optional>"${opFields(choices)}}\n\n` +
+    `Answer with ONE JSON object and nothing else: {"pipeline":"<id>","mode":${modeList(choices)},"nature":"comportement"|"bugfix"|"mecanique","raison":"<one short sentence in French>","question":"<optional, French>","lacune":"<optional, French>","chef":"<optional>"${interfaceField(choices)}${opFields(choices)}}\n\n` +
     `Project: ${task.projet || '?'}\n` +
     `Request:\n<<<\n${normalizeText(task.demande).slice(0, 6000)}\n>>>`;
 }
@@ -364,7 +381,7 @@ export async function classifyTask({ root, logsDir, task, fixed = {}, oneShot = 
   }
   if (want.pipeline === 'dev' && want.mode && want.kind) return { pipeline: 'dev', mode: want.mode, kind: want.kind, classifier: 'explicite', raison: 'choix explicite → dev' };
   const fixedForModel = { ...(want.pipeline ? { pipeline: want.pipeline } : {}), ...(want.mode ? { mode: want.mode } : {}) };
-  const choices = classifierChoices(root, { generic: genericFor(root, task.projet), exploitation: exploitationFor(root, task.projet), design: designFor(root, task.projet) });
+  const choices = classifierChoices(root, { generic: genericFor(root, task.projet), exploitation: exploitationFor(root, task.projet), design: designFor(root, task.projet), interface: interfaceFor(root, task.projet) });
   const r = await askClassifier({ root, prompt: routingTaskPrompt(task, fixedForModel, choices), parse: (t) => parseTaskClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
   record(logsDir, { project: task.projet || null, entry: 'routage-tache', provider: r.provider || null, model: r.model || null, ok: r.ok, ...(r.ok ? { model_result: r.value } : { why: r.why }), fixed: fixedForModel, ...traced(r) });
   if (!r.ok) return { failed: true, why: r.why, model: r.model || null };

@@ -78,6 +78,7 @@ import * as Exploit from './exploitation.mjs';
 import * as Design from './design.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
 import * as Montage from './video-montage.mjs';
+import * as Interface from './interface.mjs';
 import { withProjectEnv, venvOf } from './project-env.mjs';
 
 /** Changelog fragment a lane task delivers (P9; same slug as the integrator's, scripts/lanes.mjs). */
@@ -118,6 +119,10 @@ const PLAIN_STEP = {
   revue: 'relecture', livrer: 'livraison (version, journal des changements, commit)',
   rechercher: 'rechercher', repondre: 'rédiger la réponse', '@loop': 'boucle des tests',
   '@check': 'cocher l’item terminé', '@aside': 'reprendre les items mis de côté',
+  // Interface (0.180.0): the same words alone and inside the Development.
+  capturer: 'capturer les écrans', maquetter: 'maquetter l’interface', 'capturer-maquette': 'capturer la maquette', 'valider-maquette': 'validation de la maquette',
+  'decider-maquette': 'décision sur la maquette à votre place', planifier: 'planifier la réalisation des écrans', realiser: 'réaliser les écrans d’un parcours',
+  'revue-visuelle': 'revue visuelle des écrans', 'verifier-ecrans': 'vérifier les tests après la réalisation des écrans', 'integrer-ecrans': 'commit des écrans',
 };
 /** Nom d'étape compréhensible par l'utilisateur, sans vocabulaire interne. */
 export function plainStep(id) {
@@ -167,7 +172,8 @@ export function readEnforcement(root) {
 /** In service: listed in enforcement.pipelines, or the Exploitation lane (offered only with its switch, 0.141.0). */
 export function pipelineServed(enf, pipeline) {
   // Design (0.146.0): likewise, wherever its switch lets the classifier choose it.
-  return enf.pipelines.includes(pipeline) || pipeline === Exploit.EXPLOIT_PIPELINE || pipeline === Design.DESIGN_PIPELINE;
+  // Interface (0.180.0): likewise (switch `interface`).
+  return enf.pipelines.includes(pipeline) || pipeline === Exploit.EXPLOIT_PIPELINE || pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE;
 }
 export function isEnforced(enf, project) {
   return enf.projects.includes(project) || enf.projects.includes('*');
@@ -775,6 +781,12 @@ export function stepPrompt(ctx, step, extra) {
   if (ctx.item && ['rouge', 'vert', 'refactor', 'rouge-vert'].includes(step.id)) L.push(`ITEM=${ctx.item.n}: ${ctx.item.text}`);
   L.push('');
   L.push(`Demande d'origine : ${art('demande.md')} (lis-la d'abord). Les artefacts des étapes précédentes sont dans le même dossier : lis ceux qui existent.`);
+  // Interface inside the Development (0.180.0): the Development's own steps deal with the behaviour only.
+  if (ctx.interfaceDev && !step.kind) {
+    L.push(ctx.interfaceDev.built
+      ? `INTERFACE (écrans réalisés) : les écrans de cette demande ont été réalisés d’après la maquette validée (${art('maquette.json')}) ; leur rendu est jugé ensuite sur des captures réelles (revue visuelle). Ici, ne juge et ne touche que le code et son comportement : rien sur l’apparence ni la mise en page.`
+      : `INTERFACE (écrans à venir) : cette demande touche l’interface : la maquette de TOUS ses écrans est validée (${art('maquette.json')}, pages dans ${art(Interface.MAQUETTE_DIR)}). Les écrans seront réalisés APRÈS les étapes de tests, parcours par parcours, par une étape dédiée, puis relus sur des captures réelles. Ici, ne traite que le COMPORTEMENT derrière ces écrans (logique, données, état, API) : aucun item, aucun test, aucun constat de relecture ne porte sur l’apparence, la mise en page ou l’absence d’un écran.`);
+  }
   if (ctx.lane) {
     L.push(`COULOIR=${ctx.lane.k}`);
     L.push(`Tu travailles dans le couloir ${ctx.lane.k} du projet : une copie isolée du dépôt (git worktree) ${String(ctx.lane.dir).replace(/\\/g, '/')}, sur la branche ${ctx.lane.branch}. D'autres tâches de ce musicien tournent peut-être en même temps dans d'autres copies : reste dans ce dossier, n'écris jamais dans ${String(ctx.lane.main).replace(/\\/g, '/')}.`);
@@ -1123,7 +1135,8 @@ function catalogStepPrompt(L, ctx, step, art, T) {
   L.push(...machine);
   // Exploitation (0.141.0): what the user authorized at the pause (« autoriser »), and only that.
   if (c.exploitation && ctx.exploitAuthorized?.length) L.push(`AUTORISÉ par la réponse « autoriser » de l’utilisateur à la pause (et rien d’autre) : ${ctx.exploitAuthorized.join(' ; ')}. Fais-le, puis vérifie son effet ; jamais de --force.`);
-  if (step.images) designPromptLines(L, ctx, step, art);
+  // Interface (0.180.0): its own steps get the mockup; the visual review and its correction reuse the Design lines.
+  if (step.images) (step.checks?.interface && step.checks.interface !== 'revue' ? interfacePromptLines : designPromptLines)(L, ctx, step, art);
   L.push('');
   if (step.kind === 'judge') {
     L.push(`Écris ${art(step.artefact)}${c.json ? ', et UNIQUEMENT ce JSON' : ''}. Ne modifie AUCUN fichier du projet (lecture seule : l’orchestrateur compare les empreintes).`);
@@ -1173,9 +1186,68 @@ function designPromptLines(L, ctx, step, art) {
   ctx.designAttach = plan.attach.map(s => path.join(ctx.cwd, s.relPath));
   ctx.designAttachIds = plan.attach.map(s => s.id);
   L.push(`DESIGN=${step.checks?.design || 'critique'}`, `ECRANS=${shots.map(s => s.id).join('|')}`);
+  if (step.checks?.interface) L.push(`INTERFACE=${step.checks.interface}`);
   L.push(...Design.captureLines(shots, plan, { round: cap.round || 0, charte: Design.findCharte(ctx.cwd, ctx.cfg) }));
   if (step.checks?.design === 'correction') L.push(`Problèmes à corriger (écrits par l’orchestrateur d’après la dernière critique) : ${art('a-corriger.json')}.`);
   if (cap.dropped?.length) L.push(`(${cap.dropped.length} capture(s) au-delà de ${Design.MAX_SHOTS} non soumise(s) à la critique : ${cap.dropped.slice(0, 10).join(', ')}.)`);
+  // Interface (0.180.0): the validated mockup is the reference of the visual review and of its corrections.
+  if (ctx.interfaceOn) {
+    const m = interfaceContext(ctx);
+    if (m.maquette.ok) L.push(...Interface.maquetteLines(m.maquette, m.shots, { artRel: (f) => path.relative(ctx.cwd, path.join(ctx.artDir, f)).replace(/\\/g, '/') }));
+    if (step.checks?.design === 'correction') L.push('Un écran de la maquette signalé absent ou sans capture réelle : réalise-le d’après la maquette, ou complète la déclaration de capture du projet (.orchestrateur/pipeline.json → « design ») pour qu’il soit capturé sous son identifiant de maquette.');
+  }
+}
+
+/** Interface (0.180.0): what the run's artefacts say — the checked mockup and its captures. */
+function interfaceContext(ctx) {
+  const json = parseJsonArtefact(readArtefact(ctx, 'maquette.json') || '');
+  const maquette = json ? Interface.checkMaquette(json, { dir: ctx.artDir }) : { ok: false, why: 'maquette.json absent' };
+  const cap = parseJsonArtefact(readArtefact(ctx, Interface.MAQUETTE_CAPTURES) || '') || {};
+  return { maquette, shots: Array.isArray(cap.shots) ? cap.shots : [] };
+}
+
+/**
+ * Interface (0.180.0): the lines and the images of its own steps. « maquette »:
+ * the screens as they are (captures of the first round, when there are any);
+ * « decision »: every page of the mockup; « realisation »: the pages of the
+ * flow being realised. Sets ctx.designAttach like the Design steps.
+ */
+function interfacePromptLines(L, ctx, step, art) {
+  const kind = step.checks.interface;
+  const artRel = (f) => path.relative(ctx.cwd, path.join(ctx.artDir, f)).replace(/\\/g, '/');
+  const attach = (shots) => {
+    const plan = Design.attachPlan(shots, { provider: ctx.stepProvider });
+    ctx.designAttach = plan.attach.map(s => path.join(ctx.cwd, s.relPath));
+    ctx.designAttachIds = plan.attach.map(s => s.id);
+    return new Set(ctx.designAttachIds);
+  };
+  const charte = Design.findCharte(ctx.cwd, ctx.cfg);
+  L.push(`INTERFACE=${kind}`);
+  if (kind === 'maquette') {
+    const cap = parseJsonArtefact(readArtefact(ctx, 'captures.json') || '') || {};
+    const shots = Array.isArray(cap.shots) ? cap.shots : [];
+    const joined = attach(shots);
+    L.push(`MAQUETTE_DIR=${art(Interface.MAQUETTE_DIR)}`);
+    if (shots.length) {
+      L.push(`Écrans actuels, capturés par l’orchestrateur avant toute modification — ${shots.length} capture(s) :`);
+      for (const s of shots) L.push(`- ${s.id} (${s.viewport || 'vue'} ${s.width}×${s.height}) — \`${s.relPath}\`${joined.has(s.id) ? ' — jointe en image à ce message' : ' — à ouvrir avec l’outil Read'}`);
+    } else L.push('Aucun écran existant n’a pu être capturé (interface nouvelle, ou aucune capture déclarée) : conçois la maquette d’après la demande et le code.');
+    if (fs.existsSync(path.join(ctx.artDir, 'remarques-maquette.md'))) L.push(`Remarques à appliquer, TOUTES (la maquette précédente est à refaire avec elles) : ${art('remarques-maquette.md')}.`);
+  } else {
+    const m = interfaceContext(ctx);
+    const flow = kind === 'realisation' ? ctx.interfaceFlow : null;
+    const last = (id) => String(id).toLowerCase().split('/').pop();
+    const shots = flow ? m.shots.filter(s => flow.ecrans.includes(last(s.id))) : m.shots;
+    const joined = attach(shots);
+    const shown = m.maquette.ok && flow ? { ...m.maquette, screens: m.maquette.screens.filter(s => flow.ecrans.includes(s.id)) } : m.maquette;
+    L.push(...Interface.maquetteLines(shown, shots, { attached: [...joined], artRel }));
+    if (flow) {
+      L.push(`PARCOURS=${flow.id}`);
+      L.push(`Parcours à réaliser MAINTENANT, et lui seul (${flow.n}/${flow.total}) : « ${flow.titre} » — écrans : ${flow.ecrans.join(', ')}. Les autres parcours ont chacun leur tour${flow.done.length ? ` ; déjà réalisés : ${flow.done.map(t => `« ${t} »`).join(', ')}` : ''}.`);
+      L.push(Interface.BUILD_SCOPE[ctx.pipeline === 'dev' ? 'dev' : 'interface']);
+    }
+  }
+  L.push(charte ? `Charte graphique du projet : \`${charte}\` (lis-la : c’est le cadre).` : 'Aucune charte graphique trouvée dans le projet : vise un produit professionnel sobre et cohérent.');
 }
 
 const fold = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -1691,6 +1763,98 @@ function montageGate(point, { ctx, state, artDir, projectName, run, writeEvent }
     input: { step: { id: P.step }, extra: pz.extra } } };
 }
 
+/**
+ * One round of real captures (Design 0.146.0; Interface 0.180.0): « avant »,
+ * then « tour-n ». `optional`: nothing to capture is not an obstacle (said).
+ */
+async function captureRound({ ctx, state, run, writeEvent }, { optional = false, who = 'le pipeline Design capture les écrans réellement rendus avant de les faire critiquer' } = {}) {
+  const n = (state.designCaptures || []).length;
+  const label = n === 0 ? 'avant' : `tour-${n}`;
+  const outDir = path.join(ctx.artDir, Design.CAPTURE_DIR, label);
+  const before = snapshot(ctx.cwd);
+  const r = await Design.captureScreens({ cwd: ctx.cwd, cfg: ctx.cfg, outDir, env: ctx.testEnv });
+  const after = snapshot(ctx.cwd);
+  const written = changedFiles(before, after);
+  if (written.length) restoreFiles(ctx.cwd, before, after, null);
+  if (!r.ok && optional) {
+    const note = `aucun écran existant capturé avant la maquette (${String(r.why).split(' : ')[0].slice(0, 160)})`;
+    fs.writeFileSync(path.join(ctx.artDir, 'captures.json'), `${JSON.stringify({ round: n, label, mode: null, shots: [], dropped: [], notes: [note] }, null, 2)}\n`);
+    state.designCaptures = [...(state.designCaptures || []), { round: n, label, dir: null, shots: 0, mode: null, notes: [note] }];
+    writeEvent({ type: 'system', subtype: 'pipeline_design_capture', pipeline: { run, step: 'capturer' }, round: n, label, mode: null, shots: 0, text: `📸 ${note} : la maquette est conçue d’après la demande et le code` });
+    return { ok: true };
+  }
+  if (!r.ok) {
+    return { pause: { limit: 'operation', notice: `⏸ ${state.project} : capture des écrans impossible`,
+      what: `${who} ; cette capture a échoué : ${r.why}`,
+      input: { why: r.why, extra: { stage: 'precondition', operation: 'capture des écrans' } } } };
+  }
+  const notes = [...r.notes, ...(written.length ? [`fichiers écrits par l’application pendant la capture, remis comme avant : ${written.slice(0, 8).join(', ')}`] : [])];
+  const shots = r.shots.map(x => ({ id: x.id, relPath: path.relative(ctx.cwd, x.file).replace(/\\/g, '/'), width: x.width, height: x.height, viewport: x.viewport }));
+  fs.writeFileSync(path.join(ctx.artDir, 'captures.json'), `${JSON.stringify({ round: n, label, mode: r.mode, shots, dropped: r.dropped || [], notes }, null, 2)}\n`);
+  state.designCaptures = [...(state.designCaptures || []), { round: n, label, dir: outDir, shots: shots.length, mode: r.mode, notes }];
+  writeEvent({ type: 'system', subtype: 'pipeline_design_capture', pipeline: { run, step: 'capturer' }, round: n, label, mode: r.mode, shots: shots.length,
+    text: `📸 ${shots.length} capture(s) réelle(s) — ${label} (${r.mode === 'command' ? 'commande de capture du projet' : r.mode === 'serve' ? 'application lancée, navigateur headless' : 'pages statiques, navigateur headless'})${notes.length ? ` ; ${notes.join(' ; ').slice(0, 400)}` : ''}` });
+  return { ok: true };
+}
+
+/**
+ * The stopping point of the Interface pipeline (scripts/interface.mjs): first
+ * visit = a pause for the USER (« valider la maquette », « corriger la
+ * maquette » with remarks, « décider à ma place »). Without an answer within
+ * the delay of the automatic answer rule, auto-answer.mjs answers « décider à
+ * ma place » (marked): the model of the case interface.decider then judges the
+ * captures of the mockup and decides — traced « décidé à votre place après N
+ * min », in the log, to the chef and in the run's result.
+ */
+async function interfaceGate({ root, ctx, state, artDir, projectName, run, writeEvent }) {
+  const prev = state.interfaceGate || { rounds: 0, max: Interface.maxRounds(ctx.cfg) };
+  const answer = state.interfaceAnswer || null;
+  state.interfaceAnswer = null;
+  const decision = prev.pending ? Interface.checkDecision(parseJsonArtefact(readArtefact(ctx, 'decision-maquette.json') || '')) : null;
+  const d = Interface.gateDecision({ gate: prev, answer, decision });
+  const m = interfaceContext(ctx);
+  const at = new Date().toISOString();
+  const step = { run, step: Interface.GATE_STEP };
+  if (d.action === 'decide') {
+    const delegated = prev.delegated || { at, by: answer && Interface.isAutoAnswer(answer.text) ? 'délai' : 'utilisateur', afterMin: Interface.minutesSince(prev.askedAt) };
+    state.interfaceGate = { ...prev, delegated, pending: true };
+    state.plan.splice(state.index + 1, 0, 'decider-maquette', Interface.GATE_STEP);
+    writeEvent({ type: 'system', subtype: 'pipeline_interface_gate', pipeline: step, decision: 'confiée au model', delegated,
+      text: `🤖 validation de la maquette confiée au model de la case « interface.decider » (${delegated.by === 'délai' ? `aucune réponse après ${delegated.afterMin ?? '?'} min` : 'à votre demande'}) : il la juge sur ses captures` });
+    return { ok: true };
+  }
+  if (d.action === 'pass') {
+    const model = d.by === 'model' ? [...state.steps].reverse().find(s => s.id === 'decider-maquette' && s.status === 'ok') : null;
+    const validated = d.by === 'model'
+      ? { by: 'model', at, delegatedBy: prev.delegated?.by || 'délai', afterMin: prev.delegated?.afterMin ?? null, model: model?.served || model?.model || null, raisons: decision.raisons }
+      : { by: 'utilisateur', at };
+    state.interfaceGate = { ...prev, pending: false, validated };
+    fs.writeFileSync(path.join(artDir, 'validation-maquette.json'), `${JSON.stringify({ decision: 'validée', ...validated, corrections: prev.rounds || 0 }, null, 2)}\n`);
+    const text = d.by === 'model'
+      ? `🤖 maquette validée — ${Interface.delegatedText({ by: validated.delegatedBy, afterMin: validated.afterMin, model: validated.model })}${prev.rounds ? `, après ${prev.rounds} correction(s)` : ''} : ${decision.raisons}`
+      : `✓ maquette validée par vous${prev.rounds ? ` après ${prev.rounds} correction(s)` : ''}`;
+    writeEvent({ type: 'system', subtype: 'pipeline_interface_gate', pipeline: step, decision: 'validée', by: d.by, ...(d.by === 'model' ? { delegated: prev.delegated || null, model: validated.model } : {}), rounds: prev.rounds || 0, text });
+    // A decision taken in the user's place is shown at once, not only at the end of the run.
+    if (d.by === 'model') await postNotify(root, 'chef', `[PIPELINE — ${projectName} — ${run}] ${text}`, 'pipeline-interface');
+    return { ok: true };
+  }
+  if (d.action === 'redo') {
+    state.interfaceGate = { ...prev, rounds: d.rounds, max: d.max, pending: false };
+    const who = d.by === 'model' ? 'remarques du model qui décide à votre place' : 'vos remarques';
+    fs.appendFileSync(path.join(artDir, 'remarques-maquette.md'), `## Correction ${d.rounds} — ${at} — ${who}\n\n${(d.remarks || []).map(r => `- ${String(r).trim()}`).join('\n')}\n\n`);
+    state.plan.splice(state.index + 1, 0, 'maquetter', 'capturer-maquette', Interface.GATE_STEP);
+    writeEvent({ type: 'system', subtype: 'pipeline_loop', pipeline: { run, from: Interface.GATE_STEP, to: 'maquetter', round: d.rounds }, by: d.by,
+      text: `${d.by === 'model' ? '🤖 ' : ''}maquette à corriger (${who}${d.by === 'model' && prev.delegated ? ` — ${Interface.delegatedText({ by: prev.delegated.by, afterMin: prev.delegated.afterMin })}` : ''}) → retour à la maquette (correction ${d.rounds}/${d.max})${d.remarks?.length ? ` : ${d.remarks.slice(0, 3).join(' ; ').slice(0, 400)}` : ''}` });
+    return { ok: true };
+  }
+  // The user is asked (first visit, remarks missing, or the limit of corrections): a real decision again.
+  state.interfaceGate = { ...prev, max: d.max, pending: false, askedAt: at, ...(d.action === 'limit' ? { delegated: null } : {}) };
+  const files = m.shots.slice(0, 12).map(s => s.relPath);
+  const pz = Interface.gatePause({ ...d, files, summary: Interface.maquetteSummary(m.maquette) });
+  return { pause: { limit: pz.limit, notice: `⏸ ${projectName} : la maquette de l’interface attend votre décision`, what: pz.what,
+    input: { step: { id: Interface.GATE_STEP }, extra: pz.extra } } };
+}
+
 const CODE_STEPS = {
   /**
    * Meeting pipeline (0.110.0): the drafts are deleted by the CODE, from the
@@ -1976,27 +2140,120 @@ const CODE_STEPS = {
    * a pause that names the cause and the declaration to add; on resume the
    * capture is tried again.
    */
-  async 'design-capturer'({ ctx, state, run, writeEvent }) {
-    const n = (state.designCaptures || []).length;
-    const label = n === 0 ? 'avant' : `tour-${n}`;
-    const outDir = path.join(ctx.artDir, Design.CAPTURE_DIR, label);
-    const before = snapshot(ctx.cwd);
-    const r = await Design.captureScreens({ cwd: ctx.cwd, cfg: ctx.cfg, outDir, env: ctx.testEnv });
-    const after = snapshot(ctx.cwd);
-    const written = changedFiles(before, after);
-    if (written.length) restoreFiles(ctx.cwd, before, after, null);
-    if (!r.ok) {
-      return { pause: { limit: 'operation', notice: `⏸ ${state.project} : capture des écrans impossible`,
-        what: `le pipeline Design capture les écrans réellement rendus avant de les faire critiquer ; cette capture a échoué : ${r.why}`,
-        input: { why: r.why, extra: { stage: 'precondition', operation: 'capture des écrans' } } } };
+  async 'design-capturer'(a) { return captureRound(a); },
+
+  // ── Interface (0.180.0, interface.mjs) ─────────────────────────────────
+  /**
+   * The real screens, like the Design's capture. Before the mockup, an
+   * interface with nothing to capture yet (new screens, no declaration) is not
+   * an obstacle: said, and the mockup is designed from the request. After the
+   * realisation the capture is required (the visual review needs it), with the
+   * capture declaration re-read: the realisation may have completed it.
+   */
+  async 'interface-capturer'(a) {
+    const first = !(a.state.designCaptures || []).length;
+    if (!first) {
+      const now = readJson(path.join(a.ctx.cwd, '.orchestrateur', 'pipeline.json'));
+      if (now?.design && typeof now.design === 'object') a.ctx.cfg = { ...a.ctx.cfg, design: now.design };
     }
-    const notes = [...r.notes, ...(written.length ? [`fichiers écrits par l’application pendant la capture, remis comme avant : ${written.slice(0, 8).join(', ')}`] : [])];
+    return captureRound(a, { optional: first, who: 'le pipeline Interface capture les écrans réellement rendus, avant la maquette puis avant la revue visuelle' });
+  },
+  /** Every page of the mockup rendered by the headless browser, phone and desktop (what the user validates, what the model sees). */
+  async 'interface-capturer-maquette'({ ctx, state, run, writeEvent }) {
+    const m = interfaceContext(ctx).maquette;
+    if (!m.ok) return { ok: false, why: `maquette invalide : ${m.why}` };
+    const outDir = path.join(ctx.artDir, Design.CAPTURE_DIR, 'maquette');
+    // ORCH_INTERFACE_MAQUETTE_CAPTURE (tests only): a command writing the PNG files into {out}, instead of a real browser.
+    const hook = process.env.ORCH_INTERFACE_MAQUETTE_CAPTURE;
+    const r = await Design.captureScreens({ cwd: ctx.artDir, outDir, env: ctx.testEnv,
+      cfg: { design: hook ? { capture: hook } : { screens: m.screens.map(s => ({ id: s.id, file: s.file })) } } });
+    if (!r.ok) {
+      return { pause: { limit: 'operation', notice: `⏸ ${state.project} : capture de la maquette impossible`,
+        what: `la maquette est écrite, mais ses pages n’ont pas pu être rendues pour vous être montrées : ${r.why}`,
+        input: { why: r.why, extra: { stage: 'precondition', operation: 'capture de la maquette' } } } };
+    }
     const shots = r.shots.map(x => ({ id: x.id, relPath: path.relative(ctx.cwd, x.file).replace(/\\/g, '/'), width: x.width, height: x.height, viewport: x.viewport }));
-    fs.writeFileSync(path.join(ctx.artDir, 'captures.json'), `${JSON.stringify({ round: n, label, mode: r.mode, shots, dropped: r.dropped || [], notes }, null, 2)}\n`);
-    state.designCaptures = [...(state.designCaptures || []), { round: n, label, dir: outDir, shots: shots.length, mode: r.mode, notes }];
-    writeEvent({ type: 'system', subtype: 'pipeline_design_capture', pipeline: { run, step: 'capturer' }, round: n, label, mode: r.mode, shots: shots.length,
-      text: `📸 ${shots.length} capture(s) réelle(s) — ${label} (${r.mode === 'command' ? 'commande de capture du projet' : r.mode === 'serve' ? 'application lancée, navigateur headless' : 'pages statiques, navigateur headless'})${notes.length ? ` ; ${notes.join(' ; ').slice(0, 400)}` : ''}` });
+    const miss = Interface.uncapturedScreens(m.screens, shots);
+    if (miss.length) return { ok: false, why: `page(s) de la maquette sans capture : ${miss.map(s => s.id).join(', ')}` };
+    fs.writeFileSync(path.join(ctx.artDir, Interface.MAQUETTE_CAPTURES), `${JSON.stringify({ shots, notes: r.notes }, null, 2)}\n`);
+    state.interfaceMaquetteDir = outDir;
+    writeEvent({ type: 'system', subtype: 'pipeline_interface_maquette', pipeline: { run, step: 'capturer-maquette' }, screens: m.screens.length, flows: m.flows.length, shots: shots.length,
+      text: `🖼 ${Interface.maquetteSummary(m)} ${shots.length} capture(s) de la maquette (téléphone et ordinateur)` });
     return { ok: true };
+  },
+  /** The stopping point: the USER validates or corrects the mockup; after the delay (or at their request) the model decides, traced. */
+  async 'interface-valider-maquette'(a) { return interfaceGate(a); },
+  /** The flows of the validated mockup, one « Réaliser » turn each — never one per detail. */
+  async 'interface-planifier'({ ctx, state, artDir, run, writeEvent }) {
+    const m = interfaceContext(ctx).maquette;
+    if (!m.ok) return { ok: false, why: `maquette invalide : ${m.why}` };
+    if (!state.interfaceGate?.validated) return { ok: false, why: 'la maquette n’a pas été validée : aucune réalisation' };
+    state.interfaceBuild = { parcours: m.flows, index: 0 };
+    state.plan.splice(state.index + 1, 0, ...m.flows.map(() => 'realiser'));
+    fs.writeFileSync(path.join(artDir, 'realisation.json'), `${JSON.stringify({ parcours: m.flows, regle: 'un tour par parcours, jamais par détail' }, null, 2)}\n`);
+    writeEvent({ type: 'system', subtype: 'pipeline_interface_plan', pipeline: { run, step: 'planifier' }, flows: m.flows.map(f => f.id),
+      text: `🧩 réalisation en ${m.flows.length} tour(s), un par parcours : ${m.flows.map(f => `« ${f.titre} » (${f.ecrans.length} écran(s))`).join(', ')}` });
+    return { ok: true };
+  },
+  /** The project's tests after the realisation, the captures kept outside the repository, and the report (the result). */
+  async 'interface-verifier'({ ctx, state, run, writeEvent, root }) {
+    const rounds = state.designCaptures || [];
+    let test = null;
+    if (!ctx.cfg.testCommand) test = { skipped: 'aucune commande de test déclarée (.orchestrateur/pipeline.json)' };
+    else {
+      ctx.suiteMode = 'full';
+      const t = runSuite(ctx);
+      test = { command: ctx.cfg.testCommand, ok: t.ok, code: t.code, ms: t.ms };
+      if (!t.ok) {
+        return { pause: { limit: 'operation', notice: `⏸ ${state.project} : les tests du projet échouent après la réalisation des écrans`,
+          what: `les écrans sont réalisés et relus, mais la suite du projet échoue (${ctx.cfg.testCommand}, code ${t.code}) : ${String(t.out || '').trim().split('\n').slice(-8).join(' | ').slice(0, 600)}`,
+          input: { why: `la suite échoue (${ctx.cfg.testCommand}, code ${t.code})`, testOutput: t.out, extra: { stage: 'postcondition', operation: 'tests du projet' } } } };
+      }
+    }
+    const keepDir = path.join(ctx.runDir, 'captures');
+    const kept = Design.keepCaptures(rounds.filter(r => r.dir), keepDir);
+    if (!rounds[0]?.dir && kept.avant && !kept.apres) { kept.apres = kept.avant; delete kept.avant; }
+    if (state.interfaceMaquetteDir && fs.existsSync(state.interfaceMaquetteDir)) {
+      const to = path.join(keepDir, 'maquette');
+      fs.rmSync(to, { recursive: true, force: true });
+      fs.cpSync(state.interfaceMaquetteDir, to, { recursive: true });
+      kept.maquette = { dir: to, shots: Design.collectShots(to).length };
+    }
+    const m = interfaceContext(ctx).maquette;
+    const crit = state.designCritiques || [];
+    const md = Interface.interfaceReport({ maquette: m, gate: state.interfaceGate || null, flows: state.interfaceBuild?.parcours || [], critiques: crit, rounds,
+      maxRounds: ctx.designMax || Design.ROUNDS.default, test, kept, relKept: (p) => path.relative(root, p).replace(/\\/g, '/'),
+      notes: rounds.flatMap(r => r.notes || []).filter((x, i, a) => a.indexOf(x) === i).slice(0, 6), missing: crit.at(-1)?.missing || [] });
+    fs.writeFileSync(path.join(ctx.artDir, 'verification-ecrans.md'), md);
+    state.designKept = Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, path.relative(root, v.dir).replace(/\\/g, '/')]));
+    writeEvent({ type: 'system', subtype: 'pipeline_interface_verified', pipeline: { run, step: 'verifier-ecrans' }, test, kept: state.designKept,
+      text: `🖥 interface vérifiée : ${(state.interfaceBuild?.parcours || []).length} parcours réalisé(s), ${Math.max(0, crit.length - 1)} tour(s) de correction après revue visuelle ; tests ${test.skipped ? `non lancés (${test.skipped})` : 'verts'} ; captures gardées hors dépôt` });
+    return { ok: true };
+  },
+  /**
+   * Inside a Development delivered item by item: the screens (and the
+   * corrections of their visual review) get their own commit, by the program,
+   * on top of the last delivered item — Livrer then makes the release. In light
+   * mode Livrer's single commit carries everything: nothing to do here.
+   */
+  async 'interface-integrer'({ ctx, state, artDir, run, writeEvent }) {
+    const out = (o) => { fs.writeFileSync(path.join(artDir, 'integration-ecrans.json'), `${JSON.stringify(o, null, 2)}\n`); return { ok: true }; };
+    if (!state.itemDelivery) return out({ commit: null, why: 'livraison en un seul commit : les écrans partent avec l’étape Livrer' });
+    foldTo(ctx.cwd, state.lastDelivered || state.base);
+    state.checkpoints = 0;
+    const flows = state.interfaceBuild?.parcours || [];
+    const c = commitWork(ctx.cwd, `feat(interface): screens built from the validated mockup\n\nPipeline run ${run} — ${flows.length} flow(s): ${flows.map(f => f.id).join(', ')}; visual review on real captures done.`);
+    if (!c.ok) {
+      return { pause: { limit: 'item_commit', notice: `⏸ ${state.project} : le commit des écrans a échoué`, what: `le commit des écrans réalisés a échoué : ${String(c.err).split('\n')[0]}`,
+        input: { step: { id: 'integrer-ecrans' }, why: String(c.err).split('\n')[0] } } };
+    }
+    if (c.empty) return out({ commit: null, why: 'aucune modification à commiter' });
+    state.lastDelivered = c.commit;
+    state.delivered = [...(state.delivered || []), { group: 'interface', text: `écrans réalisés d’après la maquette validée (${flows.map(f => f.titre).join(', ')})`.slice(0, 300), commit: c.commit }];
+    state.releasePending = true;
+    writeEvent({ type: 'system', subtype: 'pipeline_item_delivered', pipeline: { run, item: 'interface' }, commit: c.commit,
+      text: `📦 écrans de l’interface livrés dans leur propre commit ${c.commit.slice(0, 7)}` });
+    return out({ commit: c.commit });
   },
   /**
    * The project's tests after the corrections (its testCommand: the targeted
@@ -2188,7 +2445,7 @@ const CODE_STEPS = {
           text: `⚑ lacune signalée pour la tâche ${n} (${t.projet}) seulement : ${String(c.lacune).slice(0, 200)}` });
         out.push({ ...base, route: false, lacune: c.lacune, gap: g?.key || null, classifier: c.classifier });
       } else {
-        out.push({ ...base, route: true, pipeline: c.pipeline, mode: c.mode, kind: c.kind || null, raison: c.raison || null, classifier: c.classifier });
+        out.push({ ...base, route: true, pipeline: c.pipeline, mode: c.mode, kind: c.kind || null, ...(c.interface ? { interface: true } : {}), raison: c.raison || null, classifier: c.classifier });
       }
     }
     // A task waiting (« apres ») for a task that is not launched cannot start.
@@ -2257,7 +2514,7 @@ const CODE_STEPS = {
         // (or now, if it is itself still waiting) plus the fingerprint of its
         // WHOLE text (0.67.x: a shared opening sentence no longer matches).
         // `n` + `run` identify this Routage task (deduplication, 0.68.0).
-        return { run, n: w.n, projet: w.projet, ...(w.titre ? { titre: w.titre } : {}), pipeline: w.pipeline, mode: w.mode || null, ...(w.kind ? { kind: w.kind } : {}), ...(w.horsPipeline ? { horsPipeline: w.horsPipeline } : {}), served: w.served, demande: w.demande, rattache: w.rattache || null,
+        return { run, n: w.n, projet: w.projet, ...(w.titre ? { titre: w.titre } : {}), pipeline: w.pipeline, mode: w.mode || null, ...(w.kind ? { kind: w.kind } : {}), ...(w.interface ? { interface: true } : {}), ...(w.horsPipeline ? { horsPipeline: w.horsPipeline } : {}), served: w.served, demande: w.demande, rattache: w.rattache || null,
           ...(w.reprise ? { reprise: w.reprise } : {}), ...(w.sessionNeuve === true ? { sessionNeuve: true } : {}), ...(w.memeTache === true ? { memeTache: true } : {}),
           ...(Array.isArray(w.ressources) && w.ressources.length ? { ressources: w.ressources } : {}),
           after: { projet: w.after, offset: dep ? dep.offset : logOffset(logsDir, w.after), key: taskKey(depTask.demande), hash: textHash(depTask.demande), since: dep?.at || new Date().toISOString() } };
@@ -2748,7 +3005,7 @@ function checkCatalogCriteria(ctx, step, before, after) {
   let json = null;
   let design = null;
   // Design (0.146.0): no external resource added without saying so (fonts, CDN, images of another site).
-  if (c.design === 'correction') {
+  if (c.design === 'correction' || c.interface === 'realisation') {
     const refs = Design.newExternalRefs(changed.filter(f => !isLocalOnly(f)), {
       before: (f) => (before.get(f) ? git(cwd, ['cat-file', '-p', before.get(f)]).out : ''),
       after: (f) => { try { return fs.readFileSync(path.join(cwd, f), 'utf8'); } catch { return ''; } },
@@ -2796,7 +3053,19 @@ function checkCatalogCriteria(ctx, step, before, after) {
       // The loop runs on the list the CODE computed (P1 and P2), never on the model's own list.
       json.importants = v.importants;
       design = { kind: 'critique', round: cap.round || 0, counts: v.counts, critere: v.critere, problems: v.problems };
+      // Interface (0.180.0): a screen of the validated mockup that no real capture shows cannot be
+      // reviewed — a P1 added by the CODE, whatever the model wrote, so the loop corrects it.
+      if (c.interface === 'revue') {
+        const m = interfaceContext(ctx);
+        const miss = m.maquette.ok ? Interface.uncapturedScreens(m.maquette.screens, cap.shots || []) : [];
+        const added = miss.map(s => ({ ecran: s.id, gravite: 'P1', probleme: `écran « ${s.titre} » (${s.etat}) de la maquette validée sans capture réelle : il manque, ou la déclaration de capture du projet ne le montre pas`, correction: 'réaliser l’écran d’après la maquette, ou ajouter sa capture (.orchestrateur/pipeline.json → design) sous cet identifiant' }));
+        json.importants = [...v.importants, ...added.map(p => `${p.ecran} — P1 — ${p.probleme} (correction proposée : ${p.correction})`)];
+        design = { ...design, counts: { ...v.counts, P1: v.counts.P1 + added.length }, problems: [...v.problems, ...added], missing: miss.map(s => s.id) };
+      }
     }
+    // Interface (0.180.0): the mockup (every page opened by the code) and the decision taken in the user's place.
+    if (c.interface === 'maquette') { const v = Interface.checkMaquette(json, { dir: ctx.artDir }); if (!v.ok) return fail(`${step.artefact} : ${v.why}`); }
+    if (c.interface === 'decision') { const v = Interface.checkDecision(json); if (!v.ok) return fail(`${step.artefact} : ${v.why}`); }
     if (c.tasks) {
       const why = validateTasks(ctx.root, json.taches);
       if (why) return fail(`${step.artefact} : ${why}`);
@@ -3281,6 +3550,10 @@ export async function runPipeline(o) {
   if (!state && pipeline === Design.DESIGN_PIPELINE && !startTuning.design) {
     return refuse(64, 'le pipeline « Design » est coupé pour ce projet (interrupteur « design » : node scripts/pipeline-enforce.mjs tuning design on [<projet>])');
   }
+  // The Interface pipeline likewise (0.180.0, switch `interface`).
+  if (!state && pipeline === Interface.INTERFACE_PIPELINE && !startTuning.interface) {
+    return refuse(64, 'le pipeline « Interface » est coupé pour ce projet (interrupteur « interface » : node scripts/pipeline-enforce.mjs tuning interface on [<projet>])');
+  }
   if (state && o.noEscalate) state.noEscalate = true;
   if (!state) {
     state = {
@@ -3297,6 +3570,12 @@ export async function runPipeline(o) {
     };
     // Per-item delivery: set-aside items are put back (or the run paused for
     // them) at « @aside », just before the release step.
+    // Interface inside the Development (0.180.0): a feature that touches the interface gets the SAME
+    // steps as the Interface pipeline around the Development's own (mockup first, screens per flow, visual review).
+    if (pipeline === 'dev' && o.interface && startTuning.interface) {
+      state.interface = { via: 'dev', at: state.createdAt };
+      state.plan = Interface.wrapDevPlan(state.plan);
+    } else if (pipeline === 'dev' && o.interface) state.interfaceSkipped = true;
     if (state.itemDelivery) state.plan.splice(state.plan.lastIndexOf('livrer'), 0, '@aside');
     fs.writeFileSync(path.join(artDir, 'demande.md'), `# Demande\n\n${prompt}\n`);
   }
@@ -3376,6 +3655,10 @@ export async function runPipeline(o) {
     if (eff.montage && Montage.pointOfLimit(state.pausedLimit)) {
       state.montageAnswer = { point: Montage.pointOfLimit(state.pausedLimit), key: eff.montage, text: resumeMessage(o.promptForLog ?? prompt) || '' };
     }
+    // Interface (0.180.0): « valider la maquette », « corriger la maquette » (with the remarks), « décider à ma place », « prolonger ».
+    if (eff.interface && state.pausedLimit === Interface.GATE_LIMIT) {
+      state.interfaceAnswer = { key: eff.interface, text: resumeMessage(o.promptForLog ?? prompt) || '' };
+    }
     if (eff.modelDeliver) {
       state.modelDeliver = { at: new Date().toISOString(), why: String(state.diagnosis?.cause || '').slice(0, 300) };
       writeEvent({ type: 'system', subtype: 'pipeline_model_deliver', pipeline: { run }, cause: state.diagnosis?.cause || null,
@@ -3423,7 +3706,7 @@ export async function runPipeline(o) {
       extended = { limit: L, to: state.itemReviewBudgets[g], item: g };
     } else {
       // Design (0.146.0): one more allocation of its own rounds.
-      if (L === 'review') state.budgets.review = (state.reviewRounds || 0) + (pipeline === Design.DESIGN_PIPELINE ? Design.maxRounds(cfg) : limits.reviewRounds);
+      if (L === 'review') state.budgets.review = (state.reviewRounds || 0) + (pipeline === Design.DESIGN_PIPELINE || state.plan?.[state.index] === 'revue-visuelle' ? Design.maxRounds(cfg) : limits.reviewRounds);
       extended = { limit: L, to: state.budgets[L] };
     }
   }
@@ -3468,7 +3751,9 @@ export async function runPipeline(o) {
   // (0.114.2). It used to be dropped: only the « continuer » decision reached
   // the paused step, which then asked again for an authorization already given.
   if (resumed) {
-    const msg = resumeMessage(o.promptForLog ?? prompt);
+    // A bare decision of the mockup's stopping point (validated, or handed to the model) carries no instruction for the steps.
+    const gateWord = ['valider', 'decider'].includes(pauseOption?.effect?.interface);
+    const msg = gateWord ? null : resumeMessage(o.promptForLog ?? prompt);
     if (msg) {
       state.resumeMessages = [...(state.resumeMessages || []), { at: new Date().toISOString(), step: state.plan?.[state.index] || null, pausedLimit: state.pausedLimit || null, text: msg }];
       writeEvent({ type: 'system', subtype: 'pipeline_resume_message', pipeline: { run, step: state.plan?.[state.index] || null }, text: `message joint à la reprise transmis aux étapes suivantes (${msg.length} caractères)` });
@@ -3506,11 +3791,18 @@ export async function runPipeline(o) {
       saveState();
     }
   }
-  let stepDefs = pipeline === 'dev' ? devCatalog({ mode: state.mode, kind }) : Object.fromEntries(planSteps(pipeline, { mode: state.mode, kind, tuning: state.tuning }).map(s => [s.id, s]));
+  // Interface inside the Development: the borrowed steps come from the Interface catalogue, never a copy.
+  const devDefs = (m) => {
+    const d = devCatalog({ mode: m, kind });
+    if (state.interface) for (const st of catalogSteps(Interface.INTERFACE_PIPELINE)) if (Interface.SHARED_STEPS.includes(st.id)) d[st.id] ||= st;
+    return d;
+  };
+  let stepDefs = pipeline === 'dev' ? devDefs(state.mode) : Object.fromEntries(planSteps(pipeline, { mode: state.mode, kind, tuning: state.tuning }).map(s => [s.id, s]));
   // Discussion in one call: its research step is inserted only when the answer asks for it.
   if (pipeline === 'discussion' && stepDefs.repondre?.checks?.researchMark) stepDefs.rechercher = DISCUSSION_RESEARCH;
   // Design (0.146.0): « Corriger » enters the plan only through a critique's loop.
-  if (pipeline === Design.DESIGN_PIPELINE) for (const s of catalogSteps(pipeline)) stepDefs[s.id] ||= s;
+  // Interface (0.180.0): « Réaliser », « Décider » and « Corriger » likewise enter the plan through the code.
+  if (pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE) for (const s of catalogSteps(pipeline)) stepDefs[s.id] ||= s;
   const catalog = catalogOf(pipeline);
   // Variante d'étape (média, 0.55.0) : sa case passe en tête de la chaîne, et le
   // type de fichier attendu peut en dépendre. Depuis 0.66.0 elle est choisie par
@@ -3547,6 +3839,10 @@ export async function runPipeline(o) {
   writeEvent({ type: 'system', subtype: 'pipeline_start', pipeline: { run, pipeline, mode: state.mode, kind, base, ...(state.lane ? { lane: state.lane.k, branch: state.lane.branch } : {}) },
     text: `${resumed ? 'reprise de l’exécution' : 'exécution'} ${run} : pipeline ${pipelineLabel(pipeline, state.mode)} — ${state.plan.filter(id => id !== '@check' && id !== '@aside').map(id => stepDefs[id].title).join(' → ')}${state.lane ? ` — couloir ${state.lane.k} (branche ${state.lane.branch})` : ''}`,
     ...(o.modeNote ? { note: o.modeNote } : {}) });
+  if (state.interfaceSkipped && !resumed) {
+    writeEvent({ type: 'system', subtype: 'pipeline_warning', pipeline: { run },
+      text: '⚠ cette demande touche l’interface, mais l’interrupteur « interface » est coupé pour ce projet : Développement ordinaire, sans maquette ni revue visuelle (node scripts/pipeline-enforce.mjs tuning interface on [<projet>])' });
+  }
   if (chefDecided) {
     writeEvent({ type: 'system', subtype: 'pipeline_chef_decision', pipeline: { run }, n: chefDecided.n, limit: chefDecided.limit, key: chefDecided.key, reason: chefDecided.reason,
       text: decisionText(chefDecided) });
@@ -3617,7 +3913,11 @@ export async function runPipeline(o) {
   // Exploitation (0.141.0): the operations the user authorized by « autoriser » at the pause.
   ctx.exploitAuthorized = pipeline === Exploit.EXPLOIT_PIPELINE ? (state.authorizedOps || []).filter(x => typeof x === 'string') : [];
   // Design (0.146.0): rounds of correction allowed (design.maxRounds of the project, 3 to 5).
-  ctx.designMax = pipeline === Design.DESIGN_PIPELINE ? Design.maxRounds(cfg) : null;
+  ctx.designMax = pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE || state.interface ? Design.maxRounds(cfg) : null;
+  // Interface (0.180.0): alone, or inside the Development (same steps, same cases, same prompts).
+  ctx.interfaceOn = pipeline === Interface.INTERFACE_PIPELINE || !!state.interface;
+  ctx.interfaceDev = null;
+  ctx.interfaceFlow = null;
   saveState();
   ctx.suiteCacheFile = path.join(logsDir, 'suite-cache', `${projectName}.json`);
   ctx.suiteCacheIndex = path.join(runDir, 'suite-cache.idx');
@@ -4635,6 +4935,18 @@ export async function runPipeline(o) {
       // Events and records of this Review carry the item it reviews.
       state.item = ctx.item = { n: g, text: g === 0 ? 'travail d’avant la montée en complet' : root?.text || '' };
     } else ctx.reviewScope = null;
+    // Interface (0.180.0): ONE « Réaliser » turn per flow of the validated mockup — its own title, artefact and session.
+    ctx.interfaceDev = state.interface ? { built: !!state.interfaceBuild && state.interfaceBuild.index >= state.interfaceBuild.parcours.length } : null;
+    ctx.interfaceFlow = null;
+    if (id === 'realiser') {
+      const b = state.interfaceBuild || { parcours: [], index: 0 };
+      const flow = b.parcours[b.index] || null;
+      if (!flow) { state.index++; saveState(); continue; }
+      ctx.interfaceFlow = { ...flow, n: b.index + 1, total: b.parcours.length, done: b.parcours.slice(0, b.index).map(p => p.titre) };
+      step = { ...step, title: `I5 Réaliser le parcours « ${flow.titre} » (${b.index + 1}/${b.parcours.length})`, artefact: `realisation-${b.index + 1}.md`, group: `interface-build-${b.index + 1}` };
+      // The tests written since the start (Development) are protected like the others.
+      ctx.testPrint = testsNow();
+    }
     // Defects accepted by the user (« accepter »): the Review is replaced by the acceptance.
     if (id === 'revue' && !ctx.reviewScope?.batch && (state.acceptReview || []).includes(state.reviewGroup != null ? state.reviewGroup : 'global')) {
       const key = state.reviewGroup != null ? state.reviewGroup : 'global';
@@ -4979,6 +5291,12 @@ export async function runPipeline(o) {
       state.plan.splice(state.index + 1, 0, 'rechercher', 'repondre');
       writeEvent({ type: 'system', subtype: 'pipeline_research_inserted', pipeline: { run, step: id }, text: 'la réponse demande une recherche : étape « Rechercher », puis la réponse de nouveau (une fois)' });
     }
+    if (id === 'realiser' && state.interfaceBuild) {
+      const b = state.interfaceBuild;
+      state.interfaceBuild = { ...b, index: b.index + 1 };
+      writeEvent({ type: 'system', subtype: 'pipeline_interface_flow', pipeline: { run, step: id }, flow: ctx.interfaceFlow?.id || null, done: b.index + 1, total: b.parcours.length,
+        text: `🧩 parcours « ${ctx.interfaceFlow?.titre || '?'} » réalisé (${b.index + 1}/${b.parcours.length}) — tests inchangés et verts` });
+    }
     if (last.crit?.media?.length) { ctx.lastMedia = state.lastMedia = last.crit.media.map(f => f.path); state.media = [...new Set([...(state.media || []), ...ctx.lastMedia])]; }
     // Boucle déclarée (audit : re-vérifier → corriger tant qu'il reste des failles),
     // bornée par le budget des tours de revue — comme la revue du Développement.
@@ -4989,7 +5307,7 @@ export async function runPipeline(o) {
     if (Array.isArray(last.crit?.json?.findings) && last.crit.json.findings.length) await reportDefects(step, last.crit.json.findings, 'faille');
     // Design (0.146.0): each critique is kept (counts, stop criterion, model) for the report.
     if (last.crit?.design?.kind === 'critique') {
-      const entry = { step: step.id, round: last.crit.design.round, counts: last.crit.design.counts, critere: last.crit.design.critere, problems: last.crit.design.problems.slice(0, 80), model: last.rec.served || last.rec.model || null };
+      const entry = { step: step.id, round: last.crit.design.round, counts: last.crit.design.counts, critere: last.crit.design.critere, problems: last.crit.design.problems.slice(0, 80), model: last.rec.served || last.rec.model || null, ...(last.crit.design.missing?.length ? { missing: last.crit.design.missing } : {}) };
       if (step.id === 'second-avis') state.designSecond = entry;
       else state.designCritiques = [...(state.designCritiques || []), entry];
       writeEvent({ type: 'system', subtype: 'pipeline_design_critique', pipeline: { run, step: step.id }, round: entry.round, counts: entry.counts, critere: entry.critere,
@@ -5086,7 +5404,7 @@ export async function runPipeline(o) {
         } else if (scope.over) {
           state.mode = ctx.mode = 'complet';
           state.escalated = ctx.escalated = true;
-          stepDefs = devCatalog({ mode: 'complet', kind });
+          stepDefs = devDefs('complet');
           state.plan.splice(state.index + 1, 0, 'liste-tests', '@loop');
           // Per-item Review from here on: the light Review planned after the
           // loop goes, the light work is reviewed on its own (group 0) first.
@@ -5343,6 +5661,11 @@ export async function runPipeline(o) {
       `- Critères vérifiés par l'orchestrateur : test rouge puis vert, tests inchangés en 4b, revue, ${ctx.lane ? `fragment ${ctx.lane.fragment}` : 'version, CHANGELOG'}${cfg.requirements ? ', exigence' : ''}, suite verte\n` +
       (ctx.lane ? `- Couloir ${ctx.lane.k} (branche ${ctx.lane.branch}) : l’orchestrateur intègre la branche dans ${ctx.lane.integration || 'la branche d’intégration'} à la fin de ce tour et attribue la version\n` : '') +
       `- Pas de push (soumis à autorisation).\n\n${(readArtefact(ctx, 'livraison.md') || '').trim().slice(0, 4000)}`;
+  }
+  // Interface inside the Development (0.180.0): the mockup's validation, the flows and the visual review are part of the result.
+  if (pipeline === 'dev' && state.interface) {
+    const rep = (readArtefact(ctx, 'verification-ecrans.md') || '').trim();
+    if (rep) result = `${result}\n\n**Interface** — maquette validée, réalisation par parcours, revue visuelle sur captures réelles\n\n${rep.slice(0, 6000)}`;
   }
   return finish({ code: 0, result });
 }

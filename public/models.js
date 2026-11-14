@@ -1342,6 +1342,8 @@
         <ul class="mr-sources">${sourcesHtml()}</ul>
       </section>`;
     renderPanel();
+    // A full render recreates the languages section empty and hidden: an open table must come back.
+    if (global.Langue && global.Langue.renderModels) global.Langue.renderModels(el);
   }
 
   function renderPanel() {

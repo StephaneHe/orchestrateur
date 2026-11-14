@@ -143,5 +143,5 @@
   });
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", loadSettings); else loadSettings();
-  global.Langue = { loadSettings, toggleModels, loadModels, get view() { return st.view; } };
+  global.Langue = { loadSettings, toggleModels, loadModels, renderModels, get view() { return st.view; } };
 })(window);
