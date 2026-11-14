@@ -1716,7 +1716,9 @@ export async function browserChecks(sb, t) {
       try {
         assert(await until(async () => visible(page, '#cv-filter'), 5000), 'barre « Messages de » absente');
         const opts = await page.evaluate(() => [...document.querySelectorAll('#cv-filter-select option')].map(o => o.value));
-        assert(opts[0] === '' && opts.includes('kappa') && opts.includes('eps') && !opts.includes(App.composer.CONDUCTOR), `options : ${opts.join(',')}`);
+        // `App` lives in the page: its conductor name is read there, never in Node.
+        const conductor = await page.evaluate(() => App.composer.CONDUCTOR);
+        assert(opts[0] === '' && opts.includes('kappa') && opts.includes('eps') && !opts.includes(conductor), `options : ${opts.join(',')}`);
         await page.selectOption('#cv-filter-select', 'kappa');
         const txt = await page.textContent('#cv-scroll');
         assert(/Résultat kappa recette/.test(txt) && /Point kappa recette/.test(txt), `messages de kappa absents : ${txt.slice(0, 300)}`);

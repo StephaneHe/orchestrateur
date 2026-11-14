@@ -1341,7 +1341,9 @@ async function apiChecks(sb) {
       send({ type: 'route', id: conf.id, action: 'run' });
       const doneF = await until(async () => frames().find(f => f.type === 'route-done' && f.id === conf.id) || null, 8000);
       assert(doneF?.ok && doneF.result?.project === 'omega' && /EFFACE/.test(all), `confirmation : ${JSON.stringify(doneF)}`);
-      const run = await waitNewRun(before);
+      // 240 s: a slow spell of the machine tripled this run once (2026-11-14); left
+      // unfinished, it was then interrupted by the next check, which failed too.
+      const run = await waitNewRun(before, 240_000);
       assert(run?.pipeline === 'dev' && /moitie/.test(runFile(run.run).request || ''), `aucune exécution lancée depuis le terminal : ${JSON.stringify(run)}`);
       send({ type: 'input', data: '!del src\\pipe.mjs\r' });
       const sh = await until(async () => frames().find(f => f.type === 'route-confirm' && f.shell) || null, 8000);

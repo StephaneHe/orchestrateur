@@ -11,9 +11,7 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
-To be released as 0.179.0 once a targeted regression run is green on this
-content (four runs on 2026-11-13 each had a few timing failures, never the same,
-on a loaded machine).
+## [0.179.0] - 2026-11-14
 
 User decisions of 2026-11-13 on the review (`docs/REVUE-FABLE-5.2.md` §5):
 « 1.B », « 2.B avec I:\Dev par défaut, liste paramétrable dans l'interface »,
@@ -87,6 +85,13 @@ Android app 1.10.0 (versionCode 38).
   the lane queue decision; `_test_lane_changelog_rule.mjs` expected the release
   check without its new `--timeout-min 55`. They were not selected by the
   targeted run of 0.178.0 (cap of 15 covering suites).
+- (server, tests) Browser journey `chat-filter` (thread filter by musician)
+  failed with « App is not defined » every time it was played: one assertion
+  read `App` in Node instead of in the page. The filter itself was right; the
+  journey now passes. HTTP journey `terminal-routing` waits 240 s (was 120 s)
+  for the run launched from the terminal: on a slow spell of the machine the
+  run was left unfinished, then interrupted by the next journey
+  (`pipeline-catalog`), which failed too.
 
 ### Removed
 
@@ -8701,5 +8706,6 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.179.0]: ./
 [0.178.0]: ./
 [0.2.0]: ./
