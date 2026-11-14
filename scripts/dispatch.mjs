@@ -2652,11 +2652,18 @@ function verifyCodexRollout(threadId, requested, codexHome) {
   return other ? { ok: false, served: other, file } : { ok: true, served: served[0], file };
 }
 
-/** Tue l'arbre d'un processus fils (Windows : taskkill /T /F, comme le serveur). */
-function killTree(child) {
+/**
+ * Tue l'arbre d'un processus fils (Windows : taskkill /T /F, comme le serveur).
+ * `now` : the child has not started any tool yet (system/init). taskkill takes
+ * ~2 s to start on a machine with ~1 500 processes, long enough for a wrong
+ * model to begin working, so the child itself is terminated at once; its only
+ * descendant then (the MCP server) exits when its stdin closes.
+ */
+function killTree(child, { now = false } = {}) {
   if (!child?.pid) return;
   if (process.platform === 'win32') {
     try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch {}
+    if (now) { try { child.kill('SIGKILL'); } catch {} }
   } else {
     try { child.kill('SIGKILL'); } catch {}
   }
@@ -3438,7 +3445,7 @@ function runClaude() {
           : ev.type === 'assistant' ? ev.message?.model : null;
         if (served && !modelMatches(EXPLICIT_MODEL, served)) {
           modelMismatch = { actual: served, where: ev.type === 'assistant' ? 'message assistant' : 'system/init' };
-          killTree(child);
+          killTree(child, { now: modelMismatch.where === 'system/init' });
         }
       }
       if (ev.type === 'result') {

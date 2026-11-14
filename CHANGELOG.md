@@ -11,6 +11,23 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.180.2] - 2026-11-14
+
+A-posteriori full regression red on 4f02baf (two suites); the bisection named
+e94a42e, which touched neither cause.
+
+### Fixed
+
+- (server) A CLI that serves another model than the explicit `--model` is now
+  stopped at `system/init` before it can start working: `taskkill` needs about
+  two seconds to start on a machine with ~1 500 processes, so the wrong model
+  could still answer. The child itself is terminated at once (no tool can be
+  running yet; the permission MCP server exits when its stdin closes);
+  `taskkill /T` still runs for the tree. A mismatch seen on a later assistant
+  message keeps the tree kill only.
+- (server) The prompt-suggestions suite counts the six « Interface » cases of
+  0.180.0, which have no suggested prompt yet (30 cases without one, not 24).
+
 ## [0.180.1] - 2026-11-14
 
 User request of 2026-11-13, verbatim: « Demandes aussi à Fable 5.2 de vérifier
@@ -8825,6 +8842,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.180.2]: ./
 [0.180.1]: ./
 [0.180.0]: ./
 [0.179.1]: ./
