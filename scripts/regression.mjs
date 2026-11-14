@@ -219,9 +219,10 @@ const EXCLUDED_SUITES = {
 };
 // Suites hermétiques non liées au code du serveur : ajoutées à un ancien ref
 // qui ne les versionnait pas encore, pour que l'avant/après compare la même liste.
+// (0.180.1: the four _test_phase1_* suites are gone; they only exercised a
+// copy of the code written inside the test, never the shipped code.)
 const HERMETIC_OVERLAY = [
-  '_test_phase1_crlf.mjs', '_test_phase1_backpressure.mjs', '_test_phase1_close_handler.mjs',
-  '_test_phase1_queue_persist.mjs', '_test_phase4b_harness.mjs',
+  '_test_phase4b_harness.mjs',
 ];
 
 // Full output of each failed suite (0.73.0): one file per suite, git-ignored,

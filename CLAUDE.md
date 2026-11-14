@@ -742,6 +742,12 @@ arrière ».
   `--jobs 1` = l'ancien comportement. **Toute nouvelle suite sensible au
   temps ou qui écrit hors de son dossier temporaire va dans
   `SERIAL_SUITES`.** Recette : `_test_parallel_suites.mjs`.
+- **Une suite exerce le code livré** (0.180.1, « vérifier l'utilité et la
+  pertience des tests de non regressions, et de supprimer ceux qui sont
+  inutiles ») : elle importe un module du projet ou situe le dépôt pour lire,
+  charger ou lancer ses fichiers. Jamais une copie du code écrite dans le test
+  (les quatre `_test_phase1_*` supprimées). Recette :
+  `_test_suites_exercise_code.mjs`.
 - **Suites du moteur rapides** (0.73.3) : leurs projets de test passent par
   `tests/fixture-speed.mjs` (`FAST_TEST_COMMAND` en un seul processus,
   maintenance git coupée). Toute nouvelle suite du moteur l'importe.

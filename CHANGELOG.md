@@ -11,6 +11,39 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.180.1] - 2026-11-14
+
+User request of 2026-11-13, verbatim: « Demandes aussi à Fable 5.2 de vérifier
+l'utilité et la pertience des tests de non regressions, et de supprimer ceux qui
+sont inutiles ». Review of the 207 suites, the 80 HTTP journeys and the 112
+browser journeys: which code each suite really runs, what the last 281 local
+reports say (checks counted, failures, durations), which modules only a test
+still uses.
+
+### Removed
+
+- (server) Four suites that could never catch a regression:
+  `_test_phase1_backpressure.mjs`, `_test_phase1_close_handler.mjs`,
+  `_test_phase1_crlf.mjs`, `_test_phase1_queue_persist.mjs`. Each one ran a
+  copy of the code written inside the test (« faithful copy », « inline copy »),
+  never `dispatch.mjs` nor `server.js`. The real code they imitated is run by
+  the suites that launch the real dispatch and load the real queue block
+  (`_test_turn_logs.mjs`, `_test_queue_sidecar_sweep.mjs`, `_test_queue_api.mjs`…).
+  None was tied to a line of the requirements register.
+- (server) `scripts/_bench_phase1_3.mjs`: one-off benchmark of the same series,
+  comparing two copies of old code; launched by nothing.
+
+### Added
+
+- (server) `_test_suites_exercise_code.mjs`: every suite must import a module
+  of the project or locate the repository; a suite that only tests itself is
+  refused. Attached to the tooling perimeter.
+
+### Changed
+
+- (server) `regression.mjs` (`HERMETIC_OVERLAY`) and
+  `regression-perimeters.json` no longer list the removed files.
+
 ## [0.180.0] - 2026-11-14
 
 User request of 2026-11-14, built with the conductor, agreement verbatim:
@@ -8792,6 +8825,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.180.1]: ./
 [0.180.0]: ./
 [0.179.1]: ./
 [0.179.0]: ./
