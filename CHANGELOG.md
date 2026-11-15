@@ -11,6 +11,22 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.180.4] - 2026-11-15
+
+User request: « Orchestrateur : répondre doit être en-dessous des messages ».
+
+### Changed
+
+- (server) Web dashboard: « ↩ répondre » (quote a chef message in your reply)
+  moved from the bubble header, above the text and shown only on hover, to a
+  footer UNDER each chef message (`.cv-actions`), always visible, reachable
+  with the keyboard, 44 px tall on touch screens. Same place as in the Android
+  app, where it already sits under each bubble (footer since app 1.5.0;
+  no app change).
+- (server) Tests: `_test_reply_below.mjs` (web template and styles, Android
+  bubble parity), browser checks `reply-below` and `reply-below-mobile`;
+  `_test_html_output.mjs` now requires « répondre » to be never hidden.
+
 ## [0.180.3] - 2026-11-14
 
 Two tooling defects reported by the chef and the review.
@@ -8868,6 +8884,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.180.4]: ./
 [0.180.3]: ./
 [0.180.2]: ./
 [0.180.1]: ./

@@ -161,7 +161,9 @@ console.log('7. Revue du 2026-11-12 : liens, attributs, clavier, toucher, animat
   const css = read('public/styles.css');
   const rm = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
   ok(/\*, \*::before, \*::after \{[\s\S]*animation-duration: 0\.01ms !important;[\s\S]*animation-iteration-count: 1 !important;[\s\S]*transition-duration: 0\.01ms !important;/.test(rm), 'réglage système « réduire les animations » respecté par tout le tableau de bord');
-  ok(/\.cv-bubble\.is-conductor:focus-within \.cv-reply-btn/.test(css) && /\.cv-bubble\.is-user:focus-within \.cv-edit-btn/.test(css) && /@media \(hover: none\) \{\s*\.cv-byline \.cv-reply-btn, \.cv-byline \.cv-edit-btn \{ opacity: 1; \}/.test(css), '« répondre » et « éditer » visibles au clavier et sur écran tactile, pas seulement au survol');
+  // « répondre » sits under the bubble and is always shown (2026-11-15): no hover-only rule may hide it.
+  const replyRules = [...css.matchAll(/([^{}]*\.cv-reply-btn[^{}]*)\{([^}]*)\}/g)];
+  ok(replyRules.length > 0 && replyRules.every(r => !/opacity:\s*0\s*;/.test(r[2])) && /\.cv-bubble\.is-user:focus-within \.cv-edit-btn/.test(css) && /@media \(hover: none\) \{\s*\.cv-byline \.cv-edit-btn \{ opacity: 1; \}/.test(css), '« répondre » et « éditer » visibles au clavier et sur écran tactile, pas seulement au survol');
   ok(/id="composer-send" class="composer-send" aria-label="Envoyer le message"/.test(index) && /id="composer-input" aria-label="Message au chef"/.test(index), 'bouton d’envoi et zone de saisie nommés pour un lecteur d’écran');
   ok(!/parkés inclus/.test(index), 'plus de mention du concept supprimé « mis de côté » dans la recherche');
   const act = read('public/activite.js');

@@ -1736,6 +1736,34 @@ export async function browserChecks(sb, t) {
         await page.evaluate(() => { App.setChatFilter(''); App.chat = window.__chatBackup || []; App.renderChat(); });
       }
     });
+    // User request 2026-11-15: « Orchestrateur : répondre doit être en-dessous des messages ».
+    const replyBelow = async (pg, tag) => {
+      await setHash(pg, '#/');
+      await pg.evaluate(() => {
+        window.__replyBackup = App.chat;
+        App.chat = [{ role: 'conductor', text: 'Réponse du chef pour la recette « répondre ».\n\nDeuxième paragraphe.', ts: Date.now() }];
+        App.renderChat();
+      });
+      try {
+        const sel = '#cv-scroll .cv-bubble.is-conductor';
+        assert(await until(async () => (await pg.locator(`${sel} .cv-reply-btn`).count()) === 1, 5000), 'bouton « répondre » absent');
+        if (await pg.locator(`${sel} .cv-actions .cv-reply-btn`).count() === 0) NA('« répondre » encore dans l’en-tête dans cet état du code');
+        assert(await pg.locator(`${sel} .cv-byline .cv-reply-btn`).count() === 0, '« répondre » encore dans l’en-tête');
+        const body = await pg.locator(`${sel} .cv-body`).boundingBox();
+        const btn = await pg.locator(`${sel} .cv-reply-btn`).boundingBox();
+        assert(body && btn && btn.y >= body.y + body.height - 0.5, `« répondre » pas sous le message (bouton y=${btn && Math.round(btn.y)}, fin du texte ${body && Math.round(body.y + body.height)})`);
+        const op = await pg.locator(`${sel} .cv-reply-btn`).evaluate(el => getComputedStyle(el).opacity);
+        assert(Number(op) === 1, `« répondre » masqué hors survol (opacité ${op})`);
+        if (tag === 'mobile') assert(btn.height >= 44, `cible tactile de ${btn.height} px`);
+        await pg.locator(`${sel} .cv-reply-btn`).focus();
+        await pg.keyboard.press('Enter');
+        assert(await until(async () => pg.evaluate(() => !!App.composer.replyingTo), 3000), 'Entrée sur « répondre » ne prépare pas la citation');
+        return `${tag} : sous le texte (${Math.round(btn.y - body.y - body.height)} px), visible, clavier OK`;
+      } finally {
+        await pg.evaluate(() => { App.cancelReply(); App.chat = window.__replyBackup || []; App.renderChat(); });
+      }
+    };
+    await check(B, 'reply-below', '« ↩ répondre » sous chaque message du chef, toujours visible, utilisable au clavier', () => replyBelow(page, 'bureau'));
     await check(B, 'realtime', 'Temps réel : un tour lancé par l\'API change l\'état côté client sans rechargement', async () => {
       const before = await page.evaluate(() => App.musicians.get('kappa').state);
       await fetch(`${sb.url}/api/dispatch`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'kappa', prompt: 'Tour de recette', queueIfBusy: true }) });
@@ -3154,7 +3182,8 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => visible(m, '#rail'), 5000), 'feuille du rail');
       await m.keyboard.press('Escape');
     });
-    await check(B, 'permission-mobile', 'Autorisation · mobile : carte lisible, boutons ≥ 44 px, overlay plein écran sans débordement, décision possible', async () => {
+    await check(B, 'reply-below-mobile', 'Mobile : « ↩ répondre » sous chaque message du chef, cible ≥ 44 px', () => replyBelow(m, 'mobile'));
+    await check(B, 'permission-mobile','Autorisation · mobile : carte lisible, boutons ≥ 44 px, overlay plein écran sans débordement, décision possible', async () => {
       if (!(await m.locator('#perm-band').count())) NA('demandes interactives absentes de cet état du code');
       const done = permDispatch(sb, 'omega', `Edit|${JSON.stringify({ file_path: path.join(sb.root, 'projects', 'omega', 'a.js'), old_string: 'x = 1', new_string: 'x = 2' })}`);
       assert(await until(async () => visible(m, '#perm-band .perm-card'), 15_000), 'carte absente');

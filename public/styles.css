@@ -1048,7 +1048,7 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
 .cv-byline .cv-edit-btn:focus-visible { opacity: 1; }
 /* No hover on a touch screen: the two buttons would never show. */
 @media (hover: none) {
-  .cv-byline .cv-reply-btn, .cv-byline .cv-edit-btn { opacity: 1; }
+  .cv-byline .cv-edit-btn { opacity: 1; }
 }
 .cv-byline .cv-edit-btn:hover {
   color: var(--fg-0);
@@ -1104,29 +1104,38 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
 .cv-edit-send:hover { filter: brightness(1.15); }
 .cv-bubble.is-editing { max-width: 96%; }
 
-/* Reply-to button — appears on conductor bubbles, discreet until hovered. */
-.cv-byline .cv-reply-btn {
-  margin-left: auto;
-  padding: 2px 6px;
+/* Reply-to button — under each conductor bubble (user request 2026-11-15:
+   « répondre doit être en-dessous des messages »), always shown so the
+   keyboard, a touch screen and a phone reach it without hovering. */
+.cv-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--card-border);
+}
+.cv-actions .cv-reply-btn {
+  padding: 3px 8px;
   font-family: var(--font-mono);
-  font-size: 0.5625rem;
+  font-size: 0.625rem;
   letter-spacing: 0.08em;
-  color: var(--fg-3);
+  color: var(--fg-2);
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   cursor: pointer;
   text-transform: none;
-  transition: all 0.12s;
-  opacity: 0;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
 }
-.cv-bubble.is-conductor:hover .cv-reply-btn,
-.cv-bubble.is-conductor:focus-within .cv-reply-btn,
-.cv-byline .cv-reply-btn:focus-visible { opacity: 1; }
-.cv-byline .cv-reply-btn:hover {
+.cv-actions .cv-reply-btn:hover,
+.cv-actions .cv-reply-btn:focus-visible {
   color: var(--accent);
   border-color: var(--card-border);
   background: rgba(255,255,255,0.03);
+}
+@media (pointer: coarse) {
+  .cv-actions .cv-reply-btn { min-height: 44px; padding: 0 12px; }
 }
 .cv-bubble.is-conductor .cv-byline { display: flex; align-items: center; gap: 6px; }
 

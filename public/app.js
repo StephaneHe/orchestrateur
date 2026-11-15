@@ -2194,12 +2194,14 @@ const App = {
     const langOrig = L?.original ? `<details class="cv-lang-orig"><summary>voir l'original (${esc(L.detected || '?')})</summary><div class="md">${mdToHtml(L.original)}</div></details>` : "";
     return `<div class="cv-bubble is-conductor${qCls}${rCls}${L ? " is-lang-fixed" : ""}">
           <div class="cv-byline">${esc(byline)}${tsChip}${qTag}${langTag}${usageChip}
-            <button class="cv-reply-btn" data-reply-idx="${idx}" title="Répondre à ce message">↩ répondre</button>
             ${window.Tts ? window.Tts.buttonHtml(idx) : ""}
           </div>
           ${answers}${hint}${takingHtml(b)}
           <div class="cv-body md">${mdToHtml(b.text || "")}</div>
           ${langOrig}
+          <div class="cv-actions">
+            <button class="cv-reply-btn" data-reply-idx="${idx}" title="Répondre à ce message (le cite dans votre réponse)">↩ répondre</button>
+          </div>
         </div>`;
   },
 
