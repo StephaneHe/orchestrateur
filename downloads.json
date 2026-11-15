@@ -32,6 +32,10 @@
     {
       "project": "Ayor", "id": "mail-retour-reunion", "title": "Brouillon du mail de retour — réunion du 16/10/2026",
       "file": "mail-retour-reunion.md", "fallbacks": ["I:\\Dev\\Ayor\\meetings\\mails\\2026-10-17-retour-reunion-michael.md"]
+    },
+    {
+      "project": "orchestrateur", "id": "tests-non-regression", "title": "Tests de non-régression — fonctionnalité protégée et dernier résultat",
+      "file": "tests-non-regression.md", "fallbacks": ["I:\\Dev\\orchestrateur-dev\\.tmp\\tests-non-regression.md", "I:\\Dev\\orchestrateur-dev\\docs\\TESTS.md"]
     }
   ]
 }

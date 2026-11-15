@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.182.3] - 2026-11-15
+
+### Added
+
+- (server) `downloads.json`: new `docs[]` entry `orchestrateur/tests-non-regression` (« Tests de non-régression — fonctionnalité protégée et dernier résultat »), so the non-regression test list (tested feature and last result) is reachable from the phone at `/downloads/orchestrateur/doc/tests-non-regression`. Sources: `builds/orchestrateur/tests-non-regression.md`, then the dev page `.tmp/tests-non-regression.md`, then `docs/TESTS.md`. Hot-reloaded, no restart. Replaces the uncommitted hand edit of the production `downloads.json` that blocked the v0.182.1 and v0.182.2 jumps.
+
 ## [0.182.2] - 2026-11-15
 
 Follow-up of a fleet incident (post-mortem p-20261115T180520-8d1009, actions A2 and A3 on `scripts/test-catalog.mjs`; A1 shipped in 0.182.1).
@@ -8986,6 +8992,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.182.3]: ./
 [0.182.2]: ./
 [0.182.1]: ./
 [0.182.0]: ./
