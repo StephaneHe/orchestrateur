@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+// ============================================================================
+// scripts/auto-release.mjs — every release of orchestrateur-dev is tagged and
+// goes to production by itself (0.181.0)
+// ============================================================================
+//
+// User rule (2026-11-15, verbatim): « De manière générale, il faut passer en
+// prod dès qu'une release est dispo, pas besoin de mon accord ».
+//
+//   1. The delivery gate (pre-commit hook, delivery-gate.mjs) accepts a
+//      delivery commit of the DEV instance (.orchestrateur-instance.json,
+//      role "dev") ⇒ `arm`: a watcher is launched detached (Win32_Process
+//      Create: it survives the turn and a server restart).
+//   2. `watch`: waits until the dev branch of the main checkout holds a commit
+//      that introduces that version (a lane's release commit lands on dev only
+//      at the fast-forward; an undone commit never lands: the watcher gives up
+//      after --timeout-ms, nothing done).
+//   3. `rollout`: every release commit of the branch without its tag gets
+//      `vX.Y.Z` (annotated, never moved: a tag on another commit is reported);
+//      then the NEWEST release is jumped by prod-jump.mjs
+//      `--from <dev main checkout> --apply --restart-when-idle`, whose single
+//      condition (DEV_TESTS_RULE) is unchanged. A refusal is sent to the chef
+//      (notify.mjs), never forced. Once per tag (logs/auto-release/<tag>.json).
+//
+// Never pushes anything (GitHub push stays the user's decision). Disabled by
+// ORCH_AUTO_RELEASE=0 (set by suite-runner for every suite) and under
+// DISPATCH_ROOT_FOR_TESTS. State and journal: <dev main>/logs/auto-release/.
+//
+// Usage:
+//   node scripts/auto-release.mjs tags [--repo <dir>]            tag the release commits without a tag
+//   node scripts/auto-release.mjs rollout [--repo <dir>] [--retry] tag, then jump the newest release
+//   node scripts/auto-release.mjs watch --version X.Y.Z [--repo <dir>] [--timeout-ms N] [--interval-ms N]
+// ============================================================================
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const WATCH_TIMEOUT_MS = 3 * 3600_000;
+export const WATCH_INTERVAL_MS = 15_000;
+const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/;
+
+const git = (repo, args) => {
+  const r = spawnSync('git', ['-C', repo, '-c', 'user.name=orchestrateur', '-c', 'user.email=orchestrateur@localhost', ...args], { encoding: 'utf8', windowsHide: true });
+  return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+};
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const versionAt = (repo, rev) => {
+  const r = git(repo, ['show', `${rev}:package.json`]);
+  try { return r.ok ? JSON.parse(r.out).version || null : null; } catch { return null; }
+};
+
+/** The main checkout of a repository or of one of its worktrees (lanes share the .git). */
+export function mainCheckout(dir) {
+  const r = git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!r.ok || !r.out) return path.resolve(dir);
+  const common = path.resolve(r.out);
+  return path.basename(common) === '.git' ? path.dirname(common) : path.resolve(dir);
+}
+
+/** The dev instance this checkout belongs to, or null (prod, other clones, test repos). */
+export function devInstance(dir) {
+  const main = mainCheckout(dir);
+  const inst = readJson(path.join(main, '.orchestrateur-instance.json'));
+  if (!inst || inst.role !== 'dev' || !inst.prodRoot) return null;
+  const prod = path.resolve(inst.prodRoot);
+  if (prod === main) return null;
+  return { main, prod, branch: inst.branch || 'dev', name: inst.instance || path.basename(main) };
+}
+
+/** Why auto-release is off in this environment, or null. */
+export function disabledReason(env = process.env) {
+  if (env.ORCH_AUTO_RELEASE === '0') return 'ORCH_AUTO_RELEASE=0';
+  if (env.DISPATCH_ROOT_FOR_TESTS) return 'DISPATCH_ROOT_FOR_TESTS';
+  return null;
+}
+
+/**
+ * Release commits of `ref` (first parent), newest first: the commits whose
+ * package.json version differs from their parent's. → [{commit, version}]
+ */
+export function releaseCommits(repo, ref, { max = 200 } = {}) {
+  const list = git(repo, ['log', '--first-parent', '--format=%H', `-n${max}`, ref, '--', 'package.json']);
+  if (!list.ok) return [];
+  const out = [];
+  for (const c of list.out.split('\n').filter(Boolean)) {
+    const v = versionAt(repo, c);
+    if (!v || !VERSION_RE.test(v)) continue;
+    if (versionAt(repo, `${c}^`) === v) continue;
+    out.push({ commit: c, version: v });
+  }
+  return out;
+}
+
+/**
+ * Tags every release commit of `ref` lacking vX.Y.Z; never moves an existing
+ * tag. `since` (the production commit): releases already in production are
+ * history, left as they are.
+ */
+export function ensureTags(repo, ref, { max = 200, since = null } = {}) {
+  const created = [], existing = [], conflicts = [];
+  const seen = new Set();
+  const known = since && git(repo, ['cat-file', '-e', `${since}^{commit}`]).ok;
+  for (const { commit, version } of releaseCommits(repo, ref, { max })) {
+    if (known && git(repo, ['merge-base', '--is-ancestor', commit, since]).ok) break;
+    const tag = `v${version}`;
+    if (seen.has(tag)) continue; // an older commit with the same version: the newest one is the release
+    seen.add(tag);
+    const at = git(repo, ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`]);
+    if (at.ok && at.out) { (at.out === commit ? existing : conflicts).push({ tag, commit, ...(at.out !== commit ? { taggedCommit: at.out } : {}) }); continue; }
+    const r = git(repo, ['tag', '-a', tag, commit, '-m', `release ${tag}`]);
+    if (r.ok) created.push({ tag, commit }); else conflicts.push({ tag, commit, error: r.err.slice(0, 300) });
+  }
+  return { created, existing, conflicts };
+}
+
+const stateDir = (main) => path.join(main, 'logs', 'auto-release');
+const stamp = () => new Date().toISOString();
+function journal(main, line) {
+  try { fs.mkdirSync(stateDir(main), { recursive: true }); fs.appendFileSync(path.join(stateDir(main), 'journal.log'), `[${stamp()}] ${line}\n`); } catch { /* journal is best effort */ }
+}
+
+/** Default jump: the release's own prod-jump.mjs, the whole jump in one command. */
+export function defaultJump({ main, prod, tag, script = path.join(main, 'scripts', 'prod-jump.mjs'), env = process.env }) {
+  const childEnv = { ...env };
+  for (const k of ['ANTHROPIC_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'ORCH_REQUEST_ID']) delete childEnv[k];
+  const r = spawnSync(process.execPath, [script, '--tag', tag, '--prod', prod, '--from', main, '--dev', main, '--apply', '--restart-when-idle'],
+    { cwd: main, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 600_000 });
+  return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+}
+
+/** Default notification: production notify.mjs to the chef (the chef lives in production). */
+export function defaultNotify({ prod, text }) {
+  const r = spawnSync(process.execPath, [path.join(prod, 'scripts', 'notify.mjs'), 'chef', text, '--source', 'auto-release'], { cwd: prod, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  return r.status === 0;
+}
+
+/** Text sent to the chef when the automatic jump is refused (the cause, then what to do). */
+export function refusalText({ tag, code, out }) {
+  const reasons = String(out || '').split('\n').filter(l => /^\s+- |REFUSÉE|échec|ÉCHEC/.test(l)).slice(0, 8).join('\n') || String(out || '').slice(-800);
+  return [`Mise en prod automatique de ${tag} REFUSÉE par prod-jump (code ${code}) — rien n'a été forcé, la prod reste où elle est.`,
+    reasons,
+    `La release suivante retentera d'elle-même ; relance à la main après correction : node I:\\Dev\\orchestrateur-dev\\scripts\\auto-release.mjs rollout --retry`].join('\n');
+}
+
+/**
+ * Tags the branch, then jumps its newest release once. Effects injected for
+ * the tests. → { status: 'disabled'|'no-release'|'in-prod'|'done-before'|'jumped'|'refused', tag?, … }
+ */
+export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, log = (l) => journal(main, l) }) {
+  const off = disabledReason(env);
+  if (off) return { status: 'disabled', why: off };
+  const ref = `refs/heads/${branch}`;
+  const tags = ensureTags(main, ref, { since: git(prod, ['rev-parse', 'HEAD']).out || null });
+  for (const t of tags.created) log(`tag ${t.tag} posé sur ${t.commit.slice(0, 7)}`);
+  for (const t of tags.conflicts) log(`tag ${t.tag} NON posé sur ${t.commit.slice(0, 7)} : ${t.error || `existe déjà sur ${String(t.taggedCommit).slice(0, 7)}`}`);
+  const newest = releaseCommits(main, ref, { max: 50 })[0];
+  if (!newest) return { status: 'no-release', tags };
+  const tag = `v${newest.version}`;
+  if (git(prod, ['merge-base', '--is-ancestor', newest.commit, 'HEAD']).ok) { log(`${tag} déjà en prod`); return { status: 'in-prod', tag, tags }; }
+  fs.mkdirSync(stateDir(main), { recursive: true });
+  const claim = path.join(stateDir(main), `${tag}.json`);
+  if (retry) { try { fs.unlinkSync(claim); } catch { /* none */ } }
+  try { fs.writeFileSync(claim, JSON.stringify({ tag, commit: newest.commit, startedAt: stamp(), pid: process.pid }), { flag: 'wx' }); }
+  catch { log(`${tag} : mise en prod déjà tentée (${claim}) — --retry pour recommencer`); return { status: 'done-before', tag, tags }; }
+  log(`${tag} : mise en prod automatique (prod-jump --from ${main} --apply --restart-when-idle)`);
+  const r = jump({ main, prod, tag, env });
+  const record = { tag, commit: newest.commit, startedAt: readJson(claim)?.startedAt, endedAt: stamp(), code: r.code, out: String(r.out || '').slice(-4000) };
+  fs.writeFileSync(claim, JSON.stringify(record, null, 2));
+  if (r.code === 0) { log(`${tag} : prod avancée, redémarrage confié à l'attente détachée de prod-jump (elle prévient le chef avec la version servie)`); return { status: 'jumped', tag, tags, out: r.out }; }
+  log(`${tag} : REFUSÉ (code ${r.code}) — chef prévenu`);
+  const sent = notify({ prod, text: refusalText({ tag, code: r.code, out: r.out }) });
+  if (!sent) log(`${tag} : notification au chef impossible`);
+  return { status: 'refused', tag, tags, code: r.code, out: r.out, notified: !!sent };
+}
+
+/** Waits until `version` is on the dev branch, then rolls out. */
+export async function watchThenRollout({ main, prod, branch = 'dev', version, timeoutMs = WATCH_TIMEOUT_MS, intervalMs = WATCH_INTERVAL_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now(), ...rest }) {
+  const log = rest.log || ((l) => journal(main, l));
+  const start = now();
+  for (;;) {
+    if (releaseCommits(main, `refs/heads/${branch}`, { max: 50 }).some(c => c.version === version)) return rollout({ main, prod, branch, ...rest, log });
+    if (now() - start + intervalMs > timeoutMs) { log(`v${version} jamais arrivée sur ${branch} en ${Math.round(timeoutMs / 60_000)} min (commit annulé ?) : rien fait`); return { status: 'timeout', version }; }
+    await sleep(intervalMs);
+  }
+}
+
+/** Launches `watch` detached (Win32_Process Create): it outlives the turn and a server restart. */
+export function launchWatcher({ main, version, script = path.join(HERE, 'auto-release.mjs') }) {
+  // Tests only: record the launch instead of creating a real detached process.
+  if (process.env.ORCH_AUTO_RELEASE_LAUNCH_LOG) {
+    fs.appendFileSync(process.env.ORCH_AUTO_RELEASE_LAUNCH_LOG, JSON.stringify({ main, version }) + '\n');
+    return { ok: true, out: 'test' };
+  }
+  const q = (s) => `"${String(s).replace(/"/g, '')}"`;
+  const cmd = [q(process.execPath), q(script), 'watch', '--version', q(version), '--repo', q(main)].join(' ');
+  const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${cmd.replace(/'/g, "''")}'} | Select-Object -ExpandProperty ReturnValue`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  return { ok: r.status === 0 && String(r.stdout).trim() === '0', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+}
+
+/**
+ * Called by the delivery gate once it ACCEPTED a delivery commit of version
+ * `version` in `repo`. → { armed, why }
+ */
+export function armFromHook({ repo, version, env = process.env, launch = launchWatcher }) {
+  const off = disabledReason(env);
+  if (off) return { armed: false, why: off };
+  const inst = devInstance(repo);
+  if (!inst) return { armed: false, why: 'pas une instance de dev' };
+  if (!version || !VERSION_RE.test(version)) return { armed: false, why: `version illisible « ${version} »` };
+  if (!fs.existsSync(path.join(inst.prod, '.git'))) return { armed: false, why: `prod introuvable : ${inst.prod}` };
+  const r = launch({ main: inst.main, version });
+  journal(inst.main, `v${version} : commit de version accepté par le contrôle de livraison (${repo}) — veilleur ${r.ok ? 'lancé' : `NON lancé : ${r.out}`}`);
+  return { armed: !!r.ok, why: r.ok ? `v${version} partira en prod dès qu'elle sera sur ${inst.branch}` : r.out, main: inst.main };
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const opt = (n, d = null) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
+  const cmd = argv[0];
+  const inst = devInstance(path.resolve(opt('--repo', path.resolve(HERE, '..'))));
+  if (!inst) { console.error('[auto-release] pas une instance de dev (.orchestrateur-instance.json, role "dev")'); process.exit(64); }
+  if (cmd === 'tags') { console.log(JSON.stringify(ensureTags(inst.main, `refs/heads/${inst.branch}`, { since: git(inst.prod, ['rev-parse', 'HEAD']).out || null }), null, 2)); return; }
+  if (cmd === 'rollout') {
+    const r = rollout({ main: inst.main, prod: inst.prod, branch: inst.branch, retry: argv.includes('--retry') });
+    console.log(`[auto-release] ${r.status}${r.tag ? ` ${r.tag}` : ''}${r.why ? ` — ${r.why}` : ''}${r.out ? `\n${r.out}` : ''}`);
+    process.exit(r.status === 'refused' ? 1 : 0);
+  }
+  if (cmd === 'watch') {
+    const version = opt('--version');
+    const lock = path.join(stateDir(inst.main), `watch-${version}.lock`);
+    fs.mkdirSync(stateDir(inst.main), { recursive: true });
+    const holder = readJson(lock);
+    if (holder?.pid && holder.pid !== process.pid) { try { process.kill(holder.pid, 0); journal(inst.main, `v${version} : veilleur déjà actif (pid ${holder.pid})`); return; } catch { /* dead: take over */ } }
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: stamp() }));
+    try {
+      const r = await watchThenRollout({ main: inst.main, prod: inst.prod, branch: inst.branch, version,
+        timeoutMs: Number(opt('--timeout-ms', WATCH_TIMEOUT_MS)), intervalMs: Number(opt('--interval-ms', WATCH_INTERVAL_MS)) });
+      console.log(`[auto-release] ${r.status}${r.tag ? ` ${r.tag}` : ''}`);
+    } finally { try { fs.unlinkSync(lock); } catch { /* gone */ } }
+    return;
+  }
+  console.error('usage: auto-release.mjs tags | rollout [--retry] | watch --version X.Y.Z  [--repo <dir>]');
+  process.exit(64);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

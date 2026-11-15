@@ -23,7 +23,8 @@
 //   [--interval-ms N] [--checks N] [--max-ms N] [--status-script f] [--restart-script f]
 //   [--version-url URL|none] [--no-notify]
 // Exit: 0 restarted on the expected version · 2 never idle in time · 3 restart
-// failed · 4 server not answering or wrong version after the restart.
+// failed · 4 server not answering or wrong version after the restart · 5 the
+// production left the tag meanwhile (newer jump or rollback): no restart.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -73,7 +74,7 @@ async function servedVersion(url, token) {
  * touch the real production: check() → {idle, busy, error?}, restart() →
  * {ok, out}, version() → string|null, log(line).
  */
-export async function waitIdleThenRestart({ expect, check, restart, version, log, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
+export async function waitIdleThenRestart({ expect, check, restart, version, log, superseded = () => null, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
   const start = now();
   let streak = 0, n = 0;
   log(`attente de l’inactivité : ${checks} contrôles d’affilée sans musicien (hors chef) LIVE, THINK ou STALLED, toutes les ${Math.round(intervalMs / 1000)} s, ${Math.round(maxMs / 3600_000)} h au plus`);
@@ -89,6 +90,10 @@ export async function waitIdleThenRestart({ expect, check, restart, version, log
     }
     await sleep(intervalMs);
   }
+  // 0.181.0: releases jump by themselves; a newer jump (or a rollback) made
+  // while this one waited owns the restart: never restart for a stale tag.
+  const newer = superseded();
+  if (newer) { log(`REMPLACÉ : ${newer} — aucun redémarrage par ce processus`); return { code: 5, checks: n }; }
   log('redémarrage : restart-orchestrateur.mjs');
   const r = restart();
   if (!r.ok) { log(`ÉCHEC du redémarrage : ${r.out}`); return { code: 3, checks: n }; }
@@ -126,12 +131,18 @@ async function main() {
       return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim().slice(-800) || `code ${r.status}` };
     },
     version: url === 'none' ? null : () => servedVersion(url, token),
+    superseded: () => {
+      const rev = (ref) => (spawnSync('git', ['-C', prod, 'rev-parse', ref], { encoding: 'utf8', windowsHide: true }).stdout || '').trim();
+      const head = rev('HEAD'), mine = rev(`${tag}^{commit}`);
+      return head && mine && head !== mine ? `la prod n'est plus sur ${tag} (HEAD ${head.slice(0, 7)} : passage plus récent ou retour arrière)` : null;
+    },
     log,
     intervalMs: Number(opt('--interval-ms', INTERVAL_MS)),
     checks: Number(opt('--checks', IDLE_CHECKS)),
     maxMs: Number(opt('--max-ms', MAX_WAIT_MS)),
   });
   const verdict = res.code === 0 ? `TERMINÉ : ${tag} en service${res.served ? ` (version servie ${res.served})` : ''}`
+    : res.code === 5 ? `REMPLACÉ : la prod a quitté ${tag} pendant l'attente ; le passage le plus récent redémarre et dit la version servie`
     : `ARRÊTÉ (code ${res.code}) : voir le journal ; retour arrière : git -C ${prod} reset --hard prod-before-${tag} puis restart-orchestrateur.mjs`;
   log(verdict);
   if (!argv.includes('--no-notify')) {

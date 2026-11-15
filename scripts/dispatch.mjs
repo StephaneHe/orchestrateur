@@ -671,6 +671,17 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && process.env.ORCH_NO_PENDING_
         c.on('error', () => {}); c.unref();
       }
     } catch (e) { console.error(`[dispatch] clôture des essaims : ${e.message}`); }
+    // 0.181.0, user rule (2026-11-15): « il faut passer en prod dès qu'une
+    // release est dispo, pas besoin de mon accord ». A delivered version of a
+    // project with a declared service (restartOnDelivery) is restarted when
+    // nobody uses it (service-rollout.mjs sweep, detached).
+    try {
+      const pj = project?.path ? path.join(project.path, '.orchestrateur', 'pipeline.json') : null;
+      if (pj && fs.existsSync(pj) && /"restartOnDelivery"\s*:\s*true/.test(fs.readFileSync(pj, 'utf8'))) {
+        const c = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'service-rollout.mjs'), 'sweep', '--project', project.name], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true });
+        c.on('error', () => {}); c.unref();
+      }
+    } catch (e) { console.error(`[dispatch] mise en service des versions livrées : ${e.message}`); }
     try {
       if (!readPending(LOGS).length) return;
       const r = releaseReady({ root: ROOT, logsDir: LOGS, dispatchScript: fileURLToPath(import.meta.url) });

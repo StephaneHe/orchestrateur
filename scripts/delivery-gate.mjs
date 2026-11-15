@@ -198,6 +198,24 @@ function printVerdict(v, where) {
   else { console.error(`[delivery-gate] LIVRAISON REFUSÉE${where ? ` (${where})` : ''} :`); for (const r of v.reasons) console.error(`  - ${r}`); }
 }
 
+/**
+ * 0.181.0, user rule (2026-11-15): « De manière générale, il faut passer en
+ * prod dès qu'une release est dispo, pas besoin de mon accord ». An ACCEPTED
+ * delivery commit of the dev instance arms the automatic production jump
+ * (auto-release.mjs). Never fails the commit: loaded lazily, every error is
+ * printed and swallowed.
+ */
+async function armAutoRelease(repo) {
+  try {
+    const staged = git(repo, ['show', ':package.json']);
+    const version = staged.ok ? JSON.parse(staged.out).version : null;
+    const { armFromHook } = await import('./auto-release.mjs');
+    const r = armFromHook({ repo, version });
+    if (r.armed) console.error(`[delivery-gate] mise en prod automatique armée : ${r.why}`);
+    else if (r.why !== 'pas une instance de dev' && !/^ORCH_AUTO_RELEASE|^DISPATCH_ROOT/.test(r.why)) console.error(`[delivery-gate] mise en prod automatique NON armée : ${r.why}`);
+  } catch (e) { console.error(`[delivery-gate] mise en prod automatique : ${e.message}`); }
+}
+
 const HOOK = '#!/bin/sh\n# Installed by scripts/delivery-gate.mjs install-hook: no delivery commit with a red suite.\nexec node "$(git rev-parse --show-toplevel)/scripts/delivery-gate.mjs" pre-commit\n';
 
 async function cli() {
@@ -218,6 +236,7 @@ async function cli() {
     const found = findReport(repo, tree);
     const v = found ? checkReport(found.r, { tree, knownKo: readKnownKo(repo) }) : { ok: false, reasons: ['aucun rapport de non-régression dans .regress/'], accepted: [] };
     printVerdict(v, found ? path.basename(found.f) : null);
+    if (v.ok) await armAutoRelease(repo);
     process.exit(v.ok ? 0 : 1);
   }
   if (cmd === 'check') {

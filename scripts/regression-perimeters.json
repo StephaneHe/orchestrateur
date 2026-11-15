@@ -102,6 +102,8 @@
         "scripts/delivery-gate.mjs",
         "scripts/prod-jump.mjs",
         "scripts/prod-jump-restart.mjs",
+        "scripts/auto-release.mjs",
+        "scripts/service-rollout.mjs",
         "scripts/prod-guard.mjs",
         "scripts/stale-run.mjs",
         "scripts/_regression_sandbox.mjs",
@@ -114,6 +116,7 @@
       ],
       "suites": [
         "_test_delivery_gate.mjs",
+        "_test_auto_release.mjs",
         "_test_regression_files.mjs",
         "_test_suites_exercise_code.mjs",
         "_test_targeted_regression.mjs",
@@ -144,6 +147,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_auto_release.mjs",
             "_test_config_state_independence.mjs",
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
@@ -164,6 +168,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_auto_release.mjs",
             "_test_idle_regression.mjs",
             "_test_prod_jump_release.mjs",
             "_test_regression_live.mjs",
@@ -173,6 +178,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_auto_release.mjs",
             "_test_idle_regression.mjs",
             "_test_regression_live.mjs",
             "_test_stale_run.mjs"
@@ -181,6 +187,7 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_auto_release.mjs",
             "_test_dev_split.mjs",
             "_test_failed_suite_output.mjs",
             "_test_fixture_speed.mjs",
@@ -198,6 +205,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_auto_release.mjs",
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
             "_test_regression_live.mjs",
@@ -207,6 +215,7 @@
         {
           "perimeter": "serveur",
           "suites": [
+            "_test_auto_release.mjs",
             "_test_prod_jump_release.mjs",
             "_test_ref_snapshot.mjs",
             "_test_regression_live.mjs"
