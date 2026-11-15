@@ -308,7 +308,10 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   `DEV_TESTS_RULE` (`devTestsVerdict`) : dernier résultat de dev de chaque test
   (`étage:nom`), depuis le commit de la prod jusqu'au tag, vert (rapports
   `report-*.json` hors `report-idle-*`, KO de `history.ndjson` au rapport
-  écrasé) ; un rouge ou aucun test ⇒ refus qui le cite. La complète :
+  écrasé) ; un rouge ou aucun test ⇒ refus qui le cite. Depuis 0.180.5, un test
+  est suivi par son id (`étage:id`) et un test absent de l'arbre du tag (renommé
+  ou supprimé, `testExistsAt`) n'est plus compté, seulement affiché ; un id ou
+  libellé calculé (`'projets-' + id`) est réputé exister. La complète :
   information seulement. Puis tag de retour, avance rapide, et
   `scripts/prod-jump-restart.mjs` détaché (Win32_Process Create) : 3 contrôles
   `fleet-status --json` d'affilée à 30 s sans musicien hors chef LIVE/THINK/

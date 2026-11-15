@@ -113,15 +113,51 @@ export const DEV_TESTS_RULE = [
   'son DERNIER résultat enregistré pendant le développement depuis la production actuelle est vert.',
   'Sources (dossier .regress de la dev) : les rapports report-*.json dont le commit testé descend du commit de la prod (ou l’est) et est un ancêtre du tag (ou l’est),',
   'plus les KO de .regress/history.ndjson dont le rapport a été écrasé depuis, terminés entre la date du commit de la prod et celle du tag.',
-  'Exclus : les complètes et bissections a posteriori (report-idle-*), information seulement ; NA ne compte ni vert ni rouge ; un KO de docs/known-ko.json est accepté et affiché.',
+  'Exclus : les complètes et bissections a posteriori (report-idle-*), information seulement ; NA ne compte ni vert ni rouge ; un KO de docs/known-ko.json est accepté et affiché ;',
+  'un test absent de l’arbre du tag (renommé ou supprimé : fichier de suite, identifiant ou libellé du parcours) n’est pas compté et est affiché ; un test identifié par son id (« étage:id ») garde son historique quand son libellé change.',
   'Refus : un seul dernier résultat rouge, ou aucun test enregistré dans cette fenêtre.',
 ].join(' ');
 
 const testKey = (stage, name) => `${stage}:${name}`.slice(0, 160);
 
+// 0.180.5 (incident 2026-11-15: the jump to v0.180.4 refused on two checks
+// renamed in v0.180.0, « 19 pipelines » → « 20 pipelines », whose old red result
+// was still counted): a test is identified by its stable id when the report has
+// one, and a test that no longer exists in the tag's tree (renamed or removed)
+// is not counted, only listed. A test that exists is never ignored.
+const STAGE_SOURCES = { http: 'scripts/regression.mjs', navigateur: 'scripts/_regression_browser.mjs' };
+
+/** Source of the stage at the commit, with string escapes undone (null: the file is absent there). */
+function stageSource(dev, commit, file, cache) {
+  if (!cache.has(file)) {
+    const r = git(dev, ['show', `${commit}:${file}`]);
+    cache.set(file, r.ok ? r.out.replace(/\\(['"`\\])/g, '$1') : null);
+  }
+  return cache.get(file);
+}
+
 /**
- * The verdict of DEV_TESTS_RULE. → { ok, count, green, red: [{key, at, source}], accepted, why }
- * Pure apart from reading <dev>/.regress and asking git about ancestry.
+ * Does the test still exist at `commit`? key = « stage:id » (stable) or « stage:name » (history, maybe cut at 160).
+ * suite: its file under scripts/; http, navigateur: its id (or its label) in the stage's script; any other stage: yes.
+ */
+export function testExistsAt({ dev = DEV, commit, key, byId = false, cache = new Map() }) {
+  const i = key.indexOf(':');
+  const stage = key.slice(0, i), rest = key.slice(i + 1);
+  if (stage === 'suite') return git(dev, ['cat-file', '-e', `${commit}:scripts/${rest}`]).ok;
+  const file = STAGE_SOURCES[stage];
+  if (!file) return true;
+  const src = stageSource(dev, commit, file, cache);
+  if (src == null) return false;
+  if (byId ? new RegExp(`['"\`]${rest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`]`).test(src) : src.includes(rest)) return true;
+  // A computed id or label ('projets-' + id, `… → ${dir}`): whenever its literal start
+  // is in the script, the test is presumed to exist — never ignore a red on a guess.
+  for (const m of src.matchAll(/(['"])([^'"\n]{3,})\1\s*\+|`([^`$\n]{3,})\$\{/g)) if (rest.startsWith(m[2] ?? m[3])) return true;
+  return false;
+}
+
+/**
+ * The verdict of DEV_TESTS_RULE. → { ok, count, green, red: [{key, at, source}], gone: [{key, status, source}], accepted, why }
+ * Pure apart from reading <dev>/.regress and asking git about ancestry and the tag's tree.
  */
 export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKnownKo(dev) } = {}) {
   const dir = path.join(dev, '.regress');
@@ -138,12 +174,20 @@ export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKno
   let files = [];
   try { files = fs.readdirSync(dir).filter(f => /^report-.*\.json$/.test(f) && !f.startsWith('report-idle-')); } catch { /* none */ }
   const reportAt = new Map();
+  const idOfName = new Map(); // « stage:name » (as history.ndjson writes it) → stable « stage:id »
+  const stableId = (x) => (typeof x.id === 'string' && x.id.startsWith(`${x.stage}:`) ? x.id.slice(0, 160) : null);
+  const keyOf = (x) => stableId(x) || testKey(x.stage, x.name);
+  const parsed = [];
   for (const f of files) {
     let r; try { r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { continue; }
     reportAt.set(`.regress/${f}`, r.at || null);
+    for (const x of r.results || []) if (x && stableId(x)) idOfName.set(testKey(x.stage, x.name), stableId(x));
+    parsed.push([f, r]);
+  }
+  for (const [f, r] of parsed) {
     if (!inWindow(r.commit)) continue;
     const at = Date.parse(r.at) || fs.statSync(path.join(dir, f)).mtimeMs;
-    for (const x of r.results || []) if (x && (x.status === 'OK' || x.status === 'KO')) put(testKey(x.stage, x.name), x.status, at, f);
+    for (const x of r.results || []) if (x && (x.status === 'OK' || x.status === 'KO')) put(keyOf(x), x.status, at, f);
   }
   const from = date(prodHead), to = date(commit);
   let lines = [];
@@ -155,7 +199,14 @@ export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKno
     if (h.reportAt && reportAt.get(rep) === h.reportAt) continue; // already read from its report
     const at = Date.parse(h.endedAt || h.updatedAt || 0) || 0;
     if (at < from || at > to) continue;
-    for (const k of h.ko) put(String(k).slice(0, 160), 'KO', at, `history.ndjson ${h.id || ''}`.trim());
+    for (const k of h.ko) { const n = String(k).slice(0, 160); put(idOfName.get(n) || n, 'KO', at, `history.ndjson ${h.id || ''}`.trim()); }
+  }
+  const ids = new Set(idOfName.values());
+  const cache = new Map(), gone = [];
+  for (const t of [...last.values()]) {
+    if (testExistsAt({ dev, commit, key: t.key, byId: ids.has(t.key), cache })) continue;
+    last.delete(t.key);
+    gone.push({ key: t.key, status: t.status, source: t.source });
   }
   const accepted = [], red = [];
   for (const t of last.values()) {
@@ -167,7 +218,8 @@ export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKno
   const why = !count ? `aucun test enregistré pendant le développement entre la prod (${String(prodHead).slice(0, 7)}) et ${String(commit).slice(0, 7)}`
     : red.length ? `${red.length} test(s) dont le dernier résultat est rouge : ${red.slice(0, 6).map(t => `${t.key} (${t.source}, ${t.at})`).join(' ; ')}`
       : `${count} test(s), dernier résultat vert pour chacun`;
-  return { ok: count > 0 && !red.length, count, green, red, accepted, why };
+  const goneWhy = gone.length ? ` — ${gone.length} test(s) absent(s) du tag (renommé ou supprimé), non compté(s) : ${gone.slice(0, 4).map(t => `${t.key.slice(0, 70)} (${t.status})`).join(' ; ')}` : '';
+  return { ok: count > 0 && !red.length, count, green, red, gone, accepted, why: why + goneWhy };
 }
 
 /** Launch prod-jump-restart.mjs detached from this process tree (Win32_Process Create). */

@@ -11,6 +11,29 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.180.5] - 2026-11-15
+
+Incident: the production jump to v0.180.4 was refused by `prod-jump.mjs` on
+two checks renamed in v0.180.0 (« Models par tâche : 19 pipelines / 19
+onglets » became « 20 … »): their old red result, kept by `history.ndjson`,
+was still counted although those labels no longer exist at the tag, and the
+renamed checks are green. User rule: « il faut passer en prod dès qu'une
+release est dispo, pas besoin de mon accord ».
+
+### Fixed
+
+- (server) `prod-jump.mjs` (`devTestsVerdict`, DEV_TESTS_RULE): a test is
+  identified by its stable id (`stage:id`) when the report records one; a
+  history KO recorded by label is tied back to its id through the reports. A
+  test absent from the tag's tree (suite file, check id or label gone:
+  renamed or removed, `testExistsAt`) is no longer counted, and is listed
+  (`gone`, « absent(s) du tag »). A test that exists is never ignored: a
+  computed id or label (`'projets-' + id`, `` `… ${x}` ``) whose literal start
+  is in the script is presumed to exist.
+- (server) Tests: `_test_prod_jump_release.mjs` §1b replays the incident
+  (renamed label, real red of an existing check, same id across a rename,
+  removed suite and check, computed ids and labels).
+
 ## [0.180.4] - 2026-11-15
 
 User request: « Orchestrateur : répondre doit être en-dessous des messages ».
@@ -8884,6 +8907,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.180.5]: ./
 [0.180.4]: ./
 [0.180.3]: ./
 [0.180.2]: ./

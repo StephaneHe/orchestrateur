@@ -46,7 +46,14 @@ process.stdout.write(JSON.stringify({ fleet: seq[Math.min(i, seq.length - 1)] })
 w('scripts/restart-orchestrateur.mjs', `import fs from 'node:fs'; import path from 'node:path';
 fs.writeFileSync(path.join(process.env.FAKE_OUT, 'restarted'), process.cwd()); console.log('[restart] server is up');\n`);
 w('scripts/regression.mjs', `import fs from 'node:fs'; import path from 'node:path';
-fs.writeFileSync(path.join(process.env.FAKE_OUT, 'REGRESSION-RAN'), process.cwd());\n`);
+fs.writeFileSync(path.join(process.env.FAKE_OUT, 'REGRESSION-RAN'), process.cwd());
+// Checks known at the tag (0.180.5: a test absent from the tag is not counted):
+// check(S, 'parcours-y', 'Parcours Y');
+// check(S, 'model-routing', 'Models par tâche : 20 pipelines (boucles, retours, renvois, une case par étape)');
+// check(S, 'parcours-z', 'Parcours Z : l\\'ancien format reste lu');
+// const pv = (id, name) => check(S, 'calc-' + id, 'Calculé · ' + name);\n`);
+// The suites the reports name exist at the tag (0.180.5).
+for (const s of ['_test_a.mjs', '_test_b.mjs', '_test_c.mjs']) w(`scripts/${s}`, '// fake suite\n');
 g(D, ['init', '-q']); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'v1'], '2026-11-01T10:00:00Z');
 const C0 = sha(D, 'HEAD');
 w('a.txt', 'a\n'); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'prod'], '2026-11-02T10:00:00Z');
@@ -88,6 +95,39 @@ try {
   v = verdict();
   ok(!v.ok && v.red.map(t => t.key).join() === 'http:parcours-y', 'KO de l’historique dont le rapport a été écrasé : compté (fenêtre de dates) ; avant la prod ou déjà lu dans son rapport : non', v.why);
   fs.rmSync(path.join(RG, 'history.ndjson'));
+
+  console.log('\n── 1b. Test renommé ou supprimé depuis : plus compté ; un vrai rouge d’un test existant l’est toujours (incident v0.180.4, 2026-11-15)');
+  // Real case: two checks renamed in v0.180.0 (« 19 pipelines » → « 20 pipelines »); their
+  // old red, kept by history.ndjson only (report overwritten), refused the jump to v0.180.4.
+  const OLD19 = 'http:Models par tâche : 19 pipelines (boucles, retours, renvois, étapes faites par le programme), une case par étape et variante, migration de l\'ancien format, ';
+  report('report-new.json', TAG, '2026-11-03T09:50:00Z', [{ stage: 'http', id: 'http:model-routing', name: 'Models par tâche : 20 pipelines (boucles, retours, renvois, une case par étape)', status: 'OK' }]);
+  const hist = (rows) => fs.writeFileSync(path.join(RG, 'history.ndjson'), rows.map(x => JSON.stringify(x)).join('\n') + '\n');
+  hist([{ id: 'r-20261114T111657-37816', status: 'ko', endedAt: '2026-11-03T08:00:00Z', report: '.regress/report-interface.json', reportAt: '2026-11-03T08:00:00Z', ko: [OLD19.slice(0, 160)] }]);
+  v = verdict();
+  ok(v.ok && v.gone.length === 1 && v.gone[0].key === OLD19.slice(0, 160) && /absent\(s\) du tag/.test(v.why), 'ancien libellé rouge, absent du tag (renommé) : non compté, affiché ⇒ bond accepté', v.why);
+  hist([{ id: 'r-3', status: 'ko', endedAt: '2026-11-03T09:55:00Z', report: '.regress/report-gone2.json', reportAt: '2026-11-03T09:55:00Z', ko: ['http:Parcours Z : l\'ancien format reste lu'] }]);
+  v = verdict();
+  ok(!v.ok && v.red.map(t => t.key).join() === 'http:Parcours Z : l\'ancien format reste lu', 'rouge d’un parcours qui existe au tag (libellé retrouvé, échappement compris) : toujours compté', v.why);
+  fs.rmSync(path.join(RG, 'history.ndjson'));
+  report('report-id-ko.json', TAG, '2026-11-03T09:58:00Z', [{ stage: 'http', id: 'http:model-routing', name: 'Models par tâche : 21 pipelines (libellé changé)', status: 'KO' }]);
+  v = verdict();
+  ok(!v.ok && v.red.map(t => t.key).join() === 'http:model-routing', 'rouge identifié par son id, libellé changé depuis : l’id existe au tag ⇒ toujours rouge', v.why);
+  report('report-id-ok.json', TAG, '2026-11-03T09:59:00Z', [{ stage: 'http', id: 'http:model-routing', name: 'Models par tâche : 20 pipelines (boucles, retours, renvois, une case par étape)', status: 'OK' }]);
+  ok(verdict().ok, 'même id, rouge sous l’ancien libellé puis vert sous le nouveau ⇒ vert (même test)');
+  for (const f of ['report-id-ko.json', 'report-id-ok.json']) fs.rmSync(path.join(RG, f));
+  report('report-rm.json', TAG, '2026-11-03T09:59:30Z', [res('_test_removed.mjs', 'KO'), { stage: 'http', id: 'http:old-route', name: 'Ancienne route', status: 'KO' }]);
+  v = verdict();
+  ok(v.ok && v.gone.map(t => t.key).sort().join() === 'http:old-route,suite:_test_removed.mjs', 'suite supprimée et parcours dont l’id n’existe plus au tag : non comptés, affichés', v.why);
+  report('report-rm.json', TAG, '2026-11-03T09:59:30Z', [res('_test_a.mjs', 'KO')]);
+  ok(!verdict().ok, 'suite existante rouge : toujours compté');
+  report('report-rm.json', TAG, '2026-11-03T09:59:30Z', [{ stage: 'http', id: 'http:calc-pill', name: 'Calculé · pastille', status: 'KO' }]);
+  v = verdict();
+  ok(!v.ok && v.red.map(t => t.key).join() === 'http:calc-pill', 'parcours à identifiant calculé (\'calc-\' + id) rouge : réputé exister, toujours compté', v.why);
+  hist([{ id: 'r-4', status: 'ko', endedAt: '2026-11-03T09:59:40Z', report: '.regress/report-gone3.json', reportAt: '2026-11-03T09:59:40Z', ko: ['http:Calculé · autre'] }]);
+  ok(verdict().red.some(t => t.key === 'http:Calculé · autre'), 'libellé calculé (\'Calculé · \' + nom) rouge dans l’historique : toujours compté');
+  fs.rmSync(path.join(RG, 'history.ndjson'));
+  for (const f of ['report-rm.json', 'report-new.json']) fs.rmSync(path.join(RG, f));
+  ok(/absent de l’arbre du tag/.test(DEV_TESTS_RULE), 'règle affichée : un test absent du tag n’est pas compté');
   ok(/DERNIER résultat/.test(DEV_TESTS_RULE) && /report-idle/.test(DEV_TESTS_RULE) && /aucun test enregistré/.test(DEV_TESTS_RULE), 'définition exacte écrite dans le code (affichée et journalisée)');
 
   console.log('\n── 2. Inactivité : chef exclu, LIVE / THINK / STALLED occupent');
