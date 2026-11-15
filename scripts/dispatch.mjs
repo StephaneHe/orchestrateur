@@ -3463,7 +3463,10 @@ function runClaude() {
       // message assistant porte aussi son model (`<synthetic>` exclu). Pas
       // `modelUsage` du result : il est cumulé sur toute la session reprise et
       // liste aussi les appels annexes (Haiku), il ne prouve rien pour CE tour.
-      if (EXPLICIT_MODEL && !modelMismatch) {
+      // 0.182.0 (faux arrêt, 2026-11-15) : un message d'un sous-agent (outil
+      // Agent, `parent_tool_use_id` renseigné) tourne sur le model de l'agent,
+      // pas celui du tour : jamais jugé ici.
+      if (EXPLICIT_MODEL && !modelMismatch && !ev.parent_tool_use_id) {
         const served = ev.type === 'system' && ev.subtype === 'init' ? ev.model
           : ev.type === 'assistant' ? ev.message?.model : null;
         if (served && !modelMatches(EXPLICIT_MODEL, served)) {

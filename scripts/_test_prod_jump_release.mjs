@@ -115,6 +115,14 @@ try {
   report('report-id-ok.json', TAG, '2026-11-03T09:59:00Z', [{ stage: 'http', id: 'http:model-routing', name: 'Models par tâche : 20 pipelines (boucles, retours, renvois, une case par étape)', status: 'OK' }]);
   ok(verdict().ok, 'même id, rouge sous l’ancien libellé puis vert sous le nouveau ⇒ vert (même test)');
   for (const f of ['report-id-ko.json', 'report-id-ok.json']) fs.rmSync(path.join(RG, f));
+  // 0.182.0: a lane's reports are read too (its release check runs there), with the same stable ids.
+  const LANE = path.join(R, 'lane-1'); fs.mkdirSync(path.join(LANE, '.regress'), { recursive: true });
+  report('report-id-ok.json', TAG, '2026-11-03T09:58:00Z', [{ stage: 'http', id: 'http:model-routing', name: 'Models par tâche : 20 pipelines (boucles, retours, renvois, une case par étape)', status: 'OK' }]);
+  fs.writeFileSync(path.join(LANE, '.regress', 'report-lane.json'), JSON.stringify({ label: 'worktree', at: '2026-11-03T09:59:00Z', commit: TAG, mode: 'targeted', results: [{ stage: 'http', id: 'http:model-routing', name: 'Models par tâche : 21 pipelines (libellé du couloir)', status: 'KO' }] }));
+  v = devTestsVerdict({ dev: D, prodHead: PROD_HEAD, commit: TAG, knownKo: [], extraDirs: [D, LANE] });
+  ok(!v.ok && v.red.map(t => t.key).join() === 'http:model-routing' && /lane-1\/report-lane\.json/.test(v.red[0].source), 'rapport d’un couloir lu, même id que la copie principale, plus récent ⇒ rouge cité avec sa source', v.why);
+  ok(verdict().ok, 'sans les copies des couloirs : seule la copie principale compte');
+  fs.rmSync(path.join(RG, 'report-id-ok.json')); fs.rmSync(LANE, { recursive: true, force: true });
   report('report-rm.json', TAG, '2026-11-03T09:59:30Z', [res('_test_removed.mjs', 'KO'), { stage: 'http', id: 'http:old-route', name: 'Ancienne route', status: 'KO' }]);
   v = verdict();
   ok(v.ok && v.gone.map(t => t.key).sort().join() === 'http:old-route,suite:_test_removed.mjs', 'suite supprimée et parcours dont l’id n’existe plus au tag : non comptés, affichés', v.why);

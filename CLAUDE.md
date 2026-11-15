@@ -665,7 +665,9 @@ suivantes ».
     - claude : `system/init.model`, puis chaque `assistant.message.model`
       (`<synthetic>` exclu). Pas `modelUsage`, qui est cumulé sur la session
       et inclut des appels annexes. Un écart arrête le tour dès l'`init`,
-      avant tout travail.
+      avant tout travail. Un message d'un **sous-agent** (outil Agent,
+      `parent_tool_use_id` renseigné) n'est jamais jugé : il tourne sur le
+      model de l'agent (0.182.0, faux arrêts du 2026-11-15).
     - codex : la rollout `~/.codex/sessions/…-<thread_id>.jsonl`, relue après
       le tour. Si elle est introuvable, `system/model_unverified` est
       journalisé sans faire échouer le tour.

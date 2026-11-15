@@ -11,6 +11,25 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.182.0] - 2026-11-15
+
+User rule of 2026-11-15, verbatim: « De manière générale, il faut passer en prod dès qu'une release est dispo, pas besoin de mon accord ».
+
+### Added
+
+- (server) Every release of orchestrateur-dev goes to production by itself (user rule 2026-11-15: « De manière générale, il faut passer en prod dès qu'une release est dispo, pas besoin de mon accord »). `scripts/auto-release.mjs`: the delivery gate (pre-commit hook), once it ACCEPTS a delivery commit of the dev instance, launches a detached watcher; when the version is on the `dev` branch, every release since production without its tag gets `vX.Y.Z` (never moved), then the newest release is jumped by `prod-jump.mjs --from <dev checkout> --apply --restart-when-idle`, single condition unchanged (last development tests green). A refusal goes to the chef with its cause, never forced, once per tag (`rollout --retry` after a fix). Nothing is ever pushed. Journal `logs/auto-release/` of the dev.
+- (server) `scripts/service-rollout.mjs`: other fleet projects — a service declared in `.orchestrateur/pipeline.json` with `"restartOnDelivery": true` is restarted on the delivered version when nobody uses it (deferred restart of prod-jump: 3 idle checks 30 s apart, musician idle and optional `idleCheck`), then its check URL; the chef gets the served version (`versionUrl`). Swept at the end of every turn of such a project (`dispatch.mjs`).
+
+### Changed
+
+- (server) `prod-jump.mjs`: `--from` defaults to the dev's main checkout (release tags are not on GitHub); the development tests are also read from the reports of the dev's lanes.
+- (server) `prod-jump-restart.mjs`: a waiter whose tag was replaced in production by a newer jump (or a rollback) never restarts for it (exit 5).
+
+### Fixed
+
+- (server) Explicit model guard (`dispatch.mjs`): a message of a sub-agent (Agent tool, `parent_tool_use_id` set) runs on the agent's own model and is no longer taken for a substitution; a turn `--model claude-opus-5-5` whose sub-agent ran on `claude-sonnet-5-5` was stopped twice on 2026-11-15. The main thread is still checked (`system/init`, then every assistant message). Recipe: `_test_explicit_model.mjs` §3b.
+- (server) Merge of the lane task into dev: `prod-jump.mjs` keeps both the stable test ids of 0.180.5 and the reports of the dev's lanes (read with the same ids). `_test_auto_release.mjs`: its fixture repository now holds the suite its reports name (a test absent from the tag is not counted since 0.180.5).
+
 ## [0.181.0] - 2026-11-15
 
 User request of 2026-11-15, verbatim: « Fable 5.2 a fait une liste des tests de
@@ -8946,6 +8965,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.182.0]: ./
 [0.181.0]: ./
 [0.180.5]: ./
 [0.180.4]: ./

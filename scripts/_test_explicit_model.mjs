@@ -63,7 +63,11 @@ setTimeout(() => {
     process.exitCode = 1;
     return;
   }
-  out({ type: 'assistant', message: { model: served, content: [{ type: 'text', text: 'fait par ' + served }] }, session_id: 'sid-1' });
+  // STUB_SUBAGENT=<model>: a sub-agent (Agent tool) answers on its own model first; its
+  // messages carry parent_tool_use_id, like the real CLI's stream-json.
+  if (process.env.STUB_SUBAGENT) out({ type: 'assistant', parent_tool_use_id: 'toolu_sub1', message: { model: process.env.STUB_SUBAGENT, content: [{ type: 'text', text: 'sous-agent' }] }, session_id: 'sid-1' });
+  const main = process.env.STUB_MAIN_LATE || served;
+  out({ type: 'assistant', parent_tool_use_id: null, message: { model: main, content: [{ type: 'text', text: 'fait par ' + main }] }, session_id: 'sid-1' });
   out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_api_ms: 10, result: 'fait par ' + served, session_id: 'sid-1' });
 }, 1500);
 `);
@@ -165,6 +169,20 @@ ok(r.last?.subtype === 'success', 'suffixe de date du même model toléré');
 reset();
 r = run([], { STUB_SERVE: 'claude-sonnet-5' });
 ok(r.last?.subtype === 'success', 'sans --model : pas de vérification (comportement inchangé)');
+
+// ---------- 3b. sous-agents (outil Agent) sur un autre model -----------------
+// Incident 2026-11-15 (twice): a turn --model claude-opus-5-5 whose Agent-tool
+// sub-agent ran on claude-sonnet-5-5 was stopped as a substitution. Sub-agent
+// messages (parent_tool_use_id set) are not the turn's model: never judged.
+scenario('sous-agent sur un autre model que le model explicite du tour');
+reset();
+r = run(['--model', 'claude-opus-5-5'], { STUB_SUBAGENT: 'claude-sonnet-5-5' });
+ok(r.last?.subtype === 'success' && r.results.length === 1 && !r.events.some(e => e.subtype === 'fallback_refused'),
+   'tour --model claude-opus-5-5, sous-agent sur claude-sonnet-5-5 : le tour continue (aucun faux arrêt)');
+reset();
+r = run(['--model', 'claude-opus-5-5'], { STUB_MAIN_LATE: 'claude-sonnet-5-5' });
+ok(r.last?.subtype === 'error_model_unavailable' && /a servi « claude-sonnet-5-5 » \(message assistant\)/.test(r.last.result),
+   'message du fil principal (parent_tool_use_id nul) sur un autre model : toujours arrêté');
 
 // ---------- 4. codex à model explicite --------------------------------------
 

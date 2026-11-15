@@ -51,6 +51,8 @@ w(D, 'scripts/fleet-status.mjs', `import fs from 'node:fs'; import path from 'no
 fs.appendFileSync(path.join(process.env.FAKE_OUT, 'checks'), 'x'); process.stdout.write(JSON.stringify({ fleet: [{ name: 'chef', state: 'live' }, { name: 'm', state: 'idle' }] }));\n`);
 w(D, 'scripts/restart-orchestrateur.mjs', `import fs from 'node:fs'; import path from 'node:path';
 fs.writeFileSync(path.join(process.env.FAKE_OUT, 'restarted'), process.cwd()); console.log('[restart] up');\n`);
+// The suite the reports name must exist in the tag's tree: since 0.180.5 a test absent from it is not counted.
+w(D, 'scripts/_test_a.mjs', '// fixture suite\n');
 g(D, ['init', '-q', '-b', 'dev']); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'v1.0.0']); g(D, ['tag', '-a', 'v1.0.0', '-m', 'v1']);
 const V100 = sha(D, 'HEAD');
 spawnSync('git', ['clone', '-q', '-b', 'dev', D, P], { windowsHide: true });
