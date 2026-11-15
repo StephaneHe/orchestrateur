@@ -486,6 +486,10 @@
 .dj-line .dj-ts { color: var(--fg-3); margin-right: 6px; }
 .dj-line .dj-type { color: var(--st-unread); margin-right: 6px; }
 .dj-note { color: var(--fg-3); font-style: italic; padding: 6px 0 10px; }
+/* 0.181.0: tab « Tests » — wide tables scroll inside the pane, never the page. */
+.dive-tests-body { overflow-x: auto; font-size: 0.8125rem; }
+.dive-tests-body table { border-collapse: collapse; min-width: 100%; }
+.dive-tests-body th, .dive-tests-body td { border-bottom: 1px solid var(--card-border); padding: 4px 6px; text-align: left; vertical-align: top; }
 .dive-result .dr-k { font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.1em; color: var(--fg-3); text-transform: uppercase; }
 .dive-result .dr-v { color: var(--fg-1); font-size: 0.8125rem; padding-bottom: 10px; }
 .dive-result .dr-v.md { line-height: 1.55; }

@@ -525,6 +525,7 @@
         "scripts/dispatch.mjs",
         "scripts/claude-limit.mjs",
         "scripts/lanes.mjs",
+        "scripts/test-catalog.mjs",
         "scripts/lane-rules.mjs",
         "scripts/lane-capacity.mjs",
         "scripts/swarm.mjs",
@@ -555,6 +556,7 @@
         "scripts/copy-setup.mjs"
       ],
       "suites": [
+        "_test_test_catalog.mjs",
         "_test_parallel_lanes.mjs",
         "_test_lane_rules.mjs",
         "_test_lane_changelog_rule.mjs",
@@ -602,7 +604,8 @@
             "_test_examine_after_chef.mjs",
             "_test_model_backoff.mjs",
             "_test_question_full.mjs",
-            "_test_queue_held.mjs"
+            "_test_queue_held.mjs",
+            "_test_test_catalog.mjs"
           ]
         },
         {
@@ -641,6 +644,7 @@
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
             "_test_swarm.mjs",
+            "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -655,7 +659,8 @@
             "_test_lane_changelog_rule.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_queue_edit.mjs",
-            "_test_queue_order.mjs"
+            "_test_queue_order.mjs",
+            "_test_test_catalog.mjs"
           ]
         },
         {
@@ -687,6 +692,7 @@
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
             "_test_swarm.mjs",
+            "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -726,6 +732,7 @@
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
             "_test_swarm.mjs",
+            "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -766,6 +773,7 @@
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
             "_test_swarm.mjs",
+            "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
@@ -791,6 +799,7 @@
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
@@ -961,6 +970,7 @@
             "_test_dev_instance_pipelines.mjs",
             "_test_direct_call_prompts.mjs",
             "_test_exploitation.mjs",
+            "_test_exploitation_scope.mjs",
             "_test_generic_document.mjs",
             "_test_generic_files.mjs",
             "_test_generic_modes.mjs",

@@ -28,6 +28,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { commitWork } from './item-delivery.mjs';
 import { withVersionLink } from './changelog-links.mjs';
+import { refreshTestList } from './test-catalog.mjs';
 
 const BUMPS = ['patch', 'minor', 'major'];
 
@@ -310,6 +311,8 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
         why: `la suite échoue après la livraison (${t.command}) — commit refusé, version et CHANGELOG remis comme avant, le travail reste dans la copie :\n${String(t.out).slice(-1500)}` };
     }
   }
+  // 0.181.0: the list of the project's tests (docs/TESTS.md, when it exists) follows the delivery.
+  const listed = refreshTestList(cwd);
   const subject = subjectOf(text.changelog);
   const message = lane
     ? `docs(changelog): fragment for ${path.basename(lane.fragment, '.md')}${subject ? ` — ${subject}` : ''}`
@@ -317,7 +320,7 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
   const commitMessage = `${message}\n\nDelivered by the orchestrator (pipeline run ${run}): version, CHANGELOG and commit written by the program.`;
   // `only` (the run's own files) gains the files the release itself wrote.
   const paths = Array.isArray(only)
-    ? [...new Set([...only, ...[cfg.changelog || 'CHANGELOG.md', ...(cfg.requirements ? [cfg.requirements] : []), ...(cfg.versionFiles || []), ...mentions, ...(lane ? [lane.fragment] : [])].filter(f => fs.existsSync(path.join(cwd, f)))])]
+    ? [...new Set([...only, ...[cfg.changelog || 'CHANGELOG.md', ...(cfg.requirements ? [cfg.requirements] : []), ...(cfg.versionFiles || []), ...mentions, ...(listed.changed ? [listed.file] : []), ...(lane ? [lane.fragment] : [])].filter(f => fs.existsSync(path.join(cwd, f)))])]
     : null;
   let c = commitWork(cwd, commitMessage, paths);
   // The pre-commit delivery gate wants a green report for the exact release tree,

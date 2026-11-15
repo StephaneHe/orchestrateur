@@ -117,6 +117,7 @@ import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
 import { pipelineOptsFrom, pipelineArgs, withPipelinePrefix } from './scripts/pipeline-entry-opts.mjs';
 import { computeHealth } from './scripts/pipeline-health.mjs';
+import { buildCatalog, renderMarkdown as renderTestList, TEST_LIST_FILE } from './scripts/test-catalog.mjs';
 import * as Lang from './scripts/language.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -4307,6 +4308,23 @@ async function projectJournal(name, want) {
   // être amputé de sa demande : on le signale plutôt que de le présenter entier.
   return { turns: all.slice(0, want), truncated: c.windowStart > 0, sizeBytes: st.size };
 }
+
+// 0.181.0: the project's list of non-regression tests, each with the feature it
+// protects (docs/TESTS.md of its folder; computed on the fly, never written, when absent).
+app.get('/api/project/:name/tests', (req, res) => {
+  const p = config.projects.find(x => x.name === String(req.params.name || ''));
+  if (!p) return res.status(404).json({ error: `unknown project "${req.params.name}"` });
+  const file = path.join(p.path, TEST_LIST_FILE);
+  let markdown = null;
+  try { markdown = fs.readFileSync(file, 'utf8'); } catch { /* absent */ }
+  if (markdown != null) return res.json({ project: p.name, exists: true, file, markdown });
+  try {
+    const cat = fs.existsSync(p.path) ? buildCatalog(p.path) : { count: 0 };
+    res.json({ project: p.name, exists: false, file, count: cat.count, markdown: cat.count ? renderTestList(cat) : null });
+  } catch (e) {
+    res.status(500).json({ error: `liste des tests illisible : ${e.message}` });
+  }
+});
 
 app.get('/api/project/:name/journal', async (req, res) => {
   const name = String(req.params.name || '');

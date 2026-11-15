@@ -308,6 +308,8 @@ export function serverEnv(root, port) {
   delete env.NVIDIA_API_KEY;
   delete env.DISPATCH_ROOT_FOR_TESTS;
   delete env.DISPATCH_SLOT;
+  // 0.181.0: the fixture projects' commits never gain a docs/TESTS.md commit.
+  env.ORCH_TEST_LIST = '0';
   // Lancée depuis un tour (chef ou musicien), la recette hériterait de ses
   // marqueurs (0.48.0) : l'instance et ses dispatches passeraient pour ce tour.
   delete env.ORCH_TURN_PROJECT;

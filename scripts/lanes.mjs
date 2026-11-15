@@ -37,6 +37,7 @@ import { renameRetry } from './atomic-file.mjs';
 import { withVersionLink } from './changelog-links.mjs';
 import { syncVersionMentions } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
+import { refreshTestList } from './test-catalog.mjs';
 
 export const HARD_CAP = 4;
 // User decision Q1 (2026-10-15): « Q1: defaut a 2, et on monitore pour verifier
@@ -750,6 +751,8 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
       // versions strictly increase in integration order; undone if the ff fails.
       const release = applyFragments(dir);
       if (release) {
+        // 0.181.0: the list of the project's tests (docs/TESTS.md) goes into the release commit.
+        refreshTestList(dir);
         // A lane of an ordinary turn has no dependencies of its own (no-op when already linked).
         provisionPipelineLane(project.path, dir);
         const check = runReleaseCheck(dir, { base: mb, version: release.version, logsDir, project: project.name, task: t.task });

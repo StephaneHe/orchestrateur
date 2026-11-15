@@ -4499,6 +4499,35 @@ pressant et au plus logique d'abord ». Suite : `docs/REVUE-FABLE-5.2.md` §6.
   `project-roots`, navigateur `mobile-menu`, JVM `QuestionTextTest`,
   `ResultRuleTest`, `SendFailureTest`.
 
+## Liste des tests de chaque projet (0.181.0)
+
+Demande utilisateur (2026-11-15) : « Je veux une liste des tests de non regressions
+qui contient une description de la fonctionalité testée. Fais en une page web
+temporaire. En parallèle, chaque projet doit avoir cette liste disponible quelque
+part ».
+
+- `scripts/test-catalog.mjs`, **seul générateur** : ici, suites, parcours HTTP et
+  navigateur (+ tests JVM Android à part) ; ailleurs, fichiers de test suivis par
+  git (nom ou cas déclarés). Description **lue, jamais inventée** : section de
+  CLAUDE.md dont la « Recette » cite le test > en-tête du fichier > demande du
+  registre (avec sa ligne) > noms des cas > « à décrire ». **Toute nouvelle suite
+  porte un en-tête qui dit ce qu'elle protège.**
+- `docs/TESTS.md` de chaque projet : déterministe (ni date ni résultat), tenu à
+  jour à chaque livraison : `deliverRelease` (commit de release), release d'un
+  couloir (`lanes.mjs`), fin d'un tour ordinaire qui a déplacé HEAD de la copie
+  principale (`armTurnRefresh` de `dispatch.mjs` : commit de ce fichier seul).
+  Jamais sous `DISPATCH_ROOT_FOR_TESTS` (sauf `ORCH_TEST_LIST=1`) ni dans
+  l'instance de test (`ORCH_TEST_LIST=0`).
+- Tableau de bord : onglet « Tests » du volet d'un projet, `GET
+  /api/project/:name/tests` (le fichier, ou la liste calculée sans écrire).
+  Redémarrage nécessaire (route) ; `dispatch.mjs` et la livraison sont actifs tout
+  de suite.
+- Page avec le dernier résultat : `node scripts/test-catalog.mjs page . --out
+  f.md --html f.html [--extra retires.json]` ; première génération de la flotte :
+  `fleet [--commit] [--skip …]`.
+- Recettes : `_test_test_catalog.mjs`, HTTP `project-tests`, navigateur
+  `project-tests-tab`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

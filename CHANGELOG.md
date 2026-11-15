@@ -11,6 +11,45 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.181.0] - 2026-11-15
+
+User request of 2026-11-15, verbatim: « Fable 5.2 a fait une liste des tests de
+non regression de orchestrateur et en a enlevé certains. Je veux une liste des
+tests de non regressions qui contient une description de la fonctionalité
+testée. Fais en une page web temporaire. En parallèle, chaque projet doit avoir
+cette liste disponible quelque part ».
+
+### Added
+
+- (server) `scripts/test-catalog.mjs`: the list of a project's non-regression
+  tests, each with the feature it protects. This orchestrator: every suite
+  `scripts/_test_*.mjs`, HTTP journey and browser journey (plus the Android JVM
+  tests, listed apart); any other project: the test files tracked by git (by
+  name, or by declared test cases; helpers, fixtures and dependencies ignored).
+  The description is read, never invented: the CLAUDE.md section whose
+  « Recette » cites the test, the header of the test file, the request of
+  `docs/USER_REQUIREMENTS.md` (with its line), the names of the test cases,
+  otherwise « à décrire ». Every test links to the register lines that cite it.
+- (server) `docs/TESTS.md` in every project with tests, generated
+  (deterministic: no date, no result, so it only changes with the tests). Kept up
+  to date at every delivery: the program's Livrer (`deliverRelease`, also used
+  by Exploitation) puts it in the release commit; a lane release refreshes it
+  before its version commit; an ordinary turn (or a Livrer by the model) that
+  moved HEAD of the main copy commits it alone (`armTurnRefresh`, armed by
+  `dispatch.mjs`; never the chef, a pipeline step or a dual branch). A test root
+  (`DISPATCH_ROOT_FOR_TESTS`) and the isolated test instance
+  (`ORCH_TEST_LIST=0`) never get a list written.
+- (server) `GET /api/project/:name/tests` and the « Tests » tab of a project's
+  panel on the dashboard: the project's `docs/TESTS.md`, or the list computed
+  on the fly (nothing written) when the file does not exist yet.
+- (server) `node scripts/test-catalog.mjs page <dir> --out f.md --html f.html
+  [--extra extra.json]`: the same list with the last known result of each test
+  (reports of `.regress/`), the removed tests and the tests awaiting a decision
+  — the temporary page asked by the user. `fleet [--commit]`: first generation
+  for every project of config.json.
+- (server) Tests: `_test_test_catalog.mjs`, HTTP `project-tests`, browser
+  `project-tests-tab`.
+
 ## [0.180.5] - 2026-11-15
 
 Incident: the production jump to v0.180.4 was refused by `prod-jump.mjs` on
@@ -8907,6 +8946,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.181.0]: ./
 [0.180.5]: ./
 [0.180.4]: ./
 [0.180.3]: ./

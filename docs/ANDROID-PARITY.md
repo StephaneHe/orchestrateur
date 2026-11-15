@@ -134,5 +134,6 @@ Routes `/api` que l'app n'appelle pas directement, avec la raison (le test
 | `POST /api/permission/request` | appelée par le serveur MCP d'autorisation pour poser une demande, jamais par une interface |
 | `POST /api/pipeline-gaps/:key/accept` | appelée par la page Models avec un chemin construit (`ModelsState.kt`, accepter ou rejeter) |
 | `POST /api/pipeline-gaps/:key/reject` | appelée par la page Models avec un chemin construit (`ModelsState.kt`, accepter ou rejeter) |
+| `GET /api/project/:name/tests` | liste des tests de non-régression d’un projet (onglet « Tests » du volet web, 0.181.0) ; pas encore d’écran dans l’app, la liste est aussi dans le dépôt de chaque projet (docs/TESTS.md) |
 | `POST /api/project/:name/provider` | surcharge du fournisseur par projet, sans écran dans le web (le réglage global est dans Réglages) |
 | `POST /api/ssh/register-key` | enregistrement de clé SSH, sans écran dans le web ni usage dans la flotte actuelle |

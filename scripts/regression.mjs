@@ -936,6 +936,22 @@ async function apiChecks(sb) {
     assert(l.currentState === 'idle' && !l.stopped, `après « vu » : ${l.currentState}`);
     assert((await post('/api/ack/nope', {})).status === 404, 'projet inconnu ≠ 404');
   });
+  await check(S, 'project-tests', 'Liste des tests d’un projet (0.181.0) : GET /api/project/:name/tests sert le docs/TESTS.md du projet tel quel ; sans ce fichier, la liste est calculée sans rien écrire (ou absente s’il n’y a aucun test) ; projet inconnu 404', async () => {
+    const r0 = await get('/api/project/alpha/tests');
+    if (r0.status === 404) NA('route absente de cet état du code');
+    const file = path.join(sb.root, 'projects', 'alpha', 'docs', 'TESTS.md');
+    const before = await r0.json();
+    assert(before.exists === false && !fs.existsSync(file), `alpha sans liste : ${JSON.stringify(before).slice(0, 200)}`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const md = '# Tests de non-régression — alpha\n\n| Test | Fonctionnalité protégée | Exigence (registre) |\n|---|---|---|\n| `a.test.mjs` | Publier une version | — |\n';
+    fs.writeFileSync(file, md);
+    try {
+      const j = await json('/api/project/alpha/tests');
+      assert(j.exists === true && j.markdown === md, `liste servie : ${JSON.stringify(j).slice(0, 200)}`);
+    } finally { fs.rmSync(file, { force: true }); }
+    assert((await get('/api/project/nope/tests')).status === 404, 'projet inconnu ≠ 404');
+    return 'liste servie, calcul sans écriture';
+  });
   await check(S, 'journal', 'Journal d\'activité /api/project/:name/journal : tours, demande, issue, coût, version', async () => {
     const r = await get('/api/project/alpha/journal');
     if (r.status === 404) NA('route absente de cet état du code');

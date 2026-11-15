@@ -128,6 +128,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { derivedToken } from './local-secret.mjs';
 import { readPending, releaseReady, textHash as taskTextHash } from './routage-pending.mjs';
+import { armTurnRefresh } from './test-catalog.mjs';
 import { listSwarms } from './swarm.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit } from './claude-limit.mjs';
@@ -1620,6 +1621,17 @@ if (TURN_LOCK && LANES_MAX > 1) {
       ...(t.orphan ? { orphanDiff: t.orphan } : {}), ...(QUEUE_EXCLUSIVE ? { waited: QUEUE_EXCLUSIVE } : {}) });
   }
   console.log(`[dispatch] ${projectName} : couloir ${k}${k ? ` (${LANE.branch})` : ' (copie principale)'}${decision.rule ? ` — règle ${decision.rule}` : ''}`);
+}
+
+// 0.181.0: a delivery made outside the program's Livrer (ordinary turn, Livrer by
+// the model) keeps the project's test list (docs/TESTS.md) up to date: when the
+// turn moved HEAD of the main copy, the list is regenerated and committed alone.
+// Lanes k ≥ 1 get it in their release commit (lanes.mjs); the chef never codes.
+if (!CHEF_TARGET && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && !(LANE && LANE.k > 0) && process.env.ORCH_TEST_LIST !== '0') {
+  const refreshTests = armTurnRefresh(WORK_DIR, { log: (m) => console.error(`[dispatch] ${projectName} : ${m}`) });
+  const prevExit = process.exit;
+  process.exit = (code) => { refreshTests(); return prevExit(code); };
+  process.once('beforeExit', () => refreshTests());
 }
 
 // ---------- pipelines (0.48.0) : délégation au moteur -------------------------

@@ -949,6 +949,7 @@
     // queue LENGTH changed, so a pane reopened after « one left, one came »
     // showed a stale list.
     diveQueue.name = null;
+    diveTests.name = null;
     dive.tab = defaultTab();
     dive.events = [];
     dive.truncated = false;
@@ -1089,8 +1090,11 @@
     $(".dive-activity", el).hidden = dive.tab !== "activity";
     $(".dive-result",   el).hidden = dive.tab !== "result";
     $(".dive-journal",  el).hidden = dive.tab !== "journal";
+    const testsPane = $(".dive-tests", el);
+    if (testsPane) testsPane.hidden = dive.tab !== "tests";
     if (dive.tab === "result")  renderDiveResult(el);
     if (dive.tab === "journal") renderDiveJournal(el);
+    if (dive.tab === "tests" && testsPane) renderDiveTests(testsPane, dive.name);
 
     // Notices de transport : uniquement au niveau 2 (§7).
     const notices = dive.events.filter(e =>
@@ -1694,6 +1698,34 @@
         servedText ? (typeof global.mdToHtml === "function" ? global.mdToHtml(servedText) : esc(servedText).replace(/\n/g, "<br>")) : "—"
       }</div>` +
       dlHtml;
+  }
+
+  // 0.181.0: the project's non-regression tests and what each one protects
+  // (GET /api/project/:name/tests → docs/TESTS.md). Loaded once per opening.
+  const diveTests = { name: null, html: null };
+  async function renderDiveTests(pane, name) {
+    if (diveTests.name === name && diveTests.html != null) { if (pane.dataset.for !== name) { pane.innerHTML = diveTests.html; pane.dataset.for = name; } return; }
+    diveTests.name = name; diveTests.html = null;
+    pane.dataset.for = name;
+    pane.innerHTML = `<div class="dj-note">chargement de la liste des tests…</div>`;
+    let html;
+    try {
+      const resp = await fetch(`/api/project/${encodeURIComponent(name)}/tests`, { headers: { Accept: "application/json" } });
+      if (resp.status === 404) html = `<div class="dj-note">liste des tests indisponible (serveur pas encore redémarré sur la version qui la sert ?)</div>`;
+      else {
+        const j = await resp.json();
+        const md = j.markdown;
+        const note = j.exists ? `<div class="dj-note">${esc(j.file)} — tenue à jour à chaque livraison</div>`
+          : md ? `<div class="dj-note">liste calculée à l'instant : ${esc(j.file)} n'existe pas encore dans le dépôt (créée à la prochaine livraison)</div>` : "";
+        html = md ? note + `<div class="dive-tests-body">${typeof global.mdToHtml === "function" ? global.mdToHtml(md, { idrefs: false }) : `<pre>${esc(md)}</pre>`}</div>`
+          : `<div class="dj-note">aucun test trouvé dans ce projet</div>`;
+      }
+    } catch (e) {
+      html = `<div class="dj-note">liste des tests illisible : ${esc(e.message)}</div>`;
+    }
+    if (diveTests.name !== name) return;
+    diveTests.html = html;
+    if (pane.dataset.for === name) pane.innerHTML = html;
   }
 
   function renderDiveJournal(el) {

@@ -2050,6 +2050,22 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => (await page.locator('#dive .dj-line').count()) > 0, 5000), 'log brut inaccessible');
       await page.click('#dive .dive-tab[data-tab="turns"]');
     });
+    await v031('project-tests-tab', 'Volet d’un projet : onglet « Tests » (0.181.0), la liste des tests de non-régression du projet et la fonctionnalité que chacun protège, tableau lisible dans le volet', async () => {
+      const file = path.join(sb.root, 'projects', 'alpha', 'docs', 'TESTS.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '# Tests de non-régression — alpha\n\n| Test | Fonctionnalité protégée | Exigence (registre) |\n|---|---|---|\n| `publish.test.mjs` | Publier une version de l’app | — |\n');
+      try {
+        await setHash(page, '#/m/alpha');
+        const tab = page.locator('#dive .dive-tab[data-tab="tests"]');
+        if (!(await tab.count())) NA('onglet absent de cet état du code');
+        await tab.click();
+        assert(await until(async () => /Publier une version de l’app/.test(await page.textContent('#dive .dive-tests') || ''), 8000), 'liste des tests non affichée');
+        assert(await page.locator('#dive .dive-tests table').count() === 1, 'tableau absent');
+        assert(!(await visible(page, '#dive .dive-turns')), 'le journal reste affiché sous l’onglet Tests');
+        await page.click('#dive .dive-tab[data-tab="turns"]');
+        await page.click('#dive .dive-back');
+      } finally { fs.rmSync(file, { force: true }); }
+    });
     await v031('journal-live', 'Journal en temps réel : un nouveau tour apparaît sans rechargement', async () => {
       await setHash(page, '#/m/alpha');
       await until(async () => (await page.locator('#dive .jt').count()) > 0, 8000);
