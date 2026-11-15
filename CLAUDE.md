@@ -282,7 +282,7 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   - Pas de serveur à elle. Une instance vivante ne passe que par le bac à
     sable : `node scripts/regression.mjs --keep --no-suites --no-browser
     --port 7778`. `--port` refuse 7777 et un port occupé.
-- **Bond** (décidé par l'utilisateur, jamais par le musicien dev) : tag
+- **Bond** (automatique depuis 0.182.0, voir plus bas ; jamais lancé à la main par le musicien dev) : tag
   `vX.Y.Z` vérifié dans la dev, puis, dans la prod sans tour en cours,
   `git tag -a prod-before-vX.Y.Z`, `git merge --ff-only vX.Y.Z`, puis
   redémarrage par le chef quand la flotte est au repos, puis non-régression
@@ -318,6 +318,34 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   STALLED (24 h au plus), `restart-orchestrateur.mjs`, version servie vérifiée,
   chef prévenu ; journal `logs/prod-jump/<tag>-<horodatage>.log` de la dev.
   `--apply` seul : inchangé (0.156.1). Recette : `_test_prod_jump_release.mjs`.
+- **Chaque release part en prod d'elle-même** (0.182.0, règle « De manière
+  générale, il faut passer en prod dès qu'une release est dispo, pas besoin de
+  mon accord ») : `scripts/auto-release.mjs`. Le hook `pre-commit`
+  (`delivery-gate.mjs`), après avoir ACCEPTÉ un commit de version d'une
+  instance de dev (`.orchestrateur-instance.json` `role: dev`), lance un
+  veilleur détaché (Win32_Process Create) ; dès que la version est sur `dev`
+  (couloir : après l'avance rapide ; commit annulé : abandon au bout de 3 h),
+  chaque release depuis la prod sans tag reçoit `vX.Y.Z` (jamais déplacé), puis
+  la plus récente passe par `prod-jump.mjs --from <copie principale de la dev>
+  --apply --restart-when-idle` (condition unique inchangée). Refus = message au
+  chef avec la cause, jamais forcé, une tentative par tag (`logs/auto-release/<tag>.json`,
+  `rollout --retry` après correction). `prod-jump --from` vaut désormais la
+  copie principale de la dev ; ses derniers tests de dev lisent aussi les
+  rapports des couloirs (`devCopies`) ; une attente de redémarrage dont la prod a
+  quitté le tag ne redémarre pas (code 5). **Aucun push** : il reste soumis à
+  l'accord de l'utilisateur. `ORCH_AUTO_RELEASE=0` le coupe (posé par
+  `suite-runner.mjs` pour toute suite). Actif dès que ce `delivery-gate.mjs` est
+  celui du commit de version (hook = script de la copie qui commite).
+- **Services des autres projets** (même règle) : `scripts/service-rollout.mjs`.
+  Un service déclaré dans `.orchestrateur/pipeline.json` → `operations.services`
+  avec `"restartOnDelivery": true` (plus `versionUrl`, `versionField`,
+  `idleCheck` facultatifs) est redémarré sur la version livrée (package.json,
+  sinon `versionName` du gradle) quand personne ne l'utilise
+  (`waitIdleThenRestart` : musicien ni LIVE, ni THINK, ni STALLED et `idleCheck`
+  à 0, 3 fois à 30 s), puis `check.url` ; le chef reçoit la version servie (ou
+  « non vérifiable » sans `versionUrl`). Balayage détaché à la fin de chaque tour
+  du projet (`dispatch.mjs`) ; premier passage = version de départ notée, sans
+  redémarrage. État `logs/service-rollout.json`. Recette : `_test_auto_release.mjs`.
 - **`TODO_LIST.md` n'est pas versionné** (0.74.2, « Une TODO list ne devrait
   pas etre dans git ») : `.gitignore`, fichier gardé sur le disque. Au bond,
   `prod-jump --apply` le remet sur le disque de la prod depuis

@@ -71,8 +71,22 @@ Local, never committed files of the dev checkout:
 
 ## Jumps (dev → prod)
 
-Production moves only by a **jump** to a tested version tag. The user decides
-when.
+Production moves only by a **jump** to a tested version tag.
+
+**Since 0.182.0 every release jumps by itself** (user rule of 2026-11-15:
+« De manière générale, il faut passer en prod dès qu'une release est dispo,
+pas besoin de mon accord »). `scripts/auto-release.mjs`: once the delivery gate
+(pre-commit hook) accepts a delivery commit of this dev instance, a detached
+watcher waits for the version on `dev`, tags every release since production
+that lacks its tag (`vX.Y.Z`, never moved), then runs
+`prod-jump.mjs --tag <newest> --prod I:\orchestrateur --from I:\Dev\orchestrateur-dev --apply --restart-when-idle`
+(single condition unchanged). A refusal is sent to the chef with its cause,
+never forced, once per tag; after a fix: `node scripts/auto-release.mjs rollout --retry`.
+`prod-jump.mjs --from` now defaults to the dev's main checkout (tags are not on
+GitHub). Pushing `dev`, `master` or tags to `origin` still needs the user's
+authorisation. Journal: `logs/auto-release/journal.log` of the dev; switch off
+for one process with `ORCH_AUTO_RELEASE=0`. The steps below remain what the
+program does, and the manual way when needed.
 
 1. In `I:\Dev\orchestrateur-dev`:
    - the version `X.Y.Z` is bumped with its CHANGELOG entry ;

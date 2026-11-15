@@ -47,8 +47,12 @@
 // the chef. Journal: <dev>/logs/prod-jump/<tag>-<stamp>.log. Plain --apply is
 // unchanged (0.156.1 requirement).
 //
-// Step 2 of docs/DEV-PROD.md, made mechanical. The jump itself stays a user
-// decision: without --apply nothing is written (plan only).
+// Step 2 of docs/DEV-PROD.md, made mechanical. Without --apply nothing is
+// written (plan only). Since 0.182.0 (user, 2026-11-15, « De manière
+// générale, il faut passer en prod dès qu'une release est dispo, pas besoin
+// de mon accord »), auto-release.mjs runs `--apply --restart-when-idle` by
+// itself for every release of the dev; --from defaults to the dev's main
+// checkout, and the reports of every copy of the dev (lanes) are read.
 //
 // Usage (from the dev checkout):
 //   node scripts/prod-jump.mjs --tag vX.Y.Z --prod I:\orchestrateur [--from origin|<path>] [--apply]
@@ -159,7 +163,7 @@ export function testExistsAt({ dev = DEV, commit, key, byId = false, cache = new
  * The verdict of DEV_TESTS_RULE. → { ok, count, green, red: [{key, at, source}], gone: [{key, status, source}], accepted, why }
  * Pure apart from reading <dev>/.regress and asking git about ancestry and the tag's tree.
  */
-export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKnownKo(dev) } = {}) {
+export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKnownKo(dev), extraDirs = [] } = {}) {
   const dir = path.join(dev, '.regress');
   const anc = new Map();
   const isAnc = (a, b) => {
@@ -184,10 +188,23 @@ export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKno
     for (const x of r.results || []) if (x && stableId(x)) idOfName.set(testKey(x.stage, x.name), stableId(x));
     parsed.push([f, r]);
   }
-  for (const [f, r] of parsed) {
+  // 0.182.0: the reports written in the other copies of the dev (lanes: their
+  // release checks run there), same ancestry window; their history stays out.
+  for (const extra of extraDirs) {
+    const d = path.join(extra, '.regress');
+    if (path.resolve(d) === path.resolve(dir)) continue;
+    let more = [];
+    try { more = fs.readdirSync(d).filter(f => /^report-.*\.json$/.test(f) && !f.startsWith('report-idle-')); } catch { /* none */ }
+    for (const f of more) {
+      let r; try { r = JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')); } catch { continue; }
+      for (const x of r.results || []) if (x && stableId(x)) idOfName.set(testKey(x.stage, x.name), stableId(x));
+      parsed.push([`${path.basename(extra)}/${f}`, r, d, f]);
+    }
+  }
+  for (const [label, r, d = dir, f = label] of parsed) {
     if (!inWindow(r.commit)) continue;
-    const at = Date.parse(r.at) || fs.statSync(path.join(dir, f)).mtimeMs;
-    for (const x of r.results || []) if (x && (x.status === 'OK' || x.status === 'KO')) put(keyOf(x), x.status, at, f);
+    const at = Date.parse(r.at) || fs.statSync(path.join(d, f)).mtimeMs;
+    for (const x of r.results || []) if (x && (x.status === 'OK' || x.status === 'KO')) put(keyOf(x), x.status, at, label);
   }
   const from = date(prodHead), to = date(commit);
   let lines = [];
@@ -220,6 +237,23 @@ export function devTestsVerdict({ dev = DEV, prodHead, commit, knownKo = readKno
       : `${count} test(s), dernier résultat vert pour chacun`;
   const goneWhy = gone.length ? ` — ${gone.length} test(s) absent(s) du tag (renommé ou supprimé), non compté(s) : ${gone.slice(0, 4).map(t => `${t.key.slice(0, 70)} (${t.status})`).join(' ; ')}` : '';
   return { ok: count > 0 && !red.length, count, green, red, gone, accepted, why: why + goneWhy };
+}
+
+/** Every working copy of the dev repository (main checkout and lanes), for their reports. */
+export function devCopies(dev = DEV) {
+  const r = git(dev, ['worktree', 'list', '--porcelain']);
+  return r.ok ? r.out.split('\n').filter(l => l.startsWith('worktree ')).map(l => path.resolve(l.slice(9).trim())) : [];
+}
+
+/**
+ * Where the jump fetches the tag by default (0.182.0): the dev's main
+ * checkout. Release tags are never pushed to GitHub without the user's
+ * authorisation, so `origin` does not have them.
+ */
+export function defaultFrom(dev = DEV) {
+  const r = git(dev, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const common = r.ok && r.out ? path.resolve(r.out) : null;
+  return common && path.basename(common) === '.git' ? path.dirname(common) : path.resolve(dev);
 }
 
 /** Launch prod-jump-restart.mjs detached from this process tree (Win32_Process Create). */
@@ -342,7 +376,10 @@ export function applyJump({ prod, tag, from = 'origin', keep = [] }) {
   return { ok: true, restored };
 }
 
-export const USAGE = `usage: prod-jump.mjs --tag vX.Y.Z --prod <chemin du dépôt de prod> [--from origin|<chemin>] [--unit] [--apply [--restart-when-idle]]
+export const USAGE = `usage: prod-jump.mjs --tag vX.Y.Z --prod <chemin du dépôt de prod> [--from <chemin>|origin] [--unit] [--apply [--restart-when-idle]]
+
+Depuis 0.182.0, chaque release de la dev part en prod d'elle-même (auto-release.mjs, armé par le contrôle de livraison) ;
+--from vaut par défaut la copie principale de la dev (les tags ne sont jamais poussés sur GitHub sans accord).
 
 Passage en prod complet, UNE commande (le chef n'écrit plus de script) :
   node I:\\Dev\\orchestrateur-dev\\scripts\\prod-jump.mjs --tag vX.Y.Z --prod I:\\orchestrateur --apply --restart-when-idle
@@ -357,17 +394,18 @@ Passage en prod complet, UNE commande (le chef n'écrit plus de script) :
 Sans --apply : plan seulement. --apply seul : bond sans redémarrage (comportement 0.156.1).`;
 
 async function main() {
-  const tag = opt('--tag'), prod = opt('--prod'), from = opt('--from') || 'origin';
+  const tag = opt('--tag'), prod = opt('--prod');
   if (argv.includes('--help') || argv.includes('-h')) { console.log(USAGE); return; }
   if (!tag || !prod) { console.error(USAGE); process.exit(64); }
   const dev = path.resolve(opt('--dev') || DEV);
+  const from = opt('--from') || defaultFrom(dev);
   const release = argv.includes('--restart-when-idle');
   const p = preflight({ dev, prod: path.resolve(prod), tag, from, unit: argv.includes('--unit') });
   for (const a of p.report?.accepted || []) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
   let verdict = null;
   if (p.commit && fs.existsSync(path.join(path.resolve(prod), '.git'))) {
     const prodHead = git(path.resolve(prod), ['rev-parse', 'HEAD']).out;
-    verdict = devTestsVerdict({ dev, prodHead, commit: p.commit });
+    verdict = devTestsVerdict({ dev, prodHead, commit: p.commit, extraDirs: devCopies(dev) });
     for (const a of verdict.accepted) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
     console.log(`[prod-jump] derniers tests de développement : ${verdict.ok ? 'VERTS' : 'NON VERTS'} — ${verdict.why}`);
     if (release) console.log(`[prod-jump] définition : ${DEV_TESTS_RULE}`);
@@ -383,7 +421,7 @@ async function main() {
   console.log(`[prod-jump] non-régression a posteriori (information, jamais une condition) : ${posterioriState(path.resolve(prod))}`);
   console.log(p.plan.map((s, i) => `  ${i + 1}. ${s}`).join('\n'));
   console.log(`[prod-jump] retour arrière : ${rollbackCommand({ prod: path.resolve(prod), tag })}`);
-  if (!argv.includes('--apply')) { console.log('[prod-jump] plan seulement (ajouter --apply, sur décision de l’utilisateur)'); return; }
+  if (!argv.includes('--apply')) { console.log('[prod-jump] plan seulement (ajouter --apply ; chaque release part en prod d’elle-même par auto-release.mjs)'); return; }
   const r = applyJump({ prod: path.resolve(prod), tag, from, keep: p.keep });
   if (!r.ok) { console.error(`[prod-jump] échec à l'étape ${r.step} : ${r.err}`); process.exit(1); }
   for (const f of r.restored) console.log(`[prod-jump] ${f} remis sur le disque (non suivi par git, contenu de prod-before-${tag})`);
