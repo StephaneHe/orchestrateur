@@ -25,7 +25,11 @@
 //      refreshes it before its commit;
 //   6. (0.182.1) docs/TESTS.md is in English, descriptions included: English
 //      sources first, any other source quoted verbatim, never translated; the
-//      temporary page for the user stays in French.
+//      temporary page for the user stays in French;
+//   7. (0.182.2, post-mortem p-20261115T180520-8d1009) the register of each
+//      project is read by its column headers (A2); before docs/TESTS.md is
+//      committed by the orchestrator, the project's tests that read its docs
+//      run, and red means no commit, list put back, chef told (A3).
 // ============================================================================
 
 import fs from 'node:fs';
@@ -36,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import {
   headerOf, caseNamesOf, parseRegistry, claudeHeadings, describeTest, buildCatalog, renderMarkdown, renderHtml,
   refreshTestList, armTurnRefresh, isTestFile, journeysOf, isEnglishText, TEST_LIST_FILE, TO_DESCRIBE,
+  readsDocs, docsReaders,
 } from './test-catalog.mjs';
 import { deliverRelease } from './code-delivery.mjs';
 
@@ -207,6 +212,89 @@ try {
     const fr2 = renderMarkdown(buildCatalog(Q.R, { lang: 'fr' }), { results: true });
     ok(/^# Tests de non-régression — /.test(fr2) && /Fonctionnalité protégée/.test(fr2) && /aucun résultat enregistré/.test(fr2), 'page temporaire de l’utilisateur : reste en français (lang fr)');
     ok(/const lang = LANGS\.includes\(flag\(argv, '--lang'\)\) \? flag\(argv, '--lang'\) : 'fr'/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'test-catalog.mjs'), 'utf8')), 'commande « page » : français par défaut');
+  }
+  // -------------------------------------------------------------------------
+  // 0.182.2 — post-mortem p-20261115T180520-8d1009, action A2:
+  // the register is read by its column headers, whatever the project's layout.
+  section('8. Registre lu par ses en-têtes de colonnes, quel que soit le format du projet');
+  {
+    const hs = parseRegistry([
+      '# User requirements', '',
+      '| ID | Date | Request (verbatim) | Requirement | Test(s) |', '|---|---|---|---|---|',
+      '| UR-006 | 2026-10-04 | « toute la doc en anglais » | Published docs are in English. | `tests/test_user_requirements.py::test_ur006_a`, `::test_ur006_b` |',
+      '', '| Exigence | Test(s) |', '|---|---|',
+      '| Filtre Collection avant le type | `tests/e2e.spec.js` |',
+      '', '| ID | Exigence (comportement attendu) | Plat. | Depuis | Tests |', '|---|---|---|---|---|',
+      '| R39 | Lecture en un seul défilement, voir `docs/x.md` | W | 2.9.0 | `tests/test_scroll.py::test_one` |',
+    ].join('\n'));
+    const [a, b, c] = hs;
+    ok(hs.length === 3, `trois tables, trois lignes (${hs.length})`);
+    ok(a?.id === 'UR-006' && a.date === '2026-10-04' && a.request === '« toute la doc en anglais »' && a.version === '' && a.refs.join() === 'tests/test_user_requirements.py',
+      `format ID | Date | Request | Requirement | Test(s) : demande verbatim, id, date, aucune version, nœuds pytest ramenés au fichier (${JSON.stringify(a)})`);
+    ok(b?.request === 'Filtre Collection avant le type' && b.date === '' && b.refs.join() === 'tests/e2e.spec.js', 'format Exigence | Test(s) : l’exigence tient lieu de demande');
+    ok(c?.id === 'R39' && c.version === '2.9.0' && c.refs.join() === 'tests/test_scroll.py', 'format ID | Exigence | Plat. | Depuis | Tests : version depuis « Depuis », références de la seule colonne des tests');
+    const legacy = parseRegistry('| date | demande verbatim | test(s) | version |\n|------|---|---|---|\n| 2026-10-01 | « garde » | `tests/a.test.js` | 1.2.0 |\n');
+    ok(legacy[0]?.date === '2026-10-01' && legacy[0].version === '1.2.0' && legacy[0].request === '« garde »', 'format historique (date | demande | test | version) : inchangé');
+    const H = repo('registre-id');
+    H.put('tests/test_user_requirements.py', 'def test_ur006_a():\n    assert True\n');
+    H.put('docs/USER_REQUIREMENTS.md', '| ID | Date | Request (verbatim) | Requirement | Test(s) |\n|---|---|---|---|---|\n| UR-006 | 2026-10-04 | « toute la doc en anglais » | Published docs are in English. | `tests/test_user_requirements.py::test_ur006_a` |\n');
+    H.g('init', '-q'); H.g('add', '-A'); H.g('commit', '-q', '-m', 'init');
+    const md = renderMarkdown(buildCatalog(H.R));
+    ok(md.includes('line 3 (UR-006, 2026-10-04): “toute la doc en anglais”') && !/v`tests\//.test(md) && !/“2026-10-04”/.test(md),
+      `colonne « Requirement » de docs/TESTS.md juste : id, date, demande (jamais la date citée ni les tests en version) — ${md.split('\n').find(l => /UR-006/.test(l))}`);
+  }
+
+  // -------------------------------------------------------------------------
+  // 0.182.2 — same post-mortem, action A3: before the automatic commit of
+  // docs/TESTS.md, the project's tests that read its docs run; red ⇒ no commit,
+  // list put back, chef told (the project's suite is never broken).
+  section('9. Tests de documentation du projet avant le commit automatique de docs/TESTS.md');
+  {
+    ok(readsDocs('    files += sorted((ROOT / "docs").glob("*.md"))') && readsDocs("for (const f of fs.readdirSync(path.join(root, 'docs')))") && readsDocs("glob('**/*.md')"), 'test qui énumère la documentation : reconnu');
+    ok(!readsDocs("fs.readFileSync(path.join(ROOT, 'docs', 'USER_REQUIREMENTS.md'))") && !readsDocs('import x from "y";'), 'test qui lit un seul autre document : non retenu');
+    process.env.ORCH_SUITE_LOCK_DIR = path.join(T, 'locks');
+    const D = repo('docslang');
+    D.put('package.json', '{"name":"docslang","version":"1.0.0","scripts":{"test":"node --test"}}\n');
+    D.put('CHANGELOG.md', '# Changelog\n\n## [1.0.0] - 2026-11-01\n- start\n');
+    D.put('.orchestrateur/pipeline.json', '{"testCommand":"npm test","versionFiles":["package.json"],"changelog":"CHANGELOG.md"}\n');
+    // The project's own convention, foreign to the generator: no published doc may say « Non-regression tests ».
+    const conv = (banned) => `// Published documentation follows the project's wording convention.\nimport test from 'node:test';\nimport assert from 'node:assert';\nimport fs from 'node:fs';\nimport path from 'node:path';\ntest('docs wording', () => {\n  for (const f of fs.readdirSync(path.join(process.cwd(), 'docs')).filter(x => x.endsWith('.md'))) assert.ok(!fs.readFileSync(path.join(process.cwd(), 'docs', f), 'utf8').includes(${JSON.stringify(banned)}), f);\n});\n`;
+    D.put('tests/docs.test.mjs', conv('Non-regression tests'));
+    D.put('tests/sum.test.mjs', '// The sum of two numbers is right.\nimport test from "node:test";\ntest("adds", () => {});\n');
+    D.g('init', '-q'); D.g('add', '-A'); D.g('commit', '-q', '-m', 'init');
+    ok(docsReaders(D.R).join() === 'tests/docs.test.mjs', `seul le test qui lit la documentation est retenu (${docsReaders(D.R).join()})`);
+    const sent = [];
+    const notify = (m) => { sent.push(m); return { sent: true }; };
+    const fire = armTurnRefresh(D.R, { guard: { notify } });
+    D.put('tests/more.test.mjs', '// The total of an order is right.\nimport test from "node:test";\ntest("total", () => {});\n');
+    D.g('add', '-A'); D.g('commit', '-q', '-m', 'more');
+    const head = D.g('rev-parse', 'HEAD').stdout.trim();
+    const r = fire();
+    ok(r?.changed && r.commit?.refused && D.g('rev-parse', 'HEAD').stdout.trim() === head, `tests de documentation rouges : aucun commit (${JSON.stringify(r?.commit?.err || r)})`);
+    ok(!fs.existsSync(path.join(D.R, TEST_LIST_FILE)) && D.g('status', '--porcelain').stdout.trim() === '', 'liste jamais commitée : fichier retiré, copie propre (suite du projet intacte)');
+    ok(sent.length === 1 && sent[0].project === 'docslang' && /\[LISTE DES TESTS NON COMMITÉE\] docslang/.test(sent[0].text) && /node --test tests\/docs\.test\.mjs/.test(sent[0].text) && /docs wording|not ok|✖/.test(sent[0].text),
+      `chef prévenu : projet, commande ciblée, sortie (${String(sent[0]?.text).slice(0, 300)})`);
+    // Convention met: the list is committed alone, after the same check.
+    D.put('tests/docs.test.mjs', conv('Tests de non-régression'));
+    D.g('add', '-A'); D.g('commit', '-q', '-m', 'convention');
+    const fire2 = armTurnRefresh(D.R, { guard: { notify } });
+    D.put('tests/tax.test.mjs', '// The tax of an order is right.\nimport test from "node:test";\ntest("tax", () => {});\n');
+    D.g('add', '-A'); D.g('commit', '-q', '-m', 'tax');
+    const r2 = fire2();
+    const last = D.g('show', '--name-only', '--format=%s', 'HEAD').stdout.split('\n').filter(Boolean);
+    ok(r2?.commit?.ok && last[0].startsWith('docs(tests)') && last.slice(1).join() === TEST_LIST_FILE && sent.length === 1, `tests de documentation verts : liste commitée seule (${last.join(' | ')})`);
+    // The program's Livrer: a red docs check keeps the list out of the release commit, the release still goes.
+    D.put('tests/docs.test.mjs', conv('Non-regression tests'));
+    D.put('tests/rate.test.mjs', '// The rate is applied once.\nimport test from "node:test";\ntest("rate", () => {});\n');
+    D.g('add', '-A'); D.g('commit', '-q', '-m', 'rate');
+    const before = fs.readFileSync(path.join(D.R, TEST_LIST_FILE), 'utf8');
+    const d = deliverRelease(D.R, { versionFiles: ['package.json'], changelog: 'CHANGELOG.md' }, { bump: 'patch', changelog: '### Added\n\n- rate', requirement: '' }, { date: '2026-11-15', run: 'p-test', testListGuard: { notify } });
+    const files = D.g('show', '--name-only', '--format=', 'HEAD').stdout.split('\n').filter(Boolean);
+    ok(d.ok && d.testListRefused && !files.includes(TEST_LIST_FILE) && files.includes('package.json') && fs.readFileSync(path.join(D.R, TEST_LIST_FILE), 'utf8') === before && sent.length === 2,
+      `Livrer : release faite sans la liste refusée, liste remise, chef prévenu (${files.join(', ')})`);
+    const lanes = fs.readFileSync(path.join(ROOT, 'scripts', 'lanes.mjs'), 'utf8');
+    ok(/if \(refreshTestList\(dir\)\.changed\) \{\s*\n\s*const listCheck = guardTestList\(dir\)/.test(lanes), 'release d’un couloir : même contrôle avant son commit');
+    delete process.env.ORCH_SUITE_LOCK_DIR;
   }
 } finally {
   fs.rmSync(T, { recursive: true, force: true });

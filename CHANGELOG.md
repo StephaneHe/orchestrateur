@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.182.2] - 2026-11-15
+
+Follow-up of a fleet incident (post-mortem p-20261115T180520-8d1009, actions A2 and A3 on `scripts/test-catalog.mjs`; A1 shipped in 0.182.1).
+
+### Fixed
+
+- (server) `scripts/test-catalog.mjs` (A2): `docs/USER_REQUIREMENTS.md` of each project is read by its column headers, never by position (`registryColumns`, `parseRegistry`): ID, date, request (verbatim; the requirement column when there is no request column), test(s), version (« Depuis », « since »). Each table of the register is read with its own header; a table without a known header keeps the historical layout. Pytest node ids (`file::case`, `::case`) count for their file. The « Requirement » column of `docs/TESTS.md` shows only what the register has (`line N (UR-006, 2026-10-04): “…”`): no more id as date, test list as version, or date quoted as the request.
+
+### Added
+
+- (server) `scripts/test-catalog.mjs` (A3): before `docs/TESTS.md` is committed by the orchestrator (end of an ordinary turn, `write --commit`, `fleet --commit`, the program's Livrer, a lane release), the project's tests that read it run first (`guardTestList`): tests citing `TESTS.md`, or enumerating the `docs` folder or a `*.md` pattern (`readsDocs`), with the project's targeted command (`targetedTestCommand`, `node --test`, pytest of any interpreter), otherwise its whole `testCommand`, under the suite lock. Red ⇒ the list is put back as committed (deleted if never committed), nothing is committed, the chef is told (`[LISTE DES TESTS NON COMMITÉE]`, command and output); a release still goes, without the list (`testListRefused`, `lane_test_list_refused`). No test reads the docs, or no test command declared: committed as before.
+
 ## [0.182.1] - 2026-11-15
 
 Fleet incident: a project's own requirement test (published documentation in English) went red on the `docs/TESTS.md` written in French by 0.181.0. User rule for the whole fleet, verbatim: « Seul le code et les documents qui s'y attachent (doc, ...) doivent etre en anglais ».
@@ -8974,6 +8986,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.182.2]: ./
 [0.182.1]: ./
 [0.182.0]: ./
 [0.181.0]: ./

@@ -4559,6 +4559,18 @@ part ».
   /api/project/:name/tests` (le fichier, ou la liste calculée sans écrire).
   Redémarrage nécessaire (route) ; `dispatch.mjs` et la livraison sont actifs tout
   de suite.
+- **Registre lu par ses en-têtes** (0.182.2, post-mortem p-20261115T180520-8d1009,
+  A2) : `registryColumns` / `parseRegistry` reconnaissent id, date, demande (sinon
+  exigence), tests, version dans l'en-tête de chaque table ; jamais par position
+  (sauf table sans en-tête connu : format historique). `file::cas` compte pour le
+  fichier.
+- **Tests du projet avant tout commit automatique de la liste** (0.182.2, A3) :
+  `guardTestList` (appelé par `commitTestList`, `deliverRelease`, release de
+  couloir) lance les tests du projet qui citent `TESTS.md` ou énumèrent `docs`
+  / `*.md` (`readsDocs`), commande ciblée sinon `testCommand`, sous le verrou de
+  suite. Rouge : liste remise comme avant, rien de commité (la release part sans
+  elle), chef prévenu `[LISTE DES TESTS NON COMMITÉE]`. **Ne jamais affaiblir le
+  test d'un projet pour faire passer la liste.**
 - Page avec le dernier résultat : `node scripts/test-catalog.mjs page . --out
   f.md --html f.html [--extra retires.json]` ; première génération de la flotte :
   `fleet [--commit] [--skip …]`.

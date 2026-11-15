@@ -28,7 +28,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { commitWork } from './item-delivery.mjs';
 import { withVersionLink } from './changelog-links.mjs';
-import { refreshTestList } from './test-catalog.mjs';
+import { refreshTestList, guardTestList } from './test-catalog.mjs';
 
 const BUMPS = ['patch', 'minor', 'major'];
 
@@ -259,7 +259,7 @@ const subjectOf = (changelog) => (String(changelog).split('\n').map(l => l.repla
  *     before the commit; red ⇒ no commit, release files put back, the work stays
  * → { ok, version, commit, noCommit?, files } | { ok: false, why }
  */
-export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = null, lane = null, date = new Date().toISOString().slice(0, 10), run = '', gateCheck = null, only = null, treeCheck = null } = {}) {
+export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = null, lane = null, date = new Date().toISOString().slice(0, 10), run = '', gateCheck = null, only = null, treeCheck = null, testListGuard = null } = {}) {
   const cl = path.join(cwd, cfg.changelog || 'CHANGELOG.md');
   const req = cfg.requirements ? path.join(cwd, cfg.requirements) : null;
   const saved = treeCheck && !lane ? readReleaseFiles(cwd, cfg) : null;
@@ -312,7 +312,10 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
     }
   }
   // 0.181.0: the list of the project's tests (docs/TESTS.md, when it exists) follows the delivery.
-  const listed = refreshTestList(cwd);
+  let listed = refreshTestList(cwd);
+  // 0.182.2 (A3): the project's docs checks run on the new list first; red ⇒ list put back, chef told, release still goes.
+  const listCheck = listed.changed && !testListGuard?.skip ? guardTestList(cwd, testListGuard || {}) : null;
+  if (listCheck && !listCheck.ok) listed = { ...listed, changed: false, refused: listCheck };
   const subject = subjectOf(text.changelog);
   const message = lane
     ? `docs(changelog): fragment for ${path.basename(lane.fragment, '.md')}${subject ? ` — ${subject}` : ''}`
@@ -342,7 +345,7 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
     const reason = String(c.err).split('\n').map(l => l.trim()).filter(Boolean).slice(0, 12).join(' | ');
     return { ok: false, version, from, changed, why: `commit impossible : ${reason}` };
   }
-  return { ok: true, version, from, mentions, commit: c.commit || null, noCommit: !!c.empty };
+  return { ok: true, version, from, mentions, commit: c.commit || null, noCommit: !!c.empty, ...(listed.refused ? { testListRefused: listed.refused } : {}) };
 }
 
 /** A delivery without version (Rédaction, media): one commit of what changed. */

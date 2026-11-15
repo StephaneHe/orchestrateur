@@ -21,7 +21,7 @@ const DEFAULT_TEST_GLOBS = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*']
 const posix = (f) => String(f).replace(/\\/g, '/');
 
 /** Uncommitted entries: [{path, untracked}] (a rename counts for its new path). */
-function treeEntries(dir) {
+export function treeEntries(dir) {
   const r = spawnSync('git', ['-C', dir, 'status', '--porcelain', '-z'], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   const parts = (r.stdout || '').split('\0').filter(Boolean);
   return parts.flatMap((p, i) => {
@@ -78,7 +78,7 @@ function defaultRun(dir, command, timeoutMs) {
 }
 
 /** Puts back what the tests left in the tree, so the commit carries only the release. */
-function dropLeftovers(dir, before) {
+export function dropLeftovers(dir, before) {
   const known = new Set(before.map(e => e.path));
   for (const e of treeEntries(dir).filter(x => !known.has(x.path))) {
     if (e.untracked) fs.rmSync(path.join(dir, e.path), { recursive: true, force: true });

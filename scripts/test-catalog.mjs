@@ -36,7 +36,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readTexts, readersOf, targetedCommand } from './pipeline-speed.mjs';
+import { treeEntries, dropLeftovers } from './release-tree-check.mjs';
+import { lockedSuiteRun } from './suite-lock.mjs';
 
+const ORCH_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TEST_LIST_FILE = 'docs/TESTS.md';
 export const LANGS = ['en', 'fr'];
 const TEXT = {
@@ -52,7 +56,7 @@ const TEXT = {
     excluded: (why) => `**(excluded from the non-regression: ${why})**`,
     excludedShort: 'excluded',
     noResult: 'no recorded result', noResultShort: 'none',
-    req: (r, v, q) => `line ${r.line} (${r.date}, v${v}): ${q}`,
+    req: (line, meta, q) => `line ${line}${meta ? ` (${meta})` : ''}: ${q}`,
     reqHtml: 'line',
     status: { OK: '✅ green', KO: '❌ red', NA: '— not applicable' },
     cases: 'Cases checked: ',
@@ -73,7 +77,7 @@ const TEXT = {
     excluded: (why) => `**(exclue de la non-régression : ${why})**`,
     excludedShort: 'exclue',
     noResult: 'aucun résultat enregistré', noResultShort: 'aucun',
-    req: (r, v, q) => `ligne ${r.line} (${r.date}, v${v}) : ${q}`,
+    req: (line, meta, q) => `ligne ${line}${meta ? ` (${meta})` : ''} : ${q}`,
     reqHtml: 'ligne',
     status: { OK: '✅ vert', KO: '❌ rouge', NA: '— non applicable' },
     cases: 'Cas vérifiés : ',
@@ -203,19 +207,80 @@ export function isTestFile(rel, text) {
 
 // ---------- sources of descriptions ------------------------------------------
 
-/** Rows of docs/USER_REQUIREMENTS.md → [{line, date, request, version, refs: [token]}] (pure). */
+// Each project writes its register its own way (`ID | Date | Request | Requirement
+// | Test(s)`, `Exigence | Test(s)`, `date | demande verbatim | test(s) | version`…):
+// columns are found by their header, never by position (0.182.2, post-mortem
+// p-20261115T180520-8d1009, action A2). First matching role wins for a header cell.
+const COLUMN_ROLES = [
+  ['tests', /\btests?\b|test\(s\)/i],
+  ['id', /^(id|#|n°|no\.?|ref\.?|réf\.?)$/i],
+  ['date', /^date\b/i],
+  ['request', /\b(request|demande|requ[eê]te)s?\b/i],
+  ['requirement', /\b(requirement|exigence)s?\b/i],
+  ['version', /^(version|depuis|since)\b/i],
+];
+
+/** Header cells → {role: column index}; null when no request, requirement or test column is named (pure). */
+export function registryColumns(cells) {
+  const cols = {};
+  cells.forEach((c, i) => {
+    const role = COLUMN_ROLES.find(([, re]) => re.test(c.replace(/[*_`]/g, '').trim()))?.[0];
+    if (role && cols[role] === undefined) cols[role] = i;
+  });
+  return cols.tests !== undefined || cols.request !== undefined || cols.requirement !== undefined ? cols : null;
+}
+
+const tableCells = (l) => l.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => c.trim());
+const isSeparator = (l) => /^\s*\|\s*:?-{2,}/.test(l || '');
+
+/** Backticked references of test cells, pytest node ids reduced to their file (`::case` alone = previous file). */
+function refsOf(cells) {
+  const refs = [];
+  let file = null;
+  for (const c of cells) for (const m of c.matchAll(/`([^`]+)`/g)) {
+    const raw = m[1].trim();
+    const at = raw.indexOf('::');
+    const ref = at < 0 ? raw : at === 0 ? file : raw.slice(0, at);
+    if (!ref) continue;
+    if (at !== 0) file = ref;
+    if (!refs.includes(ref)) refs.push(ref);
+  }
+  return refs;
+}
+
+/**
+ * Rows of docs/USER_REQUIREMENTS.md → [{line, id, date, request, version, refs: [token]}] (pure).
+ * A table whose header names its columns is read by header; a table without a
+ * known header keeps the historical layout (`Date | Demande | Test… | Depuis`).
+ */
 export function parseRegistry(text) {
   const rows = [];
-  String(text || '').replace(/\r\n?/g, '\n').split('\n').forEach((l, n) => {
-    if (!/^\s*\|/.test(l) || /^\s*\|\s*:?-{2,}/.test(l)) return;
-    const cells = l.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => c.trim());
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  let cols = null;
+  lines.forEach((l, n) => {
+    if (!/^\s*\|/.test(l)) { cols = null; return; }
+    if (isSeparator(l)) return;
+    const cells = tableCells(l);
+    if (isSeparator(lines[n + 1])) { cols = registryColumns(cells); return; } // a header row
+    if (cols) {
+      const at = (role) => (cols[role] !== undefined ? cells[cols[role]] || '' : '');
+      const named = new Set(['id', 'date', 'request', 'requirement', 'version'].map(r => cols[r]).filter(i => i !== undefined));
+      const refs = refsOf(cols.tests !== undefined ? [at('tests')] : cells.filter((_, i) => !named.has(i)));
+      if (refs.length) rows.push({ line: n + 1, id: at('id'), date: at('date'), request: at('request') || at('requirement'), version: at('version'), refs });
+      return;
+    }
     if (cells.length < 3 || /^date$/i.test(cells[0])) return;
-    const refs = [];
-    for (const c of cells.slice(2)) for (const m of c.matchAll(/`([^`]+)`/g)) refs.push(m[1].trim());
+    const refs = refsOf(cells.slice(2));
     if (!refs.length) return;
-    rows.push({ line: n + 1, date: cells[0], request: cells[1], version: cells[cells.length - 1], refs });
+    rows.push({ line: n + 1, id: '', date: cells[0], request: cells[1], version: cells[cells.length - 1], refs });
   });
   return rows;
+}
+
+/** « UR-006, 2026-11-01, v1.0.0 »: what the register says about a row, only what it has (pure). */
+export function reqMeta(r) {
+  const v = String(r.version || '').trim();
+  return [r.id, r.date, v && (/^v?\d/.test(v) ? `v${v.replace(/^v/, '')}` : v)].map(s => oneLine(s)).filter(Boolean).join(', ');
 }
 
 /**
@@ -339,7 +404,8 @@ function requirementsOf(t, rows) {
 export function describeTest(t, { heading = null, reqs = [], lang = 'en' } = {}) {
   const X = tx(lang);
   const casesText = t.cases?.length ? `${clip(t.cases.slice(0, 8).join(lang === 'fr' ? ' ; ' : '; '), 300)}${t.cases.length > 8 ? ` (+${t.cases.length - 8})` : ''}` : null;
-  const request = reqs.length ? clip(reqs[0].request.replace(/^«\s*|\s*»$/g, ''), 220) : null;
+  const asked = reqs.find(r => r.request);
+  const request = asked ? clip(asked.request.replace(/^«\s*|\s*»$/g, ''), 220) : null;
   if (lang === 'fr') {
     if (t.label) return { description: t.label, source: X.sources.label };
     if (heading) return { description: heading, source: X.sources.claude, ...(t.header?.title ? { detail: t.header.title } : {}) };
@@ -409,7 +475,7 @@ function reqText(reqs, lang) {
   if (!reqs.length) return '—';
   const X = tx(lang);
   const quote = (s) => (lang === 'fr' ? `« ${s} »` : quoteVerbatim(s));
-  return reqs.slice(0, 3).map(r => X.req({ line: r.line, date: cell(r.date) }, cell(r.version).replace(/^v/, ''), quote(cell(clip(r.request.replace(/^«\s*|\s*»$/g, ''), 160))))).join(lang === 'fr' ? ' ; ' : '; ') + (reqs.length > 3 ? `${lang === 'fr' ? ' ; ' : '; '}+${reqs.length - 3}` : '');
+  return reqs.slice(0, 3).map(r => X.req(r.line, cell(reqMeta(r)), r.request ? quote(cell(clip(r.request.replace(/^«\s*|\s*»$/g, ''), 160))) : '—')).join(lang === 'fr' ? ' ; ' : '; ') + (reqs.length > 3 ? `${lang === 'fr' ? ' ; ' : '; '}+${reqs.length - 3}` : '');
 }
 
 /**
@@ -464,7 +530,7 @@ export function renderHtml(cat, { extra = {}, generatedAt = '', lang = cat.lang 
     const st = t.result?.status || '';
     const res = t.result ? `${X.status[st] || esc(st)}<br><small>${esc(fmtDate(t.result.at))}</small>` : `<small>${X.noResultShort}</small>`;
     const quote = (s) => (lang === 'fr' ? `« ${s} »` : quoteVerbatim(s));
-    const reqs = t.reqs.length ? t.reqs.map(r => `<div class="req">${X.reqHtml} ${r.line} · ${esc(r.date)} · v${esc(String(r.version).replace(/^v/, ''))}<br>${esc(quote(clip(r.request.replace(/^«\s*|\s*»$/g, ''), 260)))}</div>`).join('') : '—';
+    const reqs = t.reqs.length ? t.reqs.map(r => `<div class="req">${X.reqHtml} ${r.line}${reqMeta(r) ? ` · ${esc(reqMeta(r).replace(/, /g, ' · '))}` : ''}<br>${r.request ? esc(quote(clip(r.request.replace(/^«\s*|\s*»$/g, ''), 260))) : '—'}</div>`).join('') : '—';
     return `<tr data-st="${esc(st)}"><td><code>${esc(t.name)}</code></td><td>${md(t.description)}${t.detail ? `<br><small>${esc(t.detail)}</small>` : ''}${t.excluded ? ` <strong>(${X.excludedShort} : ${esc(t.excluded)})</strong>` : ''}${t.source ? `<br><small class="src">${X.page.source} : ${esc(t.source)}</small>` : ''}</td><td>${reqs}</td><td class="st">${res}</td></tr>`;
   }).join('');
   const table = (head, body) => `<div class="wrap"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -522,8 +588,106 @@ function projectNameOf(root) {
   return m ? m[1] : path.basename(path.resolve(root));
 }
 
-/** Commits docs/TESTS.md alone (hooks run, never --no-verify). → { ok, commit?, err? } */
-export function commitTestList(root, message = 'docs(tests): refresh the list of non-regression tests') {
+// ---------- the project's own docs checks, before the list is committed --------
+// Post-mortem p-20261115T180520-8d1009, action A3: the list was committed with no
+// test of the project run on it, and a project's documentation check went red
+// hours later, at the idle full regression. Now the project's tests that read
+// the list (by its name) or that enumerate its documentation run first; red ⇒
+// the list is put back, nothing is committed, the chef is told.
+
+/** Does this test enumerate the project's documentation (a `docs` folder listed, or a `*.md` pattern)? (pure) */
+export function readsDocs(text) {
+  return String(text || '').split('\n').some(l => (/(["'`/\\])docs(["'`/\\]|$)/.test(l) && /\b(glob|rglob|readdir\w*|listdir|iterdir|scandir|walk|ls-files)\b|\*\.md\b/.test(l)) || /["'`]\*\*?\/?\*?\.md["'`]/.test(l));
+}
+
+const readCfg = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, '.orchestrateur', 'pipeline.json'), 'utf8')); } catch { return {}; } };
+
+/** The project's test files that read docs/TESTS.md (pure apart from reading them). */
+export function docsReaders(root) {
+  const files = discoverTests(root).groups.flatMap(g => g.tests).map(t => t.file).filter(Boolean);
+  const texts = readTexts(root, files);
+  const byName = new Set(readersOf(files, texts, [TEST_LIST_FILE]).keys());
+  return files.filter(f => byName.has(f) || readsDocs(texts.get(f))).sort();
+}
+
+/** Command running only `files`: the project's targeted command, a pytest of any interpreter, else its whole suite. */
+export function docsCheckCommand(root, cfg, files) {
+  const t = targetedCommand(root, cfg, files);
+  if (t.command) return { command: t.command, full: false };
+  const tc = String(cfg.testCommand || '').trim();
+  const py = /^(\S*python[\d.]*(?:\.exe)?)\s+-m\s+pytest\b/i.exec(tc);
+  if (py && !/[&|;<>]/.test(tc) && !files.some(f => /["'`&|<>^%$;\s]/.test(f))) return { command: `${py[1]} -m pytest -q ${files.join(' ')}`, full: false };
+  return tc ? { command: tc, full: true } : null;
+}
+
+function defaultCheckRun(root, command, timeoutMs) {
+  const env = { ...process.env };
+  for (const v of ['ORCH_TURN_PROJECT', 'ORCH_TURN_ID', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN']) delete env[v];
+  // The command comes from the project's VERSIONED .orchestrateur/pipeline.json, never from a network input.
+  const r = spawnSync(command, { cwd: root, shell: true, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env, maxBuffer: 32 * 1024 * 1024 });
+  return { ok: r.status === 0, code: r.status, out: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`.slice(-12_000) };
+}
+
+/** Default report to the chef (notify.mjs of this orchestrator); never from a test root. */
+function defaultNotify({ project, text }) {
+  if (process.env.DISPATCH_ROOT_FOR_TESTS) return { sent: false };
+  const r = spawnSync(process.execPath, [path.join(ORCH_ROOT, 'scripts', 'notify.mjs'), 'chef', text, '--source', 'test-list'], { cwd: ORCH_ROOT, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  return { sent: r.status === 0 };
+}
+
+/** French report to the chef (discussion language) of a list kept out of a commit (pure). */
+export function refusalText({ project, command, files, code, out }) {
+  const tail = String(out || '').trim().split('\n').slice(-15).join('\n');
+  return `[LISTE DES TESTS NON COMMITÉE] ${project} : docs/TESTS.md, régénéré par l’orchestrateur, fait échouer les tests du projet qui lisent sa documentation (${files.join(', ')}). `
+    + `Commande : ${command} (code ${code ?? '—'}). Le fichier est remis comme avant, rien n’est commité, la suite du projet reste verte. `
+    + `À corriger dans le générateur (scripts/test-catalog.mjs) ou dans la convention du projet ; ne pas affaiblir le test du projet sans l’accord de l’utilisateur.\n\nSortie :\n${tail}`;
+}
+
+/** Puts docs/TESTS.md back as committed (deleted when it was never committed). */
+function restoreTestList(root) {
+  if (git(root, ['cat-file', '-e', `HEAD:${TEST_LIST_FILE}`]).ok) {
+    git(root, ['reset', '-q', '--', TEST_LIST_FILE]);
+    git(root, ['checkout', '-q', '--', TEST_LIST_FILE]);
+  } else {
+    git(root, ['rm', '-q', '--cached', '--ignore-unmatch', '--', TEST_LIST_FILE]);
+    fs.rmSync(path.join(root, TEST_LIST_FILE), { force: true });
+  }
+}
+
+/**
+ * Runs the project's tests that read the freshly written docs/TESTS.md. Red ⇒
+ * the list is put back, the chef is told, nothing is committed by the caller.
+ * `run(command, full)` and `notify({project, text})` are injectable (tests).
+ * → {ran:false, ok:true, why?} | {ran:true, ok, command, files, code?, out?, refused?}
+ */
+export function guardTestList(root, { run = null, notify = defaultNotify, timeoutMs = Number(process.env.ORCH_TEST_LIST_CHECK_MS) || 15 * 60_000 } = {}) {
+  const files = docsReaders(root);
+  if (!files.length) return { ran: false, ok: true, why: 'aucun test du projet ne lit sa documentation' };
+  const plan = docsCheckCommand(root, readCfg(root), files);
+  if (!plan) return { ran: false, ok: true, why: 'aucune commande de tests déclarée (.orchestrateur/pipeline.json)', files };
+  const before = treeEntries(root);
+  const runOne = run || ((command, full) => lockedSuiteRun({ root: ORCH_ROOT, cwd: root, who: 'liste des tests', key: command, full }, () => defaultCheckRun(root, command, timeoutMs)));
+  let t;
+  try { t = runOne(plan.command, plan.full); } catch (e) { t = { ok: false, code: null, out: e.message }; }
+  dropLeftovers(root, before);
+  if (t.ok) return { ran: true, ok: true, command: plan.command, files };
+  restoreTestList(root);
+  const project = projectNameOf(root);
+  let sent = false;
+  try { sent = !!notify({ project, text: refusalText({ project, command: plan.command, files, code: t.code, out: t.out }) })?.sent; } catch { /* reported by the caller's log */ }
+  return { ran: true, ok: false, refused: true, command: plan.command, files, code: t.code, out: String(t.out || ''), notified: sent };
+}
+
+/**
+ * Commits docs/TESTS.md alone (hooks run, never --no-verify), after the
+ * project's docs checks (guardTestList; `check: false` skips them).
+ * → { ok, commit?, err?, refused?, check? }
+ */
+export function commitTestList(root, message = 'docs(tests): refresh the list of non-regression tests', { check = true, ...guard } = {}) {
+  if (check && git(root, ['status', '--porcelain', '--', TEST_LIST_FILE]).out) {
+    const g = guardTestList(root, guard);
+    if (!g.ok) return { ok: false, refused: true, check: g, err: `tests du projet rouges sur docs/TESTS.md (${g.command}) : liste remise comme avant, non commitée` };
+  }
   const add = git(root, ['add', '--', TEST_LIST_FILE]);
   if (!add.ok) return { ok: false, err: add.err };
   if (git(root, ['diff', '--cached', '--quiet', '--', TEST_LIST_FILE]).ok) return { ok: true, empty: true };
@@ -538,7 +702,7 @@ export function commitTestList(root, message = 'docs(tests): refresh the list of
  * outside the program's Livrer), refresh docs/TESTS.md and commit it alone.
  * Returns the function to call at exit (test roots: see refreshTestList).
  */
-export function armTurnRefresh(cwd, { create = true, log = () => {} } = {}) {
+export function armTurnRefresh(cwd, { create = true, log = () => {}, guard = {} } = {}) {
   const start = git(cwd, ['rev-parse', 'HEAD']);
   if (!start.ok) return () => null;
   let done = false;
@@ -551,8 +715,8 @@ export function armTurnRefresh(cwd, { create = true, log = () => {} } = {}) {
       if (git(cwd, ['status', '--porcelain', '--', TEST_LIST_FILE]).out) return null; // someone is editing it
       const r = refreshTestList(cwd, { create });
       if (!r.changed) return r;
-      const c = commitTestList(cwd);
-      log(c.ok ? `liste des tests mise à jour (${r.count} tests, ${TEST_LIST_FILE}${c.commit ? `, commit ${c.commit}` : ''})` : `liste des tests écrite mais non commitée : ${String(c.err).split('\n')[0]}`);
+      const c = commitTestList(cwd, undefined, guard);
+      log(c.refused ? `liste des tests NON commitée : ${c.err}${c.check?.notified ? " (chef prévenu)" : ""}` : c.ok ? `liste des tests mise à jour (${r.count} tests, ${TEST_LIST_FILE}${c.commit ? `, commit ${c.commit}` : ''})` : `liste des tests écrite mais non commitée : ${String(c.err).split('\n')[0]}`);
       return { ...r, commit: c };
     } catch (e) { log(`liste des tests : ${e.message}`); return null; }
   };
