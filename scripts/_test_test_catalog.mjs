@@ -22,7 +22,10 @@
 //   5. kept up to date at every delivery: the program's Livrer (deliverRelease)
 //      puts it in the release commit; an ordinary turn that moved HEAD commits
 //      it alone (armTurnRefresh, armed by dispatch.mjs); the lane release
-//      refreshes it before its commit.
+//      refreshes it before its commit;
+//   6. (0.182.1) docs/TESTS.md is in English, descriptions included: English
+//      sources first, any other source quoted verbatim, never translated; the
+//      temporary page for the user stays in French.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -32,7 +35,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   headerOf, caseNamesOf, parseRegistry, claudeHeadings, describeTest, buildCatalog, renderMarkdown, renderHtml,
-  refreshTestList, armTurnRefresh, isTestFile, journeysOf, TEST_LIST_FILE, TO_DESCRIBE,
+  refreshTestList, armTurnRefresh, isTestFile, journeysOf, isEnglishText, TEST_LIST_FILE, TO_DESCRIBE,
 } from './test-catalog.mjs';
 import { deliverRelease } from './code-delivery.mjs';
 
@@ -67,9 +70,10 @@ try {
     ok(rows.length === 1 && rows[0].line === 3 && rows[0].refs.join(' ') === 'suite:_test_q.mjs http:queue', `registre : ligne, références (${JSON.stringify(rows)})`);
     const heads = claudeHeadings('## Section A\n\nMention de `_test_q.mjs` en passant.\n\n## File par musicien\n\n- Recettes : `_test_q.mjs`, HTTP `queue`.\n', ['_test_q.mjs']);
     ok(heads.get('_test_q.mjs') === 'File par musicien', 'CLAUDE.md : la section dont la « Recette » cite le test prime sur une simple mention');
-    ok(describeTest({ stage: 'file', name: 'x.test.js' }).description === TO_DESCRIBE, '« à décrire » quand ni en-tête, ni registre, ni cas, ni section');
-    ok(describeTest({ stage: 'file', name: 'x.test.js', cases: ['a', 'b'] }).source === 'noms des cas de test', 'sinon les noms des cas de test');
-    ok(describeTest({ stage: 'file', name: 'x', cases: ['a'] }, { reqs: rows }).source === 'registre des exigences', 'la demande du registre passe avant les noms de cas');
+    ok(describeTest({ stage: 'file', name: 'x.test.js' }).description === TO_DESCRIBE && TO_DESCRIBE === 'to be described', '« to be described » quand ni en-tête, ni registre, ni cas, ni section');
+    ok(describeTest({ stage: 'file', name: 'x.test.js', cases: ['adds an item to the cart', 'b'] }).source === 'test case names', 'sinon les noms des cas de test');
+    ok(describeTest({ stage: 'file', name: 'x', cases: ['a'] }, { reqs: rows, lang: 'fr' }).source === 'registre des exigences', 'page en français : la demande du registre passe avant les noms de cas');
+    ok(describeTest({ stage: 'file', name: 'x', cases: ['adds two numbers to the total'] }, { reqs: rows }).source === 'test case names', 'liste anglaise : une source en anglais passe avant la demande citée');
     ok(isTestFile('tests/helpers.js', 'export const x = 1;') === false && isTestFile('tests/sum.test.js', '') === true, 'un fichier d’aide sous tests/ n’est pas un test, *.test.js oui');
   }
 
@@ -90,7 +94,7 @@ try {
     ok(cat.toDescribe === 0, `aucune description manquante pour l’orchestrateur (${cat.toDescribe})`);
     const md = renderMarkdown(cat);
     ok(md === renderMarkdown(buildCatalog(ROOT)) && !/\d{4}-\d{2}-\d{2}T|Dernier résultat/.test(md.split('\n').slice(0, 6).join('\n')), 'docs/TESTS.md déterministe : ni date de génération ni résultat');
-    const html = renderHtml(buildCatalog(ROOT, { results: new Map([['suite:_test_test_catalog.mjs', { status: 'OK', at: 1, detail: '' }]]) }), { extra: { removed: [{ name: '_test_old.mjs', why: 'copie du code' }], pending: [{ name: '_test_p.mjs', why: 'à décider' }] } });
+    const html = renderHtml(buildCatalog(ROOT, { lang: 'fr', results: new Map([['suite:_test_test_catalog.mjs', { status: 'OK', at: 1, detail: '' }]]) }), { extra: { removed: [{ name: '_test_old.mjs', why: 'copie du code' }], pending: [{ name: '_test_p.mjs', why: 'à décider' }] } });
     ok(/Tests retirés/.test(html) && /En attente de votre décision/.test(html) && /✅ vert/.test(html) && /<meta name="viewport"/.test(html), 'page HTML : retirés, en attente, dernier résultat, lisible sur téléphone');
   }
 
@@ -111,9 +115,9 @@ try {
     const all = cat.groups.flatMap(x => x.tests);
     const by = (n) => all.find(t => t.name === n);
     ok(all.length === 3 && !by('helpers.mjs') && !all.some(t => /node_modules/.test(t.file)), `3 tests, aide et dépendances ignorées (${all.map(t => t.file).join(', ')})`);
-    ok(by('sum.test.mjs')?.description === 'Additions de la caisse : le total suit chaque article.', 'description tirée de l’en-tête');
+    ok(by('sum.test.mjs')?.description === '“Additions de la caisse : le total suit chaque article.”' && by('sum.test.mjs').quoted, 'en-tête en français : cité tel quel entre guillemets, jamais traduit');
     ok(by('test_tva.py')?.reqs[0]?.line === 3 && /TVA doit être juste/.test(by('test_tva.py').description), 'sans en-tête : la demande du registre, avec sa ligne');
-    ok(by('test_vide.py')?.description === TO_DESCRIBE && cat.toDescribe === 1, 'rien à lire : « à décrire »');
+    ok(by('test_vide.py')?.description === TO_DESCRIBE && cat.toDescribe === 1, 'rien à lire : « to be described »');
   }
 
   // -------------------------------------------------------------------------
@@ -122,7 +126,7 @@ try {
     ok(/absente/.test(refreshTestList(P.R).skipped || ''), 'livraison sans liste existante : rien n’est créé');
     const r1 = refreshTestList(P.R, { create: true });
     const text = fs.readFileSync(path.join(P.R, TEST_LIST_FILE), 'utf8');
-    ok(r1.changed && r1.count === 3 && /^# Tests de non-régression — appli/.test(text) && /« à décrire »|à décrire/.test(text), 'première génération : titre du projet, « à décrire » visible');
+    ok(r1.changed && r1.count === 3 && /^# Non-regression tests — appli/.test(text) && /To be described: 1/.test(text), 'première génération : titre du projet, « to be described » compté');
     ok(refreshTestList(P.R).changed === false, 'rien n’a changé : fichier non réécrit');
     process.env.DISPATCH_ROOT_FOR_TESTS = T;
     P.put('tests/autre.test.mjs', 'test("autre", () => {});\n');
@@ -165,11 +169,44 @@ try {
   section('6. Liste du dépôt et accès depuis le tableau de bord');
   {
     const committed = path.join(ROOT, TEST_LIST_FILE);
-    ok(fs.existsSync(committed) && /^# Tests de non-régression — /.test(fs.readFileSync(committed, 'utf8')), 'docs/TESTS.md présent dans le dépôt de l’orchestrateur');
+    const body = (s) => s.split('\n').slice(1).join('\n'); // the title carries the project name (a lane copy is named after its number)
+    ok(fs.existsSync(committed) && body(fs.readFileSync(committed, 'utf8')) === body(renderMarkdown(buildCatalog(ROOT)) + '\n'),'docs/TESTS.md du dépôt de l’orchestrateur présent et à jour (anglais)');
     const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
     ok(/app\.get\('\/api\/project\/:name\/tests'/.test(server), 'route GET /api/project/:name/tests');
     const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
     ok(/data-tab="tests"/.test(html) && /dive-pane dive-tests/.test(html), 'onglet « Tests » du volet d’un projet');
+  }
+  // -------------------------------------------------------------------------
+  // 0.182.1 — user rule for the whole fleet: « Seul le code et les documents qui
+  // s'y attachent (doc, ...) doivent etre en anglais » (a project's own check
+  // refused the French docs/TESTS.md).
+  section('7. docs/TESTS.md en anglais, descriptions comprises ; la page de l’utilisateur en français');
+  {
+    ok(isEnglishText('Agent loop with a scripted fake LLM') && !isEnglishText('la file survit au redémarrage') && isEnglishText('keeps the request « garde la file » intact') && !isEnglishText('ajoute'), 'langue d’une source : mots-outils anglais exigés, texte cité ignoré');
+    const Q = repo('francais');
+    Q.put('tests/caisse.test.mjs', '// Les additions de la caisse : le total suit chaque article et la remise est appliquée une seule fois.\ntest("ajoute un article", () => {});\n');
+    Q.put('tests/stock.test.mjs', '// The stock never goes below zero when an order is cancelled.\ntest("keeps stock", () => {});\n');
+    Q.put('tests/vente.test.mjs', 'test("vend un article et met à jour le stock", () => {});\n');
+    Q.put('tests/test_tva.py', 'def test_ttc():\n    assert True\n');
+    Q.put('docs/USER_REQUIREMENTS.md', '| Date | Demande | Test associé | Depuis |\n|---|---|---|---|\n| 2026-11-01 | « la TVA doit être juste pour chaque facture de la caisse » | `tests/test_tva.py` | 1.0.0 |\n');
+    Q.g('init', '-q'); Q.g('add', '-A'); Q.g('commit', '-q', '-m', 'init');
+    refreshTestList(Q.R, { create: true });
+    const text = fs.readFileSync(path.join(Q.R, TEST_LIST_FILE), 'utf8');
+    // The same kind of check a project runs on its published docs: code and quoted text removed, French function words ≤ 10 %.
+    const prose = text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, ' ');
+    const words = prose.toLowerCase().match(/[a-zàâçéèêëîïôûùüÿœ]+/g) || [];
+    const FR = new Set('le la les des du de un une et est sont pas pour dans avec sur que qui au aux ce cette ces ou par mais nous vous il elle ils être'.split(' '));
+    const EN = new Set('the of and to in is are for with on that this it as be by an or not from at which'.split(' '));
+    const fr = words.filter(w => FR.has(w)).length, en = words.filter(w => EN.has(w)).length;
+    ok(en > 20 && fr / (fr + en) <= 0.1, `prose de docs/TESTS.md en anglais (${fr} mots-outils français / ${en} anglais)`);
+    ok(/^# Non-regression tests — francais\n/.test(text) && /\| Test \| Protected feature \| Requirement \(register\) \|/.test(text), 'titre et colonnes en anglais');
+    ok(text.includes('The stock never goes below zero when an order is cancelled.'), 'source en anglais reprise telle quelle');
+    ok(text.includes('“Les additions de la caisse : le total suit chaque article et la remise est appliquée une seule fois.”'), 'source en français citée mot pour mot entre guillemets, jamais traduite');
+    ok(text.includes('Cases checked: “vend un article et met à jour le stock”'), 'noms de cas en français : cités');
+    ok(/line 3 \(2026-11-01, v1\.0\.0\): “la TVA doit être juste pour chaque facture de la caisse”/.test(text), 'demande du registre : citation verbatim, libellé anglais');
+    const fr2 = renderMarkdown(buildCatalog(Q.R, { lang: 'fr' }), { results: true });
+    ok(/^# Tests de non-régression — /.test(fr2) && /Fonctionnalité protégée/.test(fr2) && /aucun résultat enregistré/.test(fr2), 'page temporaire de l’utilisateur : reste en français (lang fr)');
+    ok(/const lang = LANGS\.includes\(flag\(argv, '--lang'\)\) \? flag\(argv, '--lang'\) : 'fr'/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'test-catalog.mjs'), 'utf8')), 'commande « page » : français par défaut');
   }
 } finally {
   fs.rmSync(T, { recursive: true, force: true });

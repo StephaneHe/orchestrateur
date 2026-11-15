@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.182.1] - 2026-11-15
+
+Fleet incident: a project's own requirement test (published documentation in English) went red on the `docs/TESTS.md` written in French by 0.181.0. User rule for the whole fleet, verbatim: « Seul le code et les documents qui s'y attachent (doc, ...) doivent etre en anglais ».
+
+### Fixed
+
+- (server) `scripts/test-catalog.mjs`: `docs/TESTS.md` is written in English — title, introduction, group titles, columns, counts and "to be described". Descriptions: the first source already in English (CLAUDE.md section, test header, test case names, journey label); a source in another language is never translated (that would be invented) but quoted verbatim between “ ”, the request of the register too. `isEnglishText` (English function words required, quoted text and code ignored), `quoteVerbatim`. The temporary page for the user (`test-catalog.mjs page`, `--lang en` to change) stays in French, the discussion language; the dashboard « Tests » tab shows the repository's list as is (English), its own notes stay in French.
+- (server) Regenerated `docs/TESTS.md` of this repository and of the 29 fleet projects that had one (one `docs(tests)` commit per project, no push; production never touched).
+
 ## [0.182.0] - 2026-11-15
 
 User rule of 2026-11-15, verbatim: « De manière générale, il faut passer en prod dès qu'une release est dispo, pas besoin de mon accord ».
@@ -8965,6 +8974,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.182.1]: ./
 [0.182.0]: ./
 [0.181.0]: ./
 [0.180.5]: ./

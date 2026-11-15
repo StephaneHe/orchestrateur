@@ -4542,6 +4542,13 @@ part ».
   CLAUDE.md dont la « Recette » cite le test > en-tête du fichier > demande du
   registre (avec sa ligne) > noms des cas > « à décrire ». **Toute nouvelle suite
   porte un en-tête qui dit ce qu'elle protège.**
+- **En anglais** (0.182.1, règle de la flotte « Seul le code et les documents qui
+  s'y attachent (doc, ...) doivent etre en anglais » ; un projet contrôle la langue
+  de ses documents) : textes du générateur en anglais ; description = première
+  source déjà en anglais (`isEnglishText` : mots-outils anglais exigés), sinon la
+  source citée mot pour mot entre “ ” (`quoteVerbatim`), **jamais traduite**. La
+  page temporaire (`page`) reste en français (`--lang en` pour l'anglais) ; l'onglet
+  « Tests » affiche le fichier tel quel.
 - `docs/TESTS.md` de chaque projet : déterministe (ni date ni résultat), tenu à
   jour à chaque livraison : `deliverRelease` (commit de release), release d'un
   couloir (`lanes.mjs`), fin d'un tour ordinaire qui a déplacé HEAD de la copie
