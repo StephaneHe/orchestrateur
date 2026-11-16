@@ -4552,6 +4552,28 @@ correspond » (filtre « Messages de » de 0.179.0).
 - Redémarrage nécessaire (route, `/api/notify`) ; le client est lu sur le disque.
 - Recettes : `_test_chat_tags.mjs`, HTTP `chat-tags`, JVM `ChatFilterRuleTest`.
 
+## Mise à jour de l'app Android vérifiée par l'app (0.183.0)
+
+Demande utilisateur (2026-11-16) : « rajoutes dans l'application Orchestrateur une
+vérification de mise à jour disponible ».
+
+- Serveur : `GET /api/app-update[?app=]` (défaut `orchestrateur`, app de
+  `downloads.json`) : version, code et paquet **lus dans** `builds/<app>/latest.apk`
+  (`scripts/apk-version.mjs`, quelques Ko lus, cache taille + mtime), jamais dans
+  un gradle qui peut être en avance ; taille, date, chemin de téléchargement ; aucun
+  secret. Redémarrage nécessaire (route).
+- App 1.11.0 : `data/AppUpdate.kt` (règle pure : `versionCode` d'abord, nom
+  seulement si le code est illisible, autre variante de paquet jamais proposée),
+  `data/AppUpdater.kt` (vérification au démarrage, au retour au premier plan au plus
+  une fois par minute, « Vérifier maintenant » ; téléchargement par la même adresse
+  et le même jeton dans le cache, puis installeur d'Android via `FileProvider`,
+  l'utilisateur confirme), `ui/common/UpdateViews.kt` (bandeau du fil, carte de
+  Réglages).
+- **Publier une APK suffit** (`copy-build.mjs orchestrateur` → `latest.apk`) : les
+  apps 1.11.0 et suivantes la proposent d'elles-mêmes. Toujours monter
+  `versionCode` (+1 strict) : c'est lui qui décide.
+- Recettes : `_test_apk_version.mjs`, HTTP `app-update`, JVM `AppUpdateTest`.
+
 ## Liste des tests de chaque projet (0.181.0)
 
 Demande utilisateur (2026-11-15) : « Je veux une liste des tests de non regressions

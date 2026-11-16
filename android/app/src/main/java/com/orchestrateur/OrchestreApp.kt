@@ -2,6 +2,7 @@ package com.orchestrateur
 
 import android.app.Application
 import com.orchestrateur.data.Api
+import com.orchestrateur.data.AppUpdater
 import com.orchestrateur.data.ServerStore
 import com.orchestrateur.data.Tts
 import com.orchestrateur.data.UiPrefs
@@ -14,6 +15,7 @@ class OrchestreApp : Application() {
     lateinit var uiPrefs: UiPrefs
         private set
     val tts: Tts by lazy { Tts(this, uiPrefs) }
+    val updater: AppUpdater by lazy { AppUpdater(this, api) }
 
     override fun onCreate() {
         super.onCreate()

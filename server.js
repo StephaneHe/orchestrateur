@@ -76,6 +76,7 @@ import * as QueueRequeue from './scripts/queue-requeue.mjs';
 import * as IdleRegression from './scripts/idle-regression.mjs';
 // Registre /downloads relu à chaud depuis downloads.json (0.23.0).
 import { createDownloadsRegistry, VERSION_NAME_RE } from './scripts/downloads-registry.mjs';
+import { createApkVersionCache, appUpdateView } from './scripts/apk-version.mjs';
 import { trustWorkspace } from './scripts/workspace-trust.mjs';
 import { topLevelSync } from './scripts/config-reload.mjs';
 import { notifySource, notifyHasCaller } from './scripts/notify-source.mjs';
@@ -2820,6 +2821,16 @@ app.get('/api/version', (req, res) => {
   // pid (0.130.0): the postcondition of the chef's typed action `restart` is
   // « another process answers » (scripts/typed-operations.mjs).
   res.json({ ...restartInfo(), pid: process.pid });
+});
+
+// 0.183.0: version of the APK published on /downloads (read inside the APK,
+// never in a gradle file that may be ahead), for the app's update check.
+const apkInfo = createApkVersionCache();
+app.get('/api/app-update', (req, res) => {
+  const name = typeof req.query.app === 'string' && req.query.app ? req.query.app : 'orchestrateur';
+  if (!downloadsRegistry.findApp(name)) return res.status(404).json({ error: 'unknown app', app: name });
+  res.set('Cache-Control', 'no-store');
+  res.json(appUpdateView(name, apkInfo(downloadsRegistry.apkPath(name))));
 });
 
 app.get('/api/config', (req, res) => {

@@ -218,6 +218,7 @@ private fun JournalHeader(
                     .padding(horizontal = 8.dp),
             )
         }
+        com.orchestrateur.ui.common.UpdateBanner()
         // L'état du chef : ici et nulle part ailleurs (plus de carte chef).
         Row(
             Modifier

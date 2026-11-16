@@ -78,7 +78,9 @@ class MainActivity : FragmentActivity() {
                     DisposableEffect(owner) {
                         val observer = LifecycleEventObserver { _, event ->
                             when (event) {
-                                Lifecycle.Event.ON_START -> vm.resumeStream()
+                                // Update check (1.11.0): at start (the observer receives ON_START when added)
+                                // and on each return to the foreground, at most once a minute.
+                                Lifecycle.Event.ON_START -> { vm.resumeStream(); lifecycleScope.launch { app.updater.autoCheck() } }
                                 Lifecycle.Event.ON_STOP -> vm.pauseStream()
                                 else -> {}
                             }

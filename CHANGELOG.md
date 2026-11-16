@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.183.0] - 2026-11-16
+
+User request: « rajoutes dans l'application Orchestrateur une vérification de mise à jour disponible ».
+
+### Added
+
+- (server) `GET /api/app-update[?app=<name>]` (default `orchestrateur`, app of `downloads.json`): `versionName`, `versionCode` and package of the APK published on `/downloads`, read INSIDE `builds/<app>/latest.apk` (`scripts/apk-version.mjs`: zip central directory + binary manifest, a few KB read, cached by size and mtime), never in a gradle file that may be ahead; plus size, date and download path. No secret. Unknown app 404; unreadable APK says so (`error`).
+- (android) App 1.11.0 (`versionCode` 40): update check at start, on each return to the foreground (at most once a minute) and on demand (« Vérifier maintenant », Réglages card « Mise à jour de l'application »). Newer published APK (by `versionCode`, by `versionName` only if the code is unreadable; another package variant is never offered): « Mise à jour disponible : X.Y.Z » banner on the chef thread and in Réglages, « Installer » downloads the APK through the same address and token as everything else, then opens the Android installer (the user confirms; « Installer des applis inconnues » requested first if needed). Otherwise « À jour ». Also ships the 1.10.1 chat filter fix (never published until now).
+
 ## [0.182.4] - 2026-11-16
 
 User report: « Les tags sur les messages ne sont pas exactes du tout. Je vois par exemple très peu de message dédiés à [projet], et aucun ne lui correspond » (« Messages de » filter of the chef thread, 0.179.0).
@@ -9007,6 +9016,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.183.0]: ./
 [0.182.4]: ./
 [0.182.3]: ./
 [0.182.2]: ./

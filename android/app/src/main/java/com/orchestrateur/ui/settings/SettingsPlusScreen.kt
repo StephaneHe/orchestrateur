@@ -54,6 +54,7 @@ import com.orchestrateur.ui.common.Mono
 import com.orchestrateur.ui.common.PillButton
 import com.orchestrateur.ui.common.SectionScaffold
 import com.orchestrateur.ui.common.SectionTitle
+import com.orchestrateur.ui.common.UpdateCard
 import com.orchestrateur.ui.common.orThrow
 import com.orchestrateur.ui.common.rememberLoad
 import com.orchestrateur.ui.theme.Palette
@@ -65,6 +66,7 @@ fun SettingsPlusScreen() {
     SectionScaffold("Réglages") {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             VersionsCard()
+            UpdateCard()
             LanguageCard()
             ProviderCard()
             DisplayCard()

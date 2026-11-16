@@ -2418,6 +2418,27 @@ async function apiChecks(sb) {
     reg.apps[0].label = 'Alpha App';
     fs.writeFileSync(f, JSON.stringify(reg, null, 2));
   });
+  await check(S, 'app-update', 'Mise à jour de l’app : /api/app-update donne la version lue DANS l’APK publiée, et voit une nouvelle publication', async () => {
+    const probe = await fetch(`${sb.url}/api/app-update?app=alpha`);
+    if (probe.status === 404 && !(await probe.text()).includes('unknown app')) NA('route absente (serveur < 0.183.0)');
+    const { buildApk } = await import(pathToFileURL(path.join(sb.root, 'tests', 'apk-fixture.mjs')).href);
+    const apk = path.join(sb.root, 'builds', 'alpha', 'latest.apk');
+    const before = fs.readFileSync(apk);
+    try {
+      fs.writeFileSync(apk, buildApk({ versionName: '1.11.0-debug', versionCode: 40 }));
+      let j = await (await fetch(`${sb.url}/api/app-update?app=alpha`)).json();
+      assert(j.published && j.versionCode === 40 && j.versionName === '1.11.0-debug' && j.packageName === 'com.orchestrateur.debug', `version lue : ${JSON.stringify(j)}`);
+      assert(j.download === '/downloads/alpha/apk', `chemin : ${j.download}`);
+      fs.writeFileSync(apk, buildApk({ versionName: '1.12.0-debug', versionCode: 41 }));
+      fs.utimesSync(apk, new Date(), new Date(Date.now() + 5000));
+      j = await (await fetch(`${sb.url}/api/app-update?app=alpha`)).json();
+      assert(j.versionCode === 41, `nouvelle publication non vue : ${JSON.stringify(j)}`);
+      assert((await fetch(`${sb.url}/api/app-update?app=inconnue`)).status === 404, 'app inconnue servie');
+    } finally {
+      fs.writeFileSync(apk, before);
+    }
+    return 'v1.11.0 (40) puis v1.12.0 (41) lues dans l’APK ; app inconnue 404';
+  });
   await check(S, 'ws-gate', 'WebSocket /ws/pty refusé sans jeton', async () => {
     // Gate coupé : l'ouvrir lancerait un VRAI claude.exe interactif — on s'abstient.
     if (!gateOn) NA('gate désactivé dans server.js : une connexion lancerait un vrai claude.exe');
