@@ -1,12 +1,18 @@
 /* Chat filter by musician (0.179.0) — user request 2026-11-13: « application et
  * web orchestrator : pouvoir filtrer les messages par musicien ».
+ * Tags rebuilt in 0.182.4 — user report 2026-11-16: « Les tags sur les messages
+ * ne sont pas exactes du tout. Je vois par exemple très peu de message dédiés à
+ * Jarvis-career, et aucun ne lui correspond ».
  *
  * Pure rules, no DOM: loaded by the browser (globalThis.ChatFilter) and by the
  * Node suite (_test_chat_filter.mjs). The Android app mirrors them in
  * ui/fleet/ChatFilterRule.kt — keep both in sync.
  *
- * An entry of the chef thread belongs to musician X only on DATA, never on a
- * guess on free text:
+ * Since 0.182.4 the server tags every message of the thread with `projects`
+ * (scripts/chat-tags.mjs: source, request registry, wake, relay, @mention, run
+ * ids, [[projet:X]] links). An entry carrying `projects` belongs to X when X is
+ * in it — the only rule. Entries without it (server < 0.182.4, live entries not
+ * yet re-tagged) fall back to the 0.179.0 rules, all on data:
  *   - results basket   → its cards whose source is X (other cards dropped);
  *   - missions block   → its lines whose name is X;
  *   - question/callback→ source X;
@@ -37,6 +43,13 @@
     return s === n || s === `shortcut→${n}` || s === `shortcut->${n}`;
   }
 
+  /** true / false when the entry is tagged by the server, null otherwise. */
+  function tagged(e, name) {
+    if (!e || !Array.isArray(e.projects)) return null;
+    const n = norm(name);
+    return e.projects.some(p => norm(p) === n);
+  }
+
   /**
    * The entry as shown when the thread is filtered on `name`, or null when it
    * is hidden. No filter (empty name) returns the entry itself. Never mutates
@@ -47,7 +60,7 @@
     if (!norm(name)) return entry;
     switch (entry.role) {
       case "results": {
-        const items = (entry.items || []).filter(it => sourceIs(it.source, name));
+        const items = (entry.items || []).filter(it => tagged(it, name) ?? sourceIs(it.source, name));
         return items.length ? { ...entry, items } : null;
       }
       case "missions": {
@@ -56,11 +69,11 @@
       }
       case "question":
       case "callback":
-        return sourceIs(entry.source, name) ? entry : null;
+        return (tagged(entry, name) ?? sourceIs(entry.source, name)) ? entry : null;
       case "user":
-        return sourceIs(entry.source, name) || textNamesMusician(entry.text, name) ? entry : null;
+        return (tagged(entry, name) ?? (sourceIs(entry.source, name) || textNamesMusician(entry.text, name))) ? entry : null;
       case "conductor":
-        return (entry.taking || []).some(t => sourceIs(t && t.source, name)) ? entry : null;
+        return (tagged(entry, name) ?? (entry.taking || []).some(t => sourceIs(t && t.source, name))) ? entry : null;
       default:
         return null;
     }
@@ -83,5 +96,45 @@
       .sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
   }
 
-  globalThis.ChatFilter = { entryFor, apply, choices, STORAGE_KEY: "chat.filter" };
+  /** Key matching a thread entry to its server copy: role family + text. */
+  function tagKey(role, text) {
+    const fam = role === "conductor" ? "c" : role === "user" ? "u" : "r";
+    return fam + "|" + String(text || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  }
+
+  /**
+   * Copy of `chat` with the server's tags (GET /api/conductor-chat) set on the
+   * entries they match — so a live entry, untagged when it arrived, gets the
+   * same tags as after a reload. Returns null when nothing changed. Pure.
+   */
+  function withServerTags(chat, serverMsgs) {
+    const byKey = new Map();
+    for (const m of serverMsgs || []) {
+      if (!m || !Array.isArray(m.projects)) continue;
+      const role = m.source ? "callback" : m.role;
+      byKey.set(tagKey(role, m.text), m.projects);
+    }
+    if (!byKey.size) return null;
+    const same = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
+    let changed = false;
+    const tag = (e, role, text) => {
+      const p = byKey.get(tagKey(role, text));
+      if (!p || same(e.projects, p)) return e;
+      changed = true;
+      return { ...e, projects: p };
+    };
+    const out = (chat || []).map(e => {
+      if (!e) return e;
+      if (e.role === "results") {
+        const items = (e.items || []).map(it => tag(it, "callback", it.text));
+        return items.some((it, i) => it !== e.items[i]) ? { ...e, items } : e;
+      }
+      if (e.role === "user" || e.role === "conductor") return tag(e, e.role, e.text);
+      if (e.role === "question") return tag(e, "callback", e.text);
+      return e;
+    });
+    return changed ? out : null;
+  }
+
+  globalThis.ChatFilter = { entryFor, apply, choices, withServerTags, tagKey, STORAGE_KEY: "chat.filter" };
 })();

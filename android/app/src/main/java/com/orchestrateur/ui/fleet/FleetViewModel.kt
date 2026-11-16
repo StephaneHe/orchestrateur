@@ -53,6 +53,8 @@ data class ResultItem(
     val ts: Long = System.currentTimeMillis(),
     /** Un /api/notify manuel : « Information de X », pas un tour terminé. */
     val isInfo: Boolean = false,
+    /** Musicians this card concerns (server tags, 0.182.4); null = not tagged yet. */
+    val projects: List<String>? = null,
 )
 
 /**
@@ -109,6 +111,8 @@ data class ChatMsg(
     val langOriginal: String? = null,
     // role=user|conductor: technical message (relay, alert, [ANSWER]…) shown folded (ChatFoldRule).
     val fold: ChatFold? = null,
+    // Musicians this message concerns (server tags, 0.182.4); null = not tagged yet.
+    val projects: List<String>? = null,
 ) {
     // activity = the chef's mid-turn steps (thinking / tool_use / intermediate
     // text), kept persistently so nothing is erased when the next block arrives.
@@ -487,8 +491,26 @@ class FleetViewModel(
     private fun fileResult(item: ResultItem) {
         resultsSinceChefTurn.add(TakingRef(item.source, item.outcome))
         closeMission(item)
+        scheduleChatTagRefresh()
         if (chefTurnOpen) { pendingResults.add(item); return }
         appendResultGroup(listOf(item))
+    }
+
+    /**
+     * 0.182.4 — a live entry arrives untagged: once the chef's turn (or a report)
+     * is written, re-read the server's tags and set them on the thread, so the
+     * « Messages de » filter gives the same answer as after a reload.
+     */
+    private var chatTagJob: Job? = null
+    private fun scheduleChatTagRefresh() {
+        chatTagJob?.cancel()
+        chatTagJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(1500)
+            val server = runCatching { api.fetchConductorChat() }.getOrNull() ?: return@launch
+            val next = ChatFilterRule.withServerTags(chat.toList(), server) ?: return@launch
+            // Element by element: entries pushed meanwhile keep their place.
+            next.forEachIndexed { i, m -> if (i < chat.size && chat[i].id == m.id && chat[i] != m) chat[i] = m }
+        }
     }
 
     private fun appendResultGroup(items: List<ResultItem>) {
@@ -513,6 +535,7 @@ class FleetViewModel(
         chefTurnOpen = false
         currentTurnTaking = emptyList()
         turnIsReport = false
+        scheduleChatTagRefresh()
         if (pendingResults.isNotEmpty()) {
             val released = pendingResults.toList()
             pendingResults.clear()
@@ -833,7 +856,7 @@ class FleetViewModel(
                     if (k.isEmpty() || !seen.add(k)) continue
                     val outcome = e.outcome
                         ?: if (e.source.startsWith("shortcut")) "user" else "done"
-                    if (outcome == "user") { built.add(ChatMsg(ChatMsg.Role.user, txt, ts = e.ts)); continue }
+                    if (outcome == "user") { built.add(ChatMsg(ChatMsg.Role.user, txt, ts = e.ts, projects = e.projects)); continue }
                     val item = ResultItem(
                         source = e.source,
                         outcome = outcome,
@@ -845,12 +868,13 @@ class FleetViewModel(
                         ts = e.ts,
                         // Pas de champ `outcome` dans l'historique ⇒ notify manuel.
                         isInfo = e.outcome == null,
+                        projects = e.projects,
                     )
                     if (outcome == "question") {
                         built.add(ChatMsg(
                             ChatMsg.Role.question,
                             text = item.summary.ifEmpty { txt },
-                            ts = e.ts, source = e.source,
+                            ts = e.ts, source = e.source, projects = e.projects,
                         ))
                     } else {
                         sinceChefTurn.add(TakingRef(item.source, item.outcome))
@@ -859,14 +883,19 @@ class FleetViewModel(
                     }
                 }
                 e.role == "conductor" -> {
+                    // A reply to a wake answers the results woken since the last
+                    // turn (the wake prompt is not in the thread): before 0.182.4
+                    // they went to the NEXT user message's reply instead.
+                    val answered = if (e.wake == true) sinceChefTurn.toList().also { sinceChefTurn = mutableListOf() } else taking
                     built.add(ChatMsg(
                         ChatMsg.Role.conductor, txt, ts = e.ts,
-                        taking = taking,
+                        taking = answered,
                         question = e.question == true || CHEF_QUESTION_RE.containsMatchIn(txt),
                         langOriginal = e.lang.o("original").s("text"),
                         fold = ChatFoldRule.forConductor(txt),
+                        projects = e.projects,
                     ))
-                    taking = emptyList()
+                    if (e.wake != true) taking = emptyList()
                     inTurn = false
                     flush()                    // held results land after the reply
                 }
@@ -875,7 +904,7 @@ class FleetViewModel(
                     inTurn = true              // a turn opens
                     taking = sinceChefTurn.toList()
                     sinceChefTurn = mutableListOf()
-                    built.add(ChatMsg(ChatMsg.Role.user, txt, ts = e.ts, fold = ChatFoldRule.forUser(txt)))
+                    built.add(ChatMsg(ChatMsg.Role.user, txt, ts = e.ts, fold = ChatFoldRule.forUser(txt), projects = e.projects))
                 }
             }
         }

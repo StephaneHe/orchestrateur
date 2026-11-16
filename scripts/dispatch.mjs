@@ -1991,10 +1991,10 @@ function pausedReplyKind(text) {
 }
 
 /** Posts a message to the chef through the server (never blocks the turn more than 4 s). */
-function notifyConductor(text, source, to = CONDUCTOR) {
+function notifyConductor(text, source, to = CONDUCTOR, about = projectName) {
   return new Promise((resolve) => {
     let token = ''; try { token = fs.readFileSync(path.join(ROOT, '.token'), 'utf8').trim(); } catch {}
-    const body = Buffer.from(JSON.stringify({ project: to, source, text }));
+    const body = Buffer.from(JSON.stringify({ project: to, source, text, ...(about ? { about } : {}) }));
     const req = http.request({ hostname: '127.0.0.1', port: Number(process.env.ORCH_PORT) || 7777, path: '/api/notify', method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Orchestrator-Token': token } },
     (rs) => { rs.resume(); rs.on('end', resolve); });

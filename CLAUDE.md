@@ -4529,6 +4529,29 @@ pressant et au plus logique d'abord ». Suite : `docs/REVUE-FABLE-5.2.md` §6.
   `project-roots`, navigateur `mobile-menu`, JVM `QuestionTextTest`,
   `ResultRuleTest`, `SendFailureTest`.
 
+## Fil du chef : chaque message porte ses musiciens (0.182.4)
+
+Remarque utilisateur (2026-11-16) : « Les tags sur les messages ne sont pas exactes
+du tout. Je vois par exemple très peu de message dédiés à [projet], et aucun ne lui
+correspond » (filtre « Messages de » de 0.179.0).
+
+- `scripts/chat-tags.mjs` (`tagEvents`, pur) : `/api/conductor-chat` sert `projects`
+  sur chaque message, sur des données attachées : source d'un musicien ; réveil
+  (lignes « — X ✓ » de `buildWakePrompt`) ; notification système (`about`, identifiant
+  d'exécution → `run.json`, sinon en-tête fixe de `LEGACY_HEADERS`) ; tour du chef →
+  tâches lancées par ce tour dans le **registre des demandes** (`logs/requests/`, par
+  `orch_turn` : le chef lance par ses propres scripts, `dispatch.mjs` est rarement
+  dans la commande), relais `[NEEDS_CHEF_INPUT_FROM:X]`, @X, liens `[[projet:X]]`.
+  **Jamais une recherche de mots dans le texte.** Réponse à un réveil : `wake: true`.
+- Fil lu sur 2, 6 puis 16 Mo de journal (`readConductorChatEvents`, `stream_event`
+  sautés) jusqu'à `n` messages ; client : 120 (`CHAT_HISTORY_N`).
+- Filtre (`chat-filter.js`, `ChatFilterRule.kt`) : `projects` d'abord, règles de
+  0.179.0 seulement sans eux ; entrées en direct ré-étiquetées après chaque tour et
+  chaque rapport (`withServerTags`). Toute nouvelle notification système passe
+  `about` (`notify.mjs --about <projet>`).
+- Redémarrage nécessaire (route, `/api/notify`) ; le client est lu sur le disque.
+- Recettes : `_test_chat_tags.mjs`, HTTP `chat-tags`, JVM `ChatFilterRuleTest`.
+
 ## Liste des tests de chaque projet (0.181.0)
 
 Demande utilisateur (2026-11-15) : « Je veux une liste des tests de non regressions

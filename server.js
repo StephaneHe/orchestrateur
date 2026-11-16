@@ -114,6 +114,7 @@ import { classifyEntry } from './scripts/pipeline-classify.mjs';
 import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts/pipeline-engine.mjs';
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
+import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader } from './scripts/chat-tags.mjs';
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
 import { pipelineOptsFrom, pipelineArgs, withPipelinePrefix } from './scripts/pipeline-entry-opts.mjs';
 import { computeHealth } from './scripts/pipeline-health.mjs';
@@ -3472,7 +3473,7 @@ const permissions = createPermissionStore({
         `Son tour est en pause ${min} min, puis refus « expiré sans réponse ». ` +
         `Signale-le à l'utilisateur avec cette explication : il décide depuis le dashboard (bandeau 🔐) ou l'app. Tu ne peux pas décider à sa place.`;
       inChatLanguage(text).then((said) => {
-        fs.appendFileSync(path.join(LOGS_DIR, `${conductorName()}.jsonl`), '\n' + JSON.stringify({ type: 'user_prompt', text: said, source: 'permission', timestamp: new Date().toISOString() }) + '\n');
+        fs.appendFileSync(path.join(LOGS_DIR, `${conductorName()}.jsonl`), '\n' + JSON.stringify({ type: 'user_prompt', text: said, source: 'permission', about: req.project, timestamp: new Date().toISOString() }) + '\n');
       }).catch((e) => debugLog(`[autorisation] notification du chef impossible : ${e.message}`));
     }
   },
@@ -4598,6 +4599,35 @@ function readFileTail(filePath, maxBytes = 2 * 1024 * 1024) {
   }
 }
 
+// Chef thread (0.182.4): tail windows tried in turn, and the caches of the
+// message tags (request registry, run → project).
+const CHAT_TAIL_STEPS = [2, 6, 16].map(mb => mb * 1024 * 1024);
+const CHAT_TAG_REQ_CACHE = new Map();
+const CHAT_TAG_RUN_PROJECT = runProjectReader(LOGS_DIR);
+
+/** Parsed events of the chef log tail, token deltas skipped, widened until the
+ *  tail holds at least `n` thread messages (or the last step). */
+function readConductorChatEvents(logPath, n) {
+  let size = 0;
+  try { size = fs.statSync(logPath).size; } catch { return []; }
+  let events = [];
+  for (const step of CHAT_TAIL_STEPS) {
+    const raw = readFileTail(logPath, step);
+    const lines = raw.split('\n');
+    if (lines.length > 1 && step < size) lines.shift();   // possibly-partial head line
+    events = [];
+    let count = 0;
+    for (const line of lines) {
+      if (!line.trim() || line.includes('"type":"stream_event"')) continue;
+      let ev; try { ev = JSON.parse(line); } catch { continue; }
+      events.push(ev);
+      if ((ev.type === 'user_prompt' && ev.source !== 'wake') || ev.type === 'result' || ev.type === 'notification') count++;
+    }
+    if (count >= n || step >= size) break;
+  }
+  return events;
+}
+
 // ── NEEDS_CHEF_INPUT auto-relay (v6) ─────────────────────────────────────
 // Protocol:
 //   Musician final assistant text ends with "NEEDS_CHEF_INPUT: <q>"
@@ -4958,11 +4988,22 @@ app.get('/api/conductor-chat', (req, res) => {
     ?? config.conductor
     ?? 'chef';
   const logPath = path.join(LOGS_DIR, `${CONDUCTOR}.jsonl`);
-  // Tail-read: chef.jsonl runs 50–80 MB; full reads were the OOM trigger.
-  // 2 MB tail typically holds well over 200 turns worth of user_prompt /
-  // assistant text / result events.
-  const raw = readFileTail(logPath, 2 * 1024 * 1024);
-  if (!raw) return res.json([]);
+  // Tail-read: chef.jsonl runs to hundreds of MB; full reads were the OOM
+  // trigger. Token deltas (stream_event) fill the tail, so 2 MB held only ~60
+  // messages (13 h of thread on 2026-11-15): widen step by step, up to
+  // CHAT_TAIL_MAX, until the tail holds `n` messages (0.182.4).
+  const chatEvents = readConductorChatEvents(logPath, n);
+  if (!chatEvents.length) return res.json([]);
+  // Which musicians each message concerns (scripts/chat-tags.mjs, 0.182.4).
+  const firstTs = chatEvents.find(e => e.timestamp)?.timestamp;
+  const turnTasks = requestTurnTasks(LOGS_DIR, {
+    sinceMs: firstTs ? Date.parse(firstTs) : 0, cache: CHAT_TAG_REQ_CACHE, conductor: CONDUCTOR,
+  });
+  const { tags: chatTags, wakeTurns } = tagEvents(chatEvents, {
+    idx: fleetIndex(config.projects.map(p => p.name), CONDUCTOR),
+    turnTasks: (t) => turnTasks.get(t) || [],
+    runProject: CHAT_TAG_RUN_PROJECT,
+  });
 
   const msgs = [];
   let lastAssistantText = '';
@@ -4984,19 +5025,16 @@ app.get('/api/conductor-chat', (req, res) => {
     return lastTs || Date.now();
   };
   const monotonic = (ts) => { const v = Math.max(ts, lastTs + 1); lastTs = v; return v; };
-  const chatLines = raw.split('\n');
-  if (chatLines.length > 1) chatLines.shift(); // drop possibly-partial head line
-  for (const line of chatLines) {
-    if (!line.trim()) continue;
-    let ev; try { ev = JSON.parse(line); } catch { continue; }
+  chatEvents.forEach((ev, evIdx) => {
+    const projects = chatTags[evIdx] || [];
     if (ev.type === 'user_prompt' && ev.source === 'wake') {
       // Server-generated "go report on these results" prompt — never part of the
       // human-visible conversation (the results themselves are already cards).
-      continue;
+      return;
     }
     if (ev.type === 'user_prompt' && typeof ev.text === 'string' && ev.text.trim()) {
       const userText = stripReplyPrefixes(ev.text.trim());
-      const entry = { role: 'user', text: userText, ts: monotonic(stampFrom(ev)) };
+      const entry = { role: 'user', text: userText, ts: monotonic(stampFrom(ev)), projects };
       lastPromptTs = entry.ts;
       if (ev.source) entry.source = ev.source;
       // 0.22.0 — le ticket qui a produit ce tour. C'est ce qui permet à un
@@ -5018,7 +5056,9 @@ app.get('/api/conductor-chat', (req, res) => {
       // the chef's own question vanished from the thread on every reload. Keep
       // it, flagged, so the client can render it as a question bubble.
       const needs = /^NEEDS_USER_INPUT:/m.test(lastAssistantText);
-      const entry = { role: 'conductor', text: lastAssistantText, ts: monotonic(stampFrom(ev)) };
+      const entry = { role: 'conductor', text: lastAssistantText, ts: monotonic(stampFrom(ev)), projects };
+      // Reply to a wake: the client takes the woken results as its « prend en compte ».
+      if (wakeTurns.has(ev.orch_turn)) entry.wake = true;
       if (needs) entry.question = true;
       // Badge « ⚠ langue » et original consultable (0.51.0).
       if (lastLang) { entry.lang = { detected: lastLang.detected, target: lastLang.target, reason: lastLang.reason, by: lastLang.by, original: lastLang.original }; lastLang = null; }
@@ -5035,6 +5075,7 @@ app.get('/api/conductor-chat', (req, res) => {
         text: ev.text.trim(),
         ts: monotonic(stampFrom(ev)),
         source: ev.source,
+        projects,
         ...(ev.outcome ? { outcome: ev.outcome } : {}),
         ...(typeof ev.summary === 'string' && ev.summary ? { summary: ev.summary } : {}),
         ...(Number.isFinite(ev.duration_ms) ? { duration_ms: ev.duration_ms } : {}),
@@ -5042,7 +5083,7 @@ app.get('/api/conductor-chat', (req, res) => {
         ...(ev.awaitingChef ? { awaitingChef: true } : {}),
       });
     }
-  }
+  });
   const out = msgs.slice(-n);
   // Les tickets ENCORE EN FILE n'ont produit aucun événement : ils n'existent
   // nulle part dans le log. On les ajoute en queue de fil, dans leur ordre
@@ -5902,7 +5943,7 @@ function autoNotifyConductor(musicianName, opts = {}) {
 // échoue, la version courte passe » chez presque tous les musiciens.
 const NOTIFY_MAX_BODY = '512kb';
 app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => {
-  const { project, text, source } = req.body ?? {};
+  const { project, text, source, about } = req.body ?? {};
   if (typeof project !== 'string' || !project) return res.status(400).json({ error: 'missing project' });
   if (typeof text    !== 'string' || !text.trim()) return res.status(400).json({ error: 'missing text' });
 
@@ -5918,6 +5959,10 @@ app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => 
     // source-less prompt, which everything reads as a message of the user.
     source: notifySource(source),
   };
+  // 0.182.4: the musician a system notification is about (« Messages de »
+  // filter of the chef thread). Kept only when it names a project of the fleet.
+  const aboutName = typeof about === 'string' && config.projects.find(p => p.name === about.trim())?.name;
+  if (aboutName) ev.about = aboutName;
   try {
     fs.appendFileSync(logPath, '\n' + JSON.stringify(ev) + '\n');
   } catch (err) {

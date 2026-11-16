@@ -10,7 +10,11 @@
 // --------------------------------------------------------------------------
 
 const RING_MAX   = 30;             // per-musician event buffer
-const CHAT_MAX   = 60;             // conductor chat messages kept in memory
+// 0.182.4: 60 messages were ~13 h of thread — too short for the « Messages de »
+// filter. History asks for CHAT_HISTORY_N; memory keeps room for its baskets
+// and mission blocks.
+const CHAT_HISTORY_N = 120;
+const CHAT_MAX   = 160;            // conductor chat messages kept in memory
 const CARD_MIN_W = 110;
 
 // A musician turn completing makes the server (autoNotifyConductor) BOTH write a
@@ -1251,7 +1255,7 @@ const App = {
 
   async loadChatHistory() {
     try {
-      const resp = await fetch("/api/conductor-chat?n=60");
+      const resp = await fetch(`/api/conductor-chat?n=${CHAT_HISTORY_N}`);
       if (!resp.ok) return;
       const msgs = await resp.json();
       const seen = new Set();
@@ -1293,6 +1297,8 @@ const App = {
           ...(Number.isFinite(m.slot) ? { slot: m.slot } : {}),
           // 0.51.0 — badge « ⚠ langue » et original, retrouvés au rechargement.
           ...(m.lang ? { lang: m.lang } : {}),
+          // 0.182.4 — musicians this message concerns (« Messages de » filter).
+          ...(Array.isArray(m.projects) ? { projects: m.projects } : {}),
         };
         // A source-less "[musician] Tour terminé…" is a relayed callback, not a
         // user message — reclassify so it's never shown as the user.
@@ -1308,7 +1314,7 @@ const App = {
           seen.add(k);
           const item = this._makeResultItem(m, e.text, e.source || "musicien");
           if (item.outcome === "question") {
-            built.push({ role: "question", source: item.source, text: item.summary || e.text, ts: e.ts });
+            built.push({ role: "question", source: item.source, text: item.summary || e.text, ts: e.ts, ...(item.projects ? { projects: item.projects } : {}) });
           } else {
             fileItem(item);
           }
@@ -1323,7 +1329,11 @@ const App = {
           continue;
         }
         if (e.role === "conductor") {
-          if (currentTaking.length) { e.taking = currentTaking; currentTaking = []; }
+          // A reply to a wake answers the results woken since the last turn (the
+          // wake prompt itself is not in the thread): before 0.182.4 they were
+          // carried over to the NEXT user message's reply instead.
+          if (m.wake) { if (sinceChefTurn.length) e.taking = sinceChefTurn; sinceChefTurn = []; }
+          else if (currentTaking.length) { e.taking = currentTaking; currentTaking = []; }
           if (m.question) e.question = true;
           built.push(e);
           inTurn = false;        // turn closed → release the held results
@@ -2576,6 +2586,9 @@ const App = {
       costUsd: Number.isFinite(raw.cost_usd) ? raw.cost_usd : undefined,
       awaitingChef: !!raw.awaitingChef,
       ts: Date.parse(raw.timestamp) || Date.now(),
+      // 0.182.4 — server tags; a live system notification names its musician by `about`.
+      ...(Array.isArray(raw.projects) ? { projects: raw.projects }
+        : typeof raw.about === "string" && raw.about ? { projects: [raw.about] } : {}),
     };
   },
 
@@ -2688,6 +2701,7 @@ const App = {
         }
         this.showCallbackToast(source, txt);
         this.renderChat();
+        this.scheduleChatTagRefresh();
       }
       return;
     }
@@ -2869,6 +2883,33 @@ const App = {
     this._turnHadReflection = false;
     this._turnIsReport = false;
     this._flushPendingResults();
+    this.scheduleChatTagRefresh();
+  },
+
+  /** 0.182.4 — a live entry arrives untagged: once the chef's turn (or a
+   *  report) is written, re-read the server's tags and set them on the thread,
+   *  so the « Messages de » filter gives the same answer as after a reload. */
+  scheduleChatTagRefresh(delayMs = 1500) {
+    clearTimeout(this._chatTagTimer);
+    this._chatTagTimer = setTimeout(async () => {
+      const CF = window.ChatFilter;
+      if (!CF?.withServerTags) return;
+      try {
+        const resp = await fetch(`/api/conductor-chat?n=${CHAT_HISTORY_N}`);
+        if (!resp.ok) return;
+        const next = CF.withServerTags(this.chat, await resp.json());
+        if (!next) return;
+        // Same entries, re-tagged copies: keep the live-turn references valid.
+        if (this._currentMissions) {
+          const i = this.chat.indexOf(this._currentMissions);
+          if (i !== -1) this._currentMissions = next[i];
+        }
+        this.chat = next;
+        // Tags only change what the « Messages de » filter shows: no redraw
+        // (and no bubble replaced under the pointer) when nothing is filtered.
+        if (this.chatFilter) this.renderChat();
+      } catch { /* next turn retries */ }
+    }, delayMs);
   },
 
   /** Replace le bloc MISSIONS du tour juste après la bulle du chef. */

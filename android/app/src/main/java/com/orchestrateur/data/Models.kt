@@ -223,6 +223,10 @@ data class ConductorChatEntry(
     val question: Boolean? = null,
     /** Reformulated reply (0.51.0): {detected, target, original:{text}}. */
     val lang: kotlinx.serialization.json.JsonElement? = null,
+    /** Musicians this message concerns (server >= 0.182.4, scripts/chat-tags.mjs). */
+    val projects: List<String>? = null,
+    /** Chef reply to a wake: it answers the results woken since the last turn. */
+    val wake: Boolean? = null,
 )
 
 /**

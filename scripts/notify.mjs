@@ -36,7 +36,7 @@ function die(msg, code = 64) { console.error(`[notify] ${msg}`); process.exit(co
 //   Stdin:   printf 'text' | node notify.mjs <project> --stdin [--source <project>]
 //   Inline:  node notify.mjs <project> "short text" [--source <project>]
 
-const USAGE = 'usage: node scripts/notify.mjs <project> "<text>" | --stdin | --file <path> [--source <project>] [--keep]';
+const USAGE = 'usage: node scripts/notify.mjs <project> "<text>" | --stdin | --file <path> [--source <project>] [--about <project>] [--keep]';
 const argv = process.argv.slice(2);
 if (argv.length < 1 || argv[0].startsWith('--')) die(USAGE);
 
@@ -52,6 +52,8 @@ const takeOpt = (name) => {
 const takeFlag = (name) => { const i = argv.indexOf(name); if (i === -1) return false; argv.splice(i, 1); return true; };
 
 const sourceProject = takeOpt('--source');
+// 0.182.4: the musician a system notification is about (chef thread filter).
+const aboutProject = takeOpt('--about');
 const filePath = takeOpt('--file');
 const keepFile = takeFlag('--keep');
 const useStdin = takeFlag('--stdin');
@@ -78,7 +80,7 @@ catch { die('could not read .token — is the orchestrateur server running?'); }
 // ---------- POST /api/notify ------------------------------------------------
 
 function post(payloadText) {
-  const body = Buffer.from(JSON.stringify({ project: projectName, text: payloadText, source: sourceProject }), 'utf8');
+  const body = Buffer.from(JSON.stringify({ project: projectName, text: payloadText, source: sourceProject, ...(aboutProject ? { about: aboutProject } : {}) }), 'utf8');
   return new Promise((resolve) => {
     const req = http.request({
       hostname: '127.0.0.1',

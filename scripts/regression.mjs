@@ -1044,6 +1044,61 @@ async function apiChecks(sb) {
     }
     return 'source « notification »';
   });
+  // 0.182.4 — exigence : « Les tags sur les messages ne sont pas exactes du tout.
+  // Je vois par exemple très peu de message dédiés à [projet], et aucun ne lui
+  // correspond ». Le fil du chef sert les musiciens de chaque message.
+  await check(S, 'chat-tags', 'Fil du chef : chaque message porte les musiciens qu’il concerne (tâches lancées par le tour, réveil, relais, notification système, liens [[projet:…]]) — jamais ceux du tour précédent', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'scripts', 'chat-tags.mjs'))) NA('étiquettes absentes de cet état du code');
+    const names = JSON.parse(fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8')).projects.map(p => p.name);
+    assert(names.includes('alpha') && names.includes('beta'), `fixtures alpha/beta absentes : ${names.join(', ')}`);
+    const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const day = `${stamp.slice(0, 8)}T${stamp.slice(8, 14)}`;
+    const T = (k) => `t-${day}-ct${k}`;
+    const run = `p-${day}-c7a9e1`;
+    const ts = () => new Date().toISOString();
+    const req = `r-${day}-c7a9e2`;
+    fs.mkdirSync(path.join(sb.root, 'logs', 'requests'), { recursive: true });
+    fs.writeFileSync(path.join(sb.root, 'logs', 'requests', `${req}.json`), JSON.stringify({ id: req, project: 'chef', turns: [{ turn: T(1) }], tasks: [{ n: 1, projet: 'alpha' }] }));
+    fs.mkdirSync(path.join(sb.root, 'logs', 'runs', run), { recursive: true });
+    fs.writeFileSync(path.join(sb.root, 'logs', 'runs', run, 'run.json'), JSON.stringify({ run, project: 'beta' }));
+    const u = `ct-${stamp}`;
+    const lines = [
+      { orch_turn: T(1), type: 'user_prompt', text: `${u} où en est le travail ?`, timestamp: ts() },
+      { orch_turn: T(1), type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node launch.mjs' } }] } },
+      { orch_turn: T(1), type: 'assistant', message: { content: [{ type: 'text', text: `${u} c'est lancé.` }] } },
+      { orch_turn: T(1), type: 'result', subtype: 'success', result: 'x', num_turns: 2, duration_api_ms: 10 },
+      { type: 'notification', subtype: 'musician_done', source: 'alpha', outcome: 'done', text: `${u} [alpha] Tour terminé.`, timestamp: ts() },
+      { orch_turn: T(2), type: 'user_prompt', source: 'wake', text: `[CALLBACK_WAKE lot=1 gen=1]\n\n— alpha ✓ 1m00\n  ${u} fait`, timestamp: ts() },
+      { orch_turn: T(2), type: 'assistant', message: { content: [{ type: 'text', text: `${u} point : terminé.` }] } },
+      { orch_turn: T(2), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+      { orch_turn: T(3), type: 'user_prompt', text: `${u} autre sujet`, timestamp: ts() },
+      { orch_turn: T(3), type: 'assistant', message: { content: [{ type: 'text', text: `${u} voir [[projet:beta]].` }] } },
+      { orch_turn: T(3), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+      { type: 'user_prompt', source: 'pipeline-defect', text: `[DÉFAUT — x — ${run}] ${u} défaut`, timestamp: ts() },
+    ];
+    fs.appendFileSync(path.join(sb.root, 'logs', 'chef.jsonl'), '\n' + lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+    const about = await post('/api/notify', { project: 'chef', text: `${u} service redémarré`, source: 'service-rollout', about: 'beta' });
+    assert(about.status === 200, `notify about : HTTP ${about.status}`);
+    const chat = await (await get('/api/conductor-chat?n=200')).json();
+    const find = (role, start) => chat.find(m => m.role === role && m.text.startsWith(start));
+    const tags = (m) => JSON.stringify(m && m.projects);
+    const want = [
+      ['user', `${u} où en est`, '["alpha"]', 'message de l’utilisateur → musicien lancé par le tour'],
+      ['conductor', `${u} c'est lancé`, '["alpha"]', 'réponse du chef → musicien lancé'],
+      ['callback', `${u} [alpha]`, '["alpha"]', 'rapport du musicien → ce musicien'],
+      ['conductor', `${u} point`, '["alpha"]', 'réponse à un réveil → musicien réveillé'],
+      ['user', `${u} autre sujet`, '[]', 'message suivant : pas le musicien du tour précédent'],
+      ['conductor', `${u} voir`, '["beta"]', 'réponse qui cite [[projet:beta]] → beta, pas alpha'],
+      ['user', `[DÉFAUT`, '["beta"]', 'défaut de pipeline → projet de son exécution'],
+      ['user', `${u} service`, '["beta"]', 'notification avec about → beta'],
+    ];
+    for (const [role, start, exp, why] of want) {
+      const m = role === 'user' && start === '[DÉFAUT' ? chat.find(x => x.text.includes(`${u} défaut`)) : find(role, start);
+      assert(m && tags(m) === exp, `${why} : ${tags(m)} (attendu ${exp})`);
+    }
+    assert(find('conductor', `${u} point`).wake === true, 'réponse au réveil non marquée wake');
+    return `${want.length} messages étiquetés comme attendu`;
+  });
   // 0.179.0 — décision « 2.B avec I:\\Dev par défaut, liste paramétrable dans
   // l'interface » : un nouveau projet vit dans un dossier autorisé.
   await check(S, 'project-roots', 'Dossiers autorisés d’un nouveau projet : liste servie, projet hors liste refusé (403), liste réglable (validée, enregistrée dans config.json), puis accepté ; origine étrangère 403', async () => {

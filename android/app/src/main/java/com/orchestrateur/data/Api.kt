@@ -80,7 +80,8 @@ class Api(private val store: ServerStore) {
     }
 
     /** Last N conductor chat messages (user + conductor bubbles). */
-    suspend fun fetchConductorChat(n: Int = 60): List<ConductorChatEntry> = withContext(Dispatchers.IO) {
+    // 120 since 0.182.4: 60 messages were ~13 h of thread, too short to filter by musician.
+    suspend fun fetchConductorChat(n: Int = 120): List<ConductorChatEntry> = withContext(Dispatchers.IO) {
         try {
             http.newCall(req("/api/conductor-chat?n=$n").build()).execute().use { resp ->
                 if (!resp.isSuccessful) emptyList()

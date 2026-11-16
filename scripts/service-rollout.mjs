@@ -214,7 +214,7 @@ async function main() {
   try {
     log(`version livrée ${version} : redémarrage de ${service} quand personne ne l'utilise (processus ${process.pid})`);
     const r = await restartWhenIdle({ project, dir: p.path, service, def, version, log, scan: (n) => ({ name: n, ...scanProject(n, logsDir) }),
-      notify: (text) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'notify.mjs'), 'chef', text, '--source', 'service-rollout'], { cwd: ROOT, windowsHide: true, timeout: 60_000 }) });
+      notify: (text) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'notify.mjs'), 'chef', text, '--source', 'service-rollout', '--about', project], { cwd: ROOT, windowsHide: true, timeout: 60_000 }) });
     // Not restarted (never idle, restart failed): the version stays due, the next sweep retries.
     recordService(logsDir, project, service, r.code === 0 ? { version, at: new Date().toISOString(), status: r.status, served: r.served }
       : { lastAttempt: { version, at: new Date().toISOString(), status: r.status } });

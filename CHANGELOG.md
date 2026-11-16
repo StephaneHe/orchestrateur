@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.182.4] - 2026-11-16
+
+User report: « Les tags sur les messages ne sont pas exactes du tout. Je vois par exemple très peu de message dédiés à [projet], et aucun ne lui correspond » (« Messages de » filter of the chef thread, 0.179.0).
+
+### Fixed
+
+- (server) `/api/conductor-chat` tags every message with `projects`, the musicians it concerns (`scripts/chat-tags.mjs`), from data attached to the messages: a musician's report, question or sourced prompt → that musician; a system notification (pipeline, defect, permission, service restart, lane) → its `about` field, the project of the run id it cites (`logs/runs/<run>/run.json`), else the fixed header the orchestrator wrote; a wake → the musicians of its « — X ✓ » items; a chef reply → the musicians its turn launched tasks for (request registry `logs/requests/`, by `orch_turn`: the chef launches through its own scripts, so `dispatch.mjs` is rarely in the command), the musician it relays for (`[NEEDS_CHEF_INPUT_FROM:X]`), the woken musicians and the `[[projet:X]]` links of the reply; a user message → the musicians the chef's turn launched tasks for, `@X`, links. No word search in free text. Replies to a wake carry `wake: true`.
+- (server) The chef thread read only the last 2 MB of the chef log: token deltas fill it, so it held ~60 messages (13 h). The tail widens (2, 6, 16 MB, `stream_event` lines skipped) until it holds the requested messages.
+- (server) Dashboard: the filter reads `projects` (0.179.0 rules only for untagged entries); a reply to a wake takes the woken results as its « prend en compte » (they used to go to the next user message's reply — the wrong tags); live entries get the server's tags after each chef turn and each report (`ChatFilter.withServerTags`, `scheduleChatTagRefresh`); history of 120 messages (`CHAT_HISTORY_N`), 160 kept in memory.
+- (android) App 1.10.1: same rules (`ChatFilterRule`, `withServerTags`), wake replies, 120 messages of history, live entries re-tagged after each chef turn and report.
+
+### Added
+
+- (server) `POST /api/notify` accepts `about` (a fleet project, written on the event) and `notify.mjs --about <project>`; service restarts, permission requests and lane notifications name their musician with it.
+
 ## [0.182.3] - 2026-11-15
 
 ### Added
@@ -8992,6 +9007,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.182.4]: ./
 [0.182.3]: ./
 [0.182.2]: ./
 [0.182.1]: ./

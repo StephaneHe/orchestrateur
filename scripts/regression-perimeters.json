@@ -241,6 +241,7 @@
         "scripts/network-guard.mjs",
         "scripts/config-reload.mjs",
         "scripts/notify-source.mjs",
+        "scripts/chat-tags.mjs",
         "scripts/project-roots.mjs",
         "scripts/downloads-registry.mjs",
         "scripts/downloads-register.mjs",
@@ -283,7 +284,8 @@
         "_test_pipeline_run_view.mjs",
         "_test_watchdog_heartbeat.mjs",
         "_test_loop_lag.mjs",
-        "_test_crash_log_rotation.mjs"
+        "_test_crash_log_rotation.mjs",
+        "_test_chat_tags.mjs"
       ],
       "uses": [
         {
@@ -291,6 +293,7 @@
           "suites": [
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
+            "_test_chat_tags.mjs",
             "_test_permission_prompt.mjs",
             "_test_review_decisions.mjs"
           ]
@@ -302,6 +305,7 @@
             "_test_api_keys.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
+            "_test_chat_tags.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_mail_draft_page.mjs",
@@ -324,6 +328,7 @@
             "_test_api_keys.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
+            "_test_chat_tags.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_mail_draft_page.mjs",
@@ -354,6 +359,7 @@
             "_test_api_keys.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
+            "_test_chat_tags.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_mail_draft_page.mjs",
@@ -376,6 +382,7 @@
             "_test_api_keys.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
+            "_test_chat_tags.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_mail_draft_page.mjs",
@@ -398,6 +405,7 @@
             "_test_api_keys.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
+            "_test_chat_tags.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_mail_draft_page.mjs",

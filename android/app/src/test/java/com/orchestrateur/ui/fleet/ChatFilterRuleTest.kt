@@ -61,4 +61,47 @@ class ChatFilterRuleTest {
     fun choicesExcludeTheChefSorted() {
         assertEquals(listOf("Alpha", "beta", "zeta"), ChatFilterRule.choices(listOf("chef", "zeta", "Alpha", "beta", "zeta"), "chef"))
     }
+
+    // User report 2026-11-16: « Les tags sur les messages ne sont pas exactes du
+    // tout. Je vois par exemple très peu de message dédiés à [projet], et aucun ne
+    // lui correspond ». Same cases as scripts/_test_chat_tags.mjs §2-3.
+    private val tagged = listOf(
+        ChatMsg(ChatMsg.Role.user, "Où en est le travail ?", id = "0", projects = listOf("Alpha-Job")),
+        ChatMsg(ChatMsg.Role.conductor, "La page", id = "1", projects = listOf("beta"), taking = listOf(TakingRef("Alpha-Job", "done"))),
+        ChatMsg(ChatMsg.Role.results, "", id = "2", results = listOf(
+            ResultItem("pipeline-defect", "done", "", "d", projects = listOf("Alpha-Job")), ResultItem("beta", "done", "", "b"))),
+        ChatMsg(ChatMsg.Role.question, "q", source = "beta", id = "3", projects = listOf("beta")),
+        ChatMsg(ChatMsg.Role.user, "@beta relance", id = "4"),
+    )
+
+    @Test
+    fun serverTagsDecideAndStaleTakingNoLongerAttributes() {
+        val a = ChatFilterRule.apply(tagged, "alpha-job")
+        assertEquals(listOf("0", "2"), a.map { it.id })
+        assertEquals(listOf("pipeline-defect"), a[1].results.map { it.source })
+        assertEquals(listOf("1", "2", "3", "4"), ChatFilterRule.apply(tagged, "beta").map { it.id })
+        assertEquals(2, tagged[2].results.size)
+    }
+
+    @Test
+    fun liveEntriesGetTheServerTags() {
+        val live = listOf(
+            ChatMsg(ChatMsg.Role.user, "Où en est le travail ?", id = "0"),
+            ChatMsg(ChatMsg.Role.conductor, "Je relance  le rédacteur.", id = "1"),
+            ChatMsg(ChatMsg.Role.results, "", id = "2", results = listOf(ResultItem("pipeline", "done", "", "[PIPELINE — x — p-1] fini"))),
+            ChatMsg(ChatMsg.Role.missions, "", id = "3", missions = listOf(MissionItem("Alpha-Job"))),
+        )
+        val server = listOf(
+            com.orchestrateur.data.ConductorChatEntry(role = "user", text = "Où en est le travail ?", projects = listOf("Alpha-Job")),
+            com.orchestrateur.data.ConductorChatEntry(role = "conductor", text = "Je relance le rédacteur.", projects = listOf("Alpha-Job")),
+            com.orchestrateur.data.ConductorChatEntry(role = "user", source = "pipeline", text = "[PIPELINE — x — p-1] fini", projects = listOf("Alpha-Job")),
+        )
+        val re = ChatFilterRule.withServerTags(live, server)!!
+        assertEquals(listOf("Alpha-Job"), re[0].projects)
+        assertEquals(listOf("Alpha-Job"), re[1].projects)
+        assertEquals(listOf("Alpha-Job"), re[2].results[0].projects)
+        assertSame(live[3], re[3])
+        assertNull(live[0].projects)
+        assertNull(ChatFilterRule.withServerTags(re, server))
+    }
 }
