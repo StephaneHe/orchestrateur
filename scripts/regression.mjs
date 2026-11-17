@@ -141,9 +141,27 @@ if (flag('--targeted')) {
   const changed = changedFiles(REPO, since);
   // 0.142.0 (idle-regression.mjs): never the full run during a task.
   const noFull = flag('--no-full') || process.env.ORCH_UNIT_DELIVERY === '1';
-  const sel = selectTargets(REPO, changed, { since, noFull });
-  console.log(`\n=== Non-régression CIBLÉE — ${changed.length} fichier(s) modifié(s) depuis ${since}${noFull ? ' — jamais la complète (elle tourne a posteriori, pendant l’inactivité)' : ''}`);
+  // 0.185.0: express lane for a SMALL change, decided by the code and printed either way
+  // (express-delivery.mjs). Fail-open: a partial copy of these scripts has no such module.
+  let express = null;
+  if (!flag('--no-express')) {
+    try {
+      const [E, AR] = await Promise.all([import('./express-delivery.mjs'), import('./auto-release.mjs')]);
+      const avail = E.expressAvailable({ repo: REPO, devInstance: AR.devInstance });
+      if (avail.on) {
+        const plan = E.expressPlan(REPO, changed, { since });
+        console.log(`\n${E.planLines(plan).join('\n')}`);
+        if (plan.small) express = plan;
+      } else console.log(`\n=== Voie EXPRESS : indisponible — ${avail.why}`);
+    } catch (e) { console.log(`\n=== Voie EXPRESS : indisponible — ${e.message}`); }
+  }
+  const sel = express
+    ? { full: false, kind: 'express', suites: express.suites, checks: express.checks, http: express.checks.length > 0, browser: express.checks.some(c => c.id.startsWith('navigateur:')),
+      reasons: { http: [], browser: [] }, docsOnly: [], outOfScope: [], dropped: [], express: { baseCommit: express.baseCommit, stats: express.stats } }
+    : selectTargets(REPO, changed, { since, noFull });
+  console.log(`\n=== Non-régression CIBLÉE${express ? ' — VOIE EXPRESS' : ''} — ${changed.length} fichier(s) modifié(s) depuis ${since}${noFull ? ' — jamais la complète (elle tourne a posteriori, pendant l’inactivité)' : ''}`);
   if (sel.full) console.log(`   → bascule sur la COMPLÈTE : ${sel.reason}`);
+  else if (express) console.log(`   ${sel.suites.length} suite(s), ${sel.checks.length} parcours ; --no-express pour la ciblée habituelle`);
   else {
     for (const s of sel.suites) console.log(`   suite ${s.file} — ${s.reasons.slice(0, 3).join(' ; ')}${s.reasons.length > 3 ? ` (+${s.reasons.length - 3})` : ''}`);
     console.log(`   étage HTTP : ${sel.http ? `oui (${sel.reasons.http.slice(0, 4).join(', ')})` : 'non'} · navigateur : ${sel.browser ? `oui (${sel.reasons.browser.slice(0, 4).join(', ')})` : 'non'}`);
@@ -193,7 +211,10 @@ function record(stage, id, name, status, detail = '', extra = null) {
 /** Exécute `fn`; OK si elle ne lève pas, KO sinon; NA si elle lève NA. */
 class NotApplicable extends Error {}
 const NA = (why) => { throw new NotApplicable(why); };
+// Express lane (0.185.0): only the HTTP and browser checks that cover the changed files.
+const onlyChecks = selection?.kind === 'express' ? new Set(selection.checks.map(c => c.id)) : null;
 async function check(stage, id, name, fn) {
+  if (onlyChecks && stage !== 'suite' && !onlyChecks.has(`${stage}:${id}`)) return;
   try { const d = await fn(); record(stage, id, name, 'OK', d || ''); }
   catch (e) { record(stage, id, name, e instanceof NotApplicable ? 'NA' : 'KO', e?.message || String(e)); }
 }
@@ -2790,7 +2811,9 @@ function writeReport(tree, extra = {}) {
   const report = { label, at: new Date().toISOString(), durationS: Math.round((Date.now() - t0) / 1000), tree, commit, mode: reportMode,
     ...(selection ? { selection: { since: selection.since, changed: selection.changed, full: !!selection.full, reason: selection.reason || null,
       ...RT.selectionSummary(selection),
+      ...(selection.kind === 'express' ? { kind: 'express', baseCommit: selection.express.baseCommit, checks: selection.checks.map(c => c.id) } : {}),
       ...(selection.kind === 'perimeter' ? { kind: 'perimeter', base: selection.base, baseCommit: selection.baseCommit, target: selection.target, perimeters: selection.perimeters || null } : {}) } } : {}),
+    ...(selection?.kind === 'express' ? { express: selection.express } : {}),
     ...extra, counts: c, results };
   fs.writeFileSync(out, JSON.stringify(report, null, 2));
   return { report, out, c, mode: reportMode };
@@ -2861,7 +2884,7 @@ async function main() {
     } catch (e) { console.log(`   (suivi en direct indisponible : ${e.message})`); }
   }
   const deadlineMin = RT.targetedDeadlineMin({ targeted: flag('--targeted'), timeoutMin: opt('--timeout-min'), envMin: process.env.ORCH_REGRESS_TIMEOUT_MIN,
-    noFull: flag('--no-full') || process.env.ORCH_UNIT_DELIVERY === '1' });
+    noFull: flag('--no-full') || process.env.ORCH_UNIT_DELIVERY === '1', express: selection?.kind === 'express' });
   if (deadlineMin) setTimeout(() => { abortTimeout(deadlineMin); }, deadlineMin * 60_000).unref?.();
   if (source.worktree && !flag('--no-stale-stop')) {
     staleWatch = createStaleWatch({ read: () => worktreeTree(REPO), onStale: (info) => { abortStale(info); } });
@@ -2911,7 +2934,7 @@ async function main() {
     : source.ref ? (spawnSync('git', ['-C', REPO, 'rev-parse', `${source.ref}^{tree}`], { encoding: 'utf8' }).stdout || '').trim() || null : null);
   const { report, out, c, mode } = writeReport(tree);
   live?.finish({ status: c.KO ? 'ko' : 'ok', counts: c, reportAt: report.at, durationS: Math.round((Date.now() - t0) / 1000) });
-  console.log(`\n=== ${mode === 'full' ? 'COMPLÈTE' : mode === 'targeted' ? 'CIBLÉE' : mode === 'perimeter' ? 'PAR PÉRIMÈTRE' : 'PARTIELLE'} : ${c.OK} OK · ${c.KO} KO · ${c.NA} NA — ${Math.round((Date.now() - t0) / 1000)} s — rapport : ${out}`);
+  console.log(`\n=== ${mode === 'full' ? 'COMPLÈTE' : mode === 'targeted' ? (selection?.kind === 'express' ? 'CIBLÉE (VOIE EXPRESS)' : 'CIBLÉE') : mode === 'perimeter' ? 'PAR PÉRIMÈTRE' : 'PARTIELLE'} : ${c.OK} OK · ${c.KO} KO · ${c.NA} NA — ${Math.round((Date.now() - t0) / 1000)} s — rapport : ${out}`);
   const gate = checkReport(report, { knownKo: readKnownKo(REPO) });
   for (const k of gate.accepted) console.log(`KO accepté (docs/known-ko.json) : ${k.id} — ${k.reason}`);
   console.log(`=== LIVRAISON : ${gate.ok ? 'AUTORISÉE' : `REFUSÉE — ${gate.reasons.join(' ; ')}`}`);

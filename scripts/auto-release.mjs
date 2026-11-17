@@ -40,6 +40,8 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const WATCH_TIMEOUT_MS = 3 * 3600_000;
 export const WATCH_INTERVAL_MS = 15_000;
+/** Rollout outcomes after which an express release gets its broad check (express-delivery.mjs). */
+export const EXPRESS_FOLLOWUP_STATUSES = Object.freeze(['jumped', 'refused', 'in-prod']);
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/;
 
 const git = (repo, args) => {
@@ -240,6 +242,14 @@ async function main() {
       const r = await watchThenRollout({ main: inst.main, prod: inst.prod, branch: inst.branch, version,
         timeoutMs: Number(opt('--timeout-ms', WATCH_TIMEOUT_MS)), intervalMs: Number(opt('--interval-ms', WATCH_INTERVAL_MS)) });
       console.log(`[auto-release] ${r.status}${r.tag ? ` ${r.tag}` : ''}`);
+      // 0.185.0: a release delivered by the express lane gets its broad check now, in this
+      // detached process (express-delivery.mjs); a red asks for a correction, never a rollback.
+      if (EXPRESS_FOLLOWUP_STATUSES.includes(r.status)) {
+        try {
+          const { followupForVersion } = await import('./express-delivery.mjs');
+          await followupForVersion({ inst, version, log: (l) => journal(inst.main, `express : ${l}`) });
+        } catch (e) { journal(inst.main, `express : vérification après coup impossible : ${e.message}`); }
+      }
     } finally { try { fs.unlinkSync(lock); } catch { /* gone */ } }
     return;
   }

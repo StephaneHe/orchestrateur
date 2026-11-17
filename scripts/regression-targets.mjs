@@ -43,7 +43,7 @@ export const FULL_TRIGGERS = ['package-lock.json'];
  * the suites that cover it, plus TOOLING_SUITES, never the full run.
  * regression.mjs also defines the HTTP checks, so it brings the HTTP stage.
  */
-export const TOOLING_FILES = ['scripts/regression.mjs', 'scripts/regression-targets.mjs', 'scripts/suite-runner.mjs', 'scripts/delivery-gate.mjs', 'scripts/prod-jump.mjs'];
+export const TOOLING_FILES = ['scripts/regression.mjs', 'scripts/regression-targets.mjs', 'scripts/suite-runner.mjs', 'scripts/delivery-gate.mjs', 'scripts/prod-jump.mjs', 'scripts/express-delivery.mjs'];
 export const TOOLING_SUITES = ['_test_failed_suite_output.mjs', '_test_targeted_regression.mjs', '_test_delivery_gate.mjs'];
 /**
  * Outside the non-regression scope (0.73.2, user decision 2026-10-12: "Dissocier
@@ -152,15 +152,19 @@ export function capSuites(picked, rank, weight) {
 
 /** Default deadline (minutes) of a targeted pass under the idle-time policy (`noFull`). */
 export const DEFAULT_TARGETED_DEADLINE_MIN = 25;
+/** Deadline (minutes) of an express pass (0.185.0, same value as EXPRESS_DEADLINE_MIN of express-delivery.mjs). */
+export const EXPRESS_TARGETED_DEADLINE_MIN = 10;
 /**
  * Deadline of a targeted pass, in minutes (null = none). An explicit value (`--timeout-min`,
  * ORCH_REGRESS_TIMEOUT_MIN) wins; the default applies only under `noFull`, where the selection is
  * capped: without it the selection is not capped and a long but healthy pass must not be cut.
  */
-export function targetedDeadlineMin({ targeted, timeoutMin, envMin, noFull } = {}) {
+export function targetedDeadlineMin({ targeted, timeoutMin, envMin, noFull, express = false } = {}) {
   if (!targeted) return null;
   const n = Number(timeoutMin || envMin);
   if (n > 0) return n;
+  // 0.185.0: an express pass (express-delivery.mjs) is a few minutes by design.
+  if (express) return EXPRESS_TARGETED_DEADLINE_MIN;
   return noFull ? DEFAULT_TARGETED_DEADLINE_MIN : null;
 }
 

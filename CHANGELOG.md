@@ -11,6 +11,20 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.185.0] - 2026-11-17
+
+User agreement (2026-11-17), « oui », to the proposal « une voie express pour les petites modifications : seulement les tests des fichiers touchés, quelques minutes, puis la production immédiatement. La vérification large passerait ensuite, en arrière-plan ». Original complaint: « C'est exessivement long pour juste rajouter des fichiers à accepter. Ce n'est pas acceptable du tout ».
+
+### Added
+
+- (server) Express lane for small changes (`scripts/express-delivery.mjs`). `regression.mjs --targeted` decides by the code, and always prints, whether the change is SMALL: no file in a risk zone (server, dispatch and the engine, routing, security and permissions, production jump and test tooling, shared state rules, guardrails, dependencies, model doubles), at most 5 code files and 250 changed code lines (tests, test support under `tests/`, docs, Android and a version-only `package.json` do not count), every changed code file covered DIRECTLY (its dedicated suite, a suite that names or imports it, or an HTTP/browser check that names it or the global it defines), at most 10 direct suites and 6 checks. Small ⇒ only the base suites, the modified and direct suites, and the HTTP/browser checks covering exactly those files (plus the page load they need); deadline 10 min; report `selection.kind: "express"`. `--no-express` gives the usual targeted run. Only where the broad check will follow: a dev instance with automatic release on (`ORCH_EXPRESS=0|1` for tests).
+- (server) Broad check after an express release (`auto-release.mjs` watcher, once per version): `regression.mjs --ref <release> --perimeters --since <express base>`, report `.regress/report-express-after-<version>.json` (visible in the regression band); the full run still comes while the user is idle. Red ⇒ the chef is told and a correction is dispatched to the dev musician; never a rollback.
+
+### Changed
+
+- (server) Production condition unchanged (DEV_TESTS_RULE): the green express report allows the jump; a red of the broad check on the released commit blocks the next jump until those tests are green again.
+- (server) Measured. Before (targeted run with HTTP and browser stages, `.regress/history.ndjson`): PDF attachments 0.184.0, 78 min (3 passes: deadline, unrelated browser KO, green); app update 0.183.0, 93 min (3 passes); `downloads.json` 0.182.3, 19 min. After (express, same kind of change replayed): one more attachment type, 1 min 40 s (7 suites, 4 browser checks); `downloads.json` entry, 1 min 25 s; APK version reader (core of 0.183.0, 218 lines), 1 min 15 s. 0.184.0 as delivered (dispatch, test tooling, `app.js`) stays on the usual lane, its reasons printed.
+
 ## [0.184.0] - 2026-11-17
 
 User request: « Oui rajoutes ça, au plus vite. J'en ai besoin en prod » (answer to: accept PDF attachments, and also Word .docx, text .txt/.md, spreadsheet .xlsx/.csv?).
@@ -9030,6 +9044,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.185.0]: ./
+[0.184.0]: ./
 [0.183.0]: ./
 [0.182.4]: ./
 [0.182.3]: ./

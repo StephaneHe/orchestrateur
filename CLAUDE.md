@@ -4622,6 +4622,38 @@ part ».
 - Recettes : `_test_test_catalog.mjs`, HTTP `project-tests`, navigateur
   `project-tests-tab`.
 
+## Voie express des petites livraisons (0.185.0)
+
+Accord utilisateur (2026-11-17), « oui », à « une voie express pour les petites
+modifications : seulement les tests des fichiers touchés, quelques minutes, puis la
+production immédiatement. La vérification large passerait ensuite, en
+arrière-plan » (plainte : « C'est exessivement long pour juste rajouter des fichiers
+à accepter. Ce n'est pas acceptable du tout »).
+
+- `scripts/express-delivery.mjs`, **seul juge** de « petit » (`decideExpress`, pur ;
+  `expressPlan` sur le dépôt) : aucun fichier dans `RISK_ZONES` (serveur, dispatch,
+  moteur, routage, sécurité, autorisations, mise en prod, outillage des tests,
+  `turn-core.js`, garde-fous, dépendances, doublures des models), au plus
+  `EXPRESS_LIMITS` (5 fichiers de code, 250 lignes ; tests, `tests/**`, docs, Android
+  et version seule non comptés), chaque fichier de code testé DIRECTEMENT (suite
+  dédiée, suite qui le nomme ou l'importe, parcours qui le nomme ou nomme sa
+  globale), au plus 10 suites directes et 6 parcours. **Toute nouvelle zone
+  sensible va dans `RISK_ZONES`.**
+- `regression.mjs --targeted` l'applique de lui-même et l'affiche (« Voie EXPRESS :
+  OUI / non — raisons ») ; express : socle + suites directes + parcours qui couvrent
+  exactement les fichiers (`check` filtré par `onlyChecks`, avec `load`/`sync`),
+  délai 10 min, rapport `selection.kind: 'express'`. `--no-express` : la ciblée
+  habituelle. Seulement là où la vérification large suivra (`expressAvailable` :
+  instance de dev, mise en prod automatique active ; `ORCH_EXPRESS=0|1`).
+- Après la mise en prod (`auto-release.mjs watch`, `EXPRESS_FOLLOWUP_STATUSES`) :
+  `followupForVersion`, une fois par version (`logs/auto-release/express-<v>.json`) :
+  `regression.mjs --ref <release> --perimeters --since <base express>`, rapport
+  `.regress/report-express-after-<v>.json`, compté par `DEV_TESTS_RULE` (un rouge
+  bloque le bond suivant jusqu'à un vert). Rouge ⇒ chef prévenu + correction
+  envoyée au musicien de dev ; **jamais de retour en arrière**. La complète reste
+  celle de l'inactivité.
+- Mesures : `CHANGELOG.md` 0.185.0. Recette : `_test_express_delivery.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

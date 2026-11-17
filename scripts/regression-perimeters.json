@@ -103,6 +103,7 @@
         "scripts/prod-jump.mjs",
         "scripts/prod-jump-restart.mjs",
         "scripts/auto-release.mjs",
+        "scripts/express-delivery.mjs",
         "scripts/service-rollout.mjs",
         "scripts/prod-guard.mjs",
         "scripts/stale-run.mjs",
@@ -117,6 +118,7 @@
       "suites": [
         "_test_delivery_gate.mjs",
         "_test_auto_release.mjs",
+        "_test_express_delivery.mjs",
         "_test_regression_files.mjs",
         "_test_suites_exercise_code.mjs",
         "_test_targeted_regression.mjs",
@@ -141,6 +143,7 @@
         {
           "perimeter": "client",
           "suites": [
+            "_test_express_delivery.mjs",
             "_test_regression_live.mjs"
           ]
         },
@@ -149,6 +152,7 @@
           "suites": [
             "_test_auto_release.mjs",
             "_test_config_state_independence.mjs",
+            "_test_express_delivery.mjs",
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
             "_test_no_prod_regression.mjs",
@@ -189,6 +193,7 @@
           "suites": [
             "_test_auto_release.mjs",
             "_test_dev_split.mjs",
+            "_test_express_delivery.mjs",
             "_test_failed_suite_output.mjs",
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
