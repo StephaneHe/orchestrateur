@@ -4635,6 +4635,14 @@ PNG/JPG/WEBP/GIF, MP4/WEBM/MOV/MKV (`.mkv` also by extension), 500 MB per
 file; HTTP `requestTimeout` 1 h. Recettes : `_test_attach_policy.mjs`, HTTP
 `attach-mkv-500` (500 MB accepted, +1 byte refused), navigateur `attach-mkv`.
 
+Documents (0.184.0, « Oui rajoutes ça, au plus vite. J'en ai besoin en prod ») :
+PDF, DOCX, TXT, MD, XLSX, CSV, same cap; the extension wins over a vague or
+wrong type. They ride the `videoPaths` channel (by path, never an image block):
+`dispatch.mjs` adds `attachedFileNote` (`scripts/attach-note.mjs`, « read with
+Read ») for Claude and codex. Android 1.12.0: `data/AttachTypes.kt` (mirror).
+Recettes : `_test_attach_documents.mjs`, HTTP et navigateur `attach-documents`, JVM
+`AttachTypesTest`.
+
 ---
 
 ## Do-not

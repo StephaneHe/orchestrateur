@@ -281,6 +281,7 @@
         "_test_queue_api.mjs",
         "_test_queue_sidecar_sweep.mjs",
         "_test_attach_policy.mjs",
+        "_test_attach_documents.mjs",
         "_test_media_route.mjs",
         "_test_auto_answer.mjs",
         "_test_android_parity.mjs",
@@ -294,6 +295,7 @@
         {
           "perimeter": "client",
           "suites": [
+            "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
@@ -306,6 +308,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
@@ -329,6 +332,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
@@ -360,6 +364,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
@@ -383,6 +388,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
@@ -406,6 +412,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
@@ -543,6 +550,7 @@
       "label": "Dispatch, file, couloirs, sessions, models et langue d'un tour",
       "files": [
         "scripts/dispatch.mjs",
+        "scripts/attach-note.mjs",
         "scripts/claude-limit.mjs",
         "scripts/lanes.mjs",
         "scripts/test-catalog.mjs",

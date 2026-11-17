@@ -2357,7 +2357,7 @@ async function apiChecks(sb) {
       assert(p.endsWith(ext) && fs.existsSync(p), `${type} : fichier ${p}`);
       fs.unlinkSync(p);
     }
-    const bad = await up('text/plain', Buffer.from('x'));
+    const bad = await up('application/zip', Buffer.from('x'));   // text/plain accepted since 0.184.0
     const badBody = await bad.json();
     assert(bad.status === 415 && /MKV/.test(badBody.error) && /500 Mo/.test(badBody.error), `type refusé : ${bad.status} ${badBody.error}`);
     // Raw HTTP so the body can be streamed without materialising 500 MB in memory.
@@ -2404,6 +2404,33 @@ async function apiChecks(sb) {
     await until(async () => mkvLeft().length === 0, 20_000);
     assert(!mkvLeft().length, `fichiers refusés laissés sur le disque : ${mkvLeft().join(', ')}`);
     return '.mkv + 7 types, 500 Mo acceptés, 500 Mo + 1 refusé (annoncé et en flux)';
+  });
+  // User requirement 2026-11-17 (0.184.0): « Oui rajoutes ça, au plus vite. J'en ai besoin en prod »
+  // (PDF, DOCX, TXT, MD, XLSX, CSV attachments). Transmission to the turn: suite _test_attach_documents.mjs.
+  await check(S, 'attach-documents', 'Pièce jointe : PDF, DOCX, TXT, MD, XLSX, CSV acceptés et transmis au chef par chemin ; zip et html refusés', async () => {
+    const up = (type, body) => fetch(`${sb.url}/api/attach/image`, { method: 'POST', headers: { ...H, 'Content-Type': type }, body });
+    const docs = [['application/pdf', '.pdf'], ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
+      ['text/plain', '.txt'], ['text/markdown', '.md'], ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'], ['text/csv', '.csv']];
+    const paths = [];
+    for (const [type, ext] of docs) {
+      const r = await up(type, Buffer.from('%PDF-1.4 recette'));
+      if (r.status === 415 && type === 'application/pdf') return 'NA';   // ref older than 0.184.0
+      assert(r.ok, `${type} : HTTP ${r.status}`);
+      const { path: p } = await r.json();
+      assert(p.endsWith(ext) && fs.existsSync(p), `${type} : fichier ${p}`);
+      paths.push(p);
+    }
+    for (const type of ['application/zip', 'text/html', 'application/x-msdownload']) {
+      const bad = await up(type, Buffer.from('x'));
+      const body = await bad.json();
+      assert(bad.status === 415 && /PDF\/DOCX\/TXT\/MD\/XLSX\/CSV/.test(body.error), `${type} : ${bad.status} ${body.error}`);
+    }
+    const outside = await post('/api/dispatch', { project: 'chef', prompt: 'x', videoPaths: [path.join(sb.root, 'config.json')] });
+    assert(outside.status === 400, `chemin hors attachments accepté : HTTP ${outside.status}`);
+    const sent = await post('/api/dispatch', { project: 'chef', prompt: 'Recette : lis le devis joint.', videoPaths: [paths[0]] });
+    assert(sent.ok, `envoi au chef avec un PDF : HTTP ${sent.status}`);
+    for (const p of paths.slice(1)) fs.unlinkSync(p);
+    return '6 types de documents acceptés, 3 refusés, PDF transmis au chef';
   });
   await check(S, 'downloads', '/downloads : carte, APK, rechargement à chaud de downloads.json', async () => {
     let html = await (await fetch(`${sb.url}/downloads`)).text();

@@ -1663,11 +1663,29 @@ export async function browserChecks(sb, t) {
       await page.evaluate(() => App._addAttachFiles([{ name: 'enorme.mkv', type: 'video/x-matroska', size: AttachPolicy.MAX_BYTES + 1 }]));
       let err = await page.textContent('#composer-error');
       assert(/trop volumineux/.test(err) && /500 Mo/.test(err), `message de taille : ${err}`);
-      await page.setInputFiles('#composer-file', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+      // text/plain is accepted since 0.184.0 (documents): a zip is the refused example.
+      await page.setInputFiles('#composer-file', { name: 'archive.zip', mimeType: 'application/zip', buffer: Buffer.from('x') });
       err = await page.textContent('#composer-error');
-      assert(/MKV/.test(err) && /500 Mo/.test(err) && /notes\.txt/.test(err), `message de type : ${err}`);
+      assert(/MKV/.test(err) && /500 Mo/.test(err) && /archive\.zip/.test(err), `message de type : ${err}`);
       assert((await page.evaluate(() => App.composer.images.length)) === 1, 'un fichier refusé a été ajouté');
       await page.click('#composer-image-strip .cis-del');
+    });
+    // User requirement 2026-11-17 (0.184.0): « Oui rajoutes ça, au plus vite. J'en ai besoin en prod »
+    // (PDF, DOCX, TXT, MD, XLSX, CSV attachments).
+    await check(B, 'attach-documents', 'Pièce jointe : PDF, DOCX, TXT, MD, XLSX, CSV acceptés par le composer (sélecteur, même sans type), affichés comme document ; zip refusé', async () => {
+      if (!(await page.evaluate(() => typeof AttachPolicy === 'object' && typeof AttachPolicy.kindOf === 'function'))) return 'NA';
+      await page.evaluate(() => { App.composer.images = []; App.renderComposerImages(); });
+      const files = [['devis.pdf', 'application/pdf'], ['cr.docx', ''], ['notes.txt', 'text/plain'], ['lisez.md', 'text/plain'], ['budget.xlsx', ''], ['data.csv', 'application/vnd.ms-excel']];
+      await page.setInputFiles('#composer-file', files.map(([name, mimeType]) => ({ name, mimeType, buffer: Buffer.from('%PDF-1.4 recette') })));
+      assert(await until(async () => (await page.locator('#composer-image-strip .cis-thumb--doc').count()) === 6, 5000), 'les 6 documents ne sont pas tous dans la bande');
+      const st = await page.evaluate(() => App.composer.images.map(i => `${i.name}:${i.mediaType}:${i.isDocument}`));
+      assert(st.includes('lisez.md:text/markdown:true') && st.includes('data.csv:text/csv:true') && st.every(s => s.endsWith(':true')), `types : ${st.join(', ')}`);
+      const accept = await page.getAttribute('#composer-file', 'accept');
+      assert(['.pdf', '.docx', '.txt', '.md', '.xlsx', '.csv'].every(e => accept.includes(e)), `sélecteur : ${accept}`);
+      await page.setInputFiles('#composer-file', { name: 'archive.zip', mimeType: 'application/zip', buffer: Buffer.from('x') });
+      assert(/archive\.zip/.test(await page.textContent('#composer-error')) && (await page.evaluate(() => App.composer.images.length)) === 6, 'zip non refusé');
+      await page.evaluate(() => { App.composer.images = []; App.renderComposerImages(); });
+      return '6 documents en bande (dont .md et .csv mal typés), zip refusé';
     });
     // Review of 2026-11-12/13 (« faire des améliorations ou corrections dans le
     // code et l'UI »): a failed send lost the attachments and the chosen

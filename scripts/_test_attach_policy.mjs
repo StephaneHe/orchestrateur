@@ -33,7 +33,8 @@ for (const [t, e] of [['image/png', '.png'], ['image/jpeg', '.jpg'], ['image/web
 for (const alias of ['video/matroska', 'video/mkv', 'application/x-matroska', 'VIDEO/X-MATROSKA; codecs=x']) {
   ok(P.normalizeMime(alias) === 'video/x-matroska', `alias « ${alias} » → video/x-matroska`);
 }
-ok(P.MIME_TO_EXT.get(P.normalizeMime('text/plain')) === undefined, 'text/plain refusé');
+// text/plain is accepted since 0.184.0 (user request 2026-11-17, documents): zip stays refused.
+ok(P.MIME_TO_EXT.get(P.normalizeMime('application/zip')) === undefined, 'application/zip refusé');
 
 console.log('2. Vérification d\'un fichier (client)');
 const mkvNoType = P.check({ name: 'Réunion.MKV', type: '', size: 260 * MB });

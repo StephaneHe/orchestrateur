@@ -1789,10 +1789,10 @@ const App = {
     input.addEventListener("click", () => { if (detectMention()) renderMentionMenu(); else closeMention(); });
     send.addEventListener("click", () => this.sendMessage());
 
-    // Paste — images and videos from clipboard; text proceeds normally.
+    // Paste — images, videos and documents from clipboard; text proceeds normally.
     input.addEventListener("paste", (e) => {
       const items = Array.from(e.clipboardData?.items || []);
-      const mediaItems = items.filter(it => it.kind === "file" && (it.type.startsWith("image/") || it.type.startsWith("video/")));
+      const mediaItems = items.filter(it => it.kind === "file" && (it.type.startsWith("image/") || it.type.startsWith("video/") || AttachPolicy.kindOf(it.type) === "document"));
       if (!mediaItems.length) return;
       e.preventDefault();
       this._addAttachFiles(mediaItems.map(it => it.getAsFile()).filter(Boolean));
@@ -1831,7 +1831,7 @@ const App = {
       const verdict = AttachPolicy.check(f);
       if (verdict.ok) {
         const objectUrl = URL.createObjectURL(f);
-        this.composer.images.push({ objectUrl, mediaType: verdict.mediaType, blob: f, isVideo: verdict.isVideo });
+        this.composer.images.push({ objectUrl, mediaType: verdict.mediaType, blob: f, isVideo: verdict.isVideo, isDocument: verdict.isDocument, name: f.name || "" });
       } else {
         rejected.push(f.name);
         if (verdict.reason === "size") errors.push(verdict.message);
@@ -1868,10 +1868,12 @@ const App = {
     if (!this.composer.images.length) { strip.hidden = true; strip.innerHTML = ""; return; }
     strip.hidden = false;
     strip.innerHTML = this.composer.images.map((att, i) => {
-      const preview = att.isVideo
+      const preview = att.isDocument
+        ? `<div class="cis-doc" title="${esc(att.name || "document")}"><span class="cis-doc-ext">${esc((AttachPolicy.extOf(att.name) || "doc").toUpperCase())}</span><span class="cis-doc-name">${esc(att.name || "document")}</span></div>`
+        : att.isVideo
         ? `<video src="${att.objectUrl}" class="cis-video-preview" muted preload="metadata" title="${esc(att.blob?.name || "vidéo")}"></video>`
         : `<img src="${att.objectUrl}" alt="image ${i + 1}">`;
-      return `<div class="cis-thumb${att.isVideo ? " cis-thumb--video" : ""}" data-idx="${i}">${preview}` +
+      return `<div class="cis-thumb${att.isVideo ? " cis-thumb--video" : ""}${att.isDocument ? " cis-thumb--doc" : ""}" data-idx="${i}">${preview}` +
         `<button class="cis-del" data-idx="${i}" aria-label="Supprimer">✕</button>` +
         `</div>`;
     }).join("");
@@ -2020,8 +2022,11 @@ const App = {
       const vidThumbs = (b.videos || []).map(url =>
         `<video class="cv-attach-thumb cv-attach-thumb--video" src="${esc(url)}" muted preload="metadata"></video>`
       );
-      const attachHtml = (imgThumbs.length || vidThumbs.length)
-        ? `<div class="cv-attach-strip">${imgThumbs.join("") + vidThumbs.join("")}</div>`
+      const docChips = (b.docs || []).map(name =>
+        `<span class="cv-attach-doc" title="${esc(name)}">📄 ${esc(name)}</span>`
+      );
+      const attachHtml = (imgThumbs.length || vidThumbs.length || docChips.length)
+        ? `<div class="cv-attach-strip">${imgThumbs.join("") + vidThumbs.join("") + docChips.join("")}</div>`
         : "";
       // File de direction (0.22.0) : chaque message dit OÙ IL EN EST. Le
       // statut vient du pool (file) ou du log du slot (« pris par »), jamais
@@ -3127,9 +3132,12 @@ const App = {
     // session, etc.) without the user having to repeat it.
     const reply = this.composer.replyingTo;
     const pendingVideos = pendingImages.filter(i => i.isVideo);
-    const pendingImagesOnly = pendingImages.filter(i => !i.isVideo);
+    const pendingDocs = pendingImages.filter(i => i.isDocument);
+    const pendingImagesOnly = pendingImages.filter(i => !i.isVideo && !i.isDocument);
     // Attachment-only messages need a minimal prompt (claude -p requires non-empty).
-    let prompt = msg || (pendingImages.length ? (pendingVideos.length && !pendingImagesOnly.length ? "Une vidéo est jointe." : "Décris cette image.") : "");
+    let prompt = msg || (pendingImages.length
+      ? (pendingImagesOnly.length ? "Décris cette image." : pendingDocs.length ? "Un document est joint." : "Une vidéo est jointe.")
+      : "");
     let displayText = msg;
     if (reply && isConductorMsg) {
       const quoted = reply.text.split("\n").map(l => `> ${l}`).join("\n");
@@ -3140,6 +3148,7 @@ const App = {
     // Snapshot attachments and clear the strip immediately — optimistic UX.
     const imageObjectUrls = pendingImagesOnly.map(i => i.objectUrl);
     const videoObjectUrls = pendingVideos.map(v => v.objectUrl);
+    const docNames = pendingDocs.map(d => d.name || "document");
     this.composer.images = [];
     this.renderComposerImages();
 
@@ -3152,6 +3161,7 @@ const App = {
       text: displayText,
       images: imageObjectUrls.length ? imageObjectUrls : undefined,
       videos: videoObjectUrls.length ? videoObjectUrls : undefined,
+      docs: docNames.length ? docNames : undefined,
       _fullPrompt: prompt !== displayText ? prompt : undefined,
       ts: Date.now(),
       replyingTo: reply ? reply.text : null,
@@ -3196,6 +3206,21 @@ const App = {
         const { path: p } = await up.json();
         videoPaths.push(p);
         // objectUrl NOT revoked — chat bubble <video> still references it.
+      }
+      // Documents (0.184.0) ride the by-path channel of videos: the musician
+      // reads them with the Read tool (a PDF natively), never as image blocks.
+      for (const doc of pendingDocs) {
+        const up = await fetch("/api/attach/image", {
+          method: "POST",
+          headers: { "Content-Type": doc.mediaType },
+          body: doc.blob,
+        });
+        if (!up.ok) {
+          const d = await up.json().catch(() => ({}));
+          throw new Error(`Upload document échoué : ${d.error || `HTTP ${up.status}`}`);
+        }
+        const { path: p } = await up.json();
+        videoPaths.push(p);
       }
 
       const payload = { project: target, prompt };

@@ -871,6 +871,10 @@ private fun ChatBubble(
                                     contentScale = ContentScale.Fit,
                                 )
                             }
+                            msg.docNames.forEach { n ->
+                                Text("📄 $n", color = Palette.Fg1, fontSize = 13.sp, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                             if (msg.text.isNotBlank()) SelectionContainer {
                                 Text(msg.text, color = Palette.Fg0, fontSize = 14.sp, lineHeight = 21.sp)
                             }

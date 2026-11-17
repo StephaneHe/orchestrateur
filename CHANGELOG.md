@@ -11,6 +11,20 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.184.0] - 2026-11-17
+
+User request: « Oui rajoutes ça, au plus vite. J'en ai besoin en prod » (answer to: accept PDF attachments, and also Word .docx, text .txt/.md, spreadsheet .xlsx/.csv?).
+
+### Added
+
+- (server) Chat attachments accept documents: PDF, DOCX, TXT, MD, XLSX, CSV (`public/attach-policy.js`, same 500 MB cap; MIME or extension, the extension wins over a vague or wrong type such as `.csv` announced `application/vnd.ms-excel` or `.md` announced `text/plain`). Other types still get 415 (zip, html, .doc, .xls…). A document travels like a video, by path (`videoPaths`), never as an image block: `dispatch.mjs` tells the turn « Document joint (PDF) — sur le disque : <path> », to read with the Read tool (a PDF natively), for Claude and codex (`scripts/attach-note.mjs`).
+- (server) Dashboard: file picker, drag-drop and paste take documents; the composer strip and the sent bubble show a document chip (extension + name).
+- (android) App 1.12.0 (`versionCode` 41): the file picker offers PDF, DOCX, TXT, MD, XLSX, CSV besides images and videos (`data/AttachTypes.kt`, same rules as the server); a refused type says so at once; documents are sent by path and shown as « 📄 name ».
+
+### Changed
+
+- (server) `text/plain` is no longer the refused example of the attachment tests (accepted now): `application/zip` is.
+
 ## [0.183.0] - 2026-11-16
 
 User request: « rajoutes dans l'application Orchestrateur une vérification de mise à jour disponible ».

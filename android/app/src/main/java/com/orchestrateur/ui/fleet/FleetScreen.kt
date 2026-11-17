@@ -84,10 +84,21 @@ fun JournalScreen(
         uri ?: return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
             try {
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                val isVideo = mime.startsWith("video/")
+                val name = displayName(context, uri)
+                // Same accepted types as the server (AttachTypes, 0.184.0): the
+                // extension decides when Android gives a vague or wrong type.
+                val mime = com.orchestrateur.data.AttachTypes.canonical(context.contentResolver.getType(uri), name)
+                if (mime == null) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        env.toast("Type non supporté : ${name.ifBlank { "fichier" }} — images, vidéos, PDF, DOCX, TXT, MD, XLSX, CSV")
+                    }
+                    return@launch
+                }
+                val kind = com.orchestrateur.data.AttachTypes.kindOf(mime)
+                val isVideo = kind == com.orchestrateur.data.AttachTypes.Kind.VIDEO
+                val isDocument = kind == com.orchestrateur.data.AttachTypes.Kind.DOCUMENT
                 val thumb = if (isVideo) extractVideoThumb(context, uri) else null
-                vm.addAttachment(uri, mime, isVideo, thumb)
+                vm.addAttachment(uri, mime, isVideo, thumb, isDocument, name)
             } catch (_: Exception) {}
         }
     }
@@ -149,7 +160,7 @@ fun JournalScreen(
             vm = vm,
             pendingImages = vm.pendingImages,
             replyTo = replyTo,
-            onPickImage = { mediaLauncher.launch(arrayOf("image/*", "video/*")) },
+            onPickImage = { mediaLauncher.launch(com.orchestrateur.data.AttachTypes.PICKER_TYPES) },
             onRemoveImage = vm::removeImage,
             onClearReply = { replyTo = null },
             onRestoreReply = { replyTo = it },
@@ -770,6 +781,17 @@ private fun ImageStrip(
     ) {
         images.forEachIndexed { idx, att ->
             Box(Modifier.size(64.dp)) {
+              if (att.isDocument) {
+                Column(
+                    Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Palette.Bg2).padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(com.orchestrateur.data.AttachTypes.extOf(att.name).uppercase().ifBlank { "DOC" },
+                        color = Palette.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(att.name, color = Palette.Fg2, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+              } else {
                 // For videos, show the extracted first-frame bitmap; fall back to the URI
                 // (Coil can't decode video frames from URI without the video decoder artifact).
                 val imageModel: Any = if (att.isVideo && att.thumbBitmap != null)
@@ -798,6 +820,7 @@ private fun ImageStrip(
                         Text("▶", color = Color.White, fontSize = 8.sp)
                     }
                 }
+              }
 
                 Box(
                     Modifier
@@ -918,3 +941,10 @@ private fun fmtLimitUntil(iso: String): String = try {
     val t = java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault())
     String.format(java.util.Locale.US, "%02d:%02d", t.hour, t.minute)
 } catch (_: Exception) { iso }
+
+/** File name the picker gives for [uri] ("" when unknown). */
+private fun displayName(context: Context, uri: android.net.Uri): String = try {
+    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) ?: "" else ""
+    } ?: (uri.lastPathSegment ?: "")
+} catch (_: Exception) { uri.lastPathSegment ?: "" }

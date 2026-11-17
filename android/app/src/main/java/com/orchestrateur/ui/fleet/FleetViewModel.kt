@@ -39,6 +39,9 @@ data class PendingAttachment(
     val mimeType: String,
     val isVideo: Boolean,
     val thumbBitmap: Bitmap? = null,
+    /** PDF, DOCX, TXT, MD, XLSX, CSV (0.184.0): sent by path, like a video. */
+    val isDocument: Boolean = false,
+    val name: String = "",
 )
 
 /** One musician result inside a "Résultats reçus" basket. */
@@ -90,6 +93,8 @@ data class ChatMsg(
     val id: String = java.util.UUID.randomUUID().toString(),
     val imageUris: List<Uri> = emptyList(),
     val videoUris: List<Uri> = emptyList(),
+    /** Names of the documents joined to a user message (0.184.0). */
+    val docNames: List<String> = emptyList(),
     val source: String? = null,
     // For role=activity: which kind of chef mid-turn block this is.
     val kind: String? = null,   // "thinking" | "tool" | "text" | "result"
@@ -1010,8 +1015,9 @@ class FleetViewModel(
         m.loadHistory(events)
     }
 
-    fun addAttachment(uri: Uri, mimeType: String, isVideo: Boolean, thumbBitmap: Bitmap? = null) {
-        pendingImages.add(PendingAttachment(uri, mimeType, isVideo, thumbBitmap))
+    fun addAttachment(uri: Uri, mimeType: String, isVideo: Boolean, thumbBitmap: Bitmap? = null,
+                      isDocument: Boolean = false, name: String = "") {
+        pendingImages.add(PendingAttachment(uri, mimeType, isVideo, thumbBitmap, isDocument, name))
     }
 
     fun removeImage(index: Int) {
@@ -1043,14 +1049,16 @@ class FleetViewModel(
         pipelineChoice = PipelineChoice.AUTO
         sendError = null
 
-        val imageUris = attachments.filter { !it.isVideo }.map { it.uri }
+        val imageUris = attachments.filter { !it.isVideo && !it.isDocument }.map { it.uri }
         val videoUris = attachments.filter { it.isVideo }.map { it.uri }
+        val docNames = attachments.filter { it.isDocument }.map { it.name.ifBlank { "document" } }
 
         val bubble = if (target == CONDUCTOR) ChatMsg(
             role = ChatMsg.Role.user,
             text = displayText,
             imageUris = imageUris,
             videoUris = videoUris,
+            docNames = docNames,
         ) else null
         bubble?.let { chat.add(it) }
         val sent = SentDraft(bubble?.id, displayText, attachments, reply, answerContext, choice)
@@ -1058,10 +1066,11 @@ class FleetViewModel(
         viewModelScope.launch {
             val r = runCatching {
                 val attachmentPaths = attachments
-                    .filter { !it.isVideo }
+                    .filter { !it.isVideo && !it.isDocument }
                     .map { api.uploadFile(appContext, it.uri, it.mimeType) }
+                // Documents ride the by-path channel of videos (server, dispatch.mjs).
                 val videoPaths = attachments
-                    .filter { it.isVideo }
+                    .filter { it.isVideo || it.isDocument }
                     .map { api.uploadFile(appContext, it.uri, it.mimeType) }
                 api.dispatch(target, prompt, attachmentPaths, videoPaths, choice)
             }

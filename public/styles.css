@@ -1607,6 +1607,21 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   pointer-events: none;
 }
 
+/* Document chip in composer strip and chat bubbles (0.184.0) */
+.cis-doc {
+  width: 64px; height: 64px; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border-radius: 8px; border: 1px solid var(--card-border); background: var(--bg-2, #1a1a1a);
+  padding: 4px; overflow: hidden;
+}
+.cis-doc-ext { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 700; color: var(--accent, var(--fg-0)); }
+.cis-doc-name { font-size: 0.5625rem; color: var(--fg-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-attach-doc {
+  display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: 0.75rem; padding: 3px 8px;
+  border-radius: 6px; border: 1px solid var(--card-border); background: var(--bg-2, #1a1a1a);
+}
+
 /* Video thumbnail in chat bubbles */
 .cv-attach-thumb--video {
   display: block;

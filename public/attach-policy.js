@@ -2,6 +2,9 @@
 // accepted types, size cap and the user-facing refusal text. Like turn-core.js,
 // no import/export: it sets globalThis.AttachPolicy so server.js can import it
 // and the dashboard can load it with a plain <script>.
+// 0.184.0: documents too (PDF, DOCX, TXT, MD, XLSX, CSV). They travel like
+// videos — by path, read by the musician with the Read tool — never as image
+// content blocks.
 (function () {
   const MB = 1024 * 1024;
   const MAX_BYTES = 500 * MB;
@@ -16,6 +19,12 @@
     ['video/webm',         '.webm'],
     ['video/quicktime',    '.mov'],
     ['video/x-matroska',   '.mkv'],
+    ['application/pdf',    '.pdf'],
+    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
+    ['text/plain',         '.txt'],
+    ['text/markdown',      '.md'],
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'],
+    ['text/csv',           '.csv'],
   ];
   const MIME_TO_EXT = new Map(MIME_EXT);
 
@@ -25,18 +34,30 @@
     ['video/matroska',       'video/x-matroska'],
     ['video/mkv',            'video/x-matroska'],
     ['application/x-matroska', 'video/x-matroska'],
+    ['text/x-markdown',      'text/markdown'],
+    ['application/csv',      'text/csv'],
+    ['text/comma-separated-values', 'text/csv'],
+    ['application/x-pdf',    'application/pdf'],
   ]);
 
-  // Browsers often give no type (or application/octet-stream) for .mkv on
-  // Windows, so the extension decides when the type does not.
+  // Browsers often give no type (or a generic / wrong one: .mkv on Windows,
+  // .csv announced as application/vnd.ms-excel, .md as text/plain), so the
+  // extension decides when the type does not.
   const EXT_TO_MIME = new Map([
     ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
     ['webp', 'image/webp'], ['gif', 'image/gif'],
     ['mp4', 'video/mp4'], ['webm', 'video/webm'], ['mov', 'video/quicktime'],
     ['mkv', 'video/x-matroska'],
+    ['pdf', 'application/pdf'],
+    ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['txt', 'text/plain'], ['md', 'text/markdown'], ['markdown', 'text/markdown'],
+    ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    ['csv', 'text/csv'],
   ]);
+  // Types too vague to override a known extension.
+  const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'text/plain']);
 
-  const FORMATS_TEXT = 'images (PNG/JPG/WEBP/GIF) et vidéos (MP4/WEBM/MOV/MKV)';
+  const FORMATS_TEXT = 'images (PNG/JPG/WEBP/GIF), vidéos (MP4/WEBM/MOV/MKV) et documents (PDF/DOCX/TXT/MD/XLSX/CSV)';
   const LIMIT_TEXT = `${MAX_BYTES / MB} Mo`;
 
   function normalizeMime(mime) {
@@ -52,8 +73,19 @@
   // The canonical MIME for a file {name, type}, or '' when not accepted.
   function mediaTypeOf(file) {
     const t = normalizeMime(file && file.type);
+    const byExt = EXT_TO_MIME.get(extOf(file && file.name)) || '';
+    if (byExt && GENERIC_TYPES.has(t)) return byExt;
     if (MIME_TO_EXT.has(t)) return t;
-    return EXT_TO_MIME.get(extOf(file && file.name)) || '';
+    return byExt;
+  }
+
+  // 'image' | 'video' | 'document' for an accepted canonical MIME, '' otherwise.
+  function kindOf(mime) {
+    const t = normalizeMime(mime);
+    if (!MIME_TO_EXT.has(t)) return '';
+    if (t.startsWith('image/')) return 'image';
+    if (t.startsWith('video/')) return 'video';
+    return 'document';
   }
 
   function formatSize(bytes) {
@@ -81,13 +113,17 @@
     if (Number(file.size) > MAX_BYTES) {
       return { ok: false, reason: 'size', mediaType, message: tooBigText(file.name, file.size) };
     }
-    return { ok: true, mediaType, isVideo: mediaType.startsWith('video/') };
+    const kind = kindOf(mediaType);
+    return { ok: true, mediaType, kind, isVideo: kind === 'video', isDocument: kind === 'document' };
   }
 
+  // `accept` attribute of the file picker: every accepted MIME and extension.
+  const ACCEPT_ATTR = [...MIME_TO_EXT.keys(), ...[...EXT_TO_MIME.keys()].map(e => `.${e}`)].join(',');
+
   globalThis.AttachPolicy = {
-    MAX_BYTES, LIMIT_TEXT, FORMATS_TEXT,
+    MAX_BYTES, LIMIT_TEXT, FORMATS_TEXT, ACCEPT_ATTR,
     MIME_TO_EXT, EXT_TO_MIME,
-    normalizeMime, mediaTypeOf, extOf, formatSize,
+    normalizeMime, mediaTypeOf, kindOf, extOf, formatSize,
     tooBigText, unsupportedText, check,
   };
 })();

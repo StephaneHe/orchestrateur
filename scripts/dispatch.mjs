@@ -130,6 +130,7 @@ import { derivedToken } from './local-secret.mjs';
 import { readPending, releaseReady, textHash as taskTextHash } from './routage-pending.mjs';
 import { armTurnRefresh } from './test-catalog.mjs';
 import { listSwarms } from './swarm.mjs';
+import { attachedFileNote } from './attach-note.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit } from './claude-limit.mjs';
 
@@ -2978,7 +2979,9 @@ function runCodex(isFailover = false) {
   heartbeat.unref?.();
 
   // Feed the prompt and close stdin so codex stops waiting for more input.
-  try { codexChild.stdin.end(prompt); } catch {}
+  // Videos and documents (0.184.0) are not --image: name them in the prompt.
+  const codexInput = videoPaths.length ? `${prompt}\n\n${videoPaths.map(attachedFileNote).join('\n\n')}` : prompt;
+  try { codexChild.stdin.end(codexInput); } catch {}
 
   // ── codex --json → Claude stream-json mapping ──────────────────────────────
   //
@@ -3714,8 +3717,10 @@ function runClaude() {
       const data = fs.readFileSync(imgPath).toString('base64');
       content.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data } });
     }
+    // videoPaths also carries the document attachments (0.184.0): PDF, DOCX,
+    // TXT, MD, XLSX, CSV — referenced by path and read with the Read tool.
     for (const vidPath of videoPaths) {
-      content.push({ type: 'text', text: `[Vidéo jointe — disponible sur le disque : ${vidPath}]\nNote : l'API Claude ne prend pas en charge les vidéos en entrée. Tu ne peux pas visionner cette vidéo, mais tu peux en tenir compte dans ta réponse si le contexte le demande.` });
+      content.push({ type: 'text', text: attachedFileNote(vidPath) });
     }
     if (prompt.trim()) content.push({ type: 'text', text: prompt });
     const msg = JSON.stringify({ type: 'user', message: { role: 'user', content } });

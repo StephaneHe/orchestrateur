@@ -4,7 +4,7 @@ Demande utilisateur du 2026-10-20 : « Fais une nouvelle application android
 Orchestrateur, qui prend en compte toutes les fonctionalites. Une fois faite,
 mets la sur la page d'exposition des applications http://stephane:7777/downloads ».
 
-App **1.11.0** (`versionCode` 40 ; vérifie elle-même ses mises à jour depuis 1.11.0), même `applicationId` (`com.orchestrateur`) :
+App **1.12.0** (`versionCode` 41 ; documents en pièce jointe depuis 1.12.0 ; vérifie elle-même ses mises à jour depuis 1.11.0), même `applicationId` (`com.orchestrateur`) :
 elle s'installe par-dessus la 1.0.0 et la 0.13.0. Serveur **0.161.0**
 (`/api/media` sert aussi les sons, lus par le lecteur audio de l'app 1.4.0) ;
 le serveur 0.131.0 a apporté l'onglet « 🧠 Mémoire » (graphe de connaissances
@@ -48,7 +48,7 @@ section : `projets`, `pipelines`, `non-regressions`, `todo`, `git`,
 | 7 | Sélecteur de pipeline ⇄ auto / Discussion / Dév. léger / Dév. complet / Réunion (appui) | `app.js` | oui | `data/PipelineChoice.kt#PipelineChoice` `ui/fleet/FleetScreen.kt#Composer` | `jvm:PipelineChoiceTest#tapCyclesThroughEveryChoice` `jvm:PipelineChoiceTest#explicitChoiceTravelsInThePayload` | |
 | 8 | Autres pipelines du moteur (Incident, Recherche, Audit, Maintenance, Nouveau projet, Données, Rédaction, Images, Vidéo, Audio) et « 💬 Discuter avec le chef » (`/chef-discussion`) | `app.js` | oui | `data/PipelineChoice.kt#dispatchPayload` | `jvm:ChefExtrasTest#everyEnginePipelineIsSelectable` `jvm:ChefExtrasTest#chefDiscussionIsATextPrefix` | appui long sur « PIPELINE : … » |
 | 9 | @mention d'un musicien et envoi direct `@X` | `app.js` | oui | `ui/fleet/FleetScreen.kt#MentionMenu` | — | |
-| 10 | Pièces jointes images et vidéos (`/api/attach/image`) | `app.js` `attach-policy.js` | partiel | `ui/fleet/FleetScreen.kt#ImageStrip` | — | un fichier par sélection ; types filtrés par le sélecteur Android (image/*, video/*), plafond de 500 Mo appliqué par le serveur (413/415) et non avant l'envoi |
+| 10 | Pièces jointes images, vidéos et documents PDF/DOCX/TXT/MD/XLSX/CSV (`/api/attach/image`) | `app.js` `attach-policy.js` | partiel | `ui/fleet/FleetScreen.kt#ImageStrip` `data/AttachTypes.kt#AttachTypes` | `jvm:AttachTypesTest#documentsAccepted` `jvm:AttachTypesTest#othersRefused` | un fichier par sélection ; types filtrés par le sélecteur Android puis par `AttachTypes` (mêmes règles que le serveur, 1.12.0), plafond de 500 Mo appliqué par le serveur (413) et non avant l'envoi |
 | 11 | File de direction du chef : bande, « Retirer » (texte rendu au composer), « Interrompre le chef avec ce message » | `app.js` | oui | `ui/fleet/ChefExtras.kt#PoolBand` | `jvm:ChefExtrasTest#poolBand` `jvm:ChefExtrasTest#emptyPool` | |
 | 12 | « ✎ Éditer et renvoyer » une demande | `app.js` | oui | `ui/fleet/MainPane.kt#ChatBubble` | — | appui long sur la bulle |
 | 13 | En-tête : version de l'app et du serveur, « ⚠ redémarrage requis (dépôt vY) », état du chef, fraîcheur | `app.js` | oui | `ui/fleet/FleetScreen.kt#JournalHeader` | `jvm:SettingsLogicTest#serverVersionAndRestartNotice` | |
