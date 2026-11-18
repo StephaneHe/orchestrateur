@@ -154,6 +154,9 @@ export function testTimeoutMs(cfg) {
   const m = cfg?.testTimeoutMin;
   return Number.isInteger(m) && m >= 1 && m <= TEST_TIMEOUT_MAX_MIN ? m * 60_000 : TEST_TIMEOUT_MS;
 }
+/** « allonger le délai » answered at a suite_timeout pause doubles the run's test timeout, at most ×4. */
+export const TEST_TIMEOUT_FACTOR_MAX = 4;
+export const timeoutFactor = (f) => (Number.isInteger(f) && f >= 1 ? Math.min(f, TEST_TIMEOUT_FACTOR_MAX) : 1);
 
 /** Pipelines que le moteur sait exécuter (phase 6 : catalogue déclaratif en plus). */
 export const ENGINE_PIPELINES = ['discussion', 'dev', ...CATALOG_PIPELINES];
@@ -521,7 +524,7 @@ function runTestCommand(ctx, cwd, command, full = true) {
   if (!command) return { ok: true, code: 0, out: '' };
   return lockedSuiteRun({ root: ctx.root, cwd, who: `${ctx.projectName || 'projet'} · ${ctx.run || 'exécution'}`, key: command, full, onWait: ctx.onSuiteWait },
     // ORCH_SUITE_LOCK_HELD: the command (regression.mjs) must not wait for the lock we hold.
-    ({ heldKey }) => runCommand(cwd, command, { ...ctx.testEnv, ...stepLauncherEnv(ctx), ORCH_SUITE_LOCK_HELD: heldKey }, testTimeoutMs(ctx.cfg), ctx.testTick));
+    ({ heldKey }) => runCommand(cwd, command, { ...ctx.testEnv, ...stepLauncherEnv(ctx), ORCH_SUITE_LOCK_HELD: heldKey }, testTimeoutMs(ctx.cfg) * timeoutFactor(ctx.testTimeoutFactor), ctx.testTick));
 }
 
 /**
@@ -576,15 +579,58 @@ export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
 }
 
 /**
+ * A red suite when an Incident opens (pure): red (it reproduces the problem)
+ * unless it was only stopped by its timeout with no failing test named.
+ * → { red, timedOut }
+ */
+export function incidentStartOutcome(t) {
+  const f = parseTestOutput(t?.out || '', { code: t?.code ?? null });
+  const named = f.kind === 'tests' && f.failed.length > 0;
+  return t?.timedOut && !named ? { red: false, timedOut: true } : { red: true, timedOut: !!t?.timedOut };
+}
+
+/**
  * The project's test suite (lever 4, phase 0 c): with `suiteCache`, a GREEN
  * result is reused for an identical tree, command and environment — never
  * across trees; every reuse is reported (ctx.onSuiteCached).
  */
+/**
+ * Which tests a step's check runs (pure). User rule (2026-11-18, run
+ * p-20261118T133405-3870a4: an Incident fix refused three times because the
+ * project's full suite, ~15 min, outran the step's 10 min, no test failing):
+ * during development only targeted tests; the full suite runs after the fact,
+ * while the user is idle.
+ *   - Development: lever targetedTests, unchanged (TDD steps; Livrer with the idle regression).
+ *   - Any other pipeline: a CORRECTION step (criterion rouge, vert, refactor,
+ *     rouge-vert) always runs targeted tests (`fix`): the tests that failed when
+ *     the run opened, the changed tests, and those the changes reach — a full
+ *     suite only when targeting is impossible AND no idle regression would
+ *     catch up; every other step that requires a green suite (Livrer, a
+ *     catalogue check) runs targeted tests when the idle regression is on (`verifyLean`).
+ * → { mode: 'targeted'|'full', fix, verifyLean }
+ */
+export function stepSuiteRule({ pipeline, step, tuning = {}, idleRegression = false }) {
+  if (pipeline === 'dev') {
+    const t = Speed.TARGET_STEPS.has(step?.id) || (step?.id === 'livrer' && !!tuning?.targetedTests && idleRegression);
+    return { mode: t ? 'targeted' : 'full', fix: false, verifyLean: false };
+  }
+  const crit = step?.crit || step?.id;
+  if (Speed.TARGET_STEPS.has(crit)) return { mode: 'targeted', fix: true, verifyLean: false };
+  if (idleRegression && step?.kind !== 'judge' && step?.kind !== 'code') return { mode: 'targeted', fix: false, verifyLean: true };
+  return { mode: 'full', fix: false, verifyLean: false };
+}
+
+/** Test files named by a failing run's output (the tests that opened an Incident), relative to `cwd`. */
+export function failingTestFiles(cwd, cfg, out, code = 1) {
+  const tests = Speed.runnableTests(cwd, (f) => isTestFile(f, cfg.mainTestGlobs || cfg.testGlobs));
+  return Speed.failingTestFiles(tests, Speed.readTexts(cwd, tests), out, code);
+}
+
 function runSuite(ctx) {
   const { cwd, cfg } = ctx;
   // The full suite is only deferred when the after-the-fact (idle) regression is on for the project:
   // otherwise nothing would ever run it.
-  const lean = !!ctx.tuning?.targetedTests && !!ctx.idleRegression && !!ctx.targetFrom;
+  const lean = (!!ctx.tuning?.targetedTests || !!ctx.fixRule || !!ctx.verifyLean) && !!ctx.idleRegression && !!ctx.targetFrom;
   // Lever targetedTests (2026-10-29): the full suite no longer runs at the start of
   // a Development run; it runs once, after the fact, while the user is idle.
   if (lean && ctx.suiteMode === 'start') {
@@ -616,8 +662,8 @@ function runMainSuite(ctx, lean) {
   let command = cfg.testCommand;
   // Lever targetedTests (0.143.0): a TDD step runs the item's tests and those
   // its changes reach; anything uncertain runs the full suite, said.
-  if (ctx.tuning?.targetedTests && ctx.suiteMode === 'targeted' && command && ctx.targetFrom) {
-    const sel = Speed.selectTargetedTests({ cwd, cfg, from: ctx.targetFrom(), isTest: (f) => isTestFile(f, mainGlobs), lean });
+  if ((ctx.tuning?.targetedTests || ctx.fixRule || ctx.verifyLean) && ctx.suiteMode === 'targeted' && command && ctx.targetFrom) {
+    const sel = Speed.selectTargetedTests({ cwd, cfg, from: ctx.targetFrom(), isTest: (f) => isTestFile(f, mainGlobs), lean, include: ctx.fixRule ? ctx.failingAtStart || [] : [] });
     ctx.onSuiteTargeted?.(sel);
     if (sel.targeted && sel.empty) return { ok: true, code: 0, out: '', ms: 0, skipped: true };
     if (sel.targeted) {
@@ -2998,7 +3044,8 @@ function checkCatalogCriteria(ctx, step, before, after) {
     // verte ; les étapes d'avant ne peuvent pas être jugées sur elle.
     if (ctx.cfg.testCommand && changed.length && !ctx.suiteRedAtStart) {
       for (let i = 0; i < (c.suiteTwice ? 2 : 1); i++) {
-        const t = runTestCommand(ctx, cwd, ctx.cfg.testCommand);
+        // Targeted where the rule says so (stepSuiteRule): the full suite runs after the fact.
+        const t = ctx.suiteMode === 'targeted' && (ctx.fixRule || ctx.verifyLean) ? runSuite(ctx) : runTestCommand(ctx, cwd, ctx.cfg.testCommand);
         if (!t.ok) return fail(suiteFailWhy(`la suite échoue${c.suiteTwice ? ` (passage ${i + 1}/2)` : ''}`, ctx.cfg.testCommand, t), { test: t });
       }
     }
@@ -3679,8 +3726,15 @@ export async function runPipeline(o) {
     if (eff.interface && state.pausedLimit === Interface.GATE_LIMIT) {
       state.interfaceAnswer = { key: eff.interface, text: resumeMessage(o.promptForLog ?? prompt) || '' };
     }
+    // suite_timeout (0.185.2): « allonger le délai » doubles the run's test timeout (×4 at most).
+    if (eff.slowTests) {
+      const from = timeoutFactor(state.testTimeoutFactor);
+      state.testTimeoutFactor = timeoutFactor(from * 2);
+      writeEvent({ type: 'system', subtype: 'pipeline_test_timeout_extended', pipeline: { run }, factor: state.testTimeoutFactor,
+        text: `délai des tests de cette exécution : ×${state.testTimeoutFactor} (${Math.round(testTimeoutMs(cfg) * state.testTimeoutFactor / 60_000)} min), choix fait à la pause` });
+    }
     if (eff.modelDeliver) {
-      state.modelDeliver = { at: new Date().toISOString(), why: String(state.diagnosis?.cause || '').slice(0, 300) };
+      state.modelDeliver ={ at: new Date().toISOString(), why: String(state.diagnosis?.cause || '').slice(0, 300) };
       writeEvent({ type: 'system', subtype: 'pipeline_model_deliver', pipeline: { run }, cause: state.diagnosis?.cause || null,
         text: 'livraison confiée au model pour cette exécution (choix fait à la pause) : il écrit lui-même version, mentions de version, CHANGELOG et commit, avec la consigne précise' });
     }
@@ -3910,6 +3964,7 @@ export async function runPipeline(o) {
   const ctx = { root, projectName, request: state.request || prompt, run, pipeline, kind, mode: state.mode, cwd, cfg, artDir, runDir, base, testEnv, reviewItems: null, testPrint: null, limits,
     item: state.item || null, itemTestBase: state.itemTestBase || null, reviewScope: null, acceptedDefects: state.acceptedDefects || [], deliveryNotes: state.deliveryNotes || [], escalated: !!state.escalated, coveredItems: state.coveredItems || [], deliveryFixes: state.deliveryFixes || [], suiteRedAtStart: !!state.suiteRedAtStart, lastMedia: state.lastMedia || null,
     resumeMessages: state.resumeMessages || [], relaxed: state.relaxed || [],
+    failingAtStart: state.failingAtStart || [], testTimeoutFactor: state.testTimeoutFactor || 1,
     // P9: in a lane, Livrer writes a changelog.d fragment; the integrator assigns the version.
     lane: state.lane?.k >= 1 ? { ...state.lane, dir: cwd, main: project.path, fragment: laneFragmentPath(state.lane.task) } : null };
   // Phase 0 switches, frozen in run.json when the run starts (pipeline-tuning.mjs).
@@ -3924,7 +3979,7 @@ export async function runPipeline(o) {
   ctx.onSuiteTargeted = (sel) => {
     state.targetedRuns = (state.targetedRuns || 0) + 1;
     writeEvent({ type: 'system', subtype: 'pipeline_suite_targeted', pipeline: { run, step: current?.id || ctx.suiteStep || null }, files: sel.files, requirement: sel.requirement, total: sel.total, ...(sel.why ? { why: sel.why } : {}),
-      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''} — suite complète à Livrer` : `suite complète à cette étape : ${sel.why}` });
+      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
   };
   // 0.142.0 (idle-regression.mjs), frozen in run.json at the start: the test
   // command's targeted run never falls back to the full one (done later, while idle).
@@ -4206,7 +4261,7 @@ export async function runPipeline(o) {
     const canAccept = limit === 'review' || (limit === 'items_blocked' && (state.aside || []).some(a => a.limit === 'review'));
     const defects = limit === 'review' ? String(why || '').replace(/^la revue relève encore\s*:\s*/i, '').split(/\s*;\s*/).filter(Boolean) : [];
     return pauseWith({ limit, what: M.what, notice,
-      input: { step, why, testOutput: lastOutput, test: lastTest ? { code: lastTest.code ?? null, timedOut: !!lastTest.timedOut, ms: lastTest.ms || null } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
+      input: { step, why, testOutput: lastOutput, test: lastTest ? { code: lastTest.code ?? null, timedOut: !!lastTest.timedOut, ms: lastTest.ms || null, targeted: !!lastTest.targeted, timeoutFactor: timeoutFactor(state.testTimeoutFactor) } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
         written: limit === 'item_tests' ? value : undefined, defects, codeDelivery,
         aside: (state.aside || []).map(a => ({ group: a.group, limit: a.limit, reason: ASIDE_WORDS[a.limit] || a.limit, why: plainWhy(a.why) })),
         extra: { rounds: value, duration: fmtDur(limits.runMs) } },
@@ -4338,7 +4393,11 @@ export async function runPipeline(o) {
     const n = String(state.steps.length + 1).padStart(2, '0');
     const key = `${n}-${step.id}`;
     // Lever targetedTests: the TDD loop's checks run targeted tests, everything else the full suite.
-    ctx.suiteMode = pipeline === 'dev' && (Speed.TARGET_STEPS.has(step.id) || (step.id === 'livrer' && ctx.tuning?.targetedTests && ctx.idleRegression)) ? 'targeted' : 'full';
+    // Other pipelines (0.185.2, user rule): see stepSuiteRule — a correction step never runs the full suite.
+    const rule = stepSuiteRule({ pipeline, step, tuning: ctx.tuning, idleRegression: !!ctx.idleRegression });
+    ctx.suiteMode = rule.mode;
+    ctx.fixRule = rule.fix;
+    ctx.verifyLean = rule.verifyLean;
     ctx.suiteStep = step.id;
     ctx.stepKey = key;
     // A delivery without version (Rédaction, media): one commit, by the program.
@@ -4550,7 +4609,18 @@ export async function runPipeline(o) {
   // ── Préconditions de Développement : la suite doit être verte au départ ──
   // Incident : une suite déjà rouge reproduit le problème — l'étape « test qui
   // reproduit » est alors sautée (dit), et la correction doit la rendre verte.
-  if (pipeline === 'incident' && state.index === 0 && !resumed && cfg.testCommand && !runSuite(ctx).ok) {
+  // A suite stopped by its timeout with no failing test does NOT reproduce the
+  // problem (run p-20261118T133405-3870a4): it is said, and the reproducing test is written.
+  const incidentStart = pipeline === 'incident' && state.index === 0 && !resumed && cfg.testCommand ? runSuite(ctx) : null;
+  const startOutcome = incidentStart && !incidentStart.ok ? incidentStartOutcome(incidentStart) : null;
+  if (startOutcome?.timedOut) {
+    writeEvent({ type: 'system', subtype: 'pipeline_suite_timeout', pipeline: { run }, ms: incidentStart.ms || null,
+      text: `la suite (${cfg.testCommand}) n’a pas fini dans son délai au départ, sans test en échec : elle ne montre pas le problème ; un test qui le reproduit sera écrit, et les étapes suivantes ne lanceront que des tests ciblés` });
+  }
+  if (startOutcome?.red) {
+    state.failingAtStart = ctx.failingAtStart = failingTestFiles(cwd, cfg, incidentStart.out, incidentStart.code ?? 1);
+    if (state.failingAtStart.length) writeEvent({ type: 'system', subtype: 'pipeline_failing_at_start', pipeline: { run }, files: state.failingAtStart,
+      text: `tests en échec à l’ouverture de l’incident (relancés à chaque correction) : ${state.failingAtStart.join(', ')}` });
     state.suiteRedAtStart = ctx.suiteRedAtStart = true;
     const i = state.plan.indexOf('corriger-rouge');
     if (i >= 0) {

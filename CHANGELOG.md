@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.185.2] - 2026-11-18
+
+User's « oui » (2026-11-18) to the chef's proposal after Incident run p-20261118T133405-3870a4 looped on a project whose full suite (564 tests, ~927 s) outran the 10 min test timeout, with no test failing.
+
+### Fixed
+
+- (server) A correction step never runs a project's full suite (`stepSuiteRule` of the engine). In every pipeline other than the Development (which keeps its `targetedTests` lever), a step judged on the Red, Green, Refactor or Red-Green criterion (Incident « test qui reproduit » and « correction » included) runs targeted tests: the tests that failed when the Incident opened (`run.json.failingAtStart`, read from the runner's report), the changed tests, and those the changes reach; with the idle regression on, a changed file no test reaches no longer forces the full suite. Other steps that require a green suite (Livrer, catalogue checks) run targeted tests when the idle regression is on. The full suite stays after the fact, while the user is idle; the journal says so.
+- (server) An Incident whose start suite only hit its timeout (no failing test named) is no longer taken for « the suite reproduces the problem »: it is said (`system/pipeline_suite_timeout`) and the reproducing test is written.
+- (server) Tests stopped by their timeout with no failing test get their own cause, `suite_timeout` (« suite trop longue ou bloquée »), never a blind « changer d’approche »: « allonger le délai » (doubles the run's test timeout, ×4 at most, `system/pipeline_test_timeout_extended`), recommended when the whole suite ran; « chercher le blocage » (find what does not finish, test by test), recommended when targeted tests timed out or the timeout is already ×4; « relancer l’étape »; « abandonner ». `no_failure` keeps the non-timeout case.
+
 ## [0.185.1] - 2026-11-18
 
 Incident: idle full non-regression red on `navigateur:examine-stopped` (bisect pointed at a docs-only commit: the check was racing the page reload).
@@ -9052,6 +9062,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.185.2]: ./
 [0.185.1]: ./
 [0.185.0]: ./
 [0.184.0]: ./

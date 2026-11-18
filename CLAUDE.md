@@ -4654,6 +4654,24 @@ arrière-plan » (plainte : « C'est exessivement long pour juste rajouter des f
   celle de l'inactivité.
 - Mesures : `CHANGELOG.md` 0.185.0. Recette : `_test_express_delivery.mjs`.
 
+## Une étape de correction ne lance jamais la suite complète (0.185.2)
+
+« oui » de l'utilisateur (2026-11-18) après l'Incident p-20261118T133405-3870a4 (suite
+complète de ~15 min, délai de 10 min, aucun test en échec, boucle).
+
+- `stepSuiteRule` (`pipeline-engine.mjs`, pur) : hors Développement (qui garde son levier
+  `targetedTests`), une étape au critère rouge / vert / refactor / rouge-vert lance les tests
+  ciblés (tests en échec à l'ouverture de l'Incident, `run.json.failingAtStart` lu dans le
+  rapport du lanceur, `Speed.failingTestFiles` ; tests modifiés ; tests que les changements
+  atteignent) ; Livrer et les contrôles du catalogue aussi quand la non-régression a
+  posteriori est allumée. Complète seulement si le ciblage est impossible ET sans inactivité.
+- Départ d'un Incident arrêté au délai sans échec nommé (`incidentStartOutcome`) : ne
+  « reproduit » pas le problème, le test qui le reproduit est écrit.
+- Délai dépassé sans échec : cause `suite_timeout` (`pause-diagnosis.mjs`), choix « allonger
+  le délai » (effet `slowTests`, `run.json.testTimeoutFactor`, ×4 au plus), « chercher le
+  blocage », « relancer l'étape », « abandonner » ; jamais « changer d'approche ».
+- Redémarrage inutile (moteur). Recette : `_test_fix_steps_targeted.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

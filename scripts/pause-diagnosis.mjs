@@ -69,7 +69,8 @@ export const CAUSE_KINDS = Object.freeze({
   no_test: 'aucun test n’a été écrit ni modifié',
   test_wrong: 'le test lui-même est en erreur (syntaxe, nom inconnu), pas le code testé',
   code_wrong: 'le code ne fait pas encore passer le test (assertion en échec)',
-  no_failure: 'la suite de tests s’arrête en erreur sans nommer aucun test en échec (délai dépassé, processus arrêté, sortie sans échec)',
+  no_failure: 'la suite de tests s’arrête en erreur sans nommer aucun test en échec (processus arrêté, sortie sans échec)',
+  suite_timeout: 'les tests n’ont pas fini dans leur délai, sans aucun test en échec : suite trop longue ou bloquée',
   no_change: 'l’étape n’a modifié aucun fichier',
   missing_sections: 'le compte rendu de l’étape n’a pas les sections exigées',
   scope_violation: 'l’étape a modifié des fichiers qu’elle n’a pas le droit de toucher',
@@ -379,9 +380,14 @@ export function diagnosePause(input = {}) {
       const timedOut = !!ts.timedOut || (ts.code === null && /code null/.test(motif));
       const mins = ts.ms ? ` (arrêtée après ${Math.round(ts.ms / 60_000)} min)` : '';
       ev.push({ source: 'sortie des tests', text: timedOut ? 'délai dépassé, aucun test en échec dans la sortie' : `aucun test en échec dans la sortie${t.reason ? ` (${t.reason})` : ''}` });
-      return withRepeat(out('no_failure', timedOut
-        ? `La suite de tests n’a pas fini dans son délai${mins} : elle a été arrêtée sans qu’aucun test soit en échec dans sa sortie. Il n’y a donc pas d’échec précis à corriger ; ce qu’il faut trouver, c’est pourquoi elle ne se termine pas (un test qui ne finit pas, un processus ou un serveur resté ouvert, une suite devenue trop lente).`
-        : `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.`,
+      // 0.185.2 (run p-20261118T133405-3870a4): a timeout without failure is its own cause — the
+      // suite is too long or stuck; nothing to « fix », and never a blind change of approach.
+      if (timedOut) {
+        const scope = ts.targeted ? 'les tests ciblés de l’étape' : 'la suite de tests';
+        return withRepeat(out('suite_timeout', `${cap(scope)} n’${ts.targeted ? 'ont' : 'a'} pas fini dans le délai${mins} : arrêté${ts.targeted ? 's' : 'e'} sans qu’aucun test soit en échec dans la sortie. Il n’y a donc pas d’échec précis à corriger : ${ts.targeted ? 'un test qui ne se termine pas, ou un processus resté ouvert' : 'la suite est trop longue pour ce délai, ou un test ne se termine pas'} — c’est ce qu’il faut trouver, pas « faire passer » un test.`,
+          { failure: null, timedOut: true, targeted: !!ts.targeted, timeoutFactor: ts.timeoutFactor || 1 }), input);
+      }
+      return withRepeat(out('no_failure', `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.`,
       { failure: null, timedOut }), input);
     }
     if (input.limit === 'green' || /la suite échoue encore/i.test(motif)) return withRepeat(out('code_wrong', `Le code ne fait pas encore passer le test${input.item?.text ? ` « ${clean(input.item.text, 80)} »` : ''} : ${t.line || 'la suite reste rouge'}.`, { failure: t.line }), input);
@@ -468,7 +474,7 @@ export const OPTION_KEYS = Object.freeze({
   'compléter le compte rendu': 'resume', 'respecter le périmètre': 'resume', 'corriger le format': 'resume',
   'réparer': 'resume', 'réparé': 'resume', 'confier au model': 'resume', 'reconnecté': 'resume', 'relancer après correction': 'resume', 'garder les doutes': 'resume',
   'reprendre les items': 'resume', 'écarter l’item': 'resume', 'relancer l’étape': 'resume', 'refaire le commit': 'resume',
-  'autoriser': 'resume', 'relancer l’opération': 'resume',
+  'autoriser': 'resume', 'relancer l’opération': 'resume', 'allonger le délai': 'resume', 'chercher le blocage': 'resume',
   'valider le plan': 'resume', 'corriger le plan': 'resume', 'valider le montage': 'resume', 'corriger le montage': 'resume',
   'valider la maquette': 'resume', 'corriger la maquette': 'resume', 'décider à ma place': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
@@ -539,6 +545,19 @@ export function smartMenu(d, ctx = {}) {
       if (d.repeated) approach('repartir de l’écart exact (valeur attendue contre valeur obtenue), écrire dans l’artefact l’hypothèse de cause AVANT de modifier, et ne modifier que la fonction en cause.');
       rec = d.repeated ? ['changer d’approche', 'la même correction a échoué à chaque essai : la refaire échouerait encore.'] : ['corriger le code', 'l’échec est précis : le donner tel quel à l’étape agit sur la cause.'];
       break;
+    case 'suite_timeout': {
+      // Nothing failed: the suite is too long or stuck. Never a blind « changer d’approche »;
+      // the options act on the timeout itself, or look for what does not finish.
+      const f = Number.isInteger(d.timeoutFactor) && d.timeoutFactor >= 1 ? d.timeoutFactor : 1;
+      if (f < 4) add('allonger le délai', `je relance « ${step} » avec le délai des tests ${f > 1 ? `porté de ×${f} à ×${Math.min(4, f * 2)}` : 'doublé'} pour cette exécution seulement : utile si les tests sont seulement plus longs que le délai, sans rien bloquer.`, { slowTests: true });
+      add('chercher le blocage', `je relance « ${step} » avec la consigne de trouver d’abord ce qui ne se termine pas (test par test, chacun avec un délai), de l’écrire dans l’artefact, puis de corriger cette cause seulement.`,
+        { message: `TESTS ARRÊTÉS À LEUR DÉLAI, SANS ÉCHEC (décision prise à la pause, cause : ${d.cause}) — aucun test n’est en échec : ne modifie pas le code pour « faire passer » un test. Lance les tests concernés un par un, chacun avec un délai court, pour trouver celui qui ne se termine pas (ou le processus, le serveur, le minuteur resté ouvert) ; écris-le dans l’artefact AVANT de modifier, puis corrige cette cause seulement.` });
+      add('relancer l’étape', `je relance « ${step} » telle quelle : utile seulement si la machine était chargée pendant le passage des tests.`);
+      rec = d.targeted || f >= 4
+        ? ['chercher le blocage', d.targeted ? 'même les tests ciblés de l’étape n’ont pas fini : un test ou un processus ne se termine pas, allonger le délai n’y changerait rien.' : 'le délai a déjà été allongé au maximum : il faut trouver ce qui ne se termine pas.']
+        : ['allonger le délai', 'aucun test n’est en échec et la suite entière a été lancée : elle est trop longue pour ce délai ; l’allonger pour cette exécution débloque l’étape sans rien changer au code (la suite complète reste vérifiée a posteriori).'];
+      break;
+    }
     case 'no_failure':
       // No failing test to hand over: the step is told so, never given a passing line as its target.
       add('changer d’approche', `je relance « ${step} » en lui disant qu’aucun test n’est en échec dans la sortie${d.timedOut ? ' (la suite a été arrêtée à son délai)' : ''} : elle lance d’abord elle-même la suite, ${d.timedOut ? 'repère le test qui ne se termine pas (ou ce qui reste ouvert)' : 'établit pourquoi la commande échoue'}, l’écrit dans l’artefact, puis corrige cette cause.`,

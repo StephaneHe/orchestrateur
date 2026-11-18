@@ -32,6 +32,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { countTestCases } from './item-tests.mjs';
 import { attachedCase } from './item-review.mjs';
+import { parseTestOutput } from './test-failures.mjs';
 
 function git(cwd, args, opts = {}) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
@@ -230,12 +231,32 @@ export function readersOf(tests, texts, files) {
  * A changed code file reached by no test, or no known command ⇒ the full suite.
  * → {targeted:true, command, files, reasons, requirement, total} | {targeted:false, why}
  */
-export function selectTargetedTests({ cwd, cfg, from, isTest, lean = false }) {
-  return selectForChanged({ cwd, cfg, changed: changedSince(cwd, from), isTest, lean });
+export function selectTargetedTests({ cwd, cfg, from, isTest, lean = false, include = [] }) {
+  return selectForChanged({ cwd, cfg, changed: changedSince(cwd, from), isTest, lean, include });
 }
+
+/**
+ * Test files a failing run names (pure): the file a failed test reports, or the
+ * file that declares a failed test's title. Read from the runner's report, never guessed.
+ */
+export function failingTestFiles(tests, texts, out, code = 1) {
+  const f = parseTestOutput(out, { code });
+  if (f.kind !== 'tests') return [];
+  const hit = new Set();
+  for (const t of f.failed) {
+    const file = t.file ? posix(t.file).replace(/^file:\/+/, '').replace(/:\d+(?::\d+)?$/, '') : '';
+    for (const x of tests) {
+      if (file && (file === x || file.endsWith(`/${x}`))) hit.add(x);
+      else if (t.name && t.name.length >= 3 && (texts.get(x) || '').includes(t.name)) hit.add(x);
+    }
+  }
+  return [...hit].sort();
+}
+
 /** Same selection for a given list of changed files (the bench reads them from real commits, read-only).
- *  `others`: changed files outside this zone, searched only for the tests that read them. */
-export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean = false, others = [] }) {
+ *  `others`: changed files outside this zone, searched only for the tests that read them.
+ *  `include`: test files that always run (the tests that failed when an Incident opened). */
+export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean = false, others = [], include = [] }) {
   // Files of a declared area are tested by that area's own command, never by the main suite
   // (but a main test that reads one of them still runs).
   if (Array.isArray(cfg.areas) && cfg.areas.length) {
@@ -247,6 +268,7 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   const sources = changed.filter(f => !isTest(f) && !isNeutral(f, cfg));
   const reasons = new Map();
   const add = (t, why) => { if (!reasons.has(t)) reasons.set(t, why); };
+  for (const f of include) if (tests.includes(f)) add(f, 'test en échec à l’ouverture de l’incident');
   for (const f of changed) if (tests.includes(f)) add(f, 'test de l’item (modifié)');
   const cache = new Map();
   const texts = readTexts(cwd, tests);

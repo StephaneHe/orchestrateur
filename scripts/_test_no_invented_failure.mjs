@@ -16,8 +16,10 @@
 // aucun, il doit le dire au lieu d'inventer une cible ».
 //
 // Protected (user requirement, never weakened without the user's agreement):
-//   1. replay of the real output: no failure read, cause « no_failure » (timeout
-//      said), no ✔ line anywhere in the cause, the menu or the step's reason;
+//   1. replay of the real output: no failure read, no ✔ line anywhere in the
+//      cause, the menu or the step's reason; timeout said — since 0.185.2 (user's
+//      « oui », 2026-11-18) its own cause « suite_timeout », never a blind
+//      « changer d’approche » (see _test_fix_steps_targeted.mjs);
 //   2. real node --test output (spec and TAP reporters, a passing test AFTER the
 //      failing one): the failing test, with expected and actual;
 //   3. other formats (pytest, unittest, jest-like, bare AssertionError): a real
@@ -64,17 +66,17 @@ section('1. Rejeu du cas réel : suite arrêtée au délai, que des tests réuss
   ok(why.startsWith('la suite échoue encore (npm test, code null'), 'le motif garde son début (lu par le diagnostic)', why);
   for (const limit of ['green', 'criteria']) {
     const d = diagnosePause({ limit, step: STEP, why, testOutput: REAL_OUT, test: { code: null, timedOut: true, ms: 600_306 }, attempts: [why, why] });
-    ok(d.kind === 'no_failure' && d.timedOut === true, `${limit} : cause « aucun échec nommé », délai dépassé (${d.kind})`, d);
+    ok(d.kind === 'suite_timeout' && d.timedOut === true, `${limit} : cause « délai dépassé sans échec », distincte (${d.kind})`, d);
     ok(!PASSED.test(d.cause) && !/on her phone/.test(d.cause), `${limit} : la cause ne cite aucun test réussi`, d.cause);
     ok(/pas d’échec précis à corriger/.test(d.cause) && /ne se termine pas/.test(d.cause), `${limit} : la cause dit qu’il n’y a pas de cible et quoi chercher`, d.cause);
     ok(!d.failure, `${limit} : aucun « échec exact » transmis`, d.failure);
     const menu = fixMenu(d, smartMenu(d, { step: STEP }));
     const problems = checkMenu(d, menu);
     ok(!problems.length, `${limit} : menu conforme aux règles`, problems);
-    ok(menu.recommend?.key === 'changer d’approche', `${limit} : « changer d’approche » recommandé (${menu.recommend?.key})`, menu);
+    ok(!menu.options.some(o => o.key === 'changer d’approche'), `${limit} : pas de « changer d’approche » à l’aveugle (${menu.options.map(o => o.key).join(', ')})`, menu);
     ok(!menu.options.some(o => o.key === 'corriger le code' || o.key === 'continuer'), `${limit} : ni « corriger le code » ni « continuer »`, menu.options.map(o => o.key));
-    const msg = menu.options.find(o => o.key === 'changer d’approche')?.effect?.message || '';
-    ok(/AUCUN ÉCHEC PRÉCIS/.test(msg) && !PASSED.test(msg), `${limit} : la consigne de reprise dit qu’aucun test n’est nommé, sans ligne ✔`, msg);
+    const msg = menu.options.find(o => o.key === 'chercher le blocage')?.effect?.message || '';
+    ok(/SANS ÉCHEC/.test(msg) && /aucun test n’est en échec/.test(msg) && !PASSED.test(msg), `${limit} : la consigne de reprise dit qu’aucun test n’est en échec, sans ligne ✔`, msg);
   }
   // Same output, the suite ended (no timeout): the cause says so, still no target.
   const d2 = diagnosePause({ limit: 'green', step: STEP, why: 'la suite échoue encore (npm test, code 1) :', testOutput: REAL_OUT, test: { code: 1, timedOut: false } });
