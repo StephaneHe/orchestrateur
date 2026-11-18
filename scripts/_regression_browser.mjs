@@ -1125,6 +1125,30 @@ export async function browserChecks(sb, t) {
       assert(r.s2 === 'live' && r.s3 === 'unread', `fin manquée : ${r.s2} → ${r.s3}`);
       return JSON.stringify(r);
     });
+    await check(B, 'snapshot-stopped', 'Arrêt par le chef manqué par le flux (page rechargée, coupure) : le relevé /api/pupitre affiche « Arrêté par le chef » et son motif, jamais « Échec »', async () => {
+      if (!(await page.evaluate(() => !!window.TurnCore?.snapshotState))) NA('règle absente de cet état du code');
+      const r = await page.evaluate(() => {
+        const m = App.musicians.get('alpha');
+        const saved = { state: m.state, stopped: m.stopped, turnStartMs: m.turnStartMs, heldState: m.heldState, snap: App.pupitreSnapshot };
+        const stop = { by: 'chef', reason: 'boucle sans progrès (relevé)' };
+        const row = (state, stopped) => ({ ...(saved.snap?.fleet || []).find(x => x.name === 'alpha'), name: 'alpha', state, stopped, lingering: null, lanes: [], lastTurnStartAt: m.turnStartMs });
+        const apply = (state, stopped) => { App.pupitreSnapshot = { ...(saved.snap || {}), fleet: [row(state, stopped)] }; App.applyPupitreToCards(); };
+        const rail = () => document.querySelector('#rail-body .rail-row[data-name="alpha"]');
+        m.setState('idle'); m.stopped = null; m._snapStreak = 0; m._snapDisagree = null;
+        apply('error', stop); apply('error', stop);
+        const el = rail();
+        const out = { state: m.state, stopped: m.stopped, attr: el?.getAttribute('data-stopped') || null, text: el?.textContent.replace(/\s+/g, ' ').trim() || '' };
+        apply('live', null); apply('live', null);
+        out.afterLive = m.stopped;
+        m._snapStreak = 0; m._snapDisagree = null; m.heldState = saved.heldState; m.turnStartMs = saved.turnStartMs; m.stopped = saved.stopped;
+        App.pupitreSnapshot = saved.snap; m.setState(saved.state); App.applyPupitreToCards();
+        return out;
+      });
+      assert(r.state === 'error' && r.stopped?.reason === 'boucle sans progrès (relevé)', `arrêt non repris du relevé : ${JSON.stringify(r)}`);
+      assert(r.attr === '1' && /Arrêté par le chef/.test(r.text) && !/Échec/.test(r.text), `cadre : ${r.text}`);
+      assert(r.afterLive === null, 'arrêt gardé après un nouveau tour');
+      return r.text;
+    });
     await check(B, 'dive', 'Volet musicien : ouverture depuis le rail, onglets, retour', async () => {
       if (!(await visible(page, '.rail-row[data-name="alpha"]'))) await page.click('[data-fold="all"]');
       await page.locator('.rail-row[data-name="alpha"]').first().click();

@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.185.1] - 2026-11-18
+
+Incident: idle full non-regression red on `navigateur:examine-stopped` (bisect pointed at a docs-only commit: the check was racing the page reload).
+
+### Fixed
+
+- (server) A conductor stop missed by the live stream (page just reloaded, stream gap) was shown as « Échec » forever: the `/api/pupitre` snapshot (0.135.0) adopted the `error` state but not its `stopped` info. `applyPupitreToCards` now takes `stopped` from the snapshot row when it adopts `error`, and clears it when it adopts any other state. New browser check `snapshot-stopped`.
+
 ## [0.185.0] - 2026-11-17
 
 User agreement (2026-11-17), « oui », to the proposal « une voie express pour les petites modifications : seulement les tests des fichiers touchés, quelques minutes, puis la production immédiatement. La vérification large passerait ensuite, en arrière-plan ». Original complaint: « C'est exessivement long pour juste rajouter des fichiers à accepter. Ce n'est pas acceptable du tout ».
@@ -9044,6 +9052,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.185.1]: ./
 [0.185.0]: ./
 [0.184.0]: ./
 [0.183.0]: ./

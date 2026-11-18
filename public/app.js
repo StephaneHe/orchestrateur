@@ -3650,7 +3650,9 @@ const App = {
       if (window.TurnCore.snapshotState && r.state && r.state !== m.state) {
         const streak = m._snapDisagree === r.state ? (m._snapStreak || 0) : 0;
         const adopt = window.TurnCore.snapshotState(m.state, r.state, streak, newerTurn);
-        if (adopt) { m.heldState = null; m.setState(adopt); m._snapDisagree = null; m._snapStreak = 0; }
+        // A missed conductor stop must read « Arrêté par le chef », not « Échec »:
+        // the snapshot row carries `stopped` (only when its state is error).
+        if (adopt) { m.heldState = null; m.stopped = adopt === "error" ? (r.stopped || null) : null; m.setState(adopt); m._snapDisagree = null; m._snapStreak = 0; }
         else { m._snapStreak = streak + 1; m._snapDisagree = r.state; }
       } else { m._snapDisagree = null; m._snapStreak = 0; }
     }
