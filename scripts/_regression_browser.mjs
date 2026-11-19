@@ -1778,6 +1778,42 @@ export async function browserChecks(sb, t) {
         await page.evaluate(() => { App.setChatFilter(''); App.chat = window.__chatBackup || []; App.renderChat(); });
       }
     });
+    // 0.188.0 — « Je ne pense pas que je devrais voir ce genre de message ([ALERTE n=1] ...) ».
+    await check(B, 'chef-thread-supervision', 'Fil du chef en direct : une alerte du serveur devient une ligne « supervision » repliée (jamais une bulle « vous ») ; la réponse « rien à faire » du chef reste rangée dedans ; un vrai message de l’utilisateur reste une bulle « vous »', async () => {
+      if (!(await page.evaluate(() => !!window.TurnCore?.machinePrompt))) NA('lignes de supervision absentes de cet état du code');
+      await setHash(page, '#/');
+      await page.evaluate(() => {
+        window.__supBackup = App.chat;
+        App.chat = [];
+        const chef = { lastAssistantText: '', markRead() {}, lastTurnUsage: null, lastLang: null };
+        const at = new Date().toISOString();
+        App.onConductorEvent(chef, { type: 'user_prompt', source: 'supervision', timestamp: at,
+          text: '[ALERTE n=1]\nLe serveur signale un événement.\n\n1. ✕ Non-régression terminée KO — kappa · recette-sup' });
+        App.onConductorEvent(chef, { type: 'system', subtype: 'init' });
+        chef.lastAssistantText = 'Noté : kappa est en tour, rien à faire (recette-sup).';
+        App.onConductorEvent(chef, { type: 'result' });
+        App.onConductorEvent(chef, { type: 'user_prompt', text: 'Message tapé recette-sup', timestamp: at });
+        chef.lastAssistantText = 'Réponse à l’utilisateur recette-sup.';
+        App.onConductorEvent(chef, { type: 'result' });
+      });
+      try {
+        assert(await until(async () => (await page.locator('#cv-scroll .cv-supervision').count()) === 1, 5000), 'ligne de supervision absente');
+        const users = await page.locator('#cv-scroll .cv-bubble.is-user').allTextContents();
+        assert(!users.some(t => /ALERTE/.test(t)), `alerte rendue comme message de l’utilisateur : ${users.join(' | ').slice(0, 200)}`);
+        assert(users.some(t => /Message tapé recette-sup/.test(t)), 'vrai message de l’utilisateur absent');
+        const chefTxt = (await page.locator('#cv-scroll .cv-bubble.is-conductor').allTextContents()).join(' | ');
+        assert(!/rien à faire/.test(chefTxt), 'réponse « rien à faire » affichée comme bulle du chef');
+        assert(/Réponse à l’utilisateur recette-sup/.test(chefTxt), 'réponse à l’utilisateur absente');
+        const sup = page.locator('#cv-scroll .cv-supervision');
+        assert(!(await sup.evaluate(el => el.open)), 'ligne de supervision dépliée par défaut');
+        assert(/supervision · alerte/.test(await sup.locator('summary').textContent()), 'libellé « supervision · alerte » absent');
+        await sup.locator('summary').click();
+        assert(/rien à faire \(recette-sup\)/.test(await sup.locator('.cv-sup-reply').textContent()), 'réponse rangée absente du détail');
+        return 'alerte repliée, réponse rangée, message de l’utilisateur et réponse affichés';
+      } finally {
+        await page.evaluate(() => { App.chat = window.__supBackup || []; App._openSupervision = null; App.renderChat(); });
+      }
+    });
     // User request 2026-11-15: « Orchestrateur : répondre doit être en-dessous des messages ».
     const replyBelow = async (pg, tag) => {
       await setHash(pg, '#/');
@@ -2661,7 +2697,7 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
       if (!(await until(async () => (await page.locator('#models .mr-reco-box').count()) > 0, 6000))) NA('suggestions absentes de cet état du code');
       const box = await page.textContent('#models .mr-reco-box');
-      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136|132 cases sur 132|138 cases sur 138)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
+      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136|132 cases sur 132|138 cases sur 138|139 cases sur 139)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
       // Sur CHAQUE pipeline, chaque étape et chaque variante a son bloc de suggestion.
       const tabs = await page.$$eval('#models .mr-tab', ts => ts.map(t => t.dataset.pipeline));
       let seen = 0;
@@ -2673,7 +2709,7 @@ export async function browserChecks(sb, t) {
         assert(r.length && !bad.length, `${id} : bloc absent ou incomplet pour ${bad.join(', ')}`);
         seen += r.length;
       }
-      assert(seen === 138 || seen === 132 || seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 138 (132 avant l’interface, 136 avant les « Outil » du 2026-11-09, 130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
+      assert(seen === 139 || seen === 138 || seen === 132 || seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 139 (138 avant le second chercheur, 132 avant l’interface, 136 avant les « Outil » du 2026-11-09, 130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
       await page.click('#models .mr-tab[data-pipeline="discussion"]');
       assert(await page.locator('#models .mr-panel .mr-reco-und').count() > 0, '« non tranché » non signalé (Discussion)');
       await page.click('#models .mr-tab[data-pipeline="dev"]');

@@ -1037,6 +1037,7 @@ const App = {
   // v0.21.0 — état du tour chef courant pour les lignes de mission et le point.
   _currentMissions: null,     // entrée `{role:"missions"}` du tour en cours
   _wakeObservedAt: 0,         // réveil OBSERVÉ (jamais affiché) → prochain tour = point
+  _openSupervision: null,     // 0.188.0 — message de supervision qui a ouvert le tour du chef
   _turnIsReport: false,       // le tour courant est un « point sur les résultats »
   _lastTurnStartTs: 0,        // début du dernier tour chef (frontière des paniers)
   // Results received since the last chef turn started → rendered as the next
@@ -1310,6 +1311,14 @@ const App = {
           // 0.182.4 — musicians this message concerns (« Messages de » filter).
           ...(Array.isArray(m.projects) ? { projects: m.projects } : {}),
         };
+        // 0.188.0 — a server → chef message: a folded supervision line, with
+        // the chef's reply inside when the server folded it there.
+        if (m.machine && e.role === "user") {
+          flush(e.ts);
+          if (!m.machine.reply) { inTurn = true; currentTaking = sinceChefTurn; sinceChefTurn = []; }
+          built.push(this._supervisionEntry(m.machine, e.text, e.ts, e.projects));
+          continue;
+        }
         // A source-less "[musician] Tour terminé…" is a relayed callback, not a
         // user message — reclassify so it's never shown as the user.
         if (e.role === "user" && !e.source) {
@@ -2048,6 +2057,18 @@ const App = {
    *  reconciler can diff it; interactions are handled by delegation. */
   _conductorBubbleHtml(b, idx) {
     const tsChip = b.ts ? `<span class="cv-ts">${esc(fmtChatTs(b.ts))}</span>` : "";
+    // 0.188.0 — a server → chef message (alert, musician question, pause
+    // notice): one discreet folded line, never a « vous » bubble. The chef's
+    // reply stays inside when it holds nothing for the user.
+    if (b.role === "supervision") {
+      const reply = b.reply
+        ? `<div class="cv-sup-reply"><div class="cv-sup-reply-head">réponse du chef</div><div class="md">${mdToHtml(b.reply)}</div></div>`
+        : "";
+      return `<details class="cv-supervision" data-idx="${idx}" data-kind="${esc(b.kind || "supervision")}">
+          <summary><span class="cv-sup-tag">⚙ supervision · ${esc(b.label || b.kind || "")}</span> <span class="cv-sup-sum">${esc(b.summary || "")}</span>${b.reply ? ` <span class="cv-sup-note">· réponse rangée</span>` : ""}${tsChip}</summary>
+          <div class="cv-sup-body"><pre class="cv-sup-text">${esc(b.text || "")}</pre>${reply}</div>
+        </details>`;
+    }
     if (b.role === "user") {
       const replyQuote = b.replyingTo
         ? `<div class="cv-body-reply-quote">↩ ${esc(String(b.replyingTo).replace(/\s+/g, " ").slice(0, 140))}${b.replyingTo.length > 140 ? "…" : ""}</div>`
@@ -2557,6 +2578,16 @@ const App = {
    *  assistant-text events emitted by the conductor between the user's
    *  prompt and its final `result` — surfacing why a dispatch took its
    *  time. Closed (frozen) when the turn emits `result`. */
+  /** 0.188.0 — the folded thread line of a server → chef message. */
+  _supervisionEntry(machine, text, ts, projects) {
+    return {
+      role: "supervision", kind: machine.kind, label: machine.label, summary: machine.summary,
+      text: String(text || ""), ts,
+      ...(machine.reply ? { reply: machine.reply } : {}),
+      ...(Array.isArray(projects) ? { projects } : {}),
+    };
+  },
+
   _ensureReflection() {
     const last = this.chat[this.chat.length - 1];
     if (last && last.role === "reflection" && !last.closed) return last;
@@ -2747,9 +2778,21 @@ const App = {
       return;
     }
     if (raw?.type === "user_prompt") {
+      // 0.188.0 — a server → chef message is never rendered as the user's.
+      const machine = window.TurnCore?.machinePrompt?.(raw);
+      if (machine) {
+        if (machine.kind === "reveil") { this._wakeObservedAt = Date.now(); return; }
+        const entry = this._supervisionEntry(machine, String(raw.text || "").trim(), Date.parse(raw.timestamp) || Date.now());
+        this.chat.push(entry);
+        if (this.chat.length > CHAT_MAX) this.chat.splice(0, this.chat.length - CHAT_MAX);
+        this._openSupervision = entry;
+        this.renderChat();
+        return;
+      }
       const txt = stripReplyPrefixes(String(raw.text || "")).trim();
       if (txt) {
         let source = raw.source || null;
+        if (!source) this._openSupervision = null;   // the user opened this turn
         // A source-less "[musician] Tour terminé…" is a relayed musician
         // callback, NOT a user message — attribute it to that musician.
         if (!source) {
@@ -2853,7 +2896,8 @@ const App = {
       // A real chef turn is starting. claude -p emits system/init even when the
       // dispatch was launched with --source (whose user_prompt carries a source
       // and therefore did NOT arm above) — so this is the reliable arm point.
-      this._armConductorWait();
+      // A turn opened by a supervision message (0.188.0) is not awaited by the user.
+      if (!this._openSupervision) this._armConductorWait();
       // Everything that came back since the previous chef turn is what THIS turn
       // is answering about — show it as the turn's header.
       this._currentTurnTaking = this._resultsSinceChefTurn.splice(0);
@@ -2869,7 +2913,7 @@ const App = {
       // Chef finished — clear the waiting flag regardless of success/error.
       this._awaitingConductorResponse = false;
       this._awaitingSince = 0;
-      const txt = (musician.lastAssistantText || "").trim();
+      let txt = (musician.lastAssistantText || "").trim();
       // Close the last still-open reflection (search BACKWARDS — a musician
       // callback may have been pushed after it, so it isn't always the tail) and
       // drop any reflection text event equal to the final answer. The chef's
@@ -2884,7 +2928,20 @@ const App = {
         if (txt) e.events = e.events.filter(ev => !(ev.kind === "text" && (ev.text || "").trim() === txt));
         break;
       }
-      if (!txt) { this._endChefTurn(); return this.renderChat(); }
+      if (!txt) { this._openSupervision = null; this._endChefTurn(); return this.renderChat(); }
+      // 0.188.0 — reply to an alert-like supervision message: folded with it,
+      // its reflection too, unless it holds news for the user.
+      const sup = this._openSupervision;
+      this._openSupervision = null;
+      if (sup && !window.TurnCore?.chefReplyShown?.(txt, { kind: sup.kind, launched: !!this._currentMissions })) {
+        sup.reply = txt;
+        const at = this.chat.indexOf(sup);
+        if (at !== -1) this.chat = this.chat.filter((e, i) => i <= at || e.role !== "reflection");
+        musician.markRead();
+        this._endChefTurn();
+        return this.renderChat();
+      }
+      if (sup) txt = window.TurnCore.stripForUserMark(txt);
       const last = this.chat[this.chat.length - 1];
       const usage = musician.lastTurnUsage;
       if (last && last.role === "conductor" && last.text.trim() === txt) {

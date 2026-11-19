@@ -74,6 +74,8 @@
         return (tagged(entry, name) ?? (sourceIs(entry.source, name) || textNamesMusician(entry.text, name))) ? entry : null;
       case "conductor":
         return (tagged(entry, name) ?? (entry.taking || []).some(t => sourceIs(t && t.source, name))) ? entry : null;
+      case "supervision":
+        return tagged(entry, name) ? entry : null;
       default:
         return null;
     }
@@ -131,6 +133,8 @@
       }
       if (e.role === "user" || e.role === "conductor") return tag(e, e.role, e.text);
       if (e.role === "question") return tag(e, "callback", e.text);
+      // A supervision line is a server `user` entry carrying `machine` (0.188.0).
+      if (e.role === "supervision") return tag(e, "user", e.text);
       return e;
     });
     return changed ? out : null;

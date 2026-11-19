@@ -20,6 +20,7 @@ import com.orchestrateur.data.Musician
 import com.orchestrateur.data.PipelineChoice
 import com.orchestrateur.data.RawEvent
 import com.orchestrateur.data.State
+import com.orchestrateur.data.SupervisionRule
 import com.orchestrateur.data.toolArgPreview
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonObject
@@ -557,6 +558,8 @@ class FleetViewModel(
     private var lastTurnStartTs: Long = 0L
     private var wakeObservedAt: Long = 0L
     private var turnIsReport = false
+    /** 0.188.0 — the supervision message (and its kind) that opened the chef turn. */
+    private var openSupervision: Pair<ChatMsg, String>? = null
 
     /** Projets dispatchés par une commande Bash du chef (nom validé). */
     fun extractDispatches(command: String?): List<String> {
@@ -705,6 +708,18 @@ class FleetViewModel(
                 val txt = raw.text?.trim().orEmpty()
                 if (txt.isEmpty() && raw.attachmentPaths.isNullOrEmpty()) return
                 val source = raw.source
+                // 0.188.0 — a server → chef message is never the user's: one folded line.
+                val supKind = SupervisionRule.kindOf(txt, source)
+                if (supKind != null && supKind != "reveil") {
+                    val fold = ChatFoldRule.forUser(txt)?.let { ChatFoldRule.forSupervision(it.type, it.summary, txt) }
+                        ?: ChatFoldRule.forSupervision(null, null, txt)
+                    val msg = ChatMsg(ChatMsg.Role.user, txt, fold = fold)
+                    chat.add(msg)
+                    openSupervision = msg to supKind
+                    chefTurnOpen = true
+                    return
+                }
+                if (source == null) openSupervision = null
                 val last = chat.lastOrNull()
                 // Strip Android reply-quote prefix ("> [chef|moi] ...\n\n") before
                 // comparing so the local echo is recognised even when a reply was sent.
@@ -771,8 +786,26 @@ class FleetViewModel(
                 while (chat.size > CHAT_MAX) chat.removeAt(0)
             }
             "result" -> {
-                val txt = m.lastAssistantText.trim()
+                var txt = m.lastAssistantText.trim()
+                val sup = openSupervision
+                openSupervision = null
                 if (txt.isEmpty()) { endChefTurn(); return }
+                // 0.188.0 — reply to an alert-like supervision message: folded
+                // into it (its mid-turn activity too) unless it holds news for the user.
+                if (sup != null) {
+                    val launched = currentMissionsIdx >= 0
+                    if (!SupervisionRule.replyShown(txt, sup.second, launched)) {
+                        val at = chat.indexOfFirst { it.id == sup.first.id }
+                        if (at >= 0) {
+                            val old = chat[at]
+                            val fold = old.fold?.let { it.copy(summary = it.summary + " · réponse rangée") }
+                            chat[at] = old.copy(text = ChatFoldRule.supervisionText(old.text, txt), fold = fold)
+                            for (i in chat.size - 1 downTo at + 1) if (chat[i].role == ChatMsg.Role.activity) chat.removeAt(i)
+                        }
+                        endChefTurn(); return
+                    }
+                    txt = SupervisionRule.stripMark(txt)
+                }
                 // The final synthesis also arrived as an assistant `text` activity —
                 // drop that trailing activity so it shows once, as the conductor bubble.
                 val tail = chat.lastOrNull()

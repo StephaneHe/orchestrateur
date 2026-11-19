@@ -46,6 +46,17 @@ object ChatHistoryRule {
         for (e in entries) {
             val txt = e.text.orEmpty()
             when {
+                // Server → chef message (0.188.0): one folded line, never the user's.
+                e.machine != null && e.role == "user" -> {
+                    flush()
+                    val reply = e.machine.reply
+                    if (reply.isNullOrBlank()) { inTurn = true; taking = sinceChefTurn; sinceChefTurn = emptyList() }
+                    built.add(ChatMsg(
+                        ChatMsg.Role.user, ChatFoldRule.supervisionText(txt, reply), ts = e.ts,
+                        fold = ChatFoldRule.forSupervision(e.machine.label, e.machine.summary, txt, reply),
+                        projects = e.projects,
+                    ))
+                }
                 e.source != null -> {
                     val k = chatKey(txt)
                     if (k.isEmpty() || !seen.add(k)) continue

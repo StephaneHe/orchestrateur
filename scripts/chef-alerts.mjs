@@ -37,6 +37,9 @@ import { pauseFamily } from './process-pause.mjs';
 import { describeFailures, failureLines } from './test-failures.mjs';
 
 export const DEFAULT_STALL_MIN = 10;
+// 0.188.0: the source of every server → chef message (never shown as the user's).
+export const SUPERVISION_SOURCE = 'supervision';
+export const FOR_USER_MARK = '[POUR_UTILISATEUR]';
 export const MAX_FIRES_PER_HOUR = 6;
 // 0.142.0: `posteriori` = a full run after the fact (idle-regression.mjs) found red, culprit searched.
 // 0.144.0: `queue` = a queued task kept at the head of its queue for a durable cause (queue-requeue.mjs).
@@ -126,6 +129,7 @@ export function regressionAlerts({ dirs, since, busy = () => null, now = Date.no
       if (!end || end < sinceT) continue;
       const after = all.filter(x => x.id !== r.id && ts(x.startedAt) > ts(r.startedAt))
         .sort((a, b) => ts(a.startedAt) - ts(b.startedAt));
+      if (targetedHandledByMusician({ run: r, project, after, busy })) continue;
       out.push({
         kind: 'regression', key: `regression:${project}:${r.id}`, project, at: new Date(end).toISOString(),
         run: { id: r.id, status: r.status, mode: r.mode || null, label: r.label || null, lane, why: r.why || null,
@@ -136,6 +140,20 @@ export function regressionAlerts({ dirs, since, busy = () => null, now = Date.no
     }
   }
   return out;
+}
+
+/**
+ * 0.188.0 (user, 2026-11-19: « Je ne pense pas que je devrais voir ce genre de
+ * message ») — a TARGETED run is the musician's own check: while the musician
+ * that launched it (or owns the checkout) is still in a turn, it handles the
+ * result; once a later run started, this one is superseded. Neither wakes the
+ * chef. The event is not marked seen: it is raised at a later sweep if the
+ * turn ended and nothing took over. Full / perimeter runs keep their circuit.
+ */
+export function targetedHandledByMusician({ run, project, after = [], busy = () => null }) {
+  if (run?.mode !== 'targeted') return false;
+  if (after.length) return true;
+  return [...new Set([run.launcher?.project, project].filter(Boolean))].some(p => !!busy(p));
 }
 
 function regressionHandling({ project, launcherProject, after, busy }) {
@@ -291,6 +309,8 @@ export function buildAlertPrompt(alerts, { root = '.' } = {}) {
     `[ALERTE n=${alerts.length}]`,
     `Le serveur signale ${alerts.length === 1 ? 'un événement qui peut demander' : `${alerts.length} événements qui peuvent demander`} ton intervention (chaque événement n’est signalé qu’une fois).`,
     'Pour chacun : vérifie d’abord si un musicien le traite déjà (tour en cours, relance, file d’attente). Si oui, ne fais rien de plus que le noter. Sinon, agis (relance, dispatch, arrêt) ou informe l’utilisateur. Jamais de relance à l’aveugle ; une décision de l’utilisateur reste à l’utilisateur.',
+    // 0.188.0: the user does not see this message; the reply stays folded with it unless marked.
+    `Ce message n’est pas montré à l’utilisateur, et ta réponse reste rangée avec lui. Si elle contient une information utile pour l’utilisateur (action faite, décision qui le concerne), commence-la par ${FOR_USER_MARK} ; une question pour lui passe par NEEDS_USER_INPUT. Sinon, réponds en une ligne.`,
     '',
     ...alerts.map((a, i) => alertLine(a, i, { root })),
   ].join('\n');

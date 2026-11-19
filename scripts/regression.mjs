@@ -1143,6 +1143,49 @@ async function apiChecks(sb) {
     assert(find('conductor', `${u} point`).wake === true, 'réponse au réveil non marquée wake');
     return `${want.length} messages étiquetés comme attendu`;
   });
+  // 0.188.0 — « Je ne pense pas que je devrais voir ce genre de message
+  // ([ALERTE n=1] ...) » : un message du serveur au chef n'est jamais servi
+  // comme un message de l'utilisateur ; la réponse « rien à faire » est rangée avec lui.
+  await check(S, 'chef-thread-supervision', 'Fil du chef : alerte, question relayée et avis du serveur servis comme lignes de supervision (jamais comme message de l’utilisateur) ; réponse « rien à faire » à une alerte rangée avec elle, réponse marquée [POUR_UTILISATEUR] affichée sans la marque', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'public', 'turn-core.js')) || !/machinePrompt/.test(fs.readFileSync(path.join(sb.root, 'public', 'turn-core.js'), 'utf8'))) NA('lignes de supervision absentes de cet état du code');
+    const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const day = `${stamp.slice(0, 8)}T${stamp.slice(8, 14)}`;
+    const u = `sup-${stamp}`;
+    const T = (k) => `t-${day}-sup${k}`;
+    const ts = () => new Date().toISOString();
+    const say = (k, text) => [
+      { orch_turn: T(k), type: 'assistant', message: { content: [{ type: 'text', text }] } },
+      { orch_turn: T(k), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+    ];
+    const lines = [
+      { orch_turn: T(1), type: 'user_prompt', source: 'supervision', text: `[ALERTE n=1]\nLe serveur signale un événement.\n\n1. ✕ Non-régression terminée KO — alpha · ${u}-a`, timestamp: ts() },
+      ...say(1, `${u} noté, alpha est en tour : rien à faire.`),
+      { orch_turn: T(2), type: 'user_prompt', text: `[ALERTE n=1]\nLe serveur signale un événement.\n\n1. ⚠ Musicien bloqué — beta · ${u}-b`, timestamp: ts() },
+      ...say(2, `[POUR_UTILISATEUR] ${u} j’ai arrêté beta, bloqué depuis 40 min.`),
+      // A musician absent from the fleet: the live relay ignores it (with a fixture
+      // musician, the server would really dispatch the [ANSWER] and add a turn to it).
+      { orch_turn: T(3), type: 'user_prompt', source: 'supervision', text: `[NEEDS_CHEF_INPUT_FROM:hors-flotte-sup] Le musicien « hors-flotte-sup » te demande une décision :\n\n${u} quelle base ?`, timestamp: ts() },
+      ...say(3, `[ANSWER] ${u} base A.`),
+      { orch_turn: T(4), type: 'user_prompt', text: `${u} message de l’utilisateur`, timestamp: ts() },
+      ...say(4, `${u} réponse à l’utilisateur.`),
+    ];
+    fs.appendFileSync(path.join(sb.root, 'logs', 'chef.jsonl'), '\n' + lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+    const chat = (await (await get('/api/conductor-chat?n=200')).json()).filter(m => String(m.text).includes(u));
+    const alertA = chat.find(m => m.text.includes(`${u}-a`));
+    const alertB = chat.find(m => m.text.includes(`${u}-b`));
+    const relay = chat.find(m => m.text.includes(`${u} quelle base`));
+    for (const [m, kind, why] of [[alertA, 'alerte', 'alerte sourcée'], [alertB, 'alerte', 'alerte d’un ancien journal'], [relay, 'question', 'question relayée']]) {
+      assert(m && m.machine && m.machine.kind === kind && !m.source, `${why} : ${JSON.stringify(m && { role: m.role, machine: m.machine, source: m.source })}`);
+    }
+    assert(alertA.machine.reply && alertA.machine.reply.includes('rien à faire'), 'réponse « rien à faire » non rangée avec l’alerte');
+    assert(!chat.some(m => m.role === 'conductor' && m.text.includes('rien à faire')), 'réponse « rien à faire » affichée dans le fil');
+    const shown = chat.find(m => m.role === 'conductor' && m.text.includes(`${u} j’ai arrêté beta`));
+    assert(shown && !shown.text.includes('[POUR_UTILISATEUR]') && !alertB.machine.reply, 'réponse marquée pour l’utilisateur absente du fil ou marque restée');
+    assert(chat.some(m => m.role === 'conductor' && m.text.includes(`${u} base A`)), 'décision du chef pour un musicien absente du fil');
+    const userMsgs = chat.filter(m => m.role === 'user' && !m.machine);
+    assert(userMsgs.length === 1 && userMsgs[0].text.includes('message de l’utilisateur'), `messages de l’utilisateur : ${userMsgs.map(m => m.text.slice(0, 40)).join(' | ')}`);
+    return '3 lignes de supervision, 1 réponse rangée, 2 réponses du chef affichées, 1 seul message de l’utilisateur';
+  });
   // 0.186.2 — « aucun musicien ne filtre en fait » : le fil chargé ne garde que
   // les derniers messages ; ?project=X (toute casse) remonte jusqu'aux siens.
   await check(S, 'chat-project-filter', 'Fil du chef filtré sur un musicien (?project=, toute casse) : ses messages plus anciens que la fenêtre non filtrée sont servis, seulement les siens ; musicien inconnu 404', async () => {

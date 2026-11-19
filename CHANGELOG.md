@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.188.0] - 2026-11-19
+
+User request (2026-11-19), verbatim: « Je ne pense pas que je devrais voir ce genre de message ([ALERTE n=1] ...) ». The server's prompts to the chef ([ALERTE n=…], [NEEDS_CHEF_INPUT_FROM:…], pause-answer notices) were written without a source, so the thread showed them as the user's own messages, and the chef's « je note sans intervenir » replies filled it.
+
+### Changed
+
+- (server) Every server → chef message (chef alerts, musician questions relayed to the chef, unapplied / queued pause-answer notices) now carries the `supervision` source: it is never a message typed by the user (thread, turn opening, `userSaid`).
+- (server) A TARGETED regression run no longer wakes the chef while the musician that launched it — or the checkout's musician, lane tasks included — is still in a turn, nor once a later run started (`targetedHandledByMusician`, `scripts/chef-alerts.mjs`). It is raised at a later sweep if the turn ended and nothing took over. Full, perimeter and after-the-fact runs keep their circuit.
+- (server) The alert prompt tells the chef the user does not see it and that its reply stays folded unless it starts with `[POUR_UTILISATEUR]` (action done, decision for the user) or asks the user (NEEDS_USER_INPUT).
+- (server) `GET /api/conductor-chat`: a server → chef message is served with `machine {kind, label, summary}` (older log lines recognised by the fixed protocol prefixes), never with a `source`; the chef's reply to an alert-like message that asks nothing, is not marked for the user and launched no task is folded into it (`machine.reply`) instead of being a chef bubble; the `[POUR_UTILISATEUR]` marker is removed from shown replies. Shared rule: `TurnCore.machinePrompt`, `chefReplyShown`, `stripForUserMark` (`public/turn-core.js`). Restart needed (route, `turn-core.js` loaded at boot, ticket source).
+- (server) Web thread: such a message is one discreet folded « ⚙ supervision · … » line (`.cv-supervision`), opened on demand to read it and the folded reply; live as after a reload. A turn opened by a supervision message does not show « le chef répond… », and its mid-turn reflection is folded with the reply.
+- (android) App 1.13.0 (versionCode 43): same rule (`data/SupervisionRule.kt`, mirror of TurnCore), folded « SUPERVISION · … » line with the chef's « nothing to do » reply inside, live and from the history (`machine` field).
+
 ## [0.187.0] - 2026-11-19
 
 User request (2026-11-19, « vas y », on the chef's proposal drawn from two research syntheses): « commencer par Ai2 Asta [Semantic Scholar] … le branchement serait fait par orchestrateur-dev, avec la clé, s'il en faut une, stockée côté serveur. Ensuite, un essai comparatif (refaire la recherche « chiens et musique », avec et sans la base, et avec GPT-5.6 Sol en second chercheur) ».

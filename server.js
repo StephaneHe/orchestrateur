@@ -4747,7 +4747,7 @@ function maybeDispatchChefQuestion(musicianName, question) {
   // messages utilisateur (avant les points), mais n'interrompt plus le chef.
   poolEnqueue({
     obsId: observeEntry({ entry: 'relais-vers-chef', project: conductorName(), text: prompt, caller: musicianName }),
-    class: 'decision', text: prompt,
+    class: 'decision', text: prompt, source: ChefAlerts.SUPERVISION_SOURCE,
     displayText: `décision demandée par ${musicianName} : ${question}`,
   });
 }
@@ -4792,7 +4792,7 @@ function sweepUnappliedChefAnswers() {
         : `⚠ réponse du chef à la pause n° ${u.n} non appliquée après ${min} min — signalée au chef`, timestamp: new Date().toISOString() });
     poolEnqueue({
       obsId: observeEntry({ entry: 'relais-vers-chef', project: conductorName(), text, caller: u.project }),
-      class: 'decision', text,
+      class: 'decision', text, source: ChefAlerts.SUPERVISION_SOURCE,
       displayText: u.queued ? `réponse en file — pause n° ${u.n} de ${u.project} (${u.run})` : `réponse non appliquée — pause n° ${u.n} de ${u.project} (${u.run})`,
     });
     const m = `[chef-answer-watch] ${u.project} ${u.run} pause ${u.n} : réponse du chef ${u.queued ? 'en file' : 'non appliquée'} depuis ${Math.round(u.waitingMs / 1000)} s — signalée au chef`;
@@ -4814,7 +4814,8 @@ function chefAlertsCollect(settings) {
   const snapOf = (name) => { if (!snaps.has(name)) { let s = null; try { s = scanFleetMember(name, LOGS_DIR); } catch { /* unreadable log */ } snaps.set(name, s); } return snaps.get(name); };
   const busy = (name) => {
     const s = config.projects.some(p => p.name === name) ? snapOf(name) : null;
-    return s && (s.logState === 'live' || s.logState === 'think' || s.lingering) ? { state: s.state, sinceMs: s.turnElapsedMs } : null;
+    // A running lane task is a turn too (0.188.0): its release check is its own.
+    return s && (s.logState === 'live' || s.logState === 'think' || s.lingering || (Array.isArray(s.lanes) && s.lanes.length)) ? { state: s.state, sinceMs: s.turnElapsedMs } : null;
   };
   const dirs = [];
   for (const p of config.projects) { try { for (const d of regressionDirsOf(p)) dirs.push({ project: p.name, ...d }); } catch { /* no checkout */ } }
@@ -4839,7 +4840,7 @@ function sweepChefAlerts() {
       collect: chefAlertsCollect, chefBusy: chefAlertsBusy,
       enqueue: ({ text, displayText }) => poolEnqueue({
         obsId: observeEntry({ entry: 'alerte-chef', project: conductorName(), text }),
-        class: 'decision', text, displayText, chefAlert: true,
+        class: 'decision', text, displayText, chefAlert: true, source: ChefAlerts.SUPERVISION_SOURCE,
       }).id,
     });
   } catch (e) { debugLog(`[chef-alerts] balayage : ${e.message}`); }
@@ -4877,7 +4878,7 @@ function sweepIdleRegression() {
       alert: (alerts) => {
         const text = ChefAlerts.buildAlertPrompt(alerts, { root: __dirname });
         poolEnqueue({ obsId: observeEntry({ entry: 'alerte-chef', project: conductorName(), text }), class: 'decision', text,
-          displayText: `alerte : ${ChefAlerts.alertSummary(alerts)}`, chefAlert: true });
+          displayText: `alerte : ${ChefAlerts.alertSummary(alerts)}`, chefAlert: true, source: ChefAlerts.SUPERVISION_SOURCE });
       },
       dispatchFix: (name, text) => spawnDirectDispatch(name, text, [], [], {
         source: IdleRegression.LAUNCHER, callback: conductorName(), observeAs: 'idle-regression',
@@ -5063,7 +5064,7 @@ app.get('/api/conductor-chat', (req, res) => {
     const turnTasks = requestTurnTasks(LOGS_DIR, {
       sinceMs: firstTs ? Date.parse(firstTs) : 0, cache: CHAT_TAG_REQ_CACHE, conductor: CONDUCTOR,
     });
-    return tagEvents(chatEvents, { idx, turnTasks: (t) => turnTasks.get(t) || [], runProject: CHAT_TAG_RUN_PROJECT });
+    return { ...tagEvents(chatEvents, { idx, turnTasks: (t) => turnTasks.get(t) || [], runProject: CHAT_TAG_RUN_PROJECT }), turnTasks };
   };
   let tagged = null;   // last tagging, reused when it is of the final window
   // Tail-read: chef.jsonl runs to hundreds of MB; full reads were the OOM
@@ -5076,7 +5077,9 @@ app.get('/api/conductor-chat', (req, res) => {
     count: (events) => { tagged = { events, ...tagChat(events) }; return countTagged(events, tagged.tags, project); },
   } : {});
   if (!chatEvents.length) return res.json([]);
-  const { tags: chatTags, wakeTurns } = tagged?.events === chatEvents ? tagged : tagChat(chatEvents);
+  const { tags: chatTags, wakeTurns, turnTasks: chatTurnTasks } = tagged?.events === chatEvents ? tagged : tagChat(chatEvents);
+  // 0.188.0: the supervision message that opened the current chef turn, if any.
+  let openSupervision = null;
 
   const msgs = [];
   let lastAssistantText = '';
@@ -5109,7 +5112,13 @@ app.get('/api/conductor-chat', (req, res) => {
       const userText = stripReplyPrefixes(ev.text.trim());
       const entry = { role: 'user', text: userText, ts: monotonic(stampFrom(ev)), projects };
       lastPromptTs = entry.ts;
-      if (ev.source) entry.source = ev.source;
+      // A server → chef message (0.188.0): never the user's; one folded line.
+      const machine = globalThis.TurnCore.machinePrompt(ev);
+      if (machine) {
+        entry.machine = { kind: machine.kind, label: machine.label, summary: machine.summary };
+        openSupervision = { entry, turn: ev.orch_turn || null };
+      } else if (ev.source) entry.source = ev.source;
+      else openSupervision = null;
       // 0.22.0 — le ticket qui a produit ce tour. C'est ce qui permet à un
       // rechargement de reconstruire « ▸ pris par CHEF 1 » et « ↩ répond à ».
       if (typeof ev.ticket === 'string') { entry.ticket = ev.ticket; lastTicket = ev.ticket; }
@@ -5129,7 +5138,20 @@ app.get('/api/conductor-chat', (req, res) => {
       // the chef's own question vanished from the thread on every reload. Keep
       // it, flagged, so the client can render it as a question bubble.
       const needs = /^NEEDS_USER_INPUT:/m.test(lastAssistantText);
-      const entry = { role: 'conductor', text: lastAssistantText, ts: monotonic(stampFrom(ev)), projects };
+      // 0.188.0: the reply to an alert-like supervision message stays folded
+      // with it, unless it asks the user, is marked for the user, or launched tasks.
+      const sup = openSupervision && (!openSupervision.turn || !ev.orch_turn || openSupervision.turn === ev.orch_turn) ? openSupervision : null;
+      openSupervision = null;
+      if (sup && !globalThis.TurnCore.chefReplyShown(lastAssistantText, {
+        kind: sup.entry.machine.kind, launched: (chatTurnTasks?.get(ev.orch_turn) || []).length > 0,
+      })) {
+        sup.entry.machine = { ...sup.entry.machine, reply: lastAssistantText };
+        if (lastTicket) lastTicket = null;
+        lastLang = null;
+        lastAssistantText = '';
+        return;
+      }
+      const entry = { role: 'conductor', text: globalThis.TurnCore.stripForUserMark(lastAssistantText), ts: monotonic(stampFrom(ev)), projects };
       // Reply to a wake: the client takes the woken results as its « prend en compte ».
       if (wakeTurns.has(ev.orch_turn)) entry.wake = true;
       if (needs) entry.question = true;

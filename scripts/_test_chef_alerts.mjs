@@ -72,7 +72,12 @@ t('la complète KO r-20261022T163147-19644 est signalée', !!ko && ko.key === `r
 t('… avec sa suite KO et son lanceur', ko?.run.ko.includes('suite:_test_hors_pipeline_task.mjs') && /hors d’un tour/.test(ko?.run.launcher || ''));
 t('… et sa prise en charge : la relance r-20261022T170236-58424, le tour en cours', ko?.handling.some(h => h.includes(RELAUNCH.id)) && ko?.handling.some(h => /orchestrateur-dev est en tour/.test(h)), JSON.stringify(ko?.handling));
 t('la relance KO est signalée elle aussi', reg.some(a => a.run.id === RELAUNCH.id));
-t('une exécution interrompue sans bilan est signalée', reg.some(a => a.run.id === INTERRUPTED.id && a.run.status === 'interrupted'));
+// 0.188.0 (user, 2026-11-19: « Je ne pense pas que je devrais voir ce genre de message ([ALERTE n=1] ...) »):
+// a TARGETED run interrupted while the musician that launched it is still in its turn is the musician's own
+// business — signalled only once the turn ended and nothing took over.
+t('une ciblée interrompue pendant le tour vivant de son musicien n’est pas signalée', !reg.some(a => a.run.id === INTERRUPTED.id));
+const regAfter = A.regressionAlerts({ dirs: [{ project: 'orchestrateur-dev', dir: checkout, lane: 0 }], since: SINCE, busy: () => null });
+t('une exécution interrompue sans bilan est signalée (tour fini, rien n’a repris)', regAfter.some(a => a.run.id === INTERRUPTED.id && a.run.status === 'interrupted'));
 t('OK, périmée (stale) et antérieure à l’activation : rien', !reg.some(a => [OK.id, STALE.id, OLD.id].includes(a.run.id)), reg.map(a => a.run.id).join(','));
 const errRun = A.regressionAlerts({ dirs: [{ project: 'x', dir: checkout }], since: SINCE, read: () => ({ running: [], recent: [{ ...KO_RUN, id: 'r-err', status: 'error', ko: [] }] }) });
 t('une exécution arrêtée en erreur est signalée', errRun.length === 1 && /arrêtée en erreur/.test(A.alertLine(errRun[0], 0)));

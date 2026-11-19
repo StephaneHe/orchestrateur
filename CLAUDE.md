@@ -4564,6 +4564,30 @@ correspond » (filtre « Messages de » de 0.179.0).
   préfixes du composer « Réponse pour X » / « À propos de X », lien `[[projet:X]]`.
   Nommés d'abord ; rien de déductible ⇒ rien. Recette : `_test_chat_tags.mjs` §1b.
 
+## Fil du chef : les messages du serveur ne sont pas ceux de l'utilisateur (0.188.0)
+
+Retour utilisateur (2026-11-19) : « Je ne pense pas que je devrais voir ce genre de
+message ([ALERTE n=1] ...) ».
+
+- **Tout message du serveur au chef porte la source `supervision`** (alertes, question
+  d'un musicien relayée, avis de réponse de pause) : `source: ChefAlerts.SUPERVISION_SOURCE`
+  sur le ticket. **Toute nouvelle mise en file du serveur vers le chef fait de même**
+  (`_test_supervision_thread.mjs` §5 le vérifie dans `server.js`).
+- Règle unique `TurnCore.machinePrompt` / `chefReplyShown` / `stripForUserMark`
+  (`public/turn-core.js`, miroir `data/SupervisionRule.kt`) : source `supervision` /
+  `wake`, ou préfixes fixes des anciens journaux. Fil web et app : une ligne « ⚙
+  supervision · … » repliée ; la réponse du chef à une alerte (ou un avis) y reste
+  rangée sauf question à l'utilisateur, marque `[POUR_UTILISATEUR]` en tête, ou tâche
+  lancée par le tour. `/api/conductor-chat` : `machine {kind, label, summary, reply?}`.
+- **Ciblée gérée par le musicien** (`targetedHandledByMusician`) : une non-régression
+  ciblée KO / interrompue ne réveille pas le chef tant que le musicien qui l'a lancée
+  (ou celui de la copie, couloirs compris) est en tour, ni si une relance a démarré ;
+  signalée au balayage suivant la fin du tour si rien n'a repris. Complète, par
+  périmètre et a posteriori : inchangées.
+- Redémarrage nécessaire (route, `turn-core.js`, source des tickets).
+- Recettes : `_test_supervision_thread.mjs`, HTTP et navigateur
+  `chef-thread-supervision`, JVM `SupervisionRuleTest`.
+
 ## Mise à jour de l'app Android vérifiée par l'app (0.183.0)
 
 Demande utilisateur (2026-11-16) : « rajoutes dans l'application Orchestrateur une

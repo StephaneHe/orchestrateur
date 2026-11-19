@@ -621,9 +621,79 @@
     return true;
   }
 
+  // --------------------------------------------------------------------------
+  // Supervision messages (0.188.0)
+  // --------------------------------------------------------------------------
+  // User, 2026-11-19: « Je ne pense pas que je devrais voir ce genre de message
+  // ([ALERTE n=1] ...) ». What the SERVER sends the chef (alerts, musician
+  // questions, wake-ups, pause notices) is never the user's message: the thread
+  // shows it as one folded « supervision » line. Recognised by the source the
+  // server writes (`supervision`, `wake`) or, for older log lines, by the fixed
+  // protocol prefixes the server itself writes — never a guess on free text.
+  const SUPERVISION_SOURCE = "supervision";
+  // The chef starts its reply with this marker when the user must read it.
+  const FOR_USER_MARK = "[POUR_UTILISATEUR]";
+  const MACHINE_MARKERS = [
+    [/^\[ALERTE n=\d+\]/, "alerte"],
+    [/^\[NEEDS_CHEF_INPUT_FROM:\s*([^\]]+)\]/, "question"],
+    [/^\[CALLBACK_WAKE[^\]]*\]/, "reveil"],
+    [/^\[p-[^\]\s]+ · pause \d+\]/, "pause"],
+  ];
+  // Kinds whose chef reply is folded with them unless it carries news for the user.
+  const FOLDED_REPLY_KINDS = new Set(["alerte", "pause", "supervision"]);
+  const SUPERVISION_LABELS = { alerte: "alerte", question: "question d’un musicien", reveil: "réveil", pause: "réponse à une pause", supervision: "supervision" };
+
+  /** The supervision kind and a one-line summary of a chef `user_prompt`, or
+   *  null when the user typed it. */
+  function machinePrompt(ev) {
+    if (!ev || ev.type !== "user_prompt") return null;
+    const source = typeof ev.source === "string" ? ev.source : "";
+    if (source && source !== SUPERVISION_SOURCE && source !== "wake") return null;
+    const text = String(ev.text || "").trim().replace(/^\[REPRISE\]\s*/, "");
+    let kind = null, from = null;
+    for (const [re, k] of MACHINE_MARKERS) {
+      const m = re.exec(text);
+      if (m) { kind = k; from = m[1] ? m[1].trim() : null; break; }
+    }
+    if (!kind && source === "wake") kind = "reveil";
+    if (!kind && source === SUPERVISION_SOURCE) kind = "supervision";
+    if (!kind) return null;
+    return { kind, label: SUPERVISION_LABELS[kind], summary: supervisionSummary(text, kind, from) };
+  }
+
+  function supervisionSummary(text, kind, from) {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (kind === "alerte") {
+      const items = lines.map(l => /^\d+\.\s+(.*)$/.exec(l)).filter(Boolean).map(m => m[1]);
+      return oneLine(items.join(" ; ") || lines.slice(1).join(" "), 200) || "";
+    }
+    const body = lines.map(l => l.replace(/^(\[[^\]]*\]\s*)+/, "")).filter(l => l && !/^Le musicien « [^»]+ » te demande une décision/.test(l));
+    const head = oneLine(body[0] || "", 180) || "";
+    return kind === "question" && from ? `${from} : ${head}` : head;
+  }
+
+  /** Does the chef's reply to a supervision message of `kind` belong in the
+   *  user's thread? Yes for a question to the user, a reply marked for the user,
+   *  a turn that launched tasks (`launched`), and any reply that is not to an
+   *  alert-like message (decisions for a musician, wake-up reports). */
+  function chefReplyShown(text, { kind = null, launched = false } = {}) {
+    if (!kind || !FOLDED_REPLY_KINDS.has(kind)) return true;
+    const t = String(text || "");
+    if (questionOf(t) != null) return true;
+    if (t.trimStart().startsWith(FOR_USER_MARK)) return true;
+    return !!launched;
+  }
+
+  /** The reply as shown: without the « for the user » marker. */
+  function stripForUserMark(text) {
+    const t = String(text || "");
+    return t.trimStart().startsWith(FOR_USER_MARK) ? t.trimStart().slice(FOR_USER_MARK.length).trimStart() : t;
+  }
+
   g.TurnCore = {
     isAcknowledged, isQuestionResolved, isConductorStop, isPhantomResult,
     isResultError, isTurnStart, stateAtTurnStart, stopInfo, stopWord, stopText, testInfo, reconcileBusy, snapshotState, questionOpen, questionOf, questionExcerpt, answerPrefix,
     summarizePrompt, summarizeResult, cleanPrompt, createJournal, FULL_MAX,
+    machinePrompt, chefReplyShown, stripForUserMark, SUPERVISION_SOURCE, FOR_USER_MARK,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

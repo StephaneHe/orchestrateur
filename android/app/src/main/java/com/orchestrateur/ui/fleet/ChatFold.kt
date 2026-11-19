@@ -40,7 +40,20 @@ object ChatFoldRule {
         "alerte-chef" to "alerte",
         "idle-regression" to "non-régression",
         "routage-duplicate" to "doublon du Routage",
+        "supervision" to "supervision",
     )
+
+    /** A server → chef message (server 0.188.0): « supervision · kind », with
+     *  the chef's reply folded inside when it holds nothing for the user. */
+    fun forSupervision(label: String?, summary: String?, text: String, reply: String? = null): ChatFold {
+        val sum = summary?.takeIf { it.isNotBlank() } ?: summarize(text)
+        val type = "supervision" + (label?.takeIf { it.isNotBlank() && it != "supervision" }?.let { " · $it" } ?: "")
+        return ChatFold(type, if (reply.isNullOrBlank()) sum else "$sum · réponse rangée")
+    }
+
+    /** The expanded text of a supervision line: the message, then the folded reply. */
+    fun supervisionText(text: String, reply: String?): String =
+        if (reply.isNullOrBlank()) text else "$text\n\n— réponse du chef (rangée) —\n$reply"
 
     /** A message received by the chef (role user). Null = typed by the user: stays open. */
     fun forUser(text: String, source: String? = null): ChatFold? {

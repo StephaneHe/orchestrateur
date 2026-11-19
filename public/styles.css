@@ -1272,6 +1272,40 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   align-self: flex-start;
   align-items: flex-start;
 }
+/* 0.188.0 — server → chef message: one discreet folded line. */
+.cv-supervision {
+  align-self: stretch;
+  font-size: 0.75rem;
+  color: var(--fg-3, var(--fg-2));
+  opacity: 0.8;
+}
+.cv-supervision > summary {
+  cursor: pointer;
+  list-style: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 4px;
+}
+.cv-supervision > summary::-webkit-details-marker { display: none; }
+.cv-supervision > summary::before { content: "▸ "; }
+.cv-supervision[open] > summary::before { content: "▾ "; }
+.cv-supervision[open] { opacity: 1; }
+.cv-supervision .cv-sup-tag { font-weight: 600; }
+.cv-supervision .cv-ts { margin-left: 6px; }
+.cv-sup-body {
+  border-left: 2px solid var(--card-border);
+  margin: 4px 0 4px 8px;
+  padding: 4px 8px;
+}
+.cv-sup-text {
+  white-space: pre-wrap;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.6875rem;
+  margin: 0;
+}
+.cv-sup-reply { margin-top: 6px; }
+.cv-sup-reply-head { font-weight: 600; margin-bottom: 2px; }
 .cv-bubble.is-callback .cv-byline { color: var(--fg-2); display: flex; align-items: center; gap: 6px; }
 .cv-bubble.is-callback .cv-body {
   border-color: color-mix(in oklab, var(--fg-2) 30%, var(--card-border));

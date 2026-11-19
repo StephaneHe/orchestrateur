@@ -227,6 +227,18 @@ data class ConductorChatEntry(
     val projects: List<String>? = null,
     /** Chef reply to a wake: it answers the results woken since the last turn. */
     val wake: Boolean? = null,
+    /** Server → chef message (server >= 0.188.0): folded line, chef reply folded inside. */
+    val machine: MachineTag? = null,
+)
+
+/** A supervision message of the chef thread (server 0.188.0). */
+@Serializable
+data class MachineTag(
+    val kind: String? = null,
+    val label: String? = null,
+    val summary: String? = null,
+    /** The chef's reply, folded with the message (nothing in it for the user). */
+    val reply: String? = null,
 )
 
 /**

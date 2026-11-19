@@ -294,7 +294,8 @@
         "_test_watchdog_heartbeat.mjs",
         "_test_loop_lag.mjs",
         "_test_crash_log_rotation.mjs",
-        "_test_chat_tags.mjs"
+        "_test_chat_tags.mjs",
+        "_test_supervision_thread.mjs"
       ],
       "uses": [
         {
@@ -311,6 +312,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -335,6 +337,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -367,6 +370,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -391,6 +395,7 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -415,6 +420,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
