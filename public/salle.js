@@ -1754,6 +1754,29 @@
       : `<span class="da-actions">${it.open !== "download" ? `<a class="da-open" href="${esc(fileUrl(false))}" target="_blank" rel="noopener noreferrer">Aperçu</a>` : ""}<a class="da-dl" href="${esc(fileUrl(true))}" download="${esc(it.name)}">⬇ Télécharger</a></span>`;
     return `<li class="da-item" data-kind="${esc(it.kind)}" data-id="${esc(it.id)}">${thumb}<div class="da-body">${main}<div class="da-meta">${meta}</div>${origin}</div>${actions}</li>`;
   }
+  // 0.187.0: the project's own sites, always first (management page, local site, API):
+  // PC address, phone address (Tailscale) when known, state from a live probe.
+  const SITE_STATE = { up: ["●", "répond"], down: ["○", "ne répond pas"], unknown: ["◌", "état inconnu"] };
+  function siteRowHtml(s) {
+    const [dot, word] = SITE_STATE[s.state] || SITE_STATE.unknown;
+    const link = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">${esc(label)}</a>`;
+    const phone = s.phoneUrl ? `<div class="ds-phone">📱 téléphone : ${link(s.phoneUrl, s.phoneUrl)}${s.phoneHow ? ` <span class="ds-how">(${esc(s.phoneHow)})</span>` : ""}</div>`
+      : s.phoneNote ? `<div class="ds-phone ds-how">📱 ${esc(s.phoneNote)}</div>` : "";
+    const paths = (s.paths || []).length ? `<div class="ds-paths">pages : ${s.paths.map(p => link(p.url, p.path)).join(" · ")}</div>` : "";
+    const src = (s.sources || []).map(x => x.label + (x.at ? ` (dernière citation ${fmtDate(x.at)})` : "")).join(" · ");
+    return `<li class="ds-item" data-state="${esc(s.state)}" data-port="${esc(s.port)}"><span class="ds-dot" title="${esc(word)}" aria-hidden="true">${dot}</span>` +
+      `<div class="da-body"><div class="ds-name">${esc(s.name)} <span class="ds-state">— ${esc(word)}</span></div>` +
+      `<div class="ds-pc">💻 ce PC : ${link(s.url, s.url)}</div>${phone}${paths}<div class="da-meta">source : ${esc(src)}</div></div></li>`;
+  }
+  function sitesHtml(data) {
+    const sites = data.sites || [];
+    const scan = data.sitesScan === "en cours" ? `<div class="dj-note">lecture de tout l'historique en cours : d'autres adresses peuvent s'ajouter</div>` : "";
+    const err = data.sitesError ? `<div class="dj-note">${esc(data.sitesError)}</div>` : "";
+    if (!Array.isArray(data.sites)) return "";
+    return `<section class="ds-sites" aria-label="Adresses du projet"><div class="ds-title">🌐 Adresses du projet</div>` +
+      (sites.length ? `<ul class="ds-list">${sites.map(siteRowHtml).join("")}</ul>` : `<div class="dj-note">aucun site local connu pour ce projet (ni service déclaré, ni adresse dans le README, ni adresse citée dans un tour)</div>`) +
+      scan + err + `</section>`;
+  }
   function paintArtifacts(pane, name) {
     const st = diveArtifacts;
     if (st.error) { pane.innerHTML = `<div class="dj-note">${esc(st.error)}</div>`; return; }
@@ -1763,7 +1786,7 @@
     const chips = ARTIFACT_KINDS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) =>
       `<button type="button" class="da-filter${st.filter === k ? " is-on" : ""}" data-art-filter="${k}" aria-pressed="${st.filter === k}">${esc(label)} ${k === "all" ? items.length : counts[k]}</button>`).join("");
     const shown = st.filter === "all" ? items : items.filter(i => i.kind === st.filter);
-    pane.innerHTML = `<div class="dj-note">ce que ${esc(name)} a produit pour vous (liens, APK, images, vidéos, sons, documents) — jamais de code source ni de secret</div>` +
+    pane.innerHTML = sitesHtml(st.data) + `<div class="dj-note">ce que ${esc(name)} a produit pour vous (liens, APK, images, vidéos, sons, documents) — jamais de code source ni de secret</div>` +
       (items.length ? `<div class="da-filters" role="group" aria-label="Filtrer par type">${chips}</div><ul class="da-list">${shown.map(it => artifactRowHtml(it, name)).join("")}</ul>`
         : `<div class="dj-note">aucun artefact trouvé dans les derniers tours de ce musicien</div>`) +
       (st.data.total > items.length ? `<div class="dj-note">${st.data.total - items.length} plus anciens non affichés</div>` : "");

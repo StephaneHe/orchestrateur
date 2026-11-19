@@ -2117,6 +2117,15 @@ export async function browserChecks(sb, t) {
       const txt = await page.textContent('#dive .dive-artifacts');
       for (const want of ['mail-archive.md', 'rapport-archive.pdf', 'affiche.png', 'exemple.org/zeta/archive.html']) assert(txt.includes(want), `« ${want} » absent : ${txt.slice(0, 300)}`);
       for (const never of ['archive.mjs', '.env', 'notes.pdf', 'SECRET-FICTIF']) assert(!txt.includes(never), `« ${never} » ne doit jamais apparaître`);
+      // 0.187.0: the project's own addresses come first, always (README site, old cited one).
+      if (await page.locator('#dive .dive-artifacts .ds-sites').count()) {
+        const first = await page.evaluate(() => document.querySelector('#dive .dive-artifacts').firstElementChild?.className || '');
+        assert(/ds-sites/.test(first), `adresses pas en tête : ${first}`);
+        const site = page.locator('#dive .ds-item[data-port="8766"]');
+        assert(await site.count() === 1 && /Gestion de la collection/.test(await site.textContent()), 'site de gestion absent');
+        assert(await site.locator('.ds-pc a').getAttribute('href') === 'http://127.0.0.1:8766/', 'adresse du PC non cliquable');
+        assert(await page.locator('#dive .ds-item[data-port="8799"]').count() === 1, 'adresse citée il y a longtemps absente');
+      }
       const a = page.locator('#dive .da-item[data-kind="link"] a.da-name');
       assert(await a.getAttribute('href') === 'https://exemple.org/zeta/archive.html' && await a.getAttribute('target') === '_blank', 'lien non cliquable');
       const dlHref = await page.locator('#dive .da-item:has-text("rapport-archive.pdf") a.da-dl').getAttribute('href');

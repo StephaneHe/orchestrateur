@@ -4657,6 +4657,20 @@ rédigés, ... pas de code source ! ) ».
   « Artefacts » du volet (`salle.js`). L'app Android ne l'affiche pas encore.
   Redémarrage nécessaire (routes).
 - Recettes : `_test_artifacts.mjs`, HTTP `artifacts`, navigateur `artifacts-tab`.
+- **Adresses du projet, en tête, toujours** (0.187.0, « le panel Artefacts ne donne pas
+  l'url du site créé en local pour sa gestion. C'est necessaire ») :
+  `scripts/project-sites.mjs`, fusion par port local de : `operations.services` de
+  `.orchestrateur/pipeline.json` (tâche planifiée comprise), URL locales et « port NNNN »
+  des README*.md / CLAUDE.md du projet (racine seulement ; nom = cellule du tableau ou
+  titre de section), URL locales citées dans les résultats et le texte du model sur TOUT
+  l'historique (lu une fois puis par incréments, état `logs/artifacts-sites/<p>.json` ;
+  jamais la sortie d'un outil ; 7777/7778 réservés à l'orchestrateur ; ports éphémères
+  ignorés). Téléphone : `tailscale serve status --json` (https publié), sinon adresse
+  MagicDNS (« vérifiée » si netstat la montre à l'écoute sur le réseau ; liée à 127.0.0.1
+  ⇒ aucune, avec l'explication). État : sonde HTTP (toute réponse = répond). Champ `sites`
+  de la même route ; une première lecture longue ne retarde jamais la réponse
+  (`sitesScan: 'en cours'`). Jamais de jeton (`cleanSiteUrl`). Recettes :
+  `_test_project_sites.mjs`, HTTP `project-sites`, navigateur `artifacts-tab`.
 
 ## Voie express des petites livraisons (0.185.0)
 

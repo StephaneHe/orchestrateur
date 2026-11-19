@@ -283,7 +283,8 @@ scenario('POST /api/question/:p/resolve et resolve-question.mjs');
   fs.writeFileSync(qlog, ask.map(e => JSON.stringify(e)).join('\n') + '\n');
   const pidState = { alive: false };
   const qapp = express();
-  const ROUTE = slice("app.post('/api/question/:project/resolve'", '// Register an Android device');
+  // Ends at the next section: the later routes (artifacts, 0.186.0) need other bindings.
+  const ROUTE = slice("app.post('/api/question/:project/resolve'", '// ---------- « Vu »');
   // eslint-disable-next-line no-new-func
   new Function('app', 'express', 'config', 'scanFleetMember', 'dispatchPidAliveAsync', 'fs', 'path', 'LOGS_DIR', 'console', 'debugLog', ROUTE)(
     qapp, express, config, (n) => scanProject(n, QLOGS), async () => (pidState.alive ? 99 : null),

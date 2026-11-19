@@ -996,6 +996,17 @@ async function apiChecks(sb) {
     assert((await get('/api/project/nope/artifacts')).status === 404, 'projet inconnu ≠ 404');
     return `${z.items.length} artefacts (zeta), téléchargement et aperçu par id`;
   });
+  await check(S, 'project-sites', 'Adresses du projet en tête des artefacts (0.187.0) : le site de gestion déclaré dans le README (port 8766) et une adresse locale citée il y a 9 jours apparaissent toujours, avec adresse du PC, état et source ; jamais de jeton dans une adresse', async () => {
+    const z = await json('/api/project/zeta/artifacts');
+    if (!Array.isArray(z.sites)) NA('adresses absentes de cet état du code');
+    const gestion = z.sites.find(s => s.port === 8766);
+    assert(gestion && gestion.name === 'Gestion de la collection' && gestion.url === 'http://127.0.0.1:8766/' && ['up', 'down', 'unknown'].includes(gestion.state)
+      && gestion.sources.some(x => x.label === 'README.md'), `site de gestion : ${JSON.stringify(z.sites).slice(0, 400)}`);
+    const suivi = z.sites.find(s => s.port === 8799);
+    assert(suivi && suivi.paths.some(p => p.path === '/suivi/') && suivi.sources.some(x => x.kind === 'log'), `adresse ancienne citée : ${JSON.stringify(suivi)}`);
+    assert(!/SECRET-FICTIF|token=/.test(JSON.stringify(z.sites)), 'jeton dans une adresse');
+    return `${z.sites.length} adresses (zeta)`;
+  });
   await check(S, 'journal', 'Journal d\'activité /api/project/:name/journal : tours, demande, issue, coût, version', async () => {
     const r = await get('/api/project/alpha/journal');
     if (r.status === 404) NA('route absente de cet état du code');
