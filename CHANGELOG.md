@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.185.3] - 2026-11-19
+
+User's « oui » (2026-11-19) after run p-20261118T185329-c62965: paused (« reprendre les items / livrer sans eux »), a turn outside the pipeline made 4 commits on the same copy (one deployed to prod); the answer « livrer sans eux » then closed the run with a soft reset to the run's last delivered commit — the 4 commits left the branch and their files were listed as the run's own unsaved changes.
+
+### Fixed
+
+- (server) A run's resume or close never moves the branch back over commits it did not make (`scripts/run-head-guard.mjs`). A pause records the HEAD it leaves (`run.json.pausedHead`; runs paused by an older engine: the commits the run recorded). If HEAD moved since (`headMoved`): a resume (« continuer », « reprendre les items »…) is refused (65) with the foreign commits named, nothing moved, the run stays paused; a close (« livrer sans eux », « abandonner », « simplifier », `close-run.mjs`) touches nothing in git (no fold of the grouped Review batch, no reset), does not claim the files of those commits, says why (`system/pipeline_head_moved`).
+- (server) The engine's soft resets (`foldTo`, folding before Livrer, undoing a refused attempt) only go to an ancestor of HEAD (`safeSoftReset`); before Livrer, a fold base outside HEAD's history stops the run, saying so.
 ## [0.185.2] - 2026-11-18
 
 User's « oui » (2026-11-18) to the chef's proposal after Incident run p-20261118T133405-3870a4 looped on a project whose full suite (564 tests, ~927 s) outran the 10 min test timeout, with no test failing.
@@ -9062,6 +9070,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.185.3]: ./
 [0.185.2]: ./
 [0.185.1]: ./
 [0.185.0]: ./

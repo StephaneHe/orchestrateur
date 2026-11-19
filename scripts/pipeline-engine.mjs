@@ -55,6 +55,7 @@ import * as Meeting from './meeting-check.mjs';
 import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
 import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
+import { headMoved, movedText, safeSoftReset } from './run-head-guard.mjs';
 import { readFragments } from './lanes.mjs';
 import { DECLARED_RESOURCES } from './lane-rules.mjs';
 import * as Swarm from './swarm.mjs';
@@ -3504,9 +3505,12 @@ function checkCriteria(ctx, step, before, after) {
  * go back to the work tree (soft reset to the last delivered commit) when the
  * run ends without delivering them (abandoned, failed, closed by command).
  */
-export function unfoldBatch(cwd, state) {
+export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
   if (!state?.batch?.seq?.length || !cwd) return false;
-  foldTo(cwd, state.lastDelivered || state.base);
+  // 0.185.3: a paused run whose branch moved (another turn committed on top)
+  // never folds: the soft reset would take those commits off the branch.
+  if (checkHead && headMoved(cwd, state)) return false;
+  if (!foldTo(cwd, state.lastDelivered || state.base)) return false;
   state.batch = { ...state.batch, seq: [], folded: true };
   return true;
 }
@@ -3575,6 +3579,16 @@ export async function runPipeline(o) {
   }
   const base = state?.base || (isGit ? git(cwd, ['rev-parse', 'HEAD']).out : 'hors-git');
   if (!base) return refuse(65, 'dépôt sans commit.');
+  // 0.185.3: commits made on this copy by another turn during the pause — the
+  // run would fold or deliver over them. Nothing is touched; the run stays paused.
+  if (state && isGit) {
+    const mv = headMoved(cwd, state);
+    if (mv) {
+      writeEvent({ type: 'system', subtype: 'pipeline_head_moved', pipeline: { run: state.run, pipeline: state.pipeline }, head: mv.head, expected: mv.expected, commits: mv.commits.map(c => c.sha), text: `⚠ ${movedText(mv)}` });
+      return refuse(65, `exécution ${state.run} : ${movedText(mv)}. Reprendre la ferait travailler, puis livrer, par-dessus un travail qui n’est pas le sien : reprise refusée, rien n’est modifié dans git. Répondez « abandonner » pour la clore sans rien déplacer (ce qu’elle a déjà livré reste livré), puis redemandez le reste séparément.`);
+    }
+    state.pausedHead = null;
+  }
   if (!state && needs.clean) {
     const dirty = uncommittedFiles(cwd);
     if (dirty.length) return refuse(65, `modifications non commitées (${dirty.length} fichier(s)) — l'étape Livrer doit produire UN commit propre. Commite ou range d'abord.`);
@@ -4021,6 +4035,8 @@ export async function runPipeline(o) {
     state.activeMs = elapsed();
     if (question) state.question = question;
     state.pausedLimit = paused ? limit : null;
+    // 0.185.3: the HEAD this pause leaves — a resume or a close checks it first.
+    state.pausedHead = paused && isGit ? (headOf(cwd) || null) : null;
     saveState();
     const summary = {
       type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline, mode: state.mode, kind, status: state.status, escalated: state.escalated || undefined, items: state.itemsDone || undefined },
@@ -5079,7 +5095,10 @@ export async function runPipeline(o) {
       state.index++; saveState(); continue;
     }
     if (delivering && git(cwd, ['rev-parse', 'HEAD']).out !== foldBase) {
-      git(cwd, ['reset', '--soft', foldBase]);
+      // 0.185.3: only ever back to an ancestor of HEAD; otherwise stop and say it.
+      if (!safeSoftReset(cwd, foldBase)) {
+        return finish({ code: 1, isError: true, result: `✕ ${projectName} : exécution ${run} arrêtée avant « ${step.title} » — la branche n’est plus dans la lignée du commit attendu (${String(foldBase).slice(0, 7)}) : je ne déplace pas la branche sur un commit qui n’est pas un ancêtre de HEAD. Rien n’a été annulé dans git.` });
+      }
       state.checkpoints = 0; saveState();
     }
     // Livraison « seulement s'il y a quelque chose » (audit, maintenance…) : rien
@@ -5823,10 +5842,16 @@ export async function answerPausedRun({ logsDir, project, projectName, run, answ
   } else {
     // Grouped Review (0.143.0): nothing unreviewed stays committed — the batch's
     // provisional commits go back to the work tree, listed below with the rest.
-    unfoldBatch(workDir, state);
-    const changed = git(workDir, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3))).map(l => l.slice(3));
     // A folder outside git (the chef's): nothing can be said about leftovers.
     const inGit = git(workDir, ['rev-parse', '--is-inside-work-tree']).out === 'true';
+    // 0.185.3: another turn committed on this copy during the pause — git is
+    // left exactly as it is (no fold, no reset), and its files are not claimed.
+    const moved = inGit ? headMoved(workDir, state) : null;
+    if (moved) {
+      state.headMovedAtClose = { head: moved.head, expected: moved.expected, commits: moved.commits.map(c => c.sha), at: new Date().toISOString() };
+      writeEvent({ type: 'system', subtype: 'pipeline_head_moved', pipeline: { run, pipeline: state.pipeline }, head: moved.head, expected: moved.expected, commits: moved.commits.map(c => c.sha), text: `⚠ ${movedText(moved)} : clôture sans toucher à git` });
+    } else unfoldBatch(workDir, state, { checkHead: true });
+    const changed = git(workDir, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3))).map(l => l.slice(3));
     state.status = 'abandoned'; state.abandonedBy = answer; state.endedAt = new Date().toISOString();
     save();
     writeEvent({ type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' },
@@ -5843,6 +5868,8 @@ export async function answerPausedRun({ logsDir, project, projectName, run, answ
         ? (changed.length
           ? `Cette exécution travaillait dans le couloir ${state.lane.k} (copie isolée) : rien n’est intégré au projet. Les modifications déjà faites sont gardées sur la branche ${state.lane.branch} (et leurs différences archivées sous logs/lanes/) :\n${changed.slice(0, 30).map(c => `- ${c}`).join('\n')}${changed.length > 30 ? `\n- … et ${changed.length - 30} autre(s)` : ''}`
           : `Cette exécution travaillait dans le couloir ${state.lane.k} (copie isolée) : rien n’est intégré au projet, aucune modification n’y était restée.`)
+        : moved
+        ? `⚠ ${movedText(moved)}. Je n’ai rien déplacé ni annulé dans git : ces commits restent sur la branche, et leurs fichiers ne sont pas ceux de cette exécution.${changed.length ? `\n\nFichiers non commités présents dans le projet (ils peuvent venir de ce travail-là autant que de l’exécution — à examiner avant de les garder ou de les annuler) :\n${changed.slice(0, 30).map(c => `- ${c}`).join('\n')}${changed.length > 30 ? `\n- … et ${changed.length - 30} autre(s)` : ''}` : ''}`
         : changed.length
         ? `Les modifications déjà faites restent dans le projet, non enregistrées dans git (vous pouvez les examiner, les garder ou les annuler) :\n${changed.slice(0, 30).map(c => `- ${c}`).join('\n')}${changed.length > 30 ? `\n- … et ${changed.length - 30} autre(s)` : ''}`
         : inGit ? 'Aucune modification n’est restée dans le projet.' : 'Le dossier du projet n’est pas suivi par git : cet arrêt n’y a rien annulé ni modifié.') +
@@ -5967,7 +5994,8 @@ function restoreFiles(cwd, before, after, resetTo) {
   // Never undo changes in a folder outside git (0.71.1, n° 18): nothing tells
   // the step's writes from the user's or a musician's — they are reported.
   if (isWalkSnapshot(before)) return;
-  if (resetTo) git(cwd, ['reset', '--soft', resetTo]);
+  // 0.185.3: back to an ancestor of HEAD only (safeSoftReset refuses otherwise).
+  if (resetTo) safeSoftReset(cwd, resetTo);
   for (const f of changedFiles(before, after)) {
     const abs = path.join(cwd, f);
     if (!before.has(f)) { try { fs.rmSync(abs, { force: true }); } catch {} continue; }

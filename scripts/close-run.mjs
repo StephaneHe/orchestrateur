@@ -71,7 +71,8 @@ let unfolded = false;
 if (state.batch?.seq?.length) {
   let proj = null;
   try { proj = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).projects.find(p => p.name === state.project); } catch {}
-  unfolded = unfoldBatch(proj?.path, state);
+  // 0.185.3: never when another turn committed on top during the pause.
+  unfolded = unfoldBatch(proj?.path, state, { checkHead: true });
 }
 const at = new Date().toISOString();
 const question = state.question || null;

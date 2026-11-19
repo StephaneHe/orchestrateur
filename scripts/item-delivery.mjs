@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { worktreeTree } from './item-review.mjs';
+import { safeSoftReset } from './run-head-guard.mjs';
 
 const EXCLUDES = [':(exclude).orchestrateur/runs', ':(exclude).claude'];
 // Never delivered (run artefacts, local CLI settings) — same rule as isLocalOnly.
@@ -29,10 +30,15 @@ function git(cwd, args, opts = {}) {
 
 export const head = (cwd) => git(cwd, ['rev-parse', 'HEAD']).out;
 
-/** Folds any commit made after `commit` (dual-mode checkpoints) back into the work tree, index cleared. */
+/**
+ * Folds any commit made after `commit` (dual-mode checkpoints) back into the
+ * work tree, index cleared. Never moves to a commit that is not an ancestor of
+ * HEAD (0.185.3). → false when the fold was refused.
+ */
 export function foldTo(cwd, commit) {
-  if (commit && head(cwd) !== commit) git(cwd, ['reset', '-q', '--soft', commit]);
+  const ok = safeSoftReset(cwd, commit);
   git(cwd, ['reset', '-q']);
+  return ok;
 }
 
 // The engine commits even when the project has no git identity configured.

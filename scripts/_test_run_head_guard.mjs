@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+// ============================================================================
+// scripts/_test_run_head_guard.mjs — a paused run never moves the branch back
+// over commits it did not make (0.185.3)
+// ============================================================================
+//
+// Incident (2026-11-18, fix accepted « oui » 2026-11-19): a Development run
+// was paused (« reprendre les items / livrer sans eux »); meanwhile a turn
+// outside the pipeline made 4 commits on the same copy (one of them deployed);
+// the answer « livrer sans eux » then closed the run with a soft reset to the
+// run's last delivered commit: the 4 commits left the branch, and their files
+// were listed as the run's own « modifications non enregistrées ».
+//
+// Protected:
+//   - run-head-guard.mjs: headMoved (recorded pause HEAD, or the run's own
+//     commits for a run paused by an older engine), safeSoftReset (ancestor
+//     of HEAD only), foldTo refuses a non-ancestor;
+//   - the scenario replayed on the real engine (answerPausedRun, grouped
+//     Review batch): pause → foreign commits → « livrer sans eux » ⇒ the
+//     branch keeps every commit, nothing is claimed; without foreign commits
+//     the batch is still unfolded as before;
+//   - real dispatch.mjs: a pause records `pausedHead`; after foreign commits,
+//     « continuer » is refused (65) with nothing moved, the run stays paused;
+//     « abandonner » closes it without touching git; close-run.mjs too.
+//
+// Real engine, real dispatch.mjs, fake claude, throwaway root (never 7777).
+//
+//   node scripts/_test_run_head_guard.mjs
+// ============================================================================
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { headMoved, safeSoftReset, ownedCommits, movedText } from './run-head-guard.mjs';
+import { foldTo } from './item-delivery.mjs';
+import { answerPausedRun } from './pipeline-engine.mjs';
+import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FAKE = path.join(ROOT, 'tests', 'fake_claude', 'fake_claude.mjs');
+let pass = 0, fail = 0;
+const ok = (c, l, d) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗'} ${l}${!c && d ? `\n      ${String(d).slice(0, 900)}` : ''}`); };
+const section = (n) => console.log(`\n── ${n}`);
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-head-guard-'));
+
+const repo = (dir) => {
+  fs.mkdirSync(dir, { recursive: true });
+  const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: dir, encoding: 'utf8' });
+  g('init', '-q');
+  const commit = (file, text, msg) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); g('add', '-A'); g('commit', '-q', '-m', msg); return g('rev-parse', 'HEAD').stdout.trim(); };
+  const head = () => g('rev-parse', 'HEAD').stdout.trim();
+  const status = () => g('status', '--porcelain').stdout.split('\n').filter(Boolean);
+  const reflog = () => g('reflog', '--format=%gs').stdout;
+  return { g, commit, head, status, reflog };
+};
+
+// ---------------------------------------------------------------------------
+section('1. Garde : HEAD attendu, reset vers un ancêtre seulement');
+{
+  const r = repo(path.join(TMP, 'g1'));
+  const B = r.commit('a.txt', 'a\n', 'base');
+  const D = r.commit('b.txt', 'b\n', 'item 1 delivered');
+  ok(headMoved(path.join(TMP, 'g1'), { pausedHead: D }) === null, 'HEAD = commit laissé à la pause : rien n’a bougé');
+  const F = r.commit('c.txt', 'c\n', 'feat: foreign work');
+  const mv = headMoved(path.join(TMP, 'g1'), { pausedHead: D });
+  ok(mv && mv.commits.length === 1 && mv.commits[0].sha === F && !mv.diverged, 'un commit d’un autre tour par-dessus : signalé', JSON.stringify(mv));
+  ok(/ne sont pas de cette exécution/.test(movedText(mv)) && /foreign work/.test(movedText(mv)), 'message : les commits étrangers sont nommés');
+  const legacy = { base: B, lastDelivered: D, delivered: [{ group: 1, commit: D }] };
+  ok(ownedCommits(legacy).includes(D), 'exécution d’un ancien moteur : ses commits connus');
+  const mvl = headMoved(path.join(TMP, 'g1'), legacy);
+  ok(mvl && mvl.commits.length === 1 && mvl.commits[0].sha === F, 'sans pausedHead : le commit étranger seul (pas ceux de l’exécution)', JSON.stringify(mvl));
+  r.g('checkout', '-q', '-b', 'other', B);
+  const O = r.commit('d.txt', 'd\n', 'other line');
+  ok(safeSoftReset(path.join(TMP, 'g1'), F) === false && r.head() === O, 'reset vers un commit qui n’est pas un ancêtre de HEAD : refusé');
+  ok(foldTo(path.join(TMP, 'g1'), D) === false && r.head() === O, 'foldTo aussi');
+  ok(safeSoftReset(path.join(TMP, 'g1'), B) === true && r.head() === B, 'vers un ancêtre : permis (comportement d’avant)');
+}
+
+// ---------------------------------------------------------------------------
+// Scenario on the real engine: grouped Review batch, pause, foreign commits.
+// ---------------------------------------------------------------------------
+const RUN = 'p-20261118T185329-c62965';
+function scenario(name, { foreign, legacy = false }) {
+  const T = path.join(TMP, name), P = path.join(T, 'proj'), LOGS = path.join(T, 'logs');
+  fs.mkdirSync(path.join(LOGS, 'runs', RUN), { recursive: true });
+  const r = repo(P);
+  const B = r.commit('src/a.mjs', 'export const a = 1;\n', 'init');
+  const D = r.commit('src/item1.mjs', 'export const i1 = 1;\n', 'release: v1.50.2');
+  const P1 = r.commit('src/item2.mjs', 'export const i2 = 2;\n', 'wip(item 2): provisional batch commit');
+  const F = foreign ? [
+    r.commit('src/hors.mjs', 'export const h = 1;\n', 'feat: hors pipeline 1'),
+    r.commit('package.json', '{"version":"1.51.0"}\n', 'release: v1.51.0'),
+  ] : [];
+  const state = { run: RUN, project: 'vu', pipeline: 'dev', mode: 'complet', status: 'paused', base: B, itemDelivery: true,
+    lastDelivered: D, delivered: [{ group: 1, commit: D }], releases: [{ commit: D, version: '1.50.2' }],
+    batch: { seq: [{ group: 2, commit: P1 }] }, aside: [{ group: 3, patch: 'logs/runs/x/aside-item-3.patch', files: ['src/item3.mjs'] }],
+    pausedLimit: 'items_blocked', question: 'vu : reprendre les items / livrer sans eux',
+    ...(legacy ? {} : { pausedHead: P1 }) };
+  fs.writeFileSync(path.join(LOGS, 'runs', RUN, 'run.json'), JSON.stringify(state, null, 2));
+  return { T, P, LOGS, r, B, D, P1, F };
+}
+const lastText = (LOGS) => {
+  const evs = fs.readFileSync(path.join(LOGS, 'vu.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+  return { evs, text: evs.filter(e => e.type === 'result').pop()?.result || '' };
+};
+
+section('2. Scénario de l’incident : pause → commits d’un autre tour → « livrer sans eux »');
+{
+  const s = scenario('s2', { foreign: true });
+  const code = await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'livrer sans eux', promptForLog: 'livrer sans eux' });
+  const st = JSON.parse(fs.readFileSync(path.join(s.LOGS, 'runs', RUN, 'run.json'), 'utf8'));
+  ok(code === 0 && st.status === 'abandoned', `exécution close (${code}, ${st.status})`);
+  ok(s.r.head() === s.F.at(-1), 'la branche garde les commits de l’autre tour (HEAD inchangé)', `${s.r.head()} vs ${s.F.at(-1)}`);
+  ok(!/reset: moving/.test(s.r.reflog()), 'aucun reset dans le reflog', s.r.reflog());
+  ok(s.r.status().length === 0, 'aucun fichier ne devient « modifié » ou « non suivi »', s.r.status().join(' | '));
+  const { evs, text } = lastText(s.LOGS);
+  ok(!/Les modifications déjà faites restent dans le projet/.test(text), 'les fichiers de ces commits ne sont pas revendiqués par l’exécution', text);
+  ok(/ne sont pas de cette exécution/.test(text) && /rien déplacé ni annulé dans git/.test(text), 'le message dit pourquoi git n’est pas touché', text);
+  ok(evs.some(e => e.subtype === 'pipeline_head_moved' && e.commits?.length === 2), 'événement pipeline_head_moved (2 commits)');
+  ok(st.batch.seq.length === 1 && !st.batch.folded, 'le lot provisoire n’est pas replié');
+}
+
+section('3. Même scénario, exécution en pause d’un ancien moteur (sans pausedHead)');
+{
+  const s = scenario('s3', { foreign: true, legacy: true });
+  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'livrer sans eux', promptForLog: 'livrer sans eux' });
+  ok(s.r.head() === s.F.at(-1) && s.r.status().length === 0, 'branche intacte, rien de revendiqué');
+}
+
+section('4. Sans autre tour : la clôture replie le lot comme avant');
+{
+  const s = scenario('s4', { foreign: false });
+  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'livrer sans eux', promptForLog: 'livrer sans eux' });
+  ok(s.r.head() === s.D, 'retour au dernier commit livré (son propre commit provisoire seulement)');
+  ok(s.r.status().some(l => l.includes('src/item2.mjs')), 'le travail non relu redevient une modification non commitée', s.r.status().join(' | '));
+  ok(/Les modifications déjà faites restent dans le projet/.test(lastText(s.LOGS).text), 'listé comme travail de l’exécution');
+}
+
+section('5. close-run.mjs : même garde');
+{
+  const s = scenario('s5', { foreign: true });
+  fs.writeFileSync(path.join(s.T, 'config.json'), JSON.stringify({ projects: [{ name: 'vu', path: s.P }] }));
+  const c = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'close-run.mjs'), RUN, '--by', 'test'], { env: { ...process.env, DISPATCH_ROOT_FOR_TESTS: s.T }, encoding: 'utf8' });
+  ok(c.status === 0, `close-run : close (${c.status})`, c.stderr);
+  ok(s.r.head() === s.F.at(-1) && s.r.status().length === 0, 'branche intacte');
+}
+
+// ---------------------------------------------------------------------------
+section('6. Vrai dispatch : pause enregistrée, reprise refusée, abandon sans toucher git');
+const srv = http.createServer((req, res) => { req.resume(); req.on('end', () => res.end('{}')); });
+await new Promise(r => srv.listen(0, '127.0.0.1', r));
+{
+  const T = path.join(TMP, 'd'), P = path.join(T, 'proj'), LOGS = path.join(T, 'logs');
+  for (const d of [LOGS, P, path.join(T, 'chef')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({
+    conductor: 'chef', defaults: { model: 'claude-haiku-5-5', allowedTools: 'Read,Edit,Write,Bash', provider: 'claude' },
+    projects: [{ name: 'chef', path: path.join(T, 'chef') }, { name: 'P', path: P }],
+  }));
+  fs.writeFileSync(path.join(T, 'model-routing.json'), JSON.stringify({
+    version: 2, assignments: { 'routage.classifier': { provider: 'anthropic', model: 'claude-haiku-5-5' }, ...Object.fromEntries(['comprendre', 'concevoir', 'liste-tests', 'rouge', 'vert', 'refactor', 'revue', 'livrer'].map(s => [`dev.${s}`, { provider: 'anthropic', model: 'claude-sonnet-5-5' }])) },
+    history: [], enforcement: { projects: ['P'], pipelines: ['discussion', 'dev'] },
+  }));
+  const r = repo(P);
+  fs.writeFileSync(path.join(P, 'package.json'), JSON.stringify({ name: 'p', version: '1.0.0', type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n');
+  for (const d of ['test', 'src', 'docs', '.orchestrateur']) fs.mkdirSync(path.join(P, d));
+  fs.writeFileSync(path.join(P, 'test', 'base.test.mjs'), "import { test } from 'node:test';\ntest('base', () => {});\n");
+  fs.writeFileSync(path.join(P, 'test', 'pipe.test.mjs'), "import { test } from 'node:test';\ntest('pipe', () => {});\n");
+  fs.writeFileSync(path.join(P, 'src', 'pipe.mjs'), 'export const id = (x) => x;\n');
+  fs.writeFileSync(path.join(P, 'CHANGELOG.md'), '# Changelog\n\n## [1.0.0] - 2026-10-01\n- début\n');
+  fs.writeFileSync(path.join(P, 'docs', 'USER_REQUIREMENTS.md'), '| date | demande | test | version |\n|---|---|---|---|\n');
+  fs.writeFileSync(path.join(P, '.orchestrateur', 'pipeline.json'), JSON.stringify({ testCommand: FAST_TEST_COMMAND, testGlobs: ['test/**'], versionFiles: ['package.json'], changelog: 'CHANGELOG.md', requirements: 'docs/USER_REQUIREMENTS.md' }));
+  r.g('add', '-A'); r.g('commit', '-q', '-m', 'init');
+
+  const env = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, FAKE_CLAUDE_PIPELINE: '1', FAKE_CLAUDE_ECHO_MODEL: '1', FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0',
+    ORCH_PERM_DISABLE: '1', ORCH_PORT: String(srv.address().port), ORCH_PIPE_PROGRESS_MS: '200', ORCH_NO_PENDING_RELEASE: '1' };
+  for (const k of Object.keys(env)) if (/^(ANTHROPIC|OPENAI|OPENROUTER|NVIDIA)_API_KEY$|^ORCH_(TURN_PROJECT|TURN_STEP|STEP_TOKEN|OBS_ID|TEST_LABEL|REQUEST_ID)$|^DISPATCH_SLOT$|^FAKE_PIPE_|^ORCH_PIPE_(ITEMS|REVIEW_ROUNDS|GREEN_ATTEMPTS|CRITERIA_ATTEMPTS)$/.test(k)) delete env[k];
+  const dispatch = (args, extra = {}) => new Promise(resolve => {
+    const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', ...args], { env: { ...env, ...extra }, windowsHide: true });
+    let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+    const t = setTimeout(() => c.kill(), 240_000);
+    c.on('exit', code => { clearTimeout(t); resolve({ code, out }); });
+  });
+  const logOf = () => fs.readFileSync(path.join(LOGS, 'P.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const runState = (run) => JSON.parse(fs.readFileSync(path.join(LOGS, 'runs', run, 'run.json'), 'utf8'));
+
+  let res = await dispatch(['Ajoute le tri des vidéos', '--pipeline', 'dev', '--mode', 'leger', '--kind', 'simple'], { FAKE_PIPE_BAD: 'livrer:99', ORCH_PIPE_CRITERIA_ATTEMPTS: '1' });
+  const run = logOf().find(e => e.type === 'user_prompt' && e.pipeline)?.pipeline.run;
+  const s0 = run && runState(run);
+  ok(res.code === 2 && s0?.status === 'paused', `en pause (code ${res.code})`, res.out.slice(-900));
+  ok(s0?.pausedHead === r.head(), 'la pause enregistre le HEAD qu’elle laisse (pausedHead)', `${s0?.pausedHead} vs ${r.head()}`);
+
+  // Another turn, outside the pipeline, commits on the same copy.
+  fs.writeFileSync(path.join(P, 'src', 'hors.mjs'), 'export const h = 1;\n');
+  r.g('add', '--', 'src/hors.mjs'); r.g('commit', '-q', '-m', 'feat: hors pipeline');
+  const F1 = r.head();
+  const before = r.head();
+  const reflogBefore = r.reflog();
+
+  res = await dispatch(['--pipeline-resume', run, 'continuer']);
+  ok(res.code === 65, `« continuer » refusé (code ${res.code})`, res.out.slice(-900));
+  ok(r.head() === before && before === F1, 'rien n’est déplacé dans git');
+  ok(runState(run).status === 'paused', 'l’exécution reste en pause');
+  const refusal = logOf().filter(e => e.type === 'result').pop()?.result || '';
+  ok(/ne sont pas de cette exécution/.test(refusal) && /reprise refusée/.test(refusal), 'le refus dit pourquoi', refusal);
+
+  res = await dispatch(['--pipeline-resume', run, 'abandonner']);
+  const s2 = runState(run);
+  ok(s2.status === 'abandoned', `« abandonner » clôt l’exécution (${s2.status}, code ${res.code})`, res.out.slice(-600));
+  ok(r.head() === F1 && r.reflog() === reflogBefore, 'la branche garde le commit de l’autre tour, aucun reset', r.reflog());
+}
+srv.close();
+
+try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {}
+console.log(`\n${fail ? '✗' : '✓'} ${pass} OK, ${fail} KO`);
+process.exit(fail ? 1 : 0);

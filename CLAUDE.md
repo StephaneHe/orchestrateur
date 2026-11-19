@@ -4672,6 +4672,21 @@ complète de ~15 min, délai de 10 min, aucun test en échec, boucle).
   blocage », « relancer l'étape », « abandonner » ; jamais « changer d'approche ».
 - Redémarrage inutile (moteur). Recette : `_test_fix_steps_targeted.mjs`.
 
+## Une exécution ne recule jamais sur des commits qui ne sont pas les siens (0.185.3)
+
+« oui » de l'utilisateur (2026-11-19) après p-20261118T185329-c62965 : en pause, un tour hors
+pipeline a fait 4 commits sur la même copie ; « livrer sans eux » a replié le lot de la relecture
+groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont quitté la branche.
+
+- `scripts/run-head-guard.mjs` : une pause écrit `run.json.pausedHead` (HEAD laissé) ;
+  `headMoved` le compare (exécution d'un ancien moteur : ses commits connus). Branche avancée ⇒
+  reprise refusée (65, commits nommés, rien déplacé, toujours en pause) ; clôture (« livrer sans
+  eux », « abandonner », `close-run.mjs`) sans toucher à git, sans revendiquer leurs fichiers,
+  `system/pipeline_head_moved`.
+- **Tout `reset --soft` du moteur passe par `safeSoftReset`** (vers un ancêtre de HEAD seulement) :
+  `foldTo`, repli avant Livrer (sinon arrêt dit), annulation d'un essai refusé.
+- Redémarrage inutile (moteur, dispatch). Recette : `_test_run_head_guard.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

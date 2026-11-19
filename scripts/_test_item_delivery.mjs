@@ -219,7 +219,12 @@ const conflictPause = async () => {
   const stale = st.aside?.[0];
   // The delivered work moves on under the first set-aside item: its patch no longer applies.
   const added = (stale?.files || []).find(f => /^src\//.test(f));
-  if (added) { fs.writeFileSync(path.join(P, added), 'export const other = 1;\n'); g('add', '-A'); g('commit', '-q', '-m', 'delivered meanwhile'); }
+  if (added) {
+    fs.writeFileSync(path.join(P, added), 'export const other = 1;\n'); g('add', '-A'); g('commit', '-q', '-m', 'delivered meanwhile');
+    // 0.185.3: this commit stands for the RUN's own delivered work: recorded as the HEAD its
+    // pause left (a commit by another turn would make the resume refused — _test_run_head_guard).
+    const s = runState(run); s.pausedHead = g('rev-parse', 'HEAD').stdout.trim(); fs.writeFileSync(runFile(run), JSON.stringify(s, null, 2));
+  }
   x = await go(['continuer'], { FAKE_PIPE_ITEMS: '3', ORCH_PIPE_REVIEW_ROUNDS: '1' });
   return { run, first: x, stale, others: (st.aside || []).slice(1).map(a => a.group), blocked: st.pausedLimit };
 };
