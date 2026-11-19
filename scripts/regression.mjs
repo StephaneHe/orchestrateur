@@ -1465,7 +1465,9 @@ async function apiChecks(sb) {
     const rech = await waitNewRun(before, 150_000);
     assert(rech?.pipeline === 'recherche' && rech.status === 'done' && rech.steps.filter(s => s.status === 'ok').length === 5, `Recherche : ${JSON.stringify(rech && { p: rech.pipeline, s: rech.status, st: rech.steps.map(x => `${x.id}:${x.status}:${x.why || ''}`) })}`);
     const res = readLog('omega').filter(e => e.type === 'result').pop();
-    assert(/https?:\/\//.test(res?.result || '') && g('rev-parse', 'HEAD').stdout.trim() === h0, 'synthèse sans source, ou commit inattendu');
+    assert(/https?:\/\//.test(res?.result || ''), `synthèse sans source : ${String(res?.result || '').slice(0, 300)}`);
+    const h1 = g('rev-parse', 'HEAD').stdout.trim();
+    assert(h1 === h0, `commit inattendu : ${g('log', '--format=%h %s', `${h0}..${h1}`).stdout.trim().slice(0, 400)}`);
     before = new Set((await runsOf()).map(x => x.run));
     const m = await pipeDispatch(['omega', 'fais la maintenance du projet', '--pipeline', 'maintenance'], { FAKE_PIPE_NOTHING: 'dependances,tests-instables' });
     const maint = (await runsOf()).find(x => !before.has(x.run));

@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.185.4] - 2026-11-19
+
+False positive of 0.185.3 (run p-20261119T082115-fc470c, paused at « découper »): its resume was refused because of commit b2c4dcb « docs(tests): refresh the list of non-regression tests », which the orchestrator itself makes at the end of the very turn that paused (docs/TESTS.md refresh, 0.181.0) — every pause after a delivered item became impossible to resume.
+
+### Fixed
+
+- (server) The paused-run guard (`scripts/run-head-guard.mjs`) recognises the orchestrator's own automatic commits and accepts them; only foreign commits still refuse a resume or leave git untouched at close. Recognition never rests on the subject alone (`autoCommitKind`): the commit carries the trailer `Orchestrator-Auto: <kind>` (or, for commits written since 0.181.0, the generator's fixed body line), has exactly one parent, and changes ONLY the files of its kind (`AUTO_COMMITS` registry; `test-list` → `docs/TESTS.md`). A commit with the same message that also touches anything else is foreign. Accepted commits are traced on resume (`system/pipeline_head_auto_commits`) and named next to the foreign ones when a resume is refused.
+- (server) Closing a run whose grouped Review batch is folded back also folds an automatic commit on top of it; its generated file is put back as the run left it (`undoAutoFiles`), never claimed as the run's work.
+- (server) `commitTestList` writes the `Orchestrator-Auto: test-list` trailer. Any new automatic commit of the orchestrator on a project's copy must be added to `AUTO_COMMITS` and write its trailer.
+
 ## [0.185.3] - 2026-11-19
 
 User's « oui » (2026-11-19) after run p-20261118T185329-c62965: paused (« reprendre les items / livrer sans eux »), a turn outside the pipeline made 4 commits on the same copy (one deployed to prod); the answer « livrer sans eux » then closed the run with a soft reset to the run's last delivered commit — the 4 commits left the branch and their files were listed as the run's own unsaved changes.
@@ -9070,6 +9080,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.185.4]: ./
 [0.185.3]: ./
 [0.185.2]: ./
 [0.185.1]: ./

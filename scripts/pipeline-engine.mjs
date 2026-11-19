@@ -55,7 +55,7 @@ import * as Meeting from './meeting-check.mjs';
 import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
 import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
-import { headMoved, movedText, safeSoftReset } from './run-head-guard.mjs';
+import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles } from './run-head-guard.mjs';
 import { readFragments } from './lanes.mjs';
 import { DECLARED_RESOURCES } from './lane-rules.mjs';
 import * as Swarm from './swarm.mjs';
@@ -3510,7 +3510,11 @@ export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
   // 0.185.3: a paused run whose branch moved (another turn committed on top)
   // never folds: the soft reset would take those commits off the branch.
   if (checkHead && headMoved(cwd, state)) return false;
+  // 0.185.4: the orchestrator's automatic commits on top (docs/TESTS.md refresh)
+  // are folded with the batch; their file goes back to the run's own version.
+  const autos = checkHead ? acceptedAutoCommits(cwd, state) : [];
   if (!foldTo(cwd, state.lastDelivered || state.base)) return false;
+  if (autos.length) undoAutoFiles(cwd, autos, state.pausedHead);
   state.batch = { ...state.batch, seq: [], folded: true };
   return true;
 }
@@ -3587,6 +3591,10 @@ export async function runPipeline(o) {
       writeEvent({ type: 'system', subtype: 'pipeline_head_moved', pipeline: { run: state.run, pipeline: state.pipeline }, head: mv.head, expected: mv.expected, commits: mv.commits.map(c => c.sha), text: `⚠ ${movedText(mv)}` });
       return refuse(65, `exécution ${state.run} : ${movedText(mv)}. Reprendre la ferait travailler, puis livrer, par-dessus un travail qui n’est pas le sien : reprise refusée, rien n’est modifié dans git. Répondez « abandonner » pour la clore sans rien déplacer (ce qu’elle a déjà livré reste livré), puis redemandez le reste séparément.`);
     }
+    // 0.185.4: commits the orchestrator made on its own after the pause (test list refresh) — accepted, traced.
+    const autos = acceptedAutoCommits(cwd, state);
+    if (autos.length) writeEvent({ type: 'system', subtype: 'pipeline_head_auto_commits', pipeline: { run: state.run, pipeline: state.pipeline }, commits: autos.map(c => ({ sha: c.sha, kind: c.kind })),
+      text: `ℹ ${autos.length} commit(s) automatique(s) de l’orchestrateur depuis la pause (${autos.map(c => `${c.sha.slice(0, 7)} ${c.kind}`).join(', ')}) : acceptés, l’exécution reprend` });
     state.pausedHead = null;
   }
   if (!state && needs.clean) {

@@ -4685,6 +4685,14 @@ groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont
   `system/pipeline_head_moved`.
 - **Tout `reset --soft` du moteur passe par `safeSoftReset`** (vers un ancêtre de HEAD seulement) :
   `foldTo`, repli avant Livrer (sinon arrêt dit), annulation d'un essai refusé.
+- **Commits automatiques de l'orchestrateur acceptés** (0.185.4, faux positif sur
+  p-20261119T082115-fc470c : le rafraîchissement de `docs/TESTS.md` est commité à la fin du tour
+  qui a mis en pause, donc après `pausedHead`). `autoCommitKind` : marque `Orchestrator-Auto:
+  <kind>` (ou ligne fixe du générateur pour les anciens), un seul parent, ET seulement les
+  fichiers de son genre (registre `AUTO_COMMITS`) ; jamais le message seul. Reprise acceptée
+  (`system/pipeline_head_auto_commits`) ; lot replié à la clôture : le fichier généré revient
+  comme l'exécution l'a laissé (`undoAutoFiles`). **Tout nouveau commit automatique sur la copie
+  d'un projet va dans `AUTO_COMMITS` et écrit sa marque.**
 - Redémarrage inutile (moteur, dispatch). Recette : `_test_run_head_guard.mjs`.
 
 ## Attachments
