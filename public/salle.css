@@ -487,6 +487,20 @@
 .dj-line .dj-type { color: var(--st-unread); margin-right: 6px; }
 .dj-note { color: var(--fg-3); font-style: italic; padding: 6px 0 10px; }
 /* 0.181.0: tab « Tests » — wide tables scroll inside the pane, never the page. */
+/* Artefacts of a musician (0.186.0) */
+.da-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.da-filter { font: inherit; font-size: 0.75rem; padding: 3px 8px; border: 1px solid var(--card-border); background: transparent; color: inherit; border-radius: 3px; cursor: pointer; min-height: 28px; }
+.da-filter.is-on { border-color: currentColor; font-weight: 600; }
+.da-list { list-style: none; margin: 0; padding: 0; }
+.da-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 2px; border-bottom: 1px solid var(--card-border); font-size: 0.8125rem; }
+.da-thumb { width: 48px; height: 48px; object-fit: cover; flex: none; border: 1px solid var(--card-border); }
+.da-icon { width: 48px; flex: none; text-align: center; font-size: 1.375rem; }
+.da-body { flex: 1; min-width: 0; }
+.da-name { word-break: break-all; }
+.da-meta, .da-origin { opacity: 0.75; font-size: 0.75rem; }
+.da-origin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.da-actions { display: flex; flex-direction: column; gap: 4px; flex: none; font-size: 0.75rem; text-align: right; }
+@media (max-width: 768px) { .da-filter, .da-actions a { min-height: 44px; display: inline-flex; align-items: center; } }
 .dive-tests-body { overflow-x: auto; font-size: 0.8125rem; }
 .dive-tests-body table { border-collapse: collapse; min-width: 100%; }
 .dive-tests-body th, .dive-tests-body td { border-bottom: 1px solid var(--card-border); padding: 4px 6px; text-align: left; vertical-align: top; }

@@ -950,6 +950,7 @@
     // showed a stale list.
     diveQueue.name = null;
     diveTests.name = null;
+    diveArtifacts.name = null;
     dive.tab = defaultTab();
     dive.events = [];
     dive.truncated = false;
@@ -1095,6 +1096,9 @@
     if (dive.tab === "result")  renderDiveResult(el);
     if (dive.tab === "journal") renderDiveJournal(el);
     if (dive.tab === "tests" && testsPane) renderDiveTests(testsPane, dive.name);
+    const artPane = $(".dive-artifacts", el);
+    if (artPane) artPane.hidden = dive.tab !== "artifacts";
+    if (dive.tab === "artifacts" && artPane) renderDiveArtifacts(artPane, dive.name);
 
     // Notices de transport : uniquement au niveau 2 (§7).
     const notices = dive.events.filter(e =>
@@ -1726,6 +1730,72 @@
     if (diveTests.name !== name) return;
     diveTests.html = html;
     if (pane.dataset.for === name) pane.innerHTML = html;
+  }
+
+  // 0.186.0: what the musician produced for the user (GET /api/project/:name/artifacts):
+  // links and deliverable files, newest first, filtered by type. Never source code.
+  // Re-read at most every 15 s while the tab is shown (the dive re-renders on every event).
+  const ARTIFACT_KINDS = [["all", "Tous"], ["link", "Liens"], ["apk", "APK"], ["image", "Images"],
+    ["video", "Vidéos"], ["audio", "Audio"], ["document", "Documents"]];
+  const ARTIFACT_ICON = { link: "🔗", apk: "📦", image: "🖼", video: "🎬", audio: "🔊", document: "📄" };
+  const diveArtifacts = { name: null, data: null, error: null, at: 0, filter: "all", loading: false };
+  const fmtSize = (n) => !Number.isFinite(n) ? "" : n < 1024 ? `${n} o` : n < 1048576 ? `${(n / 1024).toFixed(0)} Ko`
+    : n < 1073741824 ? `${(n / 1048576).toFixed(1)} Mo` : `${(n / 1073741824).toFixed(2)} Go`;
+  const fmtDate = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "—"; };
+  function artifactRowHtml(it, name) {
+    const fileUrl = (dl) => `/api/project/${encodeURIComponent(name)}/artifacts/file?id=${encodeURIComponent(it.id)}${dl ? "&download=1" : ""}`;
+    const origin = it.origin?.prompt ? `<div class="da-origin" title="${esc(it.origin.prompt)}">${it.how ? esc(it.how) + " · " : ""}tour : ${esc(it.origin.prompt)}</div>` : "";
+    const meta = [esc(it.kind === "link" ? "lien" : it.kind), fmtDate(it.date), it.size != null ? fmtSize(it.size) : ""].filter(Boolean).join(" · ");
+    const thumb = it.kind === "image" ? `<img class="da-thumb" loading="lazy" alt="" src="${esc(fileUrl(false))}">` : `<span class="da-icon" aria-hidden="true">${ARTIFACT_ICON[it.kind] || "📄"}</span>`;
+    const main = it.kind === "link"
+      ? `<a class="da-name" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" title="${esc(it.url)}">${esc(it.name)}</a>`
+      : `<a class="da-name" href="${esc(fileUrl(false))}" target="_blank" rel="noopener noreferrer" title="${esc(it.path || it.name)}">${esc(it.name)}</a>`;
+    const actions = it.kind === "link" ? ""
+      : `<span class="da-actions">${it.open !== "download" ? `<a class="da-open" href="${esc(fileUrl(false))}" target="_blank" rel="noopener noreferrer">Aperçu</a>` : ""}<a class="da-dl" href="${esc(fileUrl(true))}" download="${esc(it.name)}">⬇ Télécharger</a></span>`;
+    return `<li class="da-item" data-kind="${esc(it.kind)}" data-id="${esc(it.id)}">${thumb}<div class="da-body">${main}<div class="da-meta">${meta}</div>${origin}</div>${actions}</li>`;
+  }
+  function paintArtifacts(pane, name) {
+    const st = diveArtifacts;
+    if (st.error) { pane.innerHTML = `<div class="dj-note">${esc(st.error)}</div>`; return; }
+    if (!st.data) { pane.innerHTML = `<div class="dj-note">chargement des artefacts…</div>`; return; }
+    const items = st.data.items || [];
+    const counts = st.data.counts || {};
+    const chips = ARTIFACT_KINDS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) =>
+      `<button type="button" class="da-filter${st.filter === k ? " is-on" : ""}" data-art-filter="${k}" aria-pressed="${st.filter === k}">${esc(label)} ${k === "all" ? items.length : counts[k]}</button>`).join("");
+    const shown = st.filter === "all" ? items : items.filter(i => i.kind === st.filter);
+    pane.innerHTML = `<div class="dj-note">ce que ${esc(name)} a produit pour vous (liens, APK, images, vidéos, sons, documents) — jamais de code source ni de secret</div>` +
+      (items.length ? `<div class="da-filters" role="group" aria-label="Filtrer par type">${chips}</div><ul class="da-list">${shown.map(it => artifactRowHtml(it, name)).join("")}</ul>`
+        : `<div class="dj-note">aucun artefact trouvé dans les derniers tours de ce musicien</div>`) +
+      (st.data.total > items.length ? `<div class="dj-note">${st.data.total - items.length} plus anciens non affichés</div>` : "");
+  }
+  async function renderDiveArtifacts(pane, name) {
+    const st = diveArtifacts;
+    if (!pane._artWired) {
+      pane._artWired = true;
+      pane.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-art-filter]");
+        if (!b) return;
+        diveArtifacts.filter = b.dataset.artFilter;
+        paintArtifacts(pane, dive.name);
+      });
+    }
+    const fresh = st.name === name && st.data && Date.now() - st.at < 15000;
+    if (st.name !== name) { st.name = name; st.data = null; st.error = null; st.at = 0; st.filter = "all"; }
+    if (pane.dataset.for !== name || !pane.firstChild) { pane.dataset.for = name; paintArtifacts(pane, name); }
+    if (fresh || st.loading) return;
+    st.loading = true;
+    try {
+      const resp = await fetch(`/api/project/${encodeURIComponent(name)}/artifacts`, { headers: { Accept: "application/json" } });
+      if (st.name !== name) return;
+      if (resp.status === 404) { st.error = "artefacts indisponibles (serveur pas encore redémarré sur la version qui les sert ?)"; st.data = null; }
+      else { const j = await resp.json(); if (!resp.ok) throw new Error(j.error || resp.status); st.data = j; st.error = null; }
+    } catch (e) {
+      if (st.name === name) st.error = `artefacts illisibles : ${e.message}`;
+    } finally {
+      st.loading = false;
+      st.at = Date.now();
+    }
+    if (st.name === name && pane.dataset.for === name) paintArtifacts(pane, name);
   }
 
   function renderDiveJournal(el) {

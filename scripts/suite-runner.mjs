@@ -119,6 +119,8 @@ export const SUITE_TIMEOUT_MS = Object.freeze({
   '_test_release_prebump.mjs': 600_000,
   '_test_item_review.mjs': 600_000,
   '_test_pipeline_catalog.mjs': 600_000,
+  // 0.186.0: killed at 300 s in a targeted run with 4 suites in parallel; 265 s alone, all 91 checks green.
+  '_test_interface.mjs': 600_000,
 });
 
 // Suites that assert a wall-clock cap on a spawned process and failed ALONE on

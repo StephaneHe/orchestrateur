@@ -2108,6 +2108,27 @@ export async function browserChecks(sb, t) {
         await page.click('#dive .dive-back');
       } finally { fs.rmSync(file, { force: true }); }
     });
+    await v031('artifacts-tab', 'Volet d’un musicien : onglet « Artefacts » (0.186.0), liens cliquables et livrables (brouillon, PDF, image) avec aperçu et téléchargement, filtre par type, jamais de code source ni de secret', async () => {
+      await setHash(page, '#/m/zeta');
+      const tab = page.locator('#dive .dive-tab[data-tab="artifacts"]');
+      if (!(await tab.count())) NA('onglet absent de cet état du code');
+      await tab.click();
+      assert(await until(async () => (await page.locator('#dive .dive-artifacts .da-item').count()) >= 4, 8000), 'artefacts non affichés');
+      const txt = await page.textContent('#dive .dive-artifacts');
+      for (const want of ['mail-archive.md', 'rapport-archive.pdf', 'affiche.png', 'exemple.org/zeta/archive.html']) assert(txt.includes(want), `« ${want} » absent : ${txt.slice(0, 300)}`);
+      for (const never of ['archive.mjs', '.env', 'notes.pdf', 'SECRET-FICTIF']) assert(!txt.includes(never), `« ${never} » ne doit jamais apparaître`);
+      const a = page.locator('#dive .da-item[data-kind="link"] a.da-name');
+      assert(await a.getAttribute('href') === 'https://exemple.org/zeta/archive.html' && await a.getAttribute('target') === '_blank', 'lien non cliquable');
+      const dlHref = await page.locator('#dive .da-item:has-text("rapport-archive.pdf") a.da-dl').getAttribute('href');
+      const body = await page.evaluate(async (h) => { const r = await fetch(h); return { s: r.status, t: await r.text(), d: r.headers.get('content-disposition') }; }, dlHref);
+      assert(body.s === 200 && body.t === '%PDF-1.4 fictif\n' && /attachment/.test(body.d || ''), `téléchargement : ${JSON.stringify(body)}`);
+      assert(await until(async () => page.evaluate(() => { const i = document.querySelector('#dive .da-item[data-kind="image"] img.da-thumb'); return !!i && i.complete && i.naturalWidth >= 0; }), 5000), 'vignette absente');
+      await page.click('#dive .da-filter[data-art-filter="link"]');
+      assert(await until(async () => (await page.locator('#dive .dive-artifacts .da-item').count()) === 1, 3000), 'filtre « Liens » sans effet');
+      assert(!(await visible(page, '#dive .dive-turns')), 'le journal reste affiché sous l’onglet Artefacts');
+      await page.click('#dive .dive-tab[data-tab="turns"]');
+      await page.click('#dive .dive-back');
+    });
     await v031('journal-live', 'Journal en temps réel : un nouveau tour apparaît sans rechargement', async () => {
       await setHash(page, '#/m/alpha');
       await until(async () => (await page.locator('#dive .jt').count()) > 0, 8000);

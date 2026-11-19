@@ -4622,6 +4622,30 @@ part ».
 - Recettes : `_test_test_catalog.mjs`, HTTP `project-tests`, navigateur
   `project-tests-tab`.
 
+## Onglet « Artefacts » d'un musicien (0.186.0)
+
+Demande utilisateur (2026-11-19) : « Orchestrateur: dans chaque onglet musicien, un
+panel artefact : tous les liens et les téléchargeables (apk, images créés, emails
+rédigés, ... pas de code source ! ) ».
+
+- `scripts/artifacts.mjs`, **seul juge** de ce qui est un artefact : liens des
+  `result` des tours, fichiers cités par eux ou écrits par l'outil Write, APK de
+  `builds/<projet>/`. Journal (et couloirs) lu une fois sur 16 Mio puis
+  incrémentalement ; seuls les fichiers cités sont relus sur le disque ; **jamais
+  de parcours d'un dossier de projet**.
+- **Liste blanche de types** (`KIND_EXTENSIONS` : apk, images, vidéos, sons,
+  documents) : le code source est exclu par construction, lien vers du code compris.
+  Refusés en plus : dossiers du code / tests / dépendances (`EXCLUDED_DIRS`), refus
+  de `file-access.mjs` (secrets, jonctions, `..`), tout segment `psyprofile-data` ou
+  « privé », documents du dépôt (`REPO_DOC`), internes d'exécution. Paramètres
+  secrets retirés des liens. **N'ajouter à la liste blanche aucun type de code ou de
+  configuration.**
+- Routes GET `/api/project/:name/artifacts` et `…/artifacts/file?id=` (aperçu ou
+  `&download=1`, **par id d'un artefact listé, jamais un chemin du client**). Onglet
+  « Artefacts » du volet (`salle.js`). L'app Android ne l'affiche pas encore.
+  Redémarrage nécessaire (routes).
+- Recettes : `_test_artifacts.mjs`, HTTP `artifacts`, navigateur `artifacts-tab`.
+
 ## Voie express des petites livraisons (0.185.0)
 
 Accord utilisateur (2026-11-17), « oui », à « une voie express pour les petites

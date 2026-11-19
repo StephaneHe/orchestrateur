@@ -176,7 +176,14 @@ function fleetFixtures(root, keepAlivePid) {
   P('lambda', [prompt('Vérifier la config', 5 * H), init(5 * H), said('NEEDS_USER_INPUT: Garder le port 8080 ?', 5 * H - 60_000), result(),
     { type: 'notification', subtype: 'question_resolved', question: 'Garder le port 8080 ?', note: 'répondu via le chef', by: 'utilisateur', text: '✓ question marquée répondue', timestamp: iso(4 * H) }]);
   P('mu', [prompt('Nommer le module', 50 * MIN), init(50 * MIN), said('NEEDS_USER_INPUT: getUser ou fetchUser ?', 45 * MIN), result()]);
-  P('zeta', [prompt('Archiver le projet', 9 * D), init(9 * D), said('Archivé.', 9 * D - 60_000), result()]);
+  // 0.186.0 — artefacts: a written draft, a cited report and image, a link with a
+  // secret parameter, and things that must NEVER be listed (code, secret, private).
+  const zeta = path.join(root, 'projects', 'zeta');
+  P('zeta', [prompt('Archiver le projet', 9 * D), init(9 * D),
+    tool('Write', { file_path: path.join(zeta, 'brouillons', 'mail-archive.md'), content: '…' }, 9 * D - 50_000),
+    tool('Write', { file_path: path.join(zeta, 'src', 'archive.mjs'), content: '…' }, 9 * D - 40_000),
+    said('Archivé.', 9 * D - 60_000),
+    result({ result: 'Archivé. Rapport `livrables/rapport-archive.pdf`, affiche `livrables/affiche.png`, code `src/archive.mjs`, clé `.env`, journal `livrables/.prive/notes.pdf`. Page : https://exemple.org/zeta/archive.html?token=SECRET-FICTIF et https://github.com/u/zeta/blob/main/src/archive.mjs' })]);
   P('eta', [prompt('Relancer le scraping', 2 * D), init(2 * D), said('NEEDS_USER_INPUT: Le site a changé, continuer ?', 2 * D - 60_000), result()]);
   // kappa et omega : aucun log (« jamais observé »).
 
@@ -230,6 +237,14 @@ function writeFixtures(root, keepAlivePid) {
   fs.mkdirSync(path.join(projDir, 'alpha', 'app'), { recursive: true });
   fs.writeFileSync(path.join(projDir, 'alpha', 'app', 'build.gradle.kts'), 'android {\n  defaultConfig {\n    versionName = "1.2.3"\n    versionCode = 7\n  }\n}\n');
   fs.writeFileSync(path.join(projDir, 'gamma', 'pyproject.toml'), '[project]\nname = "gamma"\nversion = "0.4.0"\n');
+  // 0.186.0 — artefacts of zeta (see its log in fleetFixtures).
+  for (const [rel, body] of [['livrables/rapport-archive.pdf', '%PDF-1.4 fictif\n'], ['livrables/affiche.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+    ['brouillons/mail-archive.md', '# Brouillon\nBonjour, le projet est archivé.\n'], ['src/archive.mjs', 'export const archive = 1;\n'],
+    ['.env', 'API_KEY=VALEUR-FICTIVE\n'], ['livrables/.prive/notes.pdf', '%PDF-1.4 privé\n']]) {
+    const f = path.join(projDir, 'zeta', rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, body);
+  }
 
   const config = {
     conductor: 'chef',

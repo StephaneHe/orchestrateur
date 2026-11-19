@@ -973,6 +973,29 @@ async function apiChecks(sb) {
     assert((await get('/api/project/nope/tests')).status === 404, 'projet inconnu ≠ 404');
     return 'liste servie, calcul sans écriture';
   });
+  await check(S, 'artifacts', 'Artefacts d’un musicien (0.186.0) : GET /api/project/:name/artifacts liste les liens et les livrables produits (brouillon écrit, PDF, image, APK publiée), jamais le code source, un secret ou un dossier privé ; le lien sans son paramètre secret ; téléchargement et aperçu par id seulement', async () => {
+    const r0 = await get('/api/project/zeta/artifacts');
+    if (r0.status === 404) NA('route absente de cet état du code');
+    const z = await r0.json();
+    const names = z.items.map(i => i.name);
+    for (const n of ['mail-archive.md', 'rapport-archive.pdf', 'affiche.png']) assert(names.includes(n), `${n} absent : ${names.join(', ')}`);
+    const link = z.items.find(i => i.kind === 'link');
+    assert(link && link.url === 'https://exemple.org/zeta/archive.html' && z.items.filter(i => i.kind === 'link').length === 1, `lien : ${JSON.stringify(z.items.filter(i => i.kind === 'link'))}`);
+    const flat = JSON.stringify(z);
+    assert(!/archive\.mjs|\.env|notes\.pdf|SECRET-FICTIF|github\.com/.test(flat), `code, secret ou privé listé : ${flat.slice(0, 400)}`);
+    assert(new Set(z.items.map(i => i.id)).size === z.items.length, 'doublon');
+    const apk = (await json('/api/project/alpha/artifacts')).items.find(i => i.kind === 'apk');
+    assert(apk && apk.name === 'latest.apk', 'APK publiée (builds/alpha) absente');
+    const pdf = z.items.find(i => i.name === 'rapport-archive.pdf');
+    const dl = await get(`/api/project/zeta/artifacts/file?id=${pdf.id}&download=1`);
+    assert(dl.status === 200 && /attachment/.test(dl.headers.get('content-disposition') || '') && (await dl.text()) === '%PDF-1.4 fictif\n', `téléchargement : ${dl.status}`);
+    const img = await get(`/api/project/zeta/artifacts/file?id=${z.items.find(i => i.name === 'affiche.png').id}`);
+    assert(img.status === 200 && /image\/png/.test(img.headers.get('content-type') || ''), `aperçu image : ${img.status} ${img.headers.get('content-type')}`);
+    assert((await get('/api/project/zeta/artifacts/file?id=0000000000000000')).status === 404, 'id inconnu ≠ 404');
+    assert((await get(`/api/project/zeta/artifacts/file?path=${encodeURIComponent(path.join(sb.root, 'projects', 'zeta', '.env'))}`)).status === 404, 'un chemin du client ne sert jamais');
+    assert((await get('/api/project/nope/artifacts')).status === 404, 'projet inconnu ≠ 404');
+    return `${z.items.length} artefacts (zeta), téléchargement et aperçu par id`;
+  });
   await check(S, 'journal', 'Journal d\'activité /api/project/:name/journal : tours, demande, issue, coût, version', async () => {
     const r = await get('/api/project/alpha/journal');
     if (r.status === 404) NA('route absente de cet état du code');

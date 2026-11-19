@@ -11,6 +11,23 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.186.0] - 2026-11-19
+
+User request (2026-11-19): « Orchestrateur: dans chaque onglet musicien, un panel artefact : tous les liens et les téléchargeables (apk, images créés, emails rédigés, ... pas de code source ! ) ».
+
+### Added
+
+- (server) `scripts/artifacts.mjs` and `GET /api/project/:name/artifacts`: what a musician produced for the user — links cited in its turns' final results, files cited there or written by its Write tool, and the APKs published in `builds/<project>/`. Each entry: name, type (link, apk, image, video, audio, document), date, size, the turn it came from (request without the injected rules), how (cited, created, published). Newest first, no duplicate (a file cited and written is one entry), 300 at most.
+- (server) Never source code, secrets or sensitive data: a WHITELIST of deliverable types (code is out by construction, links to code files too), refused folders (src, res, public, assets, scripts, tests, node_modules…), `scripts/file-access.mjs` refusals (secrets, links, junctions, short names, `..`), any `psyprofile-data` or « privé » segment, repository documents (README, CHANGELOG, CLAUDE.md, TODO_LIST, registries) and run internals. Secret query parameters (token, key, password…) and credentials are removed from links; local `/api` routes are not listed.
+- (server) No disk walk: the musician's log (and its lanes' logs) is read once from a 16 MiB tail, then incrementally (only `user_prompt`, `result` and Write lines are parsed; phantom results ignored); only the cited files are stat'ed at each listing, and a file removed from the disk leaves the list.
+- (server) `GET /api/project/:name/artifacts/file?id=…[&download=1]`: preview (image, video, sound, PDF, text as text/plain) or download of a LISTED artifact, by its id only — a path never comes from the client. Read-only, no write route.
+- (dashboard) « Artefacts » tab of a musician's pane: filter by type, image thumbnails, links opened in a new tab (`noopener noreferrer`), « Aperçu » and « ⬇ Télécharger »; re-read at most every 15 s while shown.
+- Tests: `_test_artifacts.mjs`, HTTP `artifacts`, browser `artifacts-tab` (fixtures of project zeta: a written draft, a report, an image, a link with a secret parameter, and code, a secret and a private file that must never appear). Restart needed (routes).
+
+### Fixed
+
+- (tests) `_test_interface.mjs` gets a 600 s suite timeout (`SUITE_TIMEOUT_MS`): 265 s alone, killed at 300 s with four suites in parallel, every check green.
+
 ## [0.185.4] - 2026-11-19
 
 False positive of 0.185.3 (run p-20261119T082115-fc470c, paused at « découper »): its resume was refused because of commit b2c4dcb « docs(tests): refresh the list of non-regression tests », which the orchestrator itself makes at the end of the very turn that paused (docs/TESTS.md refresh, 0.181.0) — every pause after a delivered item became impossible to resume.
@@ -9080,6 +9097,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.186.0]: ./
 [0.185.4]: ./
 [0.185.3]: ./
 [0.185.2]: ./

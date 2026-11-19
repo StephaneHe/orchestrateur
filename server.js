@@ -99,6 +99,7 @@ import { releaseList, lastRelease } from './scripts/release-notes.mjs';
 import { listRequests, buildRequest, TASK_STATES } from './scripts/request-map.mjs';
 import { resolveId, idVocabulary } from './scripts/id-resolve.mjs';
 import { accessFile, splitLine, MEDIA_TYPES } from './scripts/file-access.mjs';
+import { createArtifactIndex } from './scripts/artifacts.mjs';
 import { mountGatewayRoutes } from './scripts/responses-gateway.mjs';
 import './public/attach-policy.js';   // sets globalThis.AttachPolicy (chat attachments, 0.108.0)
 // Clés NVIDIA / OpenRouter saisies dans la page Models (0.43.0).
@@ -4336,6 +4337,36 @@ app.get('/api/project/:name/tests', (req, res) => {
   } catch (e) {
     res.status(500).json({ error: `liste des tests illisible : ${e.message}` });
   }
+});
+
+// 0.186.0: what a musician produced for the user — links and deliverable files
+// (scripts/artifacts.mjs: its logs read incrementally + builds/<project>/, a
+// whitelist of deliverable types, never source code, secrets or sensitive data).
+const artifactIndex = createArtifactIndex({ logsDir: LOGS_DIR, buildsDir: BUILDS_DIR, projectsOf: () => config.projects || [] });
+const ARTIFACT_INLINE_TYPES = { pdf: 'application/pdf', text: 'text/plain; charset=utf-8' };
+app.get('/api/project/:name/artifacts', async (req, res) => {
+  try {
+    const l = await artifactIndex.list(String(req.params.name || ''));
+    if (!l) return res.status(404).json({ error: `unknown project "${req.params.name}"` });
+    res.set('Cache-Control', 'no-store').json(l);
+  } catch (e) {
+    res.status(500).json({ error: `artefacts illisibles : ${e.message}` });
+  }
+});
+// Only a file of the current list, by its id: a path never comes from the client.
+app.get('/api/project/:name/artifacts/file', async (req, res) => {
+  res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+  let it;
+  try { it = await artifactIndex.find(String(req.params.name || ''), String(req.query.id || '')); }
+  catch (e) { return res.status(500).json({ error: e.message }); }
+  if (!it) return res.status(404).json({ error: 'artefact introuvable' });
+  const media = MEDIA_TYPES[path.extname(it.path).toLowerCase()];
+  const inlineType = req.query.download === '1' ? null : (media || ARTIFACT_INLINE_TYPES[it.open] || null);
+  if (inlineType) res.set('Content-Type', inlineType);
+  if (inlineType === ARTIFACT_INLINE_TYPES.pdf) res.removeHeader('Content-Security-Policy');   // the browser's PDF viewer refuses a sandboxed document
+  if (!inlineType) { res.attachment(it.name); res.set('Content-Type', 'application/octet-stream'); }
+  res.sendFile(it.path, { dotfiles: 'allow', acceptRanges: true, cacheControl: false, etag: false, lastModified: false },
+    (err) => { if (err && !res.headersSent) res.status(404).end(); });
 });
 
 app.get('/api/project/:name/journal', async (req, res) => {
