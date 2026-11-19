@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.186.1] - 2026-11-19
+
+User report (2026-11-19, « oui »): « Et pourquoi ce message (ta question) n'est pas taggé [projet] ? » — the user wrote « [projet] : … » to the chef, the chef answered with a question citing no project, and the question was attached to no musician (invisible in the « Messages de » filter).
+
+### Fixed
+
+- (server) Chef thread tags (`scripts/chat-tags.mjs`): a chef reply that names no musician (no task launched, no relay, no wake, no `[[projet:…]]`) inherits the musicians of the message that opened its turn; a user message that names none and quotes an earlier message (web « Je réponds à ton message précédent : », Android « > [chef|moi] … », one cut line) inherits the musicians of the quoted message, found by its text in the thread. Named musicians always win; nothing deducible → nothing.
+- (server) A user message now also names a musician by a leading « X : » (X a fleet project, any case) and by the composer's own prefixes « Réponse pour X à sa question » / « À propos de X : ». Never a word search: only fleet names in fixed positions.
+- Dashboard and app both read the server's `projects` (no client change). Test: `_test_chat_tags.mjs` §1b. Restart needed (`/api/conductor-chat`).
+
 ## [0.186.0] - 2026-11-19
 
 User request (2026-11-19): « Orchestrateur: dans chaque onglet musicien, un panel artefact : tous les liens et les téléchargeables (apk, images créés, emails rédigés, ... pas de code source ! ) ».
@@ -9097,6 +9107,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.186.1]: ./
 [0.186.0]: ./
 [0.185.4]: ./
 [0.185.3]: ./

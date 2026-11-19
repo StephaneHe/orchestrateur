@@ -69,6 +69,47 @@ ok(J(tags[1]) === undefined && J(tags[2]) === undefined, 'chef activity is not a
 ok(J(linkedProjects('voir [[projet:chef]] et [[projet:inconnu]] et [[gamma]]', idx)) === '[]', 'links: never the chef, never an unknown name, only the projet: prefix');
 ok(J(systemProjects({ source: 'pipeline', text: 'je parle de beta' }, idx)) === '[]', 'free text never attributes (no word search)');
 
+// User requirement 2026-11-19 (« oui »): « Et pourquoi ce message (ta question)
+// n'est pas taggé [projet] ? » — a chef reply naming no musician inherits the
+// musicians of the user message it answers, and a quoted user reply inherits
+// those of the message it quotes; named musicians win; nothing → nothing.
+console.log('1b. inheritance: reply → the message it answers');
+const idx2 = fleetIndex(['chef', 'Icon-Desk', 'beta', 'gamma'], 'chef');
+const Q = 'C\'est pour le mode enfant seulement, ou aussi pour le mode normal ?';
+const ev2 = Object.freeze([
+  /*0*/ { orch_turn: 'U1', type: 'user_prompt', text: 'icon-desk : pas de dossiers d\'icones, seulement les icones, et plus grosses' },
+  /*1*/ { orch_turn: 'U1', type: 'assistant', message: { content: [{ type: 'text', text: `NEEDS_USER_INPUT: ${Q}` }] } },
+  /*2*/ { orch_turn: 'U1', type: 'result', subtype: 'success', result: `NEEDS_USER_INPUT: ${Q}` },
+  /*3*/ { orch_turn: 'U2', type: 'user_prompt', text: `Je réponds à ton message précédent :\n> NEEDS_USER_INPUT: ${Q}\n\nLes deux` },
+  /*4*/ { orch_turn: 'U2', type: 'assistant', message: { content: [{ type: 'text', text: 'Compris, je transmets.' }] } },
+  /*5*/ { orch_turn: 'U2', type: 'result', subtype: 'success' },
+  /*6*/ { orch_turn: 'U3', type: 'user_prompt', text: `> [chef] NEEDS_USER_INPUT: ${Q.slice(0, 40)}…\n\nmode normal aussi` },
+  /*7*/ { orch_turn: 'U3', type: 'result', subtype: 'success', result: 'Noté.' },
+  /*8*/ { orch_turn: 'U4', type: 'user_prompt', text: 'Bonjour, quoi de neuf ?' },
+  /*9*/ { orch_turn: 'U4', type: 'result', subtype: 'success', result: 'Rien de particulier.' },
+  /*10*/ { orch_turn: 'U5', type: 'user_prompt', text: `Je réponds à ton message précédent :\n> ${Q}\n\n@beta fais pareil chez toi` },
+  /*11*/ { orch_turn: 'U5', type: 'result', subtype: 'success', result: 'Je relaie à beta.' },
+  /*12*/ { orch_turn: 'U6', type: 'user_prompt', text: 'icon-desk : et la couleur ?' },
+  /*13*/ { orch_turn: 'U6', type: 'result', subtype: 'success', result: 'Le service [[projet:gamma]] gère les thèmes.' },
+  /*14*/ { orch_turn: 'U7', type: 'user_prompt', text: 'Je réponds à ton message précédent :\n> Un message qui n\'existe plus dans le fil\n\nok' },
+  /*15*/ { orch_turn: 'U7', type: 'result', subtype: 'success', result: 'Très bien.' },
+  /*16*/ { orch_turn: 'U8', type: 'user_prompt', text: 'Note : rien à voir' },
+  /*17*/ { orch_turn: 'U8', type: 'result', subtype: 'success', result: 'Noté.' },
+  /*18*/ { orch_turn: 'U9', type: 'user_prompt', text: 'Réponse pour beta à sa question « Laquelle ? » : la première' },
+  /*19*/ { orch_turn: 'U9', type: 'result', subtype: 'success', result: 'Transmis.' },
+]);
+const t2 = tagEvents(ev2, { idx: idx2 }).tags;
+ok(J(t2[0]) === '["Icon-Desk"]', 'the exact case: « icon-desk : … » → Icon-Desk (leading fleet name, any case)');
+ok(J(t2[2]) === '["Icon-Desk"]', 'the exact case: the chef question citing no project → Icon-Desk (inherited from the message it answers)');
+ok(J(t2[3]) === '["Icon-Desk"]' && J(t2[5]) === '["Icon-Desk"]', 'web quoted reply to that question → Icon-Desk, and the chef reply to it too');
+ok(J(t2[6]) === '["Icon-Desk"]' && J(t2[7]) === '["Icon-Desk"]', 'Android quoted reply (one line, cut with …) → Icon-Desk');
+ok(J(t2[8]) === '[]' && J(t2[9]) === '[]', 'no project deducible → nothing (no false tag, not the previous turn\'s)');
+ok(J(t2[10]) === '["beta"]' && J(t2[11]) === '["beta"]', 'explicit @beta wins over the quoted Icon-Desk question');
+ok(J(t2[12]) === '["Icon-Desk"]' && J(t2[13]) === '["gamma"]', 'a chef reply citing another project keeps only that project');
+ok(J(t2[14]) === '[]' && J(t2[15]) === '[]', 'quote of a message not in the thread → nothing');
+ok(J(t2[16]) === '[]', '« Note : » is not a fleet name → nothing');
+ok(J(t2[18]) === '["beta"]' && J(t2[19]) === '["beta"]', 'composer selector (« Réponse pour X à sa question ») → X, and the reply');
+
 console.log('2. filter on the tags');
 const chat = Object.freeze([
   { role: 'user', text: 'Où en est le travail ?', projects: ['Alpha-Job'] },

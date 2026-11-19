@@ -20,6 +20,12 @@
 //     launched tasks for (request registry), @mentions, links;
 //   - chef reply                                   → same tasks, the musician it
 //     relayed for, the woken musicians, links in the reply.
+// Inheritance (0.186.1, user report 2026-11-19 « Et pourquoi ce message (ta
+// question) n'est pas taggé [projet] ? »): a chef reply naming no musician gets
+// the musicians of the message that opened its turn; a user message naming none
+// (no @X, « X : », composer selector, link) that quotes an earlier message
+// (composer reply prefix) gets that message's musicians. Named ones win;
+// nothing deducible → nothing.
 // The pure part (tagEvents) takes the turn → tasks lookup as a function; the
 // I/O helpers below build it from logs/requests and logs/runs.
 
@@ -74,6 +80,55 @@ export function prefixProject(text, idx) {
   return r ? canon(idx, r[1]) : null;
 }
 
+// Reply-quote prefixes written by the composers (protocol, never typed by hand):
+// web « Je réponds à ton message précédent :\n> …\n\n », Android « > [chef|moi] …\n\n »
+// (one line, newlines folded, 120 chars).
+const WEB_QUOTE_RE = /^Je réponds à ton message précédent :\n((?:> [^\n]*\n)+)\n/;
+const ANDROID_QUOTE_RE = /^> \[(?:chef|moi)\] ([^\n]*)\n\n/;
+// Fixed prefixes written by the web composer when it targets a musician
+// (TurnCore.answerPrefix, talkToChefAbout) — the dashboard's « selector ».
+const SELECTOR_RE = /^(?:Réponse pour|À propos de) ([A-Za-z0-9_.\-]+)(?=\s)/;
+// « X : … » — a leading fleet name followed by a colon (0.186.1).
+const NAME_COLON_RE = /^([A-Za-z0-9_.\-]+)\s*:\s/;
+const QUOTE_KEY_MIN = 8;
+const QUOTE_KEY_MAX = 80;
+
+/** { quote, body }: the quoted text of a reply prefix (null when none) and the
+ *  user's own words after it. */
+export function splitReplyQuote(text) {
+  const t = String(text || '').replace(/^\s+/, '');
+  const w = WEB_QUOTE_RE.exec(t);
+  if (w) return { quote: w[1].split('\n').map(l => l.replace(/^> ?/, '')).join('\n'), body: t.slice(w[0].length) };
+  const a = ANDROID_QUOTE_RE.exec(t);
+  if (a) return { quote: a[1], body: t.slice(a[0].length) };
+  return { quote: null, body: t };
+}
+
+/** Comparable form of a message: sentinel dropped, spaces folded, lower case. */
+function flat(s) {
+  return String(s || '').replace(/NEEDS_USER_INPUT:/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Key a quote is looked up by: its start, without the « … » of a cut quote. */
+export function quoteKey(quote) {
+  const k = flat(quote).replace(/…$/, '').trim().slice(0, QUOTE_KEY_MAX).trim();
+  return k.length >= QUOTE_KEY_MIN ? k : null;
+}
+
+/** Musicians the user names in a message of their own: protocol prefix (@X,
+ *  relay), composer selector, « X : » prefix, [[projet:X]] links. */
+export function namedProjects(body, idx) {
+  const t = String(body || '').replace(/^\s+/, '');
+  const out = [];
+  const p = prefixProject(t, idx);
+  if (p) out.push(p);
+  const sel = SELECTOR_RE.exec(t);
+  if (sel) { const n = canon(idx, sel[1]); if (n) out.push(n); }
+  const nc = NAME_COLON_RE.exec(t);
+  if (nc) { const n = canon(idx, nc[1]); if (n) out.push(n); }
+  return [...out, ...linkedProjects(t, idx)];
+}
+
 /** Musicians of a wake prompt: its item headers « — X ✓ », written by the
  *  server's buildWakePrompt (protocol lines, one per woken result). */
 export function wakeProjects(ev, idx) {
@@ -123,20 +178,38 @@ export function tagEvents(events, { idx, turnTasks = () => [], runProject = () =
     if (!turns.has(id)) turns.set(id, { opened: false, wake: [], prefix: [] });
     return turns.get(id);
   };
-  for (const ev of events) {
-    if (ev?.type !== 'user_prompt' || !ev.orch_turn) continue;
+  events.forEach((ev, i) => {
+    if (ev?.type !== 'user_prompt' || !ev.orch_turn) return;
     const t = turn(ev.orch_turn);
-    if (t.opened) continue;
+    if (t.opened) return;
     t.opened = true;
+    t.openIdx = i;
     if (ev.source === 'wake') { t.isWake = true; t.wake = wakeProjects(ev, idx); }
     const p = prefixProject(ev.text, idx);
     if (p) t.prefix = [p];
-  }
+  });
   const launched = (id) => (turnTasks(id) || []).map(n => canon(idx, n)).filter(Boolean);
   const tags = new Array(events.length);
   const replyText = new Map();
+  // Messages already tagged, in thread order: { text (flat), tags } — a quoted
+  // reply finds the message it quotes here (0.186.1).
+  const seen = [];
+  const quoted = (quote) => {
+    const key = quoteKey(quote);
+    if (!key) return null;
+    for (let k = seen.length - 1; k >= 0; k--) if (seen[k].text.includes(key)) return seen[k].tags;
+    return null;
+  };
   events.forEach((ev, i) => {
     if (!ev) return;
+    tagOne(ev, i);
+    if (tags[i] === undefined) return;
+    const text = ev.type === 'result'
+      ? `${replyText.get(ev.orch_turn) || ''}\n${typeof ev.result === 'string' ? ev.result : ''}`
+      : ev.type === 'user_prompt' ? splitReplyQuote(ev.text).body : ev.text;
+    seen.push({ text: flat(text), tags: tags[i] });
+  });
+  function tagOne(ev, i) {
     if (ev.type === 'assistant' && ev.orch_turn) {
       const t = lastText(ev);
       if (t) replyText.set(ev.orch_turn, t);
@@ -147,8 +220,12 @@ export function tagEvents(events, { idx, turnTasks = () => [], runProject = () =
       if (own) { tags[i] = [own]; return; }
       if (ev.source === 'wake') { tags[i] = uniq(wakeProjects(ev, idx)); return; }
       if (ev.source) { tags[i] = uniq([...systemProjects(ev, idx, runProject), ...linkedProjects(ev.text, idx)]); return; }
-      const p = prefixProject(ev.text, idx);
-      tags[i] = uniq([...(p ? [p] : []), ...linkedProjects(ev.text, idx), ...(ev.orch_turn ? launched(ev.orch_turn) : [])]);
+      // The user's own words name the musician; otherwise a reply to a quoted
+      // message inherits that message's musicians (0.186.1).
+      const { quote, body } = splitReplyQuote(ev.text);
+      const named = namedProjects(body, idx);
+      const inherited = named.length || quote == null ? [] : (quoted(quote) || linkedProjects(quote, idx));
+      tags[i] = uniq([...named, ...inherited, ...(ev.orch_turn ? launched(ev.orch_turn) : [])]);
       return;
     }
     if (ev.type === 'notification' && (ev.subtype === 'musician_done' || ev.subtype === 'musician_question')) {
@@ -158,10 +235,13 @@ export function tagEvents(events, { idx, turnTasks = () => [], runProject = () =
     }
     if (ev.type === 'result' && ev.orch_turn) {
       const t = turns.get(ev.orch_turn) || { wake: [], prefix: [] };
-      tags[i] = uniq([...launched(ev.orch_turn), ...t.prefix, ...t.wake,
+      const cited = uniq([...launched(ev.orch_turn), ...t.prefix, ...t.wake,
         ...linkedProjects(replyText.get(ev.orch_turn) || ev.result || '', idx)]);
+      // A reply that names no musician answers the message that opened its
+      // turn: it inherits that message's musicians (0.186.1).
+      tags[i] = cited.length || t.openIdx == null ? cited : (tags[t.openIdx] || []);
     }
-  });
+  }
   const wakeTurns = new Set([...turns].filter(([, t]) => t.isWake).map(([id]) => id));
   return { tags, wakeTurns };
 }

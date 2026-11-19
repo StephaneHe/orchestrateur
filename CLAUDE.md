@@ -4551,6 +4551,13 @@ correspond » (filtre « Messages de » de 0.179.0).
   `about` (`notify.mjs --about <projet>`).
 - Redémarrage nécessaire (route, `/api/notify`) ; le client est lu sur le disque.
 - Recettes : `_test_chat_tags.mjs`, HTTP `chat-tags`, JVM `ChatFilterRuleTest`.
+- **Héritage** (0.186.1, « Et pourquoi ce message (ta question) n'est pas taggé
+  [projet] ? ») : une réponse du chef qui ne nomme aucun musicien prend ceux du
+  message qui a ouvert son tour ; un message de l'utilisateur qui n'en nomme aucun
+  et cite un message (préfixe de réponse du web ou de l'app) prend ceux du message
+  cité, retrouvé par son texte. Nommer = @X, « X : » en tête (nom de la flotte),
+  préfixes du composer « Réponse pour X » / « À propos de X », lien `[[projet:X]]`.
+  Nommés d'abord ; rien de déductible ⇒ rien. Recette : `_test_chat_tags.mjs` §1b.
 
 ## Mise à jour de l'app Android vérifiée par l'app (0.183.0)
 
