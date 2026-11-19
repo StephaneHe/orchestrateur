@@ -2912,6 +2912,64 @@ export async function browserChecks(sb, t) {
       await shot(tp, 'html-output-desktop');
       return `bulle HTML rendue et assainie, Markdown inchangé, lu : « ${said.slice(0, 60)}… »`;
     });
+    // 0.186.0 — user request (2026-11-19): « les copiers collers souvent gardent la
+    // couleur de la police et du fond (ce qui est un problème) mais ne gardent pas
+    // les numérotations de paragraphes ou les puces de paragraphes ».
+    await check(B, 'clean-copy', 'Copier-coller propre : Ctrl+C sur une réponse du chef met dans le presse-papiers un HTML sans couleur, fond, police ni classe du thème, avec ses listes numérotées et à puces (imbriquées), son tableau et son code intacts, et un texte brut « 1. 2. » / « - » indenté ; la copie d’un seul morceau de liste garde le bon numéro ; un champ de saisie garde la copie du navigateur', async () => {
+      if (!(await tp.evaluate(() => !!window.CleanCopy))) NA('copie propre absente de cet état du code');
+      const html = '<h2>COPY-OUT bilan</h2><p>Texte <strong>gras</strong>.</p>'
+        + '<ol><li>COPY-OUT premier<ul><li>sous-puce</li></ul></li><li>COPY-OUT second</li><li>COPY-OUT troisième</li></ol>'
+        + '<ul><li>puce A</li><li>puce B</li></ul><table><tr><th>Suite</th><th>État</th></tr><tr><td>a</td><td>ok</td></tr></table>'
+        + '<pre><code>const x = 1;\n  if (x &lt; 2) go();</code></pre>';
+      appendLog('chef', [
+        { type: 'user_prompt', text: 'Recette copie propre' },
+        { type: 'system', subtype: 'init', model: 'claude-opus-5-5' },
+        { type: 'assistant', message: { content: [{ type: 'text', text: html }] } },
+        { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1000, duration_api_ms: 800, result: html },
+      ]);
+      await tp.goto(`${sb.url}/?token=${sb.token}`);
+      await tp.locator('.brand').waitFor();
+      const bubble = tp.locator('#cv-scroll .cv-bubble.is-conductor', { hasText: 'COPY-OUT bilan' }).last();
+      assert(await until(async () => (await bubble.count()) > 0, 10_000), 'bulle absente');
+      // Real selection + a real copy event: the page's handler fills the DataTransfer.
+      const copy = (fn) => bubble.evaluate((el, src) => {
+        const body = el.querySelector('.cv-body');
+        const sel = getSelection();
+        sel.removeAllRanges();
+        const r = document.createRange();
+        // eslint-disable-next-line no-new-func
+        new Function('r', 'body', src)(r, body);
+        sel.addRange(r);
+        const dt = new DataTransfer();
+        const ev = new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true });
+        body.dispatchEvent(ev);
+        return { html: dt.getData('text/html'), text: dt.getData('text/plain'), prevented: ev.defaultPrevented };
+      }, fn);
+      const all = await copy('r.selectNodeContents(body);');
+      assert(all.prevented, 'la copie du navigateur n’a pas été remplacée');
+      assert(!/style=|class=|color|background|font-/i.test(all.html), `HTML avec du style : ${all.html.slice(0, 300)}`);
+      assert(/<ol>\s*<li>COPY-OUT premier\s*<ul>\s*<li>sous-puce<\/li>\s*<\/ul>\s*<\/li>/.test(all.html) && /<ul>\s*<li>puce A<\/li>/.test(all.html), `listes HTML : ${all.html}`);
+      assert(/<table>/.test(all.html) && /<th>Suite<\/th>/.test(all.html) && /<pre><code>const x = 1;\n {2}if \(x &lt; 2\) go\(\);<\/code><\/pre>/.test(all.html), `tableau / code HTML : ${all.html}`);
+      assert(/^COPY-OUT bilan$/m.test(all.text) && /^1\. COPY-OUT premier$/m.test(all.text) && /^ {3}- sous-puce$/m.test(all.text)
+        && /^2\. COPY-OUT second$/m.test(all.text) && /^3\. COPY-OUT troisième$/m.test(all.text) && /^- puce A$/m.test(all.text)
+        && /^Suite \| État$/m.test(all.text) && /^ {2}if \(x < 2\) go\(\);$/m.test(all.text), `texte brut : ${all.text}`);
+      // Two items from the middle of the numbered list: they keep 2. and 3.
+      const part = await copy(`const lis = body.querySelectorAll('ol > li'); r.setStart(lis[1].firstChild, 0); r.setEnd(lis[2].firstChild, lis[2].firstChild.length);`);
+      assert(/<ol start="2">/.test(part.html) && /^2\. COPY-OUT second\n3\. COPY-OUT troisième$/.test(part.text), `morceau de liste : ${part.html} / ${part.text}`);
+      // A field keeps the browser's own copy.
+      const field = await tp.evaluate(() => {
+        const ta = document.querySelector('textarea');
+        if (!ta) return { prevented: false, none: true };
+        ta.value = 'COPY-OUT champ'; ta.focus(); ta.select();
+        const dt = new DataTransfer();
+        const ev = new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true });
+        ta.dispatchEvent(ev);
+        return { prevented: ev.defaultPrevented, html: dt.getData('text/html') };
+      });
+      assert(!field.prevented, 'la copie dans un champ de saisie a été interceptée');
+      await tp.evaluate(() => getSelection().removeAllRanges());
+      return `HTML propre (${all.html.length} car.), texte : « ${all.text.split('\n').slice(0, 3).join(' / ')}… »`;
+    });
     // 0.107.0 — user request (2026-10-16): « il faut que toutes references a un
     // identifiant quelconque soit un lien qui ouvre un overlay qui decrit ou
     // explique ce qu'est cet identifiant ».

@@ -4305,11 +4305,13 @@ function mdToHtml(src, opts) {
     }
 
     // Ordered list
-    const ol = line.match(/^\s*\d+\.\s+(.+)$/);
+    const ol = line.match(/^\s*(\d+)\.\s+(.+)$/);
     if (ol) {
       flushPara();
-      if (listType !== "ol") { closeList(); out.push(`<ol>`); listType = "ol"; }
-      out.push(`<li>${ol[1]}</li>`);
+      // A list resumed after a paragraph keeps the model's own numbering (« 3. » stays 3).
+      const first = Math.min(+ol[1], 999999);
+      if (listType !== "ol") { closeList(); out.push(first > 1 ? `<ol start="${first}">` : `<ol>`); listType = "ol"; }
+      out.push(`<li>${ol[2]}</li>`);
       continue;
     }
 
