@@ -72,20 +72,25 @@ const S = {
     final: 'synthetiser',
     steps: [
       { id: 'cadrer', title: '1 Cadrer', chain: ['recherche.cadrer'], group: 'recherche', artefact: 'cadrage.md', kind: 'judge',
-        role: 'CADRER : la question précise, le périmètre, et les critères qui départageront les options.',
+        role: 'CADRER : la question précise, le périmètre, et les critères qui départageront les options. Si le sujet relève de la littérature scientifique, ajoute une section « ## Requêtes » : 3 à 6 requêtes courtes, EN ANGLAIS, une par ligne (l’orchestrateur les envoie lui-même aux bases OpenAlex et Semantic Scholar avant l’étape Rechercher).',
         checks: { sections: ['Question', 'Critères'] } },
-      { id: 'rechercher', title: '2 Rechercher (web)', chain: ['recherche.rechercher'], group: 'recherche', artefact: 'sources.md', kind: 'judge',
-        role: 'RECHERCHER : trouve les sources pertinentes (web et documentation), une ligne par source avec son URL et ce qu’elle apporte.',
+      // 0.187.0: the databases are queried by the program (prerun « bases »), the model reads bases.md.
+      { id: 'rechercher', title: '2 Rechercher (web et bases scientifiques)', chain: ['recherche.rechercher'], group: 'recherche', artefact: 'sources.md', kind: 'judge', prerun: 'bases',
+        role: 'RECHERCHER : trouve les sources pertinentes — pour un sujet scientifique, d’abord les études réelles des bases scientifiques (bases.md), puis le web et la documentation — une ligne par source avec son URL et ce qu’elle apporte ; pour une étude : titre exact, premier auteur, année, DOI, et le lien vers le texte intégral ouvert s’il existe.',
         checks: { minSources: 3 } },
+      // 0.187.0: optional second researcher — runs ONLY when its own case is set on the Models page (empty = skipped, never the project default).
+      { id: 'rechercher-2', title: '2b Second chercheur (optionnel)', chain: ['recherche.rechercher-2'], group: 'recherche', artefact: 'sources-complement.md', kind: 'judge', prerun: 'bases', skipUnless: 'second-chercheur',
+        role: 'SECOND CHERCHEUR : trouve des références que sources.md n’a PAS encore (études, revues, données), une ligne par référence : titre exact, premier auteur, année, DOI ou URL, et ce qu’elle apporte. Tu ne rédiges RIEN d’autre : ni synthèse, ni conclusion, ni avis — seulement des références vérifiables.',
+        checks: { minSources: 1, references: true } },
       { id: 'lire', title: '3 Lire en profondeur', chain: ['recherche.lire'], group: 'recherche', artefact: 'lecture.md', kind: 'judge',
-        role: 'LIRE EN PROFONDEUR les meilleures sources : les faits, chiffres et limites de chacune, avec leur URL.',
+        role: 'LIRE EN PROFONDEUR les meilleures sources (sources.md, et sources-complement.md s’il existe) : les faits, chiffres et limites de chacune, avec leur URL — le texte intégral quand il est ouvert, sinon le dire (résumé seul).',
         checks: { minSources: 2 } },
       { id: 'recouper', title: '4 Recouper les sources', chain: ['recherche.recouper'], group: 'recherche', artefact: 'recoupement.md', kind: 'judge',
-        role: 'RECOUPER : ce sur quoi les sources s’accordent, ce sur quoi elles divergent, et la fiabilité de chacune.',
-        checks: { sections: ['Convergences', 'Divergences'] } },
+        role: 'RECOUPER : ce sur quoi les sources s’accordent, ce sur quoi elles divergent, et la fiabilité de chacune. Vérifie que chaque affirmation correspond bien au passage de la source qui la porte (sinon corrige-la ou retire-la).',
+        checks: { sections: ['Convergences', 'Divergences'], references: true } },
       { id: 'synthetiser', title: '5 Synthétiser', chain: ['recherche.synthetiser'], group: 'recherche', artefact: 'synthese.md', kind: 'judge',
         role: 'SYNTHÉTISER pour l’utilisateur : l’état de l’art, la comparaison selon les critères du cadrage, et une recommandation argumentée, sources à l’appui.',
-        checks: { sections: ['Recommandation'], minSources: 3 } },
+        checks: { sections: ['Recommandation'], minSources: 3, references: true } },
     ],
   },
   // ── Audit sécurité ───────────────────────────────────────────────────────
@@ -484,8 +489,8 @@ S.redaction.steps.push(
 // Recherche « interne »: sources = the repository and the logs, the web skipped.
 const INTERNAL = 'RECHERCHE INTERNE : tes seules sources sont les fichiers du projet et ses journaux (Read, Grep, Glob) — AUCUN accès au web (WebSearch, WebFetch interdits : l’orchestrateur le vérifie dans le journal du tour). Cite chaque source par son chemin entre accents graves (`chemin/relatif`, avec :ligne si utile).';
 S.recherche.modes = {
-  complet: ['cadrer', 'rechercher', 'lire', 'recouper', 'synthetiser'],
-  leger: ['cadrer', 'rechercher', 'lire', 'recouper', 'synthetiser'],
+  complet: ['cadrer', 'rechercher', 'rechercher-2', 'lire', 'recouper', 'synthetiser'],
+  leger: ['cadrer', 'rechercher', 'rechercher-2', 'lire', 'recouper', 'synthetiser'],
   interne: ['cadrer', 'explorer', 'lire-interne', 'recouper-interne', 'synthetiser-interne'],
 };
 S.recherche.final = { complet: 'synthetiser', leger: 'synthetiser', interne: 'synthetiser-interne' };

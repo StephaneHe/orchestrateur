@@ -29,6 +29,11 @@ export const KEY_DEFS = {
     env: 'OPENROUTER_API_KEY', label: 'OpenRouter', host: 'openrouter.ai',
     usage: 'models OpenRouter dans la page Models (étapes de jugement, puis outillage d’agent)',
   },
+  // 0.187.0: optional (Semantic Scholar answers without a key, on a shared rate limit).
+  semanticscholar: {
+    env: 'SEMANTIC_SCHOLAR_API_KEY', label: 'Semantic Scholar (Ai2 Asta)', host: 'api.semanticscholar.org',
+    usage: 'pipeline Recherche : bases scientifiques (facultative : sans clé, débit partagé)',
+  },
 };
 
 const NVIDIA_TEST_MODELS = ['z-ai/glm-5.3-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'google/gemma-3-4b-it', 'moonshotai/kimi-k3'];
@@ -160,6 +165,8 @@ export function createApiKeys({ root, statusFile, env = {}, fetch: fetchImpl = g
         let r;
         if (name === 'openrouter') {
           r = await call('https://openrouter.ai/api/v1/key', { headers: { authorization: `Bearer ${v.value}` } });
+        } else if (name === 'semanticscholar') {
+          r = await call('https://api.semanticscholar.org/graph/v1/paper/search?query=test&limit=1&fields=title', { headers: { 'x-api-key': v.value } });
         } else {
           // NVIDIA n'a pas de route « qui suis-je » : une complétion d'un seul
           // jeton, sur un petit model réellement présent dans le catalogue public

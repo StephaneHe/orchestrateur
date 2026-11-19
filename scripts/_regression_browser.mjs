@@ -2739,7 +2739,8 @@ export async function browserChecks(sb, t) {
       if (!(await page.locator('#models .mr-keys-btn').count())) NA('clés API absentes de cet état du code');
       const VALUE = 'sk-or-v1-navigateur-0123456789abcdef-valid';
       await page.click('#models .mr-keys-btn');
-      assert(await until(async () => (await page.locator('#models .mr-key').count()) === 2, 5000), 'deux clés attendues');
+      // 0.187.0: NVIDIA, OpenRouter and the optional Semantic Scholar key.
+      assert(await until(async () => (await page.locator('#models .mr-key').count()) === 3, 5000), 'trois clés attendues');
       const row = page.locator('#models .mr-key[data-key="openrouter"]');
       assert(/absente/.test(await row.textContent()), 'OpenRouter non « absente » au départ');
       assert(await page.getAttribute('#models .mr-key[data-key="openrouter"] .mr-key-input', 'type') === 'password', 'champ non masqué');

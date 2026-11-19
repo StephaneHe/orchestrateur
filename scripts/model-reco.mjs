@@ -20,6 +20,9 @@ import fs from 'node:fs';
 
 const DAY = 86_400_000;
 
+/** Cases of optional steps (empty = step switched off): never filled by « apply to the empty cases ». */
+export const OPT_IN_SLOTS = new Set(['recherche.rechercher-2']);
+
 export function createRecommendations({ file, now = () => Date.now() }) {
   let cache = null;   // { mtimeMs, data, error }
 
@@ -114,7 +117,8 @@ export function createRecommendations({ file, now = () => Date.now() }) {
   }
 
   /**
-   * Ce qu'« Appliquer » ferait. mode 'one' : la case demandée (remplace, sur
+   * Ce qu'« Appliquer » ferait.
+   * 0.187.0: an optional step (OPT_IN_SLOTS) is never filled in bulk: its empty case switches it off. mode 'one' : la case demandée (remplace, sur
    * clic explicite). mode 'empty' : les cases sans choix seulement ; une
    * variante dont la suggestion est celle de son étape est laissée vide (elle
    * hérite déjà) — sinon on figerait la variante contre un choix futur de l'étape.
@@ -128,6 +132,7 @@ export function createRecommendations({ file, now = () => Date.now() }) {
       if (!r.principal.applicable) { skipped.push({ slot: id, reason: r.principal.reason }); continue; }
       if (mode === 'empty') {
         if (assignments[id]) { skipped.push({ slot: id, reason: 'déjà choisie : jamais modifiée' }); continue; }
+        if (OPT_IN_SLOTS.has(id)) { skipped.push({ slot: id, reason: 'étape optionnelle : la case vide la désactive, elle ne se remplit que case par case' }); continue; }
         const parts = id.split('.');
         if (parts.length === 3) {
           const parent = resolved[parts.slice(0, 2).join('.')];

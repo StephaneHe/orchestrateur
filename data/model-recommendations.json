@@ -263,6 +263,7 @@
     "incident.post-mortem": "incident",
     "recherche.cadrer": "recherche",
     "recherche.rechercher": "recherche",
+    "recherche.rechercher-2": { "step": "recherche", "principal": { "provider": "openai", "model": "gpt-5.6-sol", "note": "second chercheur proposé par la synthèse du 2026-11-19 (validée « vas y ») : trouver des références en complément, jamais rédiger ; case vide = étape sautée" } },
     "recherche.lire": "recherche",
     "recherche.recouper": "recherche",
     "recherche.synthetiser": "recherche",

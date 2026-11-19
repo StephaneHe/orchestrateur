@@ -4731,6 +4731,38 @@ groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont
   d'un projet va dans `AUTO_COMMITS` et écrit sa marque.**
 - Redémarrage inutile (moteur, dispatch). Recette : `_test_run_head_guard.mjs`.
 
+## Recherche : bases scientifiques et références vérifiées par le code (0.187.0)
+
+Accord utilisateur (2026-11-19, « vas y ») : « commencer par Ai2 Asta [Semantic Scholar] … avec la
+clé, s'il en faut une, stockée côté serveur », puis un essai comparatif avec GPT-5.6 Sol en second
+chercheur.
+
+- `scripts/sci-sources.mjs`, **seul module** qui appelle les bases : recherche OpenAlex + Semantic
+  Scholar (API Asta ; le MCP Asta n'est pas utilisé : sa clé irait dans la config MCP des musiciens),
+  vérification Crossref → OpenAlex → poignée doi.org (DOI), API arXiv, OpenAlex (PMID), recherche par
+  titre + année. Un appel à la fois par hôte, espacement minimal, 429 / 5xx réessayés ; aucune donnée
+  personnelle envoyée.
+- **Clés** (`SEMANTIC_SCHOLAR_API_KEY`, section « 🔑 Clés API » de la page Models ;
+  `OPENALEX_API_KEY` dans `.env`) : retirées de l'environnement du serveur ET de `dispatch.mjs` dès
+  leur démarrage (aucun fils n'en hérite, appels courts compris) ; lues dans `.env` par nos modules
+  seulement ; envoyées seulement à leur hôte. Facultatives (sans clé : débit partagé).
+- Rechercher : pré-étape `prerun: 'bases'` — le **programme** interroge les bases avec les
+  « ## Requêtes » du cadrage (sinon la question) → `bases.md` ; la commande
+  `node scripts/sci-search.mjs "<requête>"` passe par `GET /api/sci/search` (clé côté serveur), sinon
+  appel direct sans clé.
+- `checks.references` (Recouper, Synthétiser, second chercheur) : vérifiées dans `runStep` (réseau)
+  avant le critère ; introuvable ou incohérente (année, titre, premier auteur, comparaison prudente)
+  ⇒ étape refusée avec la liste ; bases injoignables ⇒ « non vérifiable », dit, jamais bloquant.
+  Le model reste chargé de la correspondance affirmation ↔ passage.
+- Second chercheur : étape `rechercher-2`, case `recherche.rechercher-2` SEULE (vide = sautée,
+  `secondResearcherSkip`, jamais le défaut du projet) ; `OPT_IN_SLOTS` de `model-reco.mjs` : jamais
+  remplie par « appliquer aux étapes vides ».
+- Tests : `ORCH_SCI_BASE_URL` (fausses bases locales) ; `ORCH_SCI_OFFLINE=1` (posé par le bac à
+  sable et `suite-runner.mjs`) ou une racine de test = aucun appel réseau.
+- Redémarrage nécessaire (route, section des clés) ; le moteur et `dispatch.mjs` sont actifs tout
+  de suite.
+- Recettes : `_test_sci_sources.mjs`, HTTP `sci-search`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

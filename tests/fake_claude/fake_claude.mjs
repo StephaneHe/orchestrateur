@@ -147,7 +147,7 @@ async function run() {
   if (process.env.FAKE_CLAUDE_ENV_DUMP) fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_DUMP, JSON.stringify({ requestId: process.env.ORCH_REQUEST_ID || null, turnProject: process.env.ORCH_TURN_PROJECT || null,
     virtualEnv: process.env.VIRTUAL_ENV || null, pathHead: String(process.env.PATH || '').split(path.delimiter)[0] || null, step: (/^PIPELINE_STEP=(\S+)/m.exec(userText) || [])[1] || null }) + '\n');
   // Langue (0.51.0) : trace du prompt reçu, réponse imposée, et rôle de « reformulateur ».
-  if (process.env.FAKE_CLAUDE_DUMP_PROMPT) fs.appendFileSync(process.env.FAKE_CLAUDE_DUMP_PROMPT, JSON.stringify({ model: askedModel, prompt: userText }) + '\n');
+  if (process.env.FAKE_CLAUDE_DUMP_PROMPT) fs.appendFileSync(process.env.FAKE_CLAUDE_DUMP_PROMPT, JSON.stringify({ model: askedModel, prompt: userText, ...(process.env.SEMANTIC_SCHOLAR_API_KEY || process.env.OPENALEX_API_KEY ? { sciKeyInEnv: true } : {}) }) + '\n');
   const isReformulation = /^\[REFORMULATION\]/.test(userText);
   // Pipelines phase 5 (0.52.0): classifier slot. FAKE_CLAUDE_CLASSIFY = the JSON
   // answer (or any text to simulate an invalid answer); default: a naive guess.
@@ -824,7 +824,19 @@ function catalogStep(text, step, artefact, bad, w, once) {
     w(artefact, bad ? 'pas du JSON' : JSON.stringify(j));
     return;
   }
-  const body = [`# ${step}`, '', ...sections.flatMap(s => [`## ${s}`, `Contenu simulé pour « ${s} » (voir \`package.json\`).`, '']), urls, ''].join('\n') || `# ${step}\n\nContenu simulé, assez long pour le critère.\n`;
+  let body = [`# ${step}`, '', ...sections.flatMap(s => [`## ${s}`, `Contenu simulé pour « ${s} » (voir \`package.json\`).`, '']), urls, ''].join('\n') || `# ${step}\n\nContenu simulé, assez long pour le critère.\n`;
+  // FAKE_PIPE_REFS='{"<step>": ["reference line", …]}' (0.187.0): references written in the
+  // artefact; FAKE_PIPE_REFS_FIXED='{"<step>": [...]}' replaces them from the 2nd try on.
+  try {
+    const refs = JSON.parse(process.env.FAKE_PIPE_REFS || '{}')[step];
+    if (refs) {
+      const f = path.join(path.dirname(artefact), `.fake-refs-${step}.count`);
+      let c = 0; try { c = Number(fs.readFileSync(f, 'utf8')) || 0; } catch {}
+      fs.writeFileSync(f, String(c + 1));
+      const fixed = JSON.parse(process.env.FAKE_PIPE_REFS_FIXED || '{}')[step];
+      body += `\n## Références\n\n${(c > 0 && fixed ? fixed : refs).map(r => `- ${r}`).join('\n')}\n`;
+    }
+  } catch { /* ignored */ }
   // Media steps (0.55.0): really write a small valid file of the expected kind
   // and list it under « ## Fichiers ». FAKE_PIPE_BAD lists a missing file.
   const media = line('MEDIA');

@@ -47,7 +47,7 @@ delete process.env.ORCH_STEP_TOKEN;
 // (terminal central, dispatch.mjs, codex) n'en hérite. Seuls nos modules les
 // lisent (.env d'abord, puis cette copie privée).
 const BOOT_PROVIDER_KEYS = {};
-for (const k of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY']) {
+for (const k of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'SEMANTIC_SCHOLAR_API_KEY', 'OPENALEX_API_KEY']) {
   if (process.env[k]) BOOT_PROVIDER_KEYS[k] = process.env[k];
   delete process.env[k];
 }
@@ -104,6 +104,7 @@ import { mountGatewayRoutes } from './scripts/responses-gateway.mjs';
 import './public/attach-policy.js';   // sets globalThis.AttachPolicy (chat attachments, 0.108.0)
 // Clés NVIDIA / OpenRouter saisies dans la page Models (0.43.0).
 import { createApiKeys } from './scripts/api-keys.mjs';
+import * as SciSources from './scripts/sci-sources.mjs';
 import { createPermissionStore, mountPermissionRoutes } from './scripts/permission-store.mjs';
 // 0.121.0 — Opus 5.5 answers in place of an inactive user (mandatory guardrails).
 import * as AutoAnswer from './scripts/auto-answer.mjs';
@@ -3431,6 +3432,22 @@ app.delete('/api/api-keys/:name', sameOriginOnly, (req, res) => {
   if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error });
   console.log(`[api-keys] ${req.params.name} retirée du .env`);
   res.json({ ok: true, key: r.key });
+});
+
+// ---------- Scientific databases for the Recherche pipeline (0.187.0) ----------
+// The Semantic Scholar key stays here (.env or the boot copy): the musicians'
+// sci-search.mjs asks this route and never sees it. The answer never echoes it.
+app.get('/api/sci/search', async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 300);
+  if (!q) return res.status(400).json({ ok: false, error: 'requête vide (?q=)' });
+  const keys = {};
+  for (const [svc, name] of Object.entries(SciSources.KEY_ENV)) {
+    const v = BOOT_PROVIDER_KEYS[name] || apiKeys.valueFor(name) || SciSources.readSciKeys(__dirname, {})[svc];
+    if (v) keys[svc] = v;
+  }
+  const env = process.env.MODEL_CATALOG_FIXTURES && !process.env.ORCH_SCI_BASE_URL ? { ...process.env, ORCH_SCI_OFFLINE: '1' } : process.env;
+  const s = await SciSources.searchWorks(q, { limit: Number(req.query.limit) || 8, keys, env });
+  res.json({ ok: true, query: s.query, results: s.results, services: s.services, keyed: { s2: !!keys.s2, openalex: !!keys.openalex } });
 });
 
 // ---------- Demandes d'autorisation interactives (0.45.0) --------------------

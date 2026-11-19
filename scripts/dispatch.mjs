@@ -134,6 +134,12 @@ import { attachedFileNote } from './attach-note.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit } from './claude-limit.mjs';
 
+// Scientific database keys (0.187.0): out of this process's env from the start,
+// so no child (model turn, one-shot call, tests) can inherit them; our modules
+// read them from <root>/.env (sci-sources.mjs).
+delete process.env.SEMANTIC_SCHOLAR_API_KEY;
+delete process.env.OPENALEX_API_KEY;
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // DISPATCH_ROOT_FOR_TESTS : racine alternative (config.json, logs/, .env)
 // pour les recettes de bout en bout. Le drapeau de limite Claude
@@ -2360,6 +2366,9 @@ delete env.NVIDIA_API_KEY;
 // Même règle pour la clé OpenRouter (0.43.0) : seuls nos modules la lisent,
 // depuis .env ; aucun fils (claude, codex) n'en hérite.
 delete env.OPENROUTER_API_KEY;
+// Scientific databases (0.187.0): read from .env by our own modules only.
+delete env.SEMANTIC_SCHOLAR_API_KEY;
+delete env.OPENALEX_API_KEY;
 // Un dispatch lancé PAR ce tour n'est pas un essai : le marquage ne se transmet pas.
 delete env.ORCH_TEST_LABEL;
 // Pipelines (0.48.0) : le tour sait de quel projet il est, et s'il est une

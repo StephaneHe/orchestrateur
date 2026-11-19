@@ -88,15 +88,16 @@ console.log('\n── 3. Supprimer');
   t('supprimer une clé absente : sans effet', k.remove('openrouter').ok);
   const ke = createApiKeys({ root: sandbox(), statusFile: path.join(dir, 's.json'), env: { NVIDIA_API_KEY: NV } });
   t('clé venue de l’environnement : visible, non supprimable depuis la page (409)', ke.status('nvidia').source === 'environnement' && !ke.status('nvidia').deletable && ke.remove('nvidia').status === 409);
-  t('les deux clés connues : NVIDIA et OpenRouter', Object.keys(KEY_DEFS).join(',') === 'nvidia,openrouter');
+  // 0.187.0: + the optional Semantic Scholar key of the Recherche pipeline.
+  t('les clés connues : NVIDIA, OpenRouter et Semantic Scholar', Object.keys(KEY_DEFS).join(',') === 'nvidia,openrouter,semanticscholar');
 }
 
 console.log('\n── 4. Jamais transmise aux processus qui n’en ont pas besoin');
 {
   const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   const dsp = fs.readFileSync(path.join(ROOT, 'scripts', 'dispatch.mjs'), 'utf8');
-  t('server.js retire OPENROUTER_API_KEY et NVIDIA_API_KEY de process.env au démarrage', /for \(const k of \['OPENROUTER_API_KEY', 'NVIDIA_API_KEY'\]\)[\s\S]{0,120}delete process\.env\[k\]/.test(srv));
-  t('dispatch.mjs retire les deux clés de l’environnement de ses fils', /delete env\.NVIDIA_API_KEY;/.test(dsp) && /delete env\.OPENROUTER_API_KEY;/.test(dsp));
+  t('server.js retire OPENROUTER_API_KEY, NVIDIA_API_KEY et SEMANTIC_SCHOLAR_API_KEY de process.env au démarrage', /for \(const k of \['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'SEMANTIC_SCHOLAR_API_KEY'[^\]]*\]\)[\s\S]{0,120}delete process\.env\[k\]/.test(srv));
+  t('dispatch.mjs retire les clés de l’environnement de ses fils', /delete env\.NVIDIA_API_KEY;/.test(dsp) && /delete env\.OPENROUTER_API_KEY;/.test(dsp) && /delete env\.SEMANTIC_SCHOLAR_API_KEY;/.test(dsp));
   t('un JSON illisible ne renvoie pas le début du corps (Node ≥ 20 le recopie)', !/corps illisible : \$\{err\.message\}/.test(srv));
   t('écritures de clé : même origine exigée', /app\.put\('\/api\/api-keys\/:name', sameOriginOnly/.test(srv) && /app\.delete\('\/api\/api-keys\/:name', sameOriginOnly/.test(srv));
   t('aucune journalisation de req.body dans les routes de clés', !/api-keys[\s\S]{0,600}console\.log\([^)]*req\.body/.test(srv));

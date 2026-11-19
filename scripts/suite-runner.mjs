@@ -25,7 +25,7 @@ export function runNode(file, cwd, timeoutMs = 300_000) {
     // ORCH_REGRESS_LIVE=0: a regression a suite starts on its fixtures is not a
     // run of this checkout and stays out of the dashboard (0.119.0).
     // ORCH_AUTO_RELEASE=0: a commit a suite makes never arms a production jump (0.182.0).
-    const c = spawn(process.execPath, [file], { cwd, env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0' }, windowsHide: true });
+    const c = spawn(process.execPath, [file], { cwd, env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1' }, windowsHide: true });
     liveSuites.add(c);
     let out = '';
     c.stdout.on('data', d => { out += d; });

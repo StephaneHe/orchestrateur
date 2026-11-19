@@ -222,14 +222,17 @@ export const PIPELINES = [
     flow: [
       { id: 'cadrer', n: '1', title: 'Cadrer', what: 'La question précise, les critères, ce qui est hors sujet.',
         example: '« Quels models exposent de la génération d’image sans clé payante ? »' },
-      { id: 'rechercher', n: '2', title: 'Rechercher (web)', what: 'Trouver les sources : docs officielles, articles, catalogues.',
+      { id: 'rechercher', n: '2', title: 'Rechercher (web et bases scientifiques)', what: 'Trouver les sources : docs officielles, articles, catalogues ; pour un sujet scientifique, les études réelles d’OpenAlex et Semantic Scholar, interrogées par l’orchestrateur.',
         example: 'Interroger les catalogues publics NVIDIA et OpenRouter.',
         variants: [
           { id: 'interne', label: 'Recherche interne', what: 'Sources : le dépôt et ses journaux seulement, sans le web (vérifié dans le journal du tour).' },
         ] },
+      // 0.187.0: an empty case = no second researcher (it never inherits the project default).
+      { id: 'rechercher-2', n: '2b', title: 'Second chercheur (optionnel)', what: 'Trouve des références en complément de l’étape 2 — jamais de rédaction. Case vide = étape sautée.',
+        example: 'GPT-5.6 Sol (codex) cherche les études que la première recherche n’a pas trouvées.' },
       { id: 'lire', n: '3', title: 'Lire en profondeur', what: 'Lire réellement les sources retenues, pas seulement les titres.',
         example: 'Lire l’article Canon TDD de Kent Beck en entier.' },
-      { id: 'recouper', n: '4', title: 'Recouper les sources', what: 'Confronter les sources ; écarter ce qui n’est pas confirmé.',
+      { id: 'recouper', n: '4', title: 'Recouper les sources', what: 'Confronter les sources ; écarter ce qui n’est pas confirmé. Chaque référence (DOI, titre, auteurs, année) est vérifiée par le code dans Crossref / OpenAlex : une référence introuvable bloque.',
         returns: [{ to: 'rechercher', label: 'contradiction ou trou → nouvelle recherche' }],
         example: 'Un model listé mais absent du catalogue réel est signalé, pas supposé.' },
       { id: 'synthetiser', n: '5', title: 'Synthétiser', what: 'Une synthèse qui permet de décider, avec les sources.',

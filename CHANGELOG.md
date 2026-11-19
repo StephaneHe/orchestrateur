@@ -11,6 +11,26 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.187.0] - 2026-11-19
+
+User request (2026-11-19, « vas y », on the chef's proposal drawn from two research syntheses): « commencer par Ai2 Asta [Semantic Scholar] … le branchement serait fait par orchestrateur-dev, avec la clé, s'il en faut une, stockée côté serveur. Ensuite, un essai comparatif (refaire la recherche « chiens et musique », avec et sans la base, et avec GPT-5.6 Sol en second chercheur) ».
+
+### Added
+
+- (server) `scripts/sci-sources.mjs`: free scientific databases for the Recherche pipeline. Search = OpenAlex + Semantic Scholar (Ai2 Asta API; the official Asta MCP is not used: its key would have to sit in the musicians' MCP config), merged by DOI (title, authors, year, DOI, abstract, open full-text link, citations). One request at a time per host with a minimum spacing (Semantic Scholar 1.1 s, OpenAlex 150 ms, Crossref 250 ms, arXiv 3.1 s), 429 / 5xx retried (Retry-After honoured). Generic User-Agent, no e-mail sent.
+- (server) Rechercher step: pre-run « bases » — the PROGRAM queries the databases with the « ## Requêtes » of the framing (else its question) and writes `bases.md` / `bases.json` in the run folder (`system/pipeline_bases`); the step is told to read it and may run `node scripts/sci-search.mjs "<query>"` for more (through the server, which holds the key; direct keyless call if the server is unreachable).
+- (server) Reference check by code (`checks.references`: Recouper, Synthétiser, second researcher): every DOI (Crossref, then OpenAlex, then the doi.org handle for DataCite), arXiv id (arXiv API), PMID (OpenAlex), and quoted title + year without identifier (OpenAlex then Crossref title search) is looked up; year, title and first author compared leniently. Missing or inconsistent = step refused with the list, until fixed or removed (so never delivered with one). Databases unreachable = « unverifiable », said, never blocking. `logs/runs/<run>/<step>.references.json`, `system/pipeline_references`. The model still checks that each claim matches the cited passage (Recouper role). `sci-search.mjs verify <file>` runs the same check.
+- (server) Optional « second chercheur » (`recherche.rechercher-2`, step 2b): runs ONLY when its own case is set on the Models page (empty = skipped and said, never the project default); finds references, never writes the synthesis; `gpt-5.6-sol` (codex) suggested, never filled by « apply to the empty cases » (`OPT_IN_SLOTS`).
+- (server) `GET /api/sci/search?q=&limit=` (used by `sci-search.mjs`); the « 🔑 Clés API » section of the Models page gains the optional Semantic Scholar key (`SEMANTIC_SCHOLAR_API_KEY` in `.env`; `OPENALEX_API_KEY` read from `.env` too). Restart needed (route, key section).
+
+### Security
+
+- (server) The database keys are removed from the server's and `dispatch.mjs`'s own environment at start: no child process (model turn, one-shot call) can inherit them; only our modules read them from `.env`, and they only leave as a header / parameter to their own host.
+
+### Changed
+
+- Models of the other cases unchanged. Tests: `_test_sci_sources.mjs` (fake local databases, real engine), HTTP `sci-search`; `_test_api_keys.mjs`, HTTP `api-keys` and browser `api-keys-view` now expect the three keys; `_test_model_reco.mjs` 139 cases.
+
 ## [0.186.2] - 2026-11-19
 
 User report (2026-11-19): « sur l'App le filtre de message sur vubox ne donne aucun message. », then « aucun musicien ne filtre en fait ».
@@ -9120,6 +9140,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.187.0]: ./
+[0.186.2]: ./
 [0.186.1]: ./
 [0.186.0]: ./
 [0.185.4]: ./

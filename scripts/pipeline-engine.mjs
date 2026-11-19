@@ -81,6 +81,7 @@ import * as Design from './design.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
 import * as Montage from './video-montage.mjs';
 import * as Interface from './interface.mjs';
+import * as Sci from './sci-sources.mjs';
 import { withProjectEnv, venvOf } from './project-env.mjs';
 
 /** Changelog fragment a lane task delivers (P9; same slug as the integrator's, scripts/lanes.mjs). */
@@ -1179,6 +1180,17 @@ function catalogStepPrompt(L, ctx, step, art, T) {
     L.push('Une correction d’un document du projet s’écrit, si possible, en remplacement exact : {"fichier": "chemin/relatif.md", "avant": "texte exact, présent une seule fois dans le fichier", "apres": "texte corrigé"} — le programme l’applique lui-même. Une correction qui demande du jugement (reformuler, restructurer) reste une phrase : elle sera faite par un model.');
   }
   if (step.prerun === 'scans') L.push(`Sortie des scanners lancés par l'orchestrateur : ${art('scans-sortie.txt')} (lis-la).`);
+  // Recherche (0.187.0): the databases already queried by the program, and the command for more.
+  if (step.prerun === 'bases') {
+    const cli = path.join(ctx.root, 'scripts', 'sci-search.mjs').replace(/\\/g, '/');
+    L.push(`Bases scientifiques (OpenAlex, Semantic Scholar / Ai2 Asta) déjà interrogées par l’orchestrateur : ${art('bases.md')} (lis-le : ce sont des études réelles, avec DOI et lien vers le texte intégral ouvert quand il existe).`);
+    L.push(`Pour d’autres requêtes (en anglais) : node "${cli}" "<requête>" [--limit 10] — si la commande échoue (réseau du bac à sable), contente-toi de bases.md et de la recherche web.`);
+  }
+  if (c.references) {
+    const cli = path.join(ctx.root, 'scripts', 'sci-search.mjs').replace(/\\/g, '/');
+    L.push('REFERENCES_VERIFIEES=oui');
+    L.push(`Chaque référence que tu cites (DOI, arXiv, PubMed, ou titre entre guillemets + année) est vérifiée par l’orchestrateur dans Crossref / OpenAlex / arXiv : DOI inexistant, titre, premier auteur ou année qui ne correspondent pas = étape refusée. Donne le titre ORIGINAL exact, le premier auteur et l’année réels ; en cas de doute, retire la référence. Vérification préalable possible : node "${cli}" verify "<ton artefact>".`);
+  }
   if (step.independent?.length) L.push(`Indépendance : ${step.independent.join(', ')} n'est pas disponible pendant cette étape (retiré par l'orchestrateur) — fais ton propre examen.`);
   const machine = [];
   if (step.kind === 'deliver') machine.push('LIVRAISON=commit');
@@ -1743,6 +1755,45 @@ const SKIP_RULES = {
     return n > DOC_REVIEW_LINES ? null : `modification de ${n} ligne(s) : relecture seulement au-delà de ${DOC_REVIEW_LINES}`;
   },
 };
+/** Recherche (0.187.0): the optional second researcher runs only on its OWN case, never the project default. */
+export function secondResearcherSkip(assignments, slot = 'recherche.rechercher-2') {
+  const a = assignments?.[slot];
+  return a?.model && PROVIDER_OF[a.provider] ? null : `case ${slot} vide sur la page Models : second chercheur désactivé`;
+}
+SKIP_RULES['second-chercheur'] = ({ ctx }) => secondResearcherSkip(readAssignments(ctx.root));
+
+/** Queries for the databases: the « ## Requêtes » lines of the framing, else its question. Pure. */
+export function basesQueries(cadrage, request = '') {
+  const section = (name) => {
+    const m = new RegExp(`^##\\s*${name}\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'mi').exec(String(cadrage || ''));
+    return m ? m[1].split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*+]|\d+[.)])\s*/, '').replace(/[`"“”«»]/g, '').trim()).filter(l => l.length >= 3) : [];
+  };
+  const q = section('Requêtes').length ? section('Requêtes') : section('Requetes');
+  const list = q.length ? q : [section('Question')[0] || String(request).split('\n').find(l => l.trim()) || ''].filter(Boolean);
+  return [...new Set(list.map(s => s.slice(0, 200)))].slice(0, 6);
+}
+
+/** Pre-run « bases »: the program queries the databases once per run (bases.md, bases.json). */
+async function runBases(ctx, artDir) {
+  const jsonFile = path.join(artDir, 'bases.json');
+  const prev = readJson(jsonFile);
+  if (prev?.searches) return { ...prev, reused: true };
+  const queries = basesQueries(readArtefact(ctx, 'cadrage.md'), readArtefact(ctx, 'demande.md') || ctx.request || '');
+  const keys = Sci.readSciKeys(ctx.root);
+  const searches = [];
+  const t0 = Date.now();
+  for (const q of queries) {
+    if (Date.now() - t0 > 90_000) break;
+    searches.push(await Sci.searchWorks(q, { limit: 8, keys }));
+  }
+  const offline = Sci.offlineReason();
+  const head = `# Bases scientifiques interrogées par l’orchestrateur\n\nOpenAlex et Semantic Scholar (Ai2 Asta), ${searches.length} requête(s)${keys.s2 ? '' : ' — Semantic Scholar sans clé (débit partagé)'}${offline ? ` — ${offline} : aucun appel` : ''}. Chaque entrée est une étude réelle de la base ; ouvre le texte intégral quand un lien ouvert existe.\n\n`;
+  fs.writeFileSync(path.join(artDir, 'bases.md'), head + (searches.length ? Sci.resultsMarkdown(searches) : '_Aucune requête : ajoute « ## Requêtes » au cadrage._\n'));
+  const out = { at: new Date().toISOString(), searches: searches.map(s => ({ query: s.query, services: s.services, results: s.results })) };
+  fs.writeFileSync(jsonFile, JSON.stringify(out, null, 2));
+  return out;
+}
+
 const WEB_TOOLS = /^(WebSearch|WebFetch|web_search|web_fetch|mcp__.*web)/i;
 /**
  * Discussion « vérification »: every finding carries a proof the code can
@@ -3070,6 +3121,9 @@ function checkCatalogCriteria(ctx, step, before, after) {
     if (missing.length) return fail(`chemins cités inexistants : ${missing.slice(0, 6).join(', ')}`);
     if (reported.length) ctx.citedReported = reported;
   }
+  // Recherche (0.187.0): every reference checked by the code before this call
+  // (runStep, ctx.refCheck); a missing or inconsistent one blocks the step.
+  if (c.references && ctx.refCheck?.bad?.length) return fail(Sci.refusalText(step.artefact, ctx.refCheck));
   let json = null;
   let design = null;
   // Design (0.146.0): no external resource added without saying so (fonts, CDN, images of another site).
@@ -4574,6 +4628,20 @@ export async function runPipeline(o) {
       // program's release (red suite, build…) would repeat identically.
       return { rec, crit: { ...c, noRetry: !c.ok && !d.textProblem, ...(rec.codeDelivery ? { codeDelivery: rec.codeDelivery } : {}) }, info, before, after: after2, log };
     }
+    // Recherche (0.187.0): the references of the artefact, checked by the code
+    // (network, so here and not in the synchronous criterion that reads it).
+    ctx.refCheck = null;
+    if (step.checks?.references) {
+      const text = readArtefact(ctx, step.artefact);
+      if (text) {
+        try { ctx.refCheck = await Sci.verifyReferences(text, { keys: Sci.readSciKeys(root) }); } catch (e) { ctx.refCheck = { refs: 0, bad: [], unverifiable: [{ label: 'toutes', line: 0, why: e.message }], checked: [], skipped: 0 }; }
+        try { fs.writeFileSync(path.join(runDir, `${key}.references.json`), JSON.stringify(ctx.refCheck, null, 2)); } catch { /* run folder gone */ }
+        const v = ctx.refCheck;
+        if (v.refs || v.unverifiable.length) writeEvent({ type: 'system', subtype: 'pipeline_references', pipeline: { run, step: step.id, key }, refs: v.refs, verified: v.checked.length, bad: v.bad.length, unverifiable: v.unverifiable.length,
+          text: `références vérifiées par l’orchestrateur (${step.artefact}) : ${v.checked.length}/${v.refs} confirmée(s)${v.bad.length ? `, ${v.bad.length} introuvable(s) ou incohérente(s) — bloquant` : ''}${v.unverifiable.length ? `, ${v.unverifiable.length} non vérifiable(s) (service indisponible)` : ''}${v.skipped ? `, ${v.skipped} au-delà de la limite` : ''}` });
+        if (v.unverifiable.length) rec.refsUnverified = v.unverifiable.slice(0, 20);
+      }
+    }
     const c = checkCriteria(ctx, step, before, after);
     // Lever 1: accepted cited paths that are not files of the project are said, never silent.
     if (ctx.citedReported?.length) rec.citedReported = ctx.citedReported.slice(0, 20);
@@ -5209,6 +5277,16 @@ export async function runPipeline(o) {
       fs.writeFileSync(path.join(artDir, 'scans-sortie.txt'), out.text);
       writeEvent({ type: 'system', subtype: 'pipeline_scans', pipeline: { run, step: id }, scanners: out.ran, text: `scanners lancés par l’orchestrateur : ${out.ran.length ? out.ran.map(s => `${s.name} (code ${s.code})`).join(', ') : 'aucun configuré'}` });
       await reportDefects(step, out.ran.filter(s => s.code !== 0).map(s => `scanner ${s.name} : code de sortie ${s.code}`), 'scan');
+    }
+    // Recherche (0.187.0): real studies from the scientific databases, queried by
+    // the program (key kept on this side) — never blocking: unavailable = said.
+    if (step.prerun === 'bases') {
+      let b = null;
+      try { b = await runBases(ctx, artDir); } catch (e) { b = { error: e.message, searches: [] }; }
+      const n = (b.searches || []).reduce((s, x) => s + (x.results?.length || 0), 0);
+      const down = [...new Set((b.searches || []).flatMap(s => Object.entries(s.services || {}).filter(([, v]) => !/^ok/.test(v)).map(([k, v]) => `${k} ${v}`)))];
+      if (!b.reused) writeEvent({ type: 'system', subtype: 'pipeline_bases', pipeline: { run, step: id }, queries: (b.searches || []).map(s => s.query), results: n, unavailable: down,
+        text: `bases scientifiques interrogées par l’orchestrateur : ${(b.searches || []).length} requête(s), ${n} étude(s)${down.length ? ` — ${down.join(' ; ').slice(0, 300)}` : ''}${b.error ? ` — erreur : ${b.error}` : ''}` });
     }
     ctx.headAtStep = git(cwd, ['rev-parse', 'HEAD']).out;
     if (step.id === 'revue') {

@@ -124,6 +124,7 @@ Routes `/api` que l'app n'appelle pas directement, avec la raison (le test
 | `GET /api/claude-limit` | état détaillé de la limite Claude (dernière vérification, dernière levée) ; l’app lit `limitedUntil` dans `/api/pupitre` |
 | `GET /api/lanes/:project` | lecture des couloirs pour le CLI et les tests ; le dashboard web ne l'affiche pas non plus |
 | `GET /api/swarms` | essaims en cours d’un musicien (0.178.0), lus par le chef (`swarm.mjs list`) et les tests ; le dashboard web ne les affiche pas encore |
+| `GET /api/sci/search` | bases scientifiques du pipeline Recherche (0.187.0), appelées par `sci-search.mjs` depuis le tour d’un musicien ; aucun écran, ni web ni app |
 | `GET /api/model-tests/:name` | ouverte dans le navigateur par le lien « voir le journal du test » (URL construite à partir du nom) |
 | `GET /api/pipeline-enforcement` | état de mise en service lu par les scripts du chef ; non affiché par le web |
 | `GET /api/regressions/:project/report/:id` | URL fournie telle quelle par `/api/regressions` (champ `report`) et lue par l'écran Non-régressions |

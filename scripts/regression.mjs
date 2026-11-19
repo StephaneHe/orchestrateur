@@ -2343,14 +2343,24 @@ async function apiChecks(sb) {
     fs.rmSync(routingPath, { force: true });
     return `proposition « ${gap.proposal.kind} » acceptée → ${acc.applied.slot}`;
   });
-  await check(S, 'api-keys', 'Clés API : enregistrer (état « configurée », .env de l’instance de test), l’API ne renvoie jamais la valeur, tester, groupe OpenRouter dégrisé pour le jugement, Supprimer, valeurs et origines refusées, JSON illisible sans écho', async () => {
+  await check(S, 'sci-search', 'Bases scientifiques du pipeline Recherche (0.187.0) : GET /api/sci/search sert résultats et état des services sans clé ; requête vide refusée ; hors ligne dans l’instance de test (aucun appel réel), jamais la valeur d’une clé', async () => {
+    const r = await get('/api/sci/search?q=dogs%20music&limit=3');
+    if (r.status === 404) NA('route absente de cet état du code');
+    const j = await r.json();
+    assert(r.status === 200 && j.ok && Array.isArray(j.results) && j.services?.openalex && j.services?.s2, `réponse : ${r.status} ${JSON.stringify(j).slice(0, 300)}`);
+    assert(/hors ligne/.test(j.services.openalex) && j.results.length === 0, `instance de test : aucun appel réel attendu (${JSON.stringify(j.services)})`);
+    assert(j.keyed && typeof j.keyed.s2 === 'boolean' && !/sk-|api_key=/.test(JSON.stringify(j)), 'clé ou valeur exposée dans la réponse');
+    const empty = await get('/api/sci/search?q=');
+    assert(empty.status === 400, `requête vide : ${empty.status}`);
+  });
+  await check(S, 'api-keys','Clés API : enregistrer (état « configurée », .env de l’instance de test), l’API ne renvoie jamais la valeur, tester, groupe OpenRouter dégrisé pour le jugement, Supprimer, valeurs et origines refusées, JSON illisible sans écho', async () => {
     const first = await get('/api/api-keys');
     if (first.status === 404) NA('clés API absentes de cet état du code');
     const envPath = path.join(sb.root, '.env');
     const VALUE = 'sk-or-v1-regression-0123456789abcdef-valid';
     const keyReq = (method, p, body, extra = {}) => fetch(sb.url + p, { method, headers: { ...H, 'Content-Type': 'application/json', ...extra }, body: body == null ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) });
     const ks = await first.json();
-    assert(ks.keys.map(k => k.name).join(',') === 'nvidia,openrouter' && ks.keys.every(k => k.state === 'absente'), `état initial : ${JSON.stringify(ks.keys.map(k => [k.name, k.state]))}`);
+    assert(ks.keys.map(k => k.name).join(',') === 'nvidia,openrouter,semanticscholar' && ks.keys.every(k => k.state === 'absente'), `état initial : ${JSON.stringify(ks.keys.map(k => [k.name, k.state]))}`);
     // Enregistrer.
     let r = await keyReq('PUT', '/api/api-keys/openrouter', { value: VALUE });
     let txt = await r.text();
