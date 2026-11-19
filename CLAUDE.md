@@ -4551,6 +4551,11 @@ correspond » (filtre « Messages de » de 0.179.0).
   `about` (`notify.mjs --about <projet>`).
 - Redémarrage nécessaire (route, `/api/notify`) ; le client est lu sur le disque.
 - Recettes : `_test_chat_tags.mjs`, HTTP `chat-tags`, JVM `ChatFilterRuleTest`.
+- **Historique filtré** (0.186.2, « aucun musicien ne filtre en fait ») : le fil chargé ne couvre que
+  ~6 h ; `GET /api/conductor-chat?project=X` (toute casse, inconnu 404) remonte le journal
+  (jusqu'à 48 Mo) jusqu'aux `n` derniers messages de X. Web et app (1.12.1) les affichent avant le
+  fil chargé quand le filtre est actif (`applyWithOlder`), sans doublon. Recettes : `_test_chat_tags.mjs`
+  §4b, HTTP `chat-project-filter`, JVM `ChatHistoryFilterTest`.
 - **Héritage** (0.186.1, « Et pourquoi ce message (ta question) n'est pas taggé
   [projet] ? ») : une réponse du chef qui ne nomme aucun musicien prend ceux du
   message qui a ouvert son tour ; un message de l'utilisateur qui n'en nomme aucun

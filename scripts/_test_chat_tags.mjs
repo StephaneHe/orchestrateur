@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tagEvents, fleetIndex, linkedProjects, systemProjects, requestTurnTasks, runProjectReader } from './chat-tags.mjs';
+import { tagEvents, fleetIndex, linkedProjects, systemProjects, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './chat-tags.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 await import(pathToFileURL(path.join(ROOT, 'public', 'chat-filter.js')).href);
@@ -159,6 +159,48 @@ try {
   ok(rp('p-20261115T085905-523e68') === 'Alpha-Job' && rp('p-20261115T085905-ffffff') === null && rp('../x') === null, 'run → project; unknown run or bad id → null');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
+// User report 2026-11-19: « sur l'App le filtre de message sur vubox ne donne
+// aucun message. » then « aucun musicien ne filtre en fait ». The real case: the
+// user typed « VuBox : … » (capital V), the chef answered citing [[projet:vuBox]];
+// the loaded thread (120 messages ≈ 6 h) no longer held them.
+console.log('4b. filter value of any case, history filtered on one musician');
+{
+  const vIdx = fleetIndex(['chef', 'vuBox', 'DeskZen', 'Ayor'], 'chef');
+  ok(resolveProject(vIdx, 'VuBox') === 'vuBox' && resolveProject(vIdx, ' VUBOX ') === 'vuBox' && resolveProject(vIdx, 'deskzen') === 'DeskZen', 'filter value resolved to the fleet name, any case');
+  ok(resolveProject(vIdx, 'chef') === null && resolveProject(vIdx, 'inconnu') === null, 'chef or unknown name → null (route answers 404)');
+  ok(taggedWith(['vuBox'], 'VuBox') && taggedWith(['DeskZen', 'vuBox'], 'vubox') && !taggedWith(['DeskZen'], 'vuBox') && !taggedWith(undefined, 'vuBox'), 'taggedWith ignores case');
+  const vEv = Object.freeze([
+    { orch_turn: 'V1', type: 'user_prompt', text: 'VuBox : /remote doit pouvoir caster son ecran complet vers /tv', timestamp: 't' },
+    { orch_turn: 'V1', type: 'assistant', message: { content: [{ type: 'text', text: 'Je le demande à [[projet:vuBox]].' }] } },
+    { orch_turn: 'V1', type: 'result', subtype: 'success' },
+    { orch_turn: 'V2', type: 'user_prompt', text: 'VuBox : si c\'est à partir d\'une app, est-ce que le partage d\'écran est plus facile ?', timestamp: 't' },
+    { orch_turn: 'V2', type: 'assistant', message: { content: [{ type: 'text', text: 'Oui, nettement.' }] } },
+    { orch_turn: 'V2', type: 'result', subtype: 'success' },
+    { type: 'notification', subtype: 'musician_done', source: 'vuBox', text: '[vuBox] Tour terminé.' },
+    { orch_turn: 'W', type: 'user_prompt', source: 'wake', text: '[CALLBACK_WAKE lot=1 gen=1]\n\n— vuBox ✓ 1m00\n  fait' },
+    { orch_turn: 'D1', type: 'user_prompt', text: 'DeskZen : la v1.4.0 ?', timestamp: 't' },
+    { orch_turn: 'D1', type: 'assistant', message: { content: [{ type: 'text', text: 'Installée.' }] } },
+    { orch_turn: 'D1', type: 'result', subtype: 'success' },
+  ]);
+  const { tags: vt } = tagEvents(vEv, { idx: vIdx });
+  ok(J(vt[0]) === '["vuBox"]' && J(vt[2]) === '["vuBox"]', '« VuBox : … » and the chef reply citing [[projet:vuBox]] → vuBox');
+  ok(J(vt[3]) === '["vuBox"]' && J(vt[5]) === '["vuBox"]', 'second « VuBox : … » question and its reply (inherited) → vuBox');
+  ok(countTagged(vEv, vt, 'VuBox') === 5, `countTagged(VuBox) = 5 messages, the hidden wake prompt not counted (${countTagged(vEv, vt, 'VuBox')})`);
+  ok(countTagged(vEv, vt, 'DeskZen') === 2 && countTagged(vEv, vt, 'Ayor') === 0, 'countTagged for other musicians');
+  // Both clients, from the same server messages: visible under « VuBox » and « vuBox ».
+  const served = vEv.map((e, i) => vt[i] === undefined || (e.type === 'user_prompt' && e.source === 'wake') ? null
+    : { role: e.type === 'result' ? 'conductor' : e.source ? 'callback' : 'user', source: e.source, text: e.text || 'r', ts: i + 1, projects: vt[i] }).filter(Boolean);
+  for (const name of ['VuBox', 'vuBox', 'DeskZen']) {
+    const want = served.filter(m => taggedWith(m.projects, name)).length;
+    ok(CF.apply(served, name).length === want && want > 0, `web filter « ${name} » shows its ${want} messages`);
+  }
+  // Older history (?project=) shown before the loaded thread, without duplicates.
+  const loaded = served.slice(4);
+  const rows = CF.applyWithOlder(loaded, served, 'VuBox');
+  ok(rows.length === CF.apply(served, 'VuBox').length && rows[0].idx < 0 && rows[0].entry.text.startsWith('VuBox : /remote'), 'web: older vuBox messages come first (negative idx), nothing twice');
+  ok(CF.applyWithOlder(loaded, served, '').length === loaded.length, 'web: no filter → only the loaded thread');
+}
+
 console.log('5. wiring');
 const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 ok(/tagEvents\(chatEvents/.test(srv) && /projects \}/.test(srv) && /entry\.wake = true/.test(srv), 'server: /api/conductor-chat tags every message and marks wake replies');
@@ -167,6 +209,9 @@ const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 ok(/if \(m\.wake\)/.test(app) && /scheduleChatTagRefresh\(\)/.test(app), 'web: wake reply takes its results; live entries re-tagged after each turn');
 const kt = fs.readFileSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur', 'ui', 'fleet', 'ChatFilterRule.kt'), 'utf8');
 ok(/projects/.test(kt), 'Android: the filter reads the server tags');
+ok(srv.includes('readConductorChatEvents(logPath, n, project') && srv.includes('taggedWith(m.projects, project)'), 'server: ?project= widens the window and keeps only that musician');
+ok(app.includes('&project=${encodeURIComponent(name)}') && app.includes('applyWithOlder'), 'web: filtered history fetched and shown before the thread');
+ok(/applyWithOlder/.test(kt), 'Android: older filtered history shown before the thread');
 
 console.log(`\n${pass} ok, ${fail} KO`);
 process.exit(fail ? 1 : 0);

@@ -98,9 +98,11 @@ private fun ConductorTranscript(
     LaunchedEffect(prefs.chatFilter, filterChoices.size) {
         if (prefs.chatFilter.isNotBlank() && filterChoices.isNotEmpty() && prefs.chatFilter !in filterChoices) prefs.updateChatFilter("")
     }
+    // The musician's older messages (server 0.186.2), re-read on each history reload.
+    LaunchedEffect(filter, vm.historyLoads) { if (filter.isNotEmpty()) vm.loadFilteredHistory(filter) }
     val fullChat = chat
     @Suppress("NAME_SHADOWING")
-    val chat = ChatFilterRule.apply(fullChat, filter)
+    val chat = ChatFilterRule.applyWithOlder(fullChat, vm.olderFor(filter), filter)
     val filterBar: @Composable () -> Unit = {
         if (filterChoices.isNotEmpty()) ChatFilterBar(filterChoices, filter) { prefs.updateChatFilter(it) }
     }

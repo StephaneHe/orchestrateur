@@ -246,6 +246,35 @@ export function tagEvents(events, { idx, turnTasks = () => [], runProject = () =
   return { tags, wakeTurns };
 }
 
+/**
+ * Canonical fleet name for a filter value, any case (« VuBox » → « vuBox »),
+ * or null when it names no musician. Pure.
+ */
+export function resolveProject(idx, name) {
+  return canon(idx, name);
+}
+
+/** True when `tags` (one message's musicians) contain `project`, any case. */
+export function taggedWith(tags, project) {
+  const p = String(project || '').trim().toLowerCase();
+  return !!p && Array.isArray(tags) && tags.some(t => String(t).toLowerCase() === p);
+}
+
+/**
+ * Number of thread messages of `events` tagged with `project` (wake prompts are
+ * not shown, so not counted). Lets a filtered history widen its window until it
+ * holds enough messages of that musician (0.186.2). Pure.
+ */
+export function countTagged(events, tags, project) {
+  let n = 0;
+  events.forEach((ev, i) => {
+    if (tags[i] === undefined) return;
+    if (ev.type === 'user_prompt' && ev.source === 'wake') return;
+    if (taggedWith(tags[i], project)) n++;
+  });
+  return n;
+}
+
 // ---------- I/O helpers (server) -------------------------------------------
 
 const REQ_FILE_RE = /^r-(\d{8})T\d{6}-[0-9a-f]{6}\.json$/;

@@ -1143,6 +1143,40 @@ async function apiChecks(sb) {
     assert(find('conductor', `${u} point`).wake === true, 'réponse au réveil non marquée wake');
     return `${want.length} messages étiquetés comme attendu`;
   });
+  // 0.186.2 — « aucun musicien ne filtre en fait » : le fil chargé ne garde que
+  // les derniers messages ; ?project=X (toute casse) remonte jusqu'aux siens.
+  await check(S, 'chat-project-filter', 'Fil du chef filtré sur un musicien (?project=, toute casse) : ses messages plus anciens que la fenêtre non filtrée sont servis, seulement les siens ; musicien inconnu 404', async () => {
+    // An older server ignores ?project= (an unknown musician is then served 200).
+    if ((await get('/api/conductor-chat?n=1&project=inconnu-xyz')).status === 200) NA('paramètre project absent de cet état du code');
+    const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const day = `${stamp.slice(0, 8)}T${stamp.slice(8, 14)}`;
+    const u = `cpf-${stamp}`;
+    const ts = () => new Date().toISOString();
+    const lines = [
+      { orch_turn: `t-${day}-cpf0`, type: 'user_prompt', text: `Alpha : ${u} ancienne question`, timestamp: ts() },
+      { orch_turn: `t-${day}-cpf0`, type: 'assistant', message: { content: [{ type: 'text', text: `${u} réponse sur [[projet:alpha]].` }] } },
+      { orch_turn: `t-${day}-cpf0`, type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+    ];
+    for (let k = 1; k <= 6; k++) {
+      lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'user_prompt', text: `${u} bavardage ${k} sur [[projet:beta]]`, timestamp: ts() });
+      lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'assistant', message: { content: [{ type: 'text', text: `${u} ok ${k}` }] } });
+      lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 });
+    }
+    fs.appendFileSync(path.join(sb.root, 'logs', 'chef.jsonl'), '\n' + lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+    const plain = await (await get('/api/conductor-chat?n=6')).json();
+    assert(!plain.some(m => m.text.includes(`${u} ancienne`)), 'fenêtre non filtrée : l’ancien message alpha ne devrait plus y être');
+    const r = await get('/api/conductor-chat?n=6&project=ALPHA');
+    assert(r.status === 200, `?project=ALPHA : HTTP ${r.status}`);
+    const msgs = await r.json();
+    assert(msgs.length && msgs.every(m => (m.projects || []).includes('alpha')), `seulement les messages d’alpha : ${JSON.stringify(msgs.map(m => m.projects))}`);
+    const q = msgs.find(m => m.role === 'user' && m.text.includes(`${u} ancienne`));
+    const a = msgs.find(m => m.role === 'conductor' && m.text.includes(`${u} réponse`));
+    assert(q && a, 'question « Alpha : … » et réponse citant [[projet:alpha]] servies sous le filtre « ALPHA »');
+    assert(!msgs.some(m => m.text.includes(`${u} bavardage`)), 'messages de beta servis sous le filtre alpha');
+    const unknown = await get('/api/conductor-chat?n=6&project=inconnu-xyz');
+    assert(unknown.status === 404, `musicien inconnu : HTTP ${unknown.status}`);
+    return `${msgs.length} messages d’alpha (dont la question et sa réponse hors fenêtre), autres exclus, inconnu 404`;
+  });
   // 0.179.0 — décision « 2.B avec I:\\Dev par défaut, liste paramétrable dans
   // l'interface » : un nouveau projet vit dans un dossier autorisé.
   await check(S, 'project-roots', 'Dossiers autorisés d’un nouveau projet : liste servie, projet hors liste refusé (403), liste réglable (validée, enregistrée dans config.json), puis accepté ; origine étrangère 403', async () => {

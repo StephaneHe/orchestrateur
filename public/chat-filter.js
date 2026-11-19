@@ -136,5 +136,31 @@
     return changed ? out : null;
   }
 
-  globalThis.ChatFilter = { entryFor, apply, choices, withServerTags, tagKey, STORAGE_KEY: "chat.filter" };
+  /** Earliest timestamp of the loaded thread (Infinity when none). */
+  function firstTs(chat) {
+    let min = Infinity;
+    for (const e of chat || []) if (e && Number.isFinite(e.ts) && e.ts > 0 && e.ts < min) min = e.ts;
+    return min;
+  }
+
+  /**
+   * Rows for `name` over the musician's older history (GET
+   * /api/conductor-chat?project=X, 0.186.2) followed by the loaded thread.
+   * Only the older entries strictly before the loaded thread are added (no
+   * duplicates); their idx is negative: -(k + 1) for older[k]. Pure.
+   */
+  function applyWithOlder(chat, older, name) {
+    const rows = apply(chat, name);
+    if (!norm(name) || !older || !older.length) return rows;
+    const before = firstTs(chat);
+    const head = [];
+    older.forEach((e, k) => {
+      if (!e || !(Number.isFinite(e.ts) && e.ts < before)) return;
+      const kept = entryFor(e, name);
+      if (kept) head.push({ entry: kept, idx: -(k + 1) });
+    });
+    return head.concat(rows);
+  }
+
+  globalThis.ChatFilter = { entryFor, apply, applyWithOlder, choices, withServerTags, tagKey, STORAGE_KEY: "chat.filter" };
 })();

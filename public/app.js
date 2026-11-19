@@ -1257,7 +1257,17 @@ const App = {
     try {
       const resp = await fetch(`/api/conductor-chat?n=${CHAT_HISTORY_N}`);
       if (!resp.ok) return;
-      const msgs = await resp.json();
+      this.chat = this._buildChat(await resp.json());
+      this.renderChat();
+      if (this.chatFilter) this.loadFilteredHistory(this.chatFilter);
+      // Les lignes de mission ne sont PAS dans /api/conductor-chat : on les
+      // reconstruit depuis le journal du chef (signal `tool_use Bash`).
+      await this.rehydrateMissions();
+    } catch { /* non-fatal */ }
+  },
+
+  /** Thread entries rebuilt from /api/conductor-chat messages. Returns a new list. */
+  _buildChat(msgs) {
       const seen = new Set();
       const built = [];
       // Mirror the LIVE ordering rule so a reload shows the same thread: a
@@ -1343,12 +1353,34 @@ const App = {
         built.push(e);
       }
       flush();
-      this.chat = built;
-      this.renderChat();
-      // Les lignes de mission ne sont PAS dans /api/conductor-chat : on les
-      // reconstruit depuis le journal du chef (signal `tool_use Bash`).
-      await this.rehydrateMissions();
-    } catch { /* non-fatal */ }
+      return built;
+  },
+
+  /**
+   * Older messages of the filtered musician (0.186.2, « aucun musicien ne
+   * filtre en fait »): the loaded thread is the last 120 messages (≈ 6 h), so a
+   * quieter musician had nothing in it. GET /api/conductor-chat?project=X reads
+   * back until it holds X's last messages; those older than the loaded thread
+   * are shown before it while the filter is on. Read-only rows (negative idx).
+   */
+  chatOlder: { name: "", entries: [] },
+
+  async loadFilteredHistory(name) {
+    if (!name) return;
+    try {
+      const resp = await fetch(`/api/conductor-chat?n=${CHAT_HISTORY_N}&project=${encodeURIComponent(name)}`);
+      if (!resp.ok || this.chatFilter !== name) return;
+      const entries = this._buildChat(await resp.json());
+      if (this.chatFilter !== name) return;
+      this.chatOlder = { name, entries };
+      this.renderMainPane();
+    } catch { /* non-fatal: the loaded thread is still filtered */ }
+  },
+
+  /** Entry behind a bubble's idx: >= 0 in the thread, < 0 in the older rows. */
+  chatEntryAt(idx) {
+    if (!Number.isInteger(idx)) return undefined;
+    return idx >= 0 ? this.chat[idx] : this.chatOlder.entries[-idx - 1];
   },
 
   /** Reconstruit les blocs MISSIONS depuis `/api/project/<chef>/events`.
@@ -1921,8 +1953,11 @@ const App = {
 
     // Filter by musician (0.179.0): only the entries attributed to it by data;
     // indices stay those of the full thread (handlers read this.chat[idx]).
-    const rows = filter && window.ChatFilter
-      ? window.ChatFilter.apply(this.chat, filter)
+    // Older messages of the musician come first (0.186.2), negative idx.
+    const CF = window.ChatFilter;
+    const older = this.chatOlder.name === filter ? this.chatOlder.entries : [];
+    const rows = filter && CF
+      ? (CF.applyWithOlder ? CF.applyWithOlder(this.chat, older, filter) : window.ChatFilter.apply(this.chat, filter))
       : this.chat.map((entry, idx) => ({ entry, idx }));
     if (filter && !rows.length) {
       this._setPaneMode(scroll, `empty:filter:${filter}`);
@@ -1968,6 +2003,7 @@ const App = {
       else localStorage.removeItem("chat.filter");
     } catch { /* private mode: filter lives for the page only */ }
     this.renderMainPane();
+    if (this.chatFilter && this.chatOlder.name !== this.chatFilter) this.loadFilteredHistory(this.chatFilter);
   },
 
   /** Keeps the « Messages de » bar in step with the fleet; returns the active
@@ -2233,7 +2269,7 @@ const App = {
       if (reflSum) {
         e.preventDefault();
         const idx = Number(reflSum.closest("details")?.dataset.idx);
-        const entry = this.chat[idx];
+        const entry = this.chatEntryAt(idx);
         if (entry) { entry.userOpen = !entry.userOpen; this.renderChat(); }
         return;
       }
@@ -2253,7 +2289,7 @@ const App = {
       const replyBtn = e.target.closest(".cv-reply-btn");
       if (replyBtn) {
         e.stopPropagation();
-        const target = this.chat[Number(replyBtn.dataset.replyIdx)];
+        const target = this.chatEntryAt(Number(replyBtn.dataset.replyIdx));
         if (target) this.startReply(target);
         return;
       }
@@ -3060,7 +3096,7 @@ const App = {
     const bubble = scroll.querySelector(`.cv-bubble[data-idx="${idx}"]`);
     if (!bubble || bubble.classList.contains("is-editing")) return;
     const body = bubble.querySelector(".cv-body");
-    const originalText = this.chat[idx]?.text;
+    const originalText = this.chatEntryAt(idx)?.text;
     if (originalText == null) return;
 
     bubble.classList.add("is-editing");
@@ -3085,8 +3121,8 @@ const App = {
     const send = async () => {
       const newText = ta.value.trim();
       if (!newText) return;
-      this.chat[idx].text = newText;
-      this.chat[idx].ts   = Date.now();
+      const edited = this.chatEntryAt(idx);
+      if (edited) { edited.text = newText; edited.ts = Date.now(); }
       this.renderChat();
       await this._dispatchEdit(newText);
     };

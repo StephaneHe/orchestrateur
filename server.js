@@ -116,7 +116,7 @@ import { classifyEntry } from './scripts/pipeline-classify.mjs';
 import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts/pipeline-engine.mjs';
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
-import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader } from './scripts/chat-tags.mjs';
+import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './scripts/chat-tags.mjs';
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
 import { pipelineOptsFrom, pipelineArgs, withPipelinePrefix } from './scripts/pipeline-entry-opts.mjs';
 import { computeHealth } from './scripts/pipeline-health.mjs';
@@ -4649,11 +4649,11 @@ const CHAT_TAG_RUN_PROJECT = runProjectReader(LOGS_DIR);
 
 /** Parsed events of the chef log tail, token deltas skipped, widened until the
  *  tail holds at least `n` thread messages (or the last step). */
-function readConductorChatEvents(logPath, n) {
+function readConductorChatEvents(logPath, n, { steps = CHAT_TAIL_STEPS, count: countOf = null } = {}) {
   let size = 0;
   try { size = fs.statSync(logPath).size; } catch { return []; }
   let events = [];
-  for (const step of CHAT_TAIL_STEPS) {
+  for (const step of steps) {
     const raw = readFileTail(logPath, step);
     const lines = raw.split('\n');
     if (lines.length > 1 && step < size) lines.shift();   // possibly-partial head line
@@ -4665,10 +4665,15 @@ function readConductorChatEvents(logPath, n) {
       events.push(ev);
       if ((ev.type === 'user_prompt' && ev.source !== 'wake') || ev.type === 'result' || ev.type === 'notification') count++;
     }
-    if (count >= n || step >= size) break;
+    if ((countOf ? countOf(events) : count) >= n || step >= size) break;
   }
   return events;
 }
+
+// History filtered on one musician (0.186.2, « aucun musicien ne filtre en
+// fait »): the last messages of a quiet musician are days back, far beyond the
+// unfiltered window (120 messages ≈ 6 h of thread). Wider steps, bounded.
+const CHAT_PROJECT_TAIL_STEPS = [2, 6, 16, 32, 48].map(mb => mb * 1024 * 1024);
 
 // ── NEEDS_CHEF_INPUT auto-relay (v6) ─────────────────────────────────────
 // Protocol:
@@ -5030,22 +5035,31 @@ app.get('/api/conductor-chat', (req, res) => {
     ?? config.conductor
     ?? 'chef';
   const logPath = path.join(LOGS_DIR, `${CONDUCTOR}.jsonl`);
+  const idx = fleetIndex(config.projects.map(p => p.name), CONDUCTOR);
+  // ?project=X (any case): only the messages tagged X (0.186.2).
+  const projectQuery = typeof req.query.project === 'string' ? req.query.project.trim() : '';
+  const project = projectQuery ? resolveProject(idx, projectQuery) : null;
+  if (projectQuery && !project) return res.status(404).json({ error: `musicien inconnu : ${projectQuery}` });
+  // Which musicians each message concerns (scripts/chat-tags.mjs, 0.182.4).
+  const tagChat = (chatEvents) => {
+    const firstTs = chatEvents.find(e => e.timestamp)?.timestamp;
+    const turnTasks = requestTurnTasks(LOGS_DIR, {
+      sinceMs: firstTs ? Date.parse(firstTs) : 0, cache: CHAT_TAG_REQ_CACHE, conductor: CONDUCTOR,
+    });
+    return tagEvents(chatEvents, { idx, turnTasks: (t) => turnTasks.get(t) || [], runProject: CHAT_TAG_RUN_PROJECT });
+  };
+  let tagged = null;   // last tagging, reused when it is of the final window
   // Tail-read: chef.jsonl runs to hundreds of MB; full reads were the OOM
   // trigger. Token deltas (stream_event) fill the tail, so 2 MB held only ~60
   // messages (13 h of thread on 2026-11-15): widen step by step, up to
-  // CHAT_TAIL_MAX, until the tail holds `n` messages (0.182.4).
-  const chatEvents = readConductorChatEvents(logPath, n);
+  // CHAT_TAIL_MAX, until the tail holds `n` messages (0.182.4) — of the
+  // filtered musician when ?project is given (0.186.2).
+  const chatEvents = readConductorChatEvents(logPath, n, project ? {
+    steps: CHAT_PROJECT_TAIL_STEPS,
+    count: (events) => { tagged = { events, ...tagChat(events) }; return countTagged(events, tagged.tags, project); },
+  } : {});
   if (!chatEvents.length) return res.json([]);
-  // Which musicians each message concerns (scripts/chat-tags.mjs, 0.182.4).
-  const firstTs = chatEvents.find(e => e.timestamp)?.timestamp;
-  const turnTasks = requestTurnTasks(LOGS_DIR, {
-    sinceMs: firstTs ? Date.parse(firstTs) : 0, cache: CHAT_TAG_REQ_CACHE, conductor: CONDUCTOR,
-  });
-  const { tags: chatTags, wakeTurns } = tagEvents(chatEvents, {
-    idx: fleetIndex(config.projects.map(p => p.name), CONDUCTOR),
-    turnTasks: (t) => turnTasks.get(t) || [],
-    runProject: CHAT_TAG_RUN_PROJECT,
-  });
+  const { tags: chatTags, wakeTurns } = tagged?.events === chatEvents ? tagged : tagChat(chatEvents);
 
   const msgs = [];
   let lastAssistantText = '';
@@ -5126,6 +5140,7 @@ app.get('/api/conductor-chat', (req, res) => {
       });
     }
   });
+  if (project) return res.json(msgs.filter(m => taggedWith(m.projects, project)).slice(-n));
   const out = msgs.slice(-n);
   // Les tickets ENCORE EN FILE n'ont produit aucun événement : ils n'existent
   // nulle part dans le log. On les ajoute en queue de fil, dans leur ordre

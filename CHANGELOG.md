@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.186.2] - 2026-11-19
+
+User report (2026-11-19): « sur l'App le filtre de message sur vubox ne donne aucun message. », then « aucun musicien ne filtre en fait ».
+
+Reproduced on an emulator with the published app 1.12.0 against the production thread (through a read-only relay): the filter itself works (tags read, any case), but it only filters the LOADED thread, the last 120 messages ≈ 6 hours. A quieter musician (vuBox: many exchanges yesterday, 2 today) had nothing or almost nothing in it, so the filter looked empty.
+
+### Fixed
+
+- (server) `GET /api/conductor-chat?project=X` (X any case, « VuBox » → vuBox; unknown musician → 404): only the messages tagged X, the log tail widened (2 → 48 MB, about four days) until it holds X's last `n` messages (`resolveProject`, `taggedWith`, `countTagged` of `scripts/chat-tags.mjs`). Without `project`: unchanged.
+- (server) Dashboard: choosing a musician in « Messages de » fetches that history; its messages older than the loaded thread are shown first (`ChatFilter.applyWithOlder`, read-only rows), nothing twice; re-read on each history reload.
+- (android) App 1.12.1 (`versionCode` 42): same — `Api.fetchConductorChat(project=)`, `ChatFilterRule.applyWithOlder`, history rebuilt by `ChatHistoryRule` (pure, extracted from `FleetViewModel`, now tested on the server's JSON); a rebuilt result basket is dated by its first card, not by the reload time.
+- Tests: `_test_chat_tags.mjs` §4b (« VuBox : … » and the chef reply citing [[projet:vuBox]], several musicians, any case, web filter and older history), HTTP `chat-project-filter`, JVM `ChatHistoryFilterTest`. Restart needed (route); the app must be updated (1.12.1).
+
 ## [0.186.1] - 2026-11-19
 
 User report (2026-11-19, « oui »): « Et pourquoi ce message (ta question) n'est pas taggé [projet] ? » — the user wrote « [projet] : … » to the chef, the chef answered with a question citing no project, and the question was attached to no musician (invisible in the « Messages de » filter).

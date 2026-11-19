@@ -81,9 +81,11 @@ class Api(private val store: ServerStore) {
 
     /** Last N conductor chat messages (user + conductor bubbles). */
     // 120 since 0.182.4: 60 messages were ~13 h of thread, too short to filter by musician.
-    suspend fun fetchConductorChat(n: Int = 120): List<ConductorChatEntry> = withContext(Dispatchers.IO) {
+    // project (server >= 0.186.2): only that musician's messages, read further back.
+    suspend fun fetchConductorChat(n: Int = 120, project: String? = null): List<ConductorChatEntry> = withContext(Dispatchers.IO) {
         try {
-            http.newCall(req("/api/conductor-chat?n=$n").build()).execute().use { resp ->
+            val q = project?.takeIf { it.isNotBlank() }?.let { "&project=" + java.net.URLEncoder.encode(it, "UTF-8") }.orEmpty()
+            http.newCall(req("/api/conductor-chat?n=$n$q").build()).execute().use { resp ->
                 if (!resp.isSuccessful) emptyList()
                 else json.decodeFromString(ListSerializer(ConductorChatEntry.serializer()), resp.body!!.string())
             }

@@ -834,89 +834,34 @@ class FleetViewModel(
      * story from the one the user had just watched.
      */
     private suspend fun loadConductorHistory() {
-        val entries = api.fetchConductorChat()
-        val built = mutableListOf<ChatMsg>()
-        val seen = mutableSetOf<String>()
-        var pending = mutableListOf<ResultItem>()
-        var sinceChefTurn = mutableListOf<TakingRef>()
-        var taking: List<TakingRef> = emptyList()
-        var inTurn = false
-
-        fun flush() {
-            if (pending.isEmpty()) return
-            val tail = built.lastOrNull()
-            if (tail != null && tail.role == ChatMsg.Role.results) {
-                built[built.size - 1] = tail.copy(results = tail.results + pending)
-            } else {
-                built.add(ChatMsg(ChatMsg.Role.results, text = "", results = pending.toList()))
-            }
-            pending = mutableListOf()
-        }
-
-        for (e in entries) {
-            val txt = e.text.orEmpty()
-            when {
-                e.source != null -> {
-                    val k = chatKey(txt)
-                    if (k.isEmpty() || !seen.add(k)) continue
-                    val outcome = e.outcome
-                        ?: if (e.source.startsWith("shortcut")) "user" else "done"
-                    if (outcome == "user") { built.add(ChatMsg(ChatMsg.Role.user, txt, ts = e.ts, projects = e.projects)); continue }
-                    val item = ResultItem(
-                        source = e.source,
-                        outcome = outcome,
-                        summary = e.summary.orEmpty(),
-                        text = txt,
-                        durationMs = e.durationMs,
-                        costUsd = e.costUsd,
-                        awaitingChef = e.awaitingChef == true,
-                        ts = e.ts,
-                        // Pas de champ `outcome` dans l'historique ⇒ notify manuel.
-                        isInfo = e.outcome == null,
-                        projects = e.projects,
-                    )
-                    if (outcome == "question") {
-                        built.add(ChatMsg(
-                            ChatMsg.Role.question,
-                            text = item.summary.ifEmpty { txt },
-                            ts = e.ts, source = e.source, projects = e.projects,
-                        ))
-                    } else {
-                        sinceChefTurn.add(TakingRef(item.source, item.outcome))
-                        pending.add(item)
-                        if (!inTurn) flush()   // outside a turn → shown in place
-                    }
-                }
-                e.role == "conductor" -> {
-                    // A reply to a wake answers the results woken since the last
-                    // turn (the wake prompt is not in the thread): before 0.182.4
-                    // they went to the NEXT user message's reply instead.
-                    val answered = if (e.wake == true) sinceChefTurn.toList().also { sinceChefTurn = mutableListOf() } else taking
-                    built.add(ChatMsg(
-                        ChatMsg.Role.conductor, txt, ts = e.ts,
-                        taking = answered,
-                        question = e.question == true || CHEF_QUESTION_RE.containsMatchIn(txt),
-                        langOriginal = e.lang.o("original").s("text"),
-                        fold = ChatFoldRule.forConductor(txt),
-                        projects = e.projects,
-                    ))
-                    if (e.wake != true) taking = emptyList()
-                    inTurn = false
-                    flush()                    // held results land after the reply
-                }
-                else -> {
-                    flush()
-                    inTurn = true              // a turn opens
-                    taking = sinceChefTurn.toList()
-                    sinceChefTurn = mutableListOf()
-                    built.add(ChatMsg(ChatMsg.Role.user, txt, ts = e.ts, fold = ChatFoldRule.forUser(txt), projects = e.projects))
-                }
-            }
-        }
-        flush()
+        val built = ChatHistoryRule.build(api.fetchConductorChat())
         chat.clear()
         chat.addAll(built)
+        historyLoads++
         rehydrateMissions()
+    }
+
+    /** Bumped on each history reload: the filtered history is re-read with it. */
+    var historyLoads by mutableStateOf(0)
+        private set
+
+    /**
+     * Older messages of the filtered musician (server 0.186.2): name → thread
+     * entries rebuilt from GET /api/conductor-chat?project=X. Shown before the
+     * loaded thread while the filter is on (ChatFilterRule.applyWithOlder).
+     */
+    var chatOlder by mutableStateOf("" to emptyList<ChatMsg>())
+        private set
+
+    fun olderFor(name: String): List<ChatMsg> =
+        chatOlder.takeIf { it.first.isNotEmpty() && it.first == name }?.second ?: emptyList()
+
+    fun loadFilteredHistory(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            val entries = api.fetchConductorChat(project = name)
+            if (entries.isNotEmpty()) chatOlder = name to ChatHistoryRule.build(entries)
+        }
     }
 
     /**

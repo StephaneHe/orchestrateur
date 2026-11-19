@@ -61,6 +61,20 @@ object ChatFilterRule {
     fun apply(chat: List<ChatMsg>, name: String?): List<ChatMsg> =
         if (name.isNullOrBlank()) chat else chat.mapNotNull { entryFor(it, name) }
 
+    /**
+     * [name]'s older history (GET /api/conductor-chat?project=X, server 0.186.2)
+     * followed by the loaded thread, filtered. Only the older entries strictly
+     * before the loaded thread are added, so nothing shows twice. Pure — user
+     * report 2026-11-19: « aucun musicien ne filtre en fait » (the loaded thread
+     * is the last 120 messages, ≈ 6 h: a quieter musician had nothing in it).
+     */
+    fun applyWithOlder(chat: List<ChatMsg>, older: List<ChatMsg>, name: String?): List<ChatMsg> {
+        val rows = apply(chat, name)
+        if (name.isNullOrBlank() || older.isEmpty()) return rows
+        val before = chat.filter { it.ts > 0 }.minOfOrNull { it.ts } ?: Long.MAX_VALUE
+        return older.filter { it.ts < before }.mapNotNull { entryFor(it, name) } + rows
+    }
+
     /** Musicians offered by the selector: every project but the chef, unique, sorted. */
     fun choices(names: List<String>, conductor: String): List<String> =
         names.filter { it.isNotBlank() && norm(it) != norm(conductor) }
