@@ -106,7 +106,8 @@ section('1. Délai de la commande de test : testTimeoutMin du projet');
   ok(calls.length + viaSuite >= 8 && calls.every(c => /testTimeoutMs\(/.test(c))
     && suiteRuns.length >= 1 && suiteRuns.every(c => /testTimeoutMs\((ctx\.)?cfg\)/.test(c))
     && /runTestCommand\(ctx, cwd, cfg\.testCommand\)/.test(body('runMainSuite') || body('runSuite'))
-    && /runCommand\(cwd, command, \{ \.\.\.ctx\.testEnv[^\n]*testTimeoutMs\(ctx\.cfg\), ctx\.testTick\)/.test(body('runTestCommand')),
+    // 0.185.2: the project's delay may be multiplied by the run's « allonger le délai » factor.
+    && /runCommand\(cwd, command, \{ \.\.\.ctx\.testEnv[^\n]*testTimeoutMs\(ctx\.cfg\)(?: \* timeoutFactor\(ctx\.testTimeoutFactor\))?, ctx\.testTick\)/.test(body('runTestCommand')),
     `chaque lancement de la commande de test ou de build passe le délai du projet (${calls.length} appels directs, ${viaSuite} par runSuite)`,
     calls.filter(c => !/testTimeoutMs\(/.test(c)).join('\n'));
 }

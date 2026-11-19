@@ -315,7 +315,10 @@ section('8. Item 0 (travail d’avant la montée en complet) : « asideRedo » l
   g('add', '-A'); g('commit', '-q', '-m', 'work delivered since');
   const rf = path.join(T, 'logs', 'runs', run8, 'run.json');
   const cur = JSON.parse(fs.readFileSync(rf, 'utf8'));
+  // The commit stands for the run's own later delivery: it is the HEAD the run left
+  // at its pause too (0.185.3 refuses to resume over commits that are not the run's).
   cur.lastDelivered = g('rev-parse', 'HEAD').stdout.trim();
+  cur.pausedHead = cur.lastDelivered;
   fs.writeFileSync(rf, JSON.stringify(cur));
   r = await go(['reprendre les items'], E);
   st = runState(run8);
