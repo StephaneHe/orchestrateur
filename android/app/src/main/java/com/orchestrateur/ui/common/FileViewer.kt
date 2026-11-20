@@ -103,12 +103,16 @@ private sealed class TextLoad {
 }
 
 @Composable
-private fun TextView(file: IdFile, action: FileAction.Text) {
+private fun TextView(file: IdFile, action: FileAction.Text) = TextFromUrl(file.name, action.url, action.markdown)
+
+/** A text file read from [url] (/api/file or an artifact route): Markdown or monospace, never HTML. */
+@Composable
+fun TextFromUrl(name: String, url: String, markdown: Boolean) {
     val env = LocalEnv.current
-    val load by produceState<TextLoad>(TextLoad.Loading, action.url) {
+    val load by produceState<TextLoad>(TextLoad.Loading, url) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                env.api.http().newCall(Request.Builder().url(action.url).header("Cache-Control", "no-cache").build()).execute().use { r ->
+                env.api.http().newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build()).execute().use { r ->
                     val body = r.body?.string().orEmpty()
                     when {
                         !r.isSuccessful -> TextLoad.Failed(parseJsonOrNull(body).s("error") ?: "HTTP ${r.code}")
@@ -122,10 +126,10 @@ private fun TextView(file: IdFile, action: FileAction.Text) {
         }
     }
     when (val l = load) {
-        TextLoad.Loading -> Text("Lecture de « ${file.name} »…", color = Palette.Fg2, fontSize = 13.sp)
+        TextLoad.Loading -> Text("Lecture de « $name »…", color = Palette.Fg2, fontSize = 13.sp)
         is TextLoad.Failed -> Text("Impossible d’ouvrir ce fichier : ${l.why}.", color = Palette.StError, fontSize = 13.sp)
         // html = false, idrefs = false: a document's raw HTML stays text, like the web viewer.
-        is TextLoad.Done -> if (action.markdown) Markdown(l.text, idrefs = false, html = false)
+        is TextLoad.Done -> if (markdown) Markdown(l.text, idrefs = false, html = false)
             else Text(l.text, color = Palette.Fg0, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.horizontalScroll(rememberScrollState()))
     }

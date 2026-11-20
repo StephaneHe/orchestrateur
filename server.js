@@ -4363,7 +4363,7 @@ app.get('/api/project/:name/tests', (req, res) => {
 // Built on first use: route excerpts evaluated by the suites never reach it.
 let artifactIndexCache = null;
 const artifactIndex = {
-  get: () => (artifactIndexCache ??= createArtifactIndex({ logsDir: LOGS_DIR, buildsDir: BUILDS_DIR, projectsOf: () => config.projects || [] })),
+  get: () => (artifactIndexCache ??= createArtifactIndex({ logsDir: LOGS_DIR, buildsDir: BUILDS_DIR, stateDir: path.join(LOGS_DIR, 'artifacts-index'), projectsOf: () => config.projects || [] })),
   list: (name) => artifactIndex.get().list(name),
   find: (name, id) => artifactIndex.get().find(name, id),
 };

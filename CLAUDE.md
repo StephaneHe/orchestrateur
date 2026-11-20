@@ -4680,9 +4680,13 @@ rédigés, ... pas de code source ! ) ».
 
 - `scripts/artifacts.mjs`, **seul juge** de ce qui est un artefact : liens des
   `result` des tours, fichiers cités par eux ou écrits par l'outil Write, APK de
-  `builds/<projet>/`. Journal (et couloirs) lu une fois sur 16 Mio puis
-  incrémentalement ; seuls les fichiers cités sont relus sur le disque ; **jamais
-  de parcours d'un dossier de projet**.
+  `builds/<projet>/`. Journal (et couloirs) lu une fois sur 64 Mio puis
+  incrémentalement, index gardé dans `logs/artifacts-index/<projet>.json` (0.190.0 :
+  un redémarrage ne perd rien) ; seuls les fichiers cités sont relus sur le disque ;
+  **jamais de parcours d'un dossier de projet** : un dossier n'est lu que s'il est cité
+  COMME dossier par un result (entre guillemets ou backticks, terminé par un séparateur),
+  ses livrables directs seulement (`DIR_MAX_FILES` 60, 20 dossiers au plus, jamais
+  récursif, chaque fichier jugé comme un fichier cité).
 - **Liste blanche de types** (`KIND_EXTENSIONS` : apk, images, vidéos, sons,
   documents) : le code source est exclu par construction, lien vers du code compris.
   Refusés en plus : dossiers du code / tests / dépendances (`EXCLUDED_DIRS`), refus
@@ -4692,9 +4696,16 @@ rédigés, ... pas de code source ! ) ».
   configuration.**
 - Routes GET `/api/project/:name/artifacts` et `…/artifacts/file?id=` (aperçu ou
   `&download=1`, **par id d'un artefact listé, jamais un chemin du client**). Onglet
-  « Artefacts » du volet (`salle.js`). L'app Android ne l'affiche pas encore.
-  Redémarrage nécessaire (routes).
-- Recettes : `_test_artifacts.mjs`, HTTP `artifacts`, navigateur `artifacts-tab`.
+  « Artefacts » du volet (`salle.js`). Redémarrage nécessaire (routes).
+- **App Android 1.14.0** (signalement 2026-11-20 « je ne vois pas d'onglet artefact ») :
+  onglet « Artefacts » du détail d'un musicien (`ui/fleet/ArtifactsTab.kt`, règles pures
+  `data/Artifacts.kt`), mêmes routes ; PDF rendu dans l'app (`PdfRenderer`), images en
+  plein écran avec zoom, « Ouvrir avec une app » (cache `artifacts/` partagé par le
+  FileProvider), « Télécharger ». **Une adresse 127.0.0.1 n'est jamais donnée au
+  téléphone** : `phoneUrl` du site (même chemin), sinon « accessible seulement depuis le
+  PC ». L'onglet « File d'attente » (ex-« File ») est la file du musicien, pas des fichiers.
+- Recettes : `_test_artifacts.mjs`, HTTP `artifacts`, navigateur `artifacts-tab`, JVM
+  `ArtifactsTest`.
 - **Adresses du projet, en tête, toujours** (0.189.0, « le panel Artefacts ne donne pas
   l'url du site créé en local pour sa gestion. C'est necessaire ») :
   `scripts/project-sites.mjs`, fusion par port local de : `operations.services` de

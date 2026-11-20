@@ -10,7 +10,11 @@
 //   - the musician's log (and its lanes' logs), read INCREMENTALLY from a bounded
 //     tail: links and file paths cited in each turn's final result, files written
 //     by its Write tool;
-//   - builds/<project>/ of the orchestrator (published APKs), one readdir.
+//   - builds/<project>/ of the orchestrator (published APKs), one readdir;
+//   - a folder a result cites as such (quoted, ending with a separator): its direct
+//     deliverable children only, bounded (0.190.0: layout checks cited as folders).
+// What was read is kept on disk (logs/artifacts-index/<project>.json, 0.190.0): a
+// restart never loses what was cited before the tail window.
 // Each cited file is then checked on the disk (scripts/file-access.mjs: allowed
 // roots, secrets, links and short names refused) and must pass `fileVerdict`:
 // a WHITELIST of deliverable types (apk, images, videos, sounds, documents), so
@@ -22,6 +26,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { renameRetry } from './atomic-file.mjs';
 import '../public/turn-core.js';
 import { accessFile, pathVerdict, ALLOWED_ROOTS, MEDIA_TYPES } from './file-access.mjs';
 
@@ -58,9 +63,11 @@ const CODE_EXT = new Set(`js mjs cjs jsx ts tsx py kt kts java css scss sass les
   sh bash ps1 psm1 bat cmd c h cpp hpp cc go rs rb php cs swift scala sql lock env properties xml vue svelte`.split(/\s+/));
 const SENSITIVE_PARAM = /^(token|access_token|refresh_token|id_token|key|api_?key|secret|client_secret|password|passwd|pwd|auth|sig|signature)$/i;
 
-export const LOG_WINDOW = 16 * 1024 * 1024;   // first read: the log's tail only
+export const LOG_WINDOW = 64 * 1024 * 1024;   // first read without saved state: the log's tail only
 export const MAX_ENTRIES = 600;                // remembered per project (most recent kept)
 export const MAX_ITEMS = 300;                  // served per request
+export const DIR_MAX_FILES = 60;               // deliverables listed per cited folder (direct children only)
+export const DIR_MAX_FOLDERS = 20;             // most recently cited folders looked at per listing
 
 const extOf = (name) => {
   const m = /\.([a-z0-9]+)$/i.exec(String(name || ''));
@@ -121,11 +128,14 @@ const DOWNLOADS_IN_TEXT = /(?:^|[\s(`"'«])(\/downloads\/[^\s)"'`<>»]+)/g;
 /**
  * Links and file paths cited in a text. Paths are resolved against `base`
  * (the project folder); a relative path without base is dropped.
- * → {urls: string[], paths: string[]} (deduplicated, in order of appearance).
+ * A folder counts only when written as one, quoted and ending with a separator
+ * (`out/captures/`): its deliverable files are listed (app 1.14.0 / server 0.190.0,
+ * layout checks cited as folders were unreachable).
+ * → {urls: string[], paths: string[], dirs: string[]} (deduplicated, in order of appearance).
  */
 export function extractFromText(text, { base = null } = {}) {
   const t = String(text || '');
-  const urls = [], paths = [];
+  const urls = [], paths = [], dirs = [];
   const addUrl = (raw) => { const u = cleanUrl(raw); if (u && !urls.includes(u)) urls.push(u); };
   for (const m of t.matchAll(URL_IN_TEXT)) addUrl(m[0]);
   for (const m of t.matchAll(DOWNLOADS_IN_TEXT)) addUrl(m[1]);
@@ -138,10 +148,18 @@ export function extractFromText(text, { base = null } = {}) {
     const full = abs ? win.normalize(s) : win.join(win.normalize(base), s);
     if (!paths.some(p => p.toLowerCase() === full.toLowerCase())) paths.push(full);
   };
+  const addDir = (raw) => {
+    const s = String(raw || '').trim();
+    if (!/[\\/]$/.test(s) || s.length < 2 || /\s/.test(s) || s.includes('://') || /(^|[\\/])\.\.([\\/]|$)/.test(s) || /^[\\/]/.test(s)) return;
+    const abs = /^[A-Za-z]:[\\/]/.test(s);
+    if (!abs && !base) return;
+    const full = (abs ? win.normalize(s) : win.join(win.normalize(base), s)).replace(/[\\/]+$/, '');
+    if (!dirs.some(d => d.toLowerCase() === full.toLowerCase())) dirs.push(full);
+  };
   const noUrls = t.replace(URL_IN_TEXT, ' ');
-  for (const m of noUrls.matchAll(QUOTED)) addPath(m[1] ?? m[2] ?? m[3] ?? m[4]);
+  for (const m of noUrls.matchAll(QUOTED)) { const q = m[1] ?? m[2] ?? m[3] ?? m[4]; addPath(q); addDir(q); }
   for (const m of noUrls.replace(QUOTED, ' ').matchAll(PATH_TOKEN)) addPath(m[0]);
-  return { urls, paths };
+  return { urls, paths, dirs };
 }
 
 /** Short display name of a link: host + path, without the scheme. */
@@ -175,9 +193,10 @@ export function refsOfEvent(ev, { base, turn }) {
   const origin = { at: turn?.at || at, prompt: turn?.prompt || '', turnId: ev.orch_turn || turn?.turnId || null };
   if (ev.type === 'result') {
     if (TurnCore.isPhantomResult(ev) || typeof ev.result !== 'string') return [];
-    const { urls, paths } = extractFromText(ev.result, { base });
+    const { urls, paths, dirs } = extractFromText(ev.result, { base });
     return [...urls.map(url => ({ type: 'link', url, seenAt: at, origin })),
-      ...paths.map(p => ({ type: 'file', path: p, seenAt: at, origin, how: 'cité' }))];
+      ...paths.map(p => ({ type: 'file', path: p, seenAt: at, origin, how: 'cité' })),
+      ...dirs.map(d => ({ type: 'dir', path: d, seenAt: at, origin, how: 'dossier cité' }))];
   }
   if (ev.type === 'assistant') {
     const out = [];
@@ -217,9 +236,10 @@ async function readRange(file, start, end) {
 /**
  * The index: per project, what its logs cited (kept between requests), then a
  * fresh look at the disk for each file at every listing.
- * opts: {logsDir, buildsDir, projectsOf() → [{name, path}], roots?, window?}
+ * opts: {logsDir, buildsDir, projectsOf() → [{name, path}], roots?, window?, stateDir?}
+ * stateDir: where the index is kept between restarts (null = memory only).
  */
-export function createArtifactIndex({ logsDir, buildsDir, projectsOf, roots = ALLOWED_ROOTS, window = LOG_WINDOW }) {
+export function createArtifactIndex({ logsDir, buildsDir, projectsOf, roots = ALLOWED_ROOTS, window = LOG_WINDOW, stateDir = null }) {
   const state = new Map();     // project → {logs: Map<file, {offset, partial, turn}>, entries: Map<key, ref>}
   const locks = new Map();
 
@@ -227,7 +247,7 @@ export function createArtifactIndex({ logsDir, buildsDir, projectsOf, roots = AL
     ...[1, 2, 3, 4].map(k => path.join(logsDir, 'lanes', name, `${k}.jsonl`))];
 
   function remember(st, ref) {
-    const key = ref.type === 'link' ? `u:${ref.url}` : `f:${ref.path.toLowerCase()}`;
+    const key = ref.type === 'link' ? `u:${ref.url}` : `${ref.type === 'dir' ? 'd' : 'f'}:${ref.path.toLowerCase()}`;
     st.entries.delete(key);            // re-inserted last: the map stays in order of last citation
     st.entries.set(key, { ...ref, key });
     if (st.entries.size > MAX_ENTRIES) st.entries.delete(st.entries.keys().next().value);
@@ -276,14 +296,61 @@ export function createArtifactIndex({ logsDir, buildsDir, projectsOf, roots = AL
       origin: { at: null, prompt: 'publication (builds)', turnId: null } })).filter(Boolean);
   }
 
+  // A cited folder: its direct deliverable children, each judged like a cited file
+  // (fileVerdict + accessFile on the real path). Never recursive, never a whole project.
+  async function dirItems(ref) {
+    const v = pathVerdict(ref.path, { roots });
+    if (!v.ok) return [];
+    let names = [];
+    try { names = await fsp.readdir(v.path); } catch { return []; }
+    return names.filter(n => kindOfFile(n)).sort().slice(0, DIR_MAX_FILES)
+      .map(n => fileItem({ path: win.join(v.path, n), how: ref.how, origin: ref.origin }))
+      .map(it => it && { ...it, date: it.date || ref.seenAt }).filter(Boolean);
+  }
+
+  const stateFile = (name) => path.join(stateDir, `${name.replace(/[^\w.-]/g, '_')}.json`);
+
+  /** The saved index of a project, or a fresh one (unreadable, other folder, no stateDir). */
+  async function loadState(project) {
+    const fresh = { base: project.path, logs: new Map(), entries: new Map(), saved: '' };
+    if (!stateDir) return fresh;
+    try {
+      const raw = await fsp.readFile(stateFile(project.name), 'utf8');
+      const j = JSON.parse(raw);
+      if (j?.version !== 1 || j.base !== project.path) return fresh;
+      return {
+        base: project.path, saved: raw,
+        logs: new Map(Object.entries(j.logs || {}).map(([k, v]) => [k, { offset: Number(v.offset) || 0, partial: String(v.partial || ''), turn: v.turn || null }])),
+        entries: new Map((j.entries || []).filter(e => e?.key).map(e => [e.key, e])),
+      };
+    } catch { return fresh; }
+  }
+
+  async function saveState(name, st) {
+    if (!stateDir) return;
+    const data = JSON.stringify({ version: 1, base: st.base, logs: Object.fromEntries(st.logs), entries: [...st.entries.values()] });
+    if (data === st.saved) return;
+    try {
+      await fsp.mkdir(stateDir, { recursive: true });
+      const file = stateFile(name);
+      await fsp.writeFile(`${file}.tmp`, data);
+      renameRetry(`${file}.tmp`, file);
+      st.saved = data;
+    } catch { /* kept in memory; written at the next listing */ }
+  }
+
   async function compute(project) {
     let st = state.get(project.name);
-    if (!st || st.base !== project.path) { st = { base: project.path, logs: new Map(), entries: new Map() }; state.set(project.name, st); }
+    if (!st || st.base !== project.path) { st = await loadState(project); state.set(project.name, st); }
     for (const f of logsOf(project.name)) await feed(st, f, project.path);
+    await saveState(project.name, st);
     const items = new Map();
     const put = (it) => { const prev = items.get(it.id); if (!prev || String(it.origin?.at || '') > String(prev.origin?.at || '')) items.set(it.id, it); };
     for (const it of await buildsItems(project.name)) put(it);
+    const folders = [...st.entries.values()].filter(r => r.type === 'dir').slice(-DIR_MAX_FOLDERS);
+    for (const ref of folders) for (const it of await dirItems(ref)) put(it);
     for (const ref of st.entries.values()) {
+      if (ref.type === 'dir') continue;
       if (ref.type === 'link') put({ id: idOf(ref.key), kind: 'link', name: linkName(ref.url), url: ref.url, date: ref.seenAt, origin: ref.origin });
       else { const it = fileItem(ref); if (it) put(it); }
     }

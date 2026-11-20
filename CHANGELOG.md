@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.190.0] - 2026-11-20
+
+User report (2026-11-20), verbatim: « j'essaie d'atteindre les fichiers pour vérifier les mises en page, et je suis sur l'application mobile. je ne vois pas d'onglet artefact, je ne vois qu'un onglet file qui pourrait correspondre, mais son contenu est vide. donc je ne peux pas y accéder à partir de mon téléphone portable, de l'application. corrige ». The « Artefacts » tab (0.186.0) existed on the web only; the app's « File » tab is the musician's QUEUE (« file d'attente »), empty when nothing waits.
+
+### Added
+
+- (android) App 1.14.0 (versionCode 44): « Artefacts » tab in a musician's detail, same API as the web (`GET /api/project/:name/artifacts`, files only by id through `…/artifacts/file?id=`). The project's sites first (PC address, phone address, state), then links and deliverable files (APK, images, videos, sounds, documents) with type, size, date, origin turn; filter by type. Opened INSIDE the phone: PDF rendered by Android's `PdfRenderer` (pages fit to width, a touched page full screen with pinch zoom and double tap), images full screen with zoom, video, sound, text, and « ⛶ Plein écran » for the whole phone screen; « Ouvrir avec une app » (the other app sees the real file name) (download into the app cache, shared read-only through the FileProvider: PDF reader, office app, APK installer) and « Télécharger » (phone's Downloads). Same names shown with their parent folder (three `interior.pdf`). Pure rules in `data/Artifacts.kt` (JVM test `ArtifactsTest`).
+- (android) A 127.0.0.1 / localhost address is never handed to the phone: it becomes the site's phone address served by the server (`tailscale serve` https, else the machine's Tailscale name when the service listens on the network), same path and query; with none, « accessible seulement depuis le PC » and the reason.
+- (server) A folder a turn's result cites AS A FOLDER (quoted, ending with a separator, e.g. `docs/verification-mise-en-page/2026-11-20/avant/`) lists its direct deliverable files (`DIR_MAX_FILES` 60, the 20 most recently cited folders, never recursive, each file judged like a cited file: whitelist, refused folders, sensitive data, real path). Layout checks reported as folders were unreachable. Web and app alike.
+
+### Fixed
+
+- (server) The artifact index is kept on disk (`logs/artifacts-index/<project>.json`, written atomically, unreadable = read again from the log): a restart no longer drops what was cited before the first-read window. The first read without saved state takes the last 64 MB (was 16 MB): a busy musician's log grew 78 MB in a day and the result citing its layout PDFs was 33 MB from the end. Restart needed (route).
+- (android) The queue tab is named « File d'attente » (was « File », read as « Files »); empty, it says the produced files are in « Artefacts ».
+
 ## [0.189.0] - 2026-11-20
 
 ### Added

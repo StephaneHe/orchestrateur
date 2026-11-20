@@ -172,6 +172,54 @@ try {
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
 // ---------------------------------------------------------------------------
+// User request (2026-11-20): « j'essaie d'atteindre les fichiers pour vérifier les mises en
+// page, et je suis sur l'application mobile. je ne vois pas d'onglet artefact […] corrige ».
+// The layout checks were cited as FOLDERS, and the PDFs were cited 33 MB before the end
+// of a 78 MB log (lost at the next restart with a 16 MB first read).
+section('5b. Dossier cité : ses livrables directs ; index gardé sur disque entre deux redémarrages');
+{
+  const ex2 = extractFromText('Avant : `docs/verif/avant/` (11 images), « out\\x\\ », `a b/`, `../z/`, `/abs/`, `docs/plan.md`', { base: 'I:\\Dev\\p' });
+  ok(JSON.stringify(ex2.dirs) === JSON.stringify(['I:\\Dev\\p\\docs\\verif\\avant', 'I:\\Dev\\p\\out\\x']),
+    'seul un dossier écrit comme tel (cité, terminé par un séparateur) compte ; ni espace, ni « .. », ni racine', JSON.stringify(ex2.dirs));
+  ok(extractFromText('voir `captures/`').dirs.length === 0, 'dossier relatif sans projet : ignoré');
+}
+const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'artefacts-dossier-'));
+try {
+  const proj = path.join(tmp2, 'projets', 'p');
+  const logs = path.join(tmp2, 'logs');
+  const state = path.join(logs, 'artifacts-index');
+  const put = (rel, body = 'x') => { const f = path.join(proj, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); return f; };
+  for (let i = 1; i <= 3; i++) put(`docs/verif/avant/0${i}_page.png`, 'png');
+  put('docs/verif/avant/rapport.pdf', 'pdf');
+  put('docs/verif/avant/script.py', 'print(1)');
+  put('docs/verif/avant/sous/cachee.png', 'png');
+  put('src/captures/ecran.png', 'png');
+  put('livrables/psyprofile-data/a.png', 'png');
+  fs.mkdirSync(logs, { recursive: true });
+  const ts = (min) => new Date(Date.now() - min * 60_000).toISOString();
+  const L = (evs) => fs.appendFileSync(path.join(logs, 'p.jsonl'), evs.map(e => JSON.stringify(e)).join('\n') + '\n');
+  L([{ type: 'user_prompt', text: 'Vérifie la mise en page', timestamp: ts(20) },
+    { type: 'result', subtype: 'success', num_turns: 3, duration_api_ms: 800, timestamp: ts(19),
+      result: 'Captures : `docs/verif/avant/` ; code `src/captures/` ; `livrables/psyprofile-data/` ; dossier absent `docs/nulle-part/`.' }]);
+  // Filler pushes the citation out of a small first-read window.
+  L(Array.from({ length: 60 }, (_, i) => ({ type: 'stream_event', event: { type: 'content_block_delta', delta: { text: 'x'.repeat(200) + i } } })));
+  const mk = (window) => createArtifactIndex({ logsDir: logs, buildsDir: path.join(tmp2, 'builds'), projectsOf: () => [{ name: 'p', path: proj }], roots: [tmp2], stateDir: state, window });
+  const l = await mk(undefined).list('p');
+  const names = l.items.map(i => i.name).sort();
+  ok(JSON.stringify(names) === JSON.stringify(['01_page.png', '02_page.png', '03_page.png', 'rapport.pdf']),
+    'dossier cité : ses images et son PDF, jamais son code, ni un sous-dossier, ni un dossier de code ou sensible', names.join(', '));
+  ok(l.items.every(i => i.how === 'dossier cité' && /Vérifie la mise en page/.test(i.origin.prompt)), 'origine : le tour qui a cité le dossier');
+  ok(fs.existsSync(path.join(state, 'p.json')), 'index écrit sous logs/artifacts-index/<projet>.json');
+  // A new index (= server restart) with a first-read window that no longer reaches the citation.
+  const again = await mk(1024).list('p');
+  ok(again.total === 4, 'après un redémarrage, ce qui a été cité avant la fenêtre de lecture reste listé', String(again.total));
+  const fresh = await createArtifactIndex({ logsDir: logs, buildsDir: path.join(tmp2, 'builds'), projectsOf: () => [{ name: 'p', path: proj }], roots: [tmp2], window: 1024 }).list('p');
+  ok(fresh.total === 0, '(témoin : sans état gardé, la même fenêtre ne le voit pas)', String(fresh.total));
+  fs.writeFileSync(path.join(state, 'p.json'), '{illisible');
+  ok((await mk(undefined).list('p')).total === 4, 'état illisible : relu depuis le journal, sans erreur');
+} finally { fs.rmSync(tmp2, { recursive: true, force: true }); }
+
+// ---------------------------------------------------------------------------
 section('6. Câblage : route lecture seule, service par id, onglet du volet');
 const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 const route = server.slice(server.indexOf("app.get('/api/project/:name/artifacts/file'"), server.indexOf("app.get('/api/project/:name/journal'"));

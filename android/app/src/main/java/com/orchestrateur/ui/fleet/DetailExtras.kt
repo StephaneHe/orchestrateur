@@ -230,7 +230,7 @@ fun QueueTab(m: Musician, held: kotlinx.serialization.json.JsonElement?) {
         when {
             q == null && load.error != null -> ErrorLine(load.error, load.reload)
             q == null -> LoadingLine()
-            q.entries.isEmpty() -> EmptyLine("File vide.")
+            q.entries.isEmpty() -> EmptyLine("Aucune demande en attente pour ce musicien. (Les fichiers qu’il a produits sont dans l’onglet « Artefacts ».)")
             else -> LazyColumn(contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(q.entries, key = { it.id }) { e ->
                     val ids = q.entries.map { it.id }

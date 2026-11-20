@@ -34,13 +34,15 @@ import com.orchestrateur.ui.theme.Palette
 
 // ============================================================================
 // Niveau 2 — la plongée dans un musicien (destination NavHost « détail »).
-// Trois onglets : Activité · Dernier résultat · Journal récent.
+// Onglets : Journal d'activité · Résultat · Artefacts (1.14.0) · En direct ·
+// File d'attente · Log brut. « File d'attente » = les demandes qui attendent ce
+// musicien (pas des fichiers : les fichiers produits sont dans Artefacts).
 // Action principale : « En parler au chef » (retour au fil, projet nommé).
 // Le retour rend le journal à son ancre (le LazyListState du fil est conservé
 // par la destination Journal, qui n'est jamais démontée par la navigation).
 // ============================================================================
 
-enum class DetailTab { turns, activity, result, queue, journal }
+enum class DetailTab { turns, activity, result, artifacts, queue, journal }
 
 @Composable
 fun MusicianDetailScreen(
@@ -182,8 +184,9 @@ fun MusicianDetailScreen(
         ) {
             DetailTabChip("Journal d'activité", tab == DetailTab.turns) { tab = DetailTab.turns }
             DetailTabChip("Résultat", tab == DetailTab.result) { tab = DetailTab.result }
+            DetailTabChip("Artefacts", tab == DetailTab.artifacts) { tab = DetailTab.artifacts }
             DetailTabChip("En direct", tab == DetailTab.activity) { tab = DetailTab.activity }
-            DetailTabChip("File" + (if (m.queueDepth > 0) " (${m.queueDepth})" else ""), tab == DetailTab.queue) { tab = DetailTab.queue }
+            DetailTabChip("File d'attente" + (if (m.queueDepth > 0) " (${m.queueDepth})" else ""), tab == DetailTab.queue) { tab = DetailTab.queue }
             DetailTabChip("Log brut", tab == DetailTab.journal) { tab = DetailTab.journal }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.CardBorder))
@@ -193,6 +196,7 @@ fun MusicianDetailScreen(
                 DetailTab.turns -> ActivityJournalTab(m)
                 DetailTab.activity -> ActivityTab(m)
                 DetailTab.result -> ResultTab(m)
+                DetailTab.artifacts -> ArtifactsTab(name)
                 DetailTab.queue -> QueueTab(m, row?.queueHeld)
                 DetailTab.journal -> JournalTab(m)
             }
