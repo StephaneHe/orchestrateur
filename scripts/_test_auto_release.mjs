@@ -179,6 +179,29 @@ try {
   sweep({ root: TR, logsDir: path.join(TR, 'logs'), launch: (a) => { waiters.push(a); return { ok: true }; } });
   ok(waiters.length === 1 && waiters[0].version === '1.1.0' && projectVersion(PJ) === '1.1.0', 'balayage : version livrée ⇒ une attente de redémarrage lancée');
 
+  section('6b. Projet Python (exigence 2026-11-20) : version lue, livraison détectée, service redémarré');
+  const PY = path.join(R, 'pyproj'), TP = path.join(R, 'troot-py');
+  w(PY, 'pyproject.toml', '[project]\nname = "bilingual-kdp"\nversion = "1.9.1"  # current\ndependencies = ["lxml"]\n\n[tool.pytest.ini_options]\nversion = "0.0.1"\n');
+  w(PY, '.orchestrateur/pipeline.json', JSON.stringify({ operations: { services: { dash: svc } } }));
+  w(TP, 'config.json', JSON.stringify({ conductor: 'chef', projects: [{ name: 'pyproj', path: PY }] }));
+  ok(projectVersion(PY) === '1.9.1', 'pyproject.toml [project].version lu (pas la clé d’une autre section)', projectVersion(PY));
+  const pyWaiters = [];
+  const launchPy = (a) => { pyWaiters.push(a); return { ok: true }; };
+  const p1 = sweep({ root: TP, logsDir: path.join(TP, 'logs'), launch: launchPy });
+  ok(p1[0]?.action === 'baseline' && p1[0].version === '1.9.1' && !pyWaiters.length, 'projet Python : version de départ notée sans redémarrage');
+  w(PY, 'pyproject.toml', '[project]\nname = "bilingual-kdp"\nversion = "1.9.2"\n');
+  sweep({ root: TP, logsDir: path.join(TP, 'logs'), launch: launchPy });
+  ok(pyWaiters.length === 1 && pyWaiters[0].version === '1.9.2' && pyWaiters[0].service === 'dash', 'projet Python : nouvelle version livrée ⇒ redémarrage du service quand personne ne l’utilise', JSON.stringify(pyWaiters));
+  w(PY, 'pyproject.toml', '[tool.poetry]\nname = "kdp"\nversion = "2.0.0"\n');
+  ok(projectVersion(PY) === '2.0.0', 'pyproject.toml [tool.poetry].version lu');
+  w(PY, 'pyproject.toml', '[project]\nname = "bilingual-kdp"\ndynamic = ["version"]\n');
+  w(PY, 'setup.cfg', '[metadata]\nname = kdp\nversion = 3.1.0\n');
+  ok(projectVersion(PY) === '3.1.0', 'version dynamique ⇒ setup.cfg [metadata].version');
+  w(PY, 'setup.cfg', '[metadata]\nversion = attr: bilingual_kdp.__version__\n');
+  w(PY, 'src/aaa_other/__init__.py', '__version__ = "9.9.9"\n');
+  w(PY, 'src/bilingual_kdp/__init__.py', '"""Pkg."""\n__version__: str = "3.2.0"\n');
+  ok(projectVersion(PY) === '3.2.0', '« attr: » ⇒ __version__ du paquet du projet (src/<nom>/__init__.py), avant les autres paquets');
+
   section('7. Branchements');
   const src = (f) => fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8');
   ok(/armAutoRelease\(repo\)/.test(src('delivery-gate.mjs')) && /if \(v\.ok\) await armAutoRelease/.test(src('delivery-gate.mjs')), 'contrôle de livraison : armement seulement après acceptation');

@@ -343,7 +343,8 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   Un service déclaré dans `.orchestrateur/pipeline.json` → `operations.services`
   avec `"restartOnDelivery": true` (plus `versionUrl`, `versionField`,
   `idleCheck` facultatifs) est redémarré sur la version livrée (package.json,
-  sinon `versionName` du gradle) quand personne ne l'utilise
+  sinon `versionName` du gradle, sinon la version Python : pyproject.toml `[project]` /
+  `[tool.poetry]`, setup.cfg, `__version__` du paquet — 0.191.1) quand personne ne l'utilise
   (`waitIdleThenRestart` : musicien ni LIVE, ni THINK, ni STALLED et `idleCheck`
   à 0, 3 fois à 30 s), puis `check.url` ; le chef reçoit la version servie (ou
   « non vérifiable » sans `versionUrl`). Balayage détaché à la fin de chaque tour

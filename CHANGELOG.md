@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.191.1] - 2026-11-20
+
+Reported by a Python project (2026-11-20) while delivering its management site (declared in `.orchestrateur/pipeline.json`, `operations.services`, `restartOnDelivery`): « l'orchestrateur ne sait pas lire le numéro de version d'un projet Python comme celui-ci, donc il ne voit jamais de nouvelle version ». User context: the site must stay served up to date.
+
+### Fixed
+
+- (server) `service-rollout.mjs` (`projectVersion` → `pythonVersion`): after package.json and the gradle `versionName`, the delivered version of a Python project is read from `pyproject.toml` `[project].version`, then `[tool.poetry].version`, then `setup.cfg` `[metadata].version`, then `__version__` of the package's `__init__.py` (`src/<pkg>/` or `<pkg>/`, the pyproject's own name first). Section-aware (a `version` key of another section never counts); a dynamic or `attr:` version falls through. A new Python version is therefore detected and its declared service restarted when nobody uses it. Checked on the reporting project: 1.9.1 read.
+
+Tests: `_test_auto_release.mjs` §6b. No restart needed: the sweep is launched detached by `dispatch.mjs` at the end of each turn.
+
 ## [0.191.0] - 2026-11-20
 
 Chef report (2026-11-20): production served 0.188.1 while 0.189.0 then 0.190.0 had been installed for ~20 h (`restartRequired: true`); the restart « when the fleet is idle » never came. User, verbatim: « je ne vois toujours pas le site de gestion des livres traduits dans la liste des artifacts de collection_trad » (the fix was delivered but not served).
@@ -9211,6 +9221,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.191.1]: ./
 [0.191.0]: ./
 [0.190.0]: ./
 [0.189.0]: ./

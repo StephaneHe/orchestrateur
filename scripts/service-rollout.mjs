@@ -57,12 +57,60 @@ export function deliveryServices(cfg) {
     .map(([name, def]) => ({ name, def }));
 }
 
-/** The version a project delivers: package.json, else versionName of the app's gradle file. */
+/** The version a project delivers: package.json, else versionName of the app's gradle file, else Python metadata. */
 export function projectVersion(dir) {
   const pkg = readJson(path.join(dir, 'package.json'));
   if (pkg?.version) return String(pkg.version);
   for (const f of ['app/build.gradle.kts', 'app/build.gradle', 'build.gradle.kts', 'build.gradle']) {
     try { const m = fs.readFileSync(path.join(dir, f), 'utf8').match(/versionName\s*=?\s*["']([^"']+)["']/); if (m) return m[1]; } catch { /* next */ }
+  }
+  return pythonVersion(dir);
+}
+
+const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+
+/** Pure: `key = value` of one [section] of a TOML / INI text (first match, quotes removed). */
+export function sectionValue(text, section, key) {
+  let inside = false;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, '').trim();
+    const h = /^\[\s*([^\]]+?)\s*\]$/.exec(line);
+    if (h) { inside = h[1] === section; continue; }
+    if (!inside) continue;
+    const m = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[=:]\\s*(.+)$`).exec(line);
+    if (m) return m[1].trim().replace(/^(["'])(.*)\1$/, '$2');
+  }
+  return null;
+}
+
+const VERSION_LIKE = /^\d+(?:\.\d+)*(?:[-+.]?[\w.]+)?$/;
+const PY_INIT_RE = /^__version__\s*(?::\s*\w+\s*)?=\s*["']([^"'\s]+)["']/m;
+const PY_SKIP_DIRS = /^(?:\.|_|tests?$|venv$|env$|node_modules$|build$|dist$|docs?$)/i;
+
+/**
+ * Version of a Python project (0.191.1, signalled by a Python project whose
+ * service never restarted): pyproject.toml [project].version, then
+ * [tool.poetry].version, then setup.cfg [metadata].version, then
+ * `__version__` of a package's __init__.py (src/<pkg>/ or <pkg>/, the
+ * pyproject's own name first). A dynamic or `attr:` version falls through.
+ */
+export function pythonVersion(dir) {
+  const pyproject = readText(path.join(dir, 'pyproject.toml'));
+  for (const section of ['project', 'tool.poetry']) {
+    const v = sectionValue(pyproject, section, 'version');
+    if (v && VERSION_LIKE.test(v)) return v;
+  }
+  const cfg = sectionValue(readText(path.join(dir, 'setup.cfg')), 'metadata', 'version');
+  if (cfg && VERSION_LIKE.test(cfg)) return cfg;
+  const own = (sectionValue(pyproject, 'project', 'name') || sectionValue(pyproject, 'tool.poetry', 'name') || '').replace(/-/g, '_');
+  for (const base of [path.join(dir, 'src'), dir]) {
+    let names = [];
+    try { names = fs.readdirSync(base, { withFileTypes: true }).filter(e => e.isDirectory() && !PY_SKIP_DIRS.test(e.name)).map(e => e.name).sort(); } catch { continue; }
+    const ordered = own && names.includes(own) ? [own, ...names.filter(n => n !== own)] : names;
+    for (const n of ordered) {
+      const m = PY_INIT_RE.exec(readText(path.join(base, n, '__init__.py')) || '');
+      if (m) return m[1];
+    }
   }
   return null;
 }
