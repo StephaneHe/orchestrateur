@@ -210,7 +210,7 @@ section('4. Réponse non appliquée sous 2 min : signalée au chef');
   ok(text.startsWith(`[NEEDS_CHEF_INPUT_FROM:P] [${RUN} · pause 3]`) && /n’est pas appliquée depuis 2 min/.test(text) && /--pipeline-resume/.test(text) && !/NEEDS_USER_INPUT:/.test(text.split('\n')[0]), 'le signalement va au CHEF : une question qui nomme la pause, la réponse et la commande', text.slice(0, 300));
   const reask = chefTurn(chefLog, { turn: 'c-4', text, answer: '[ANSWER] livrer sans eux — répété' });
   ok(chefAnswerRelay({ lines: chefLog, result: reask }).pause?.n === 3, 'la réponse du chef à ce signalement est relayée en nommant la pause n° 3');
-  ok(/sweepUnappliedChefAnswers/.test(SERVER) && /class: 'decision', text,\s*displayText: u\.queued \? `réponse en file[^\n]*`réponse non appliquée/.test(SERVER) && /pipeline_chef_answer_unapplied/.test(SERVER), 'server.js : balayage, ticket de décision au chef, trace dans le journal du musicien');
+  ok(/sweepUnappliedChefAnswers/.test(SERVER) && /class: 'decision', text, source: ChefAlerts\.SUPERVISION_SOURCE,\s*displayText: u\.queued \? `réponse en file[^\n]*`réponse non appliquée/.test(SERVER) && /pipeline_chef_answer_unapplied/.test(SERVER), 'server.js : balayage, ticket de décision au chef (source supervision, 0.188.0), trace dans le journal du musicien');
 
   // Defect (a), 2026-10-26/27: the answer was applied with --pipeline-resume but waits in the
   // musician's queue (answers to a pause go first, 0.148.0, yet the lane is busy). The watch

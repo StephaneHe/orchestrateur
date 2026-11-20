@@ -88,6 +88,7 @@ export const SERIAL_SUITES = new Set([
   '_test_pipeline_media.mjs',      // 105 s alone, killed at 300 s under parallel load (0.165.1)
   '_test_code_deliver.mjs',        // 115 s alone, 299 s under parallel load, one second from the cap (0.165.1)
   '_test_smart_pause.mjs',         // 115 s alone, 297 s under parallel load, three seconds from the cap (0.165.1)
+  '_test_interface.mjs',           // 265 s alone, killed at 300 s with 4 suites in parallel (0.186.0); its own cap requires serial
 ]);
 
 // Suites known to run close to the default 300 s cap even alone get their own

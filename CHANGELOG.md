@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.188.1] - 2026-11-20
+
+The after-the-fact full non-regression of c01bf3d was red on five suites (bisect: 97d9bac, 0.186.0). Causes fixed, no requirement test removed or weakened.
+
+### Fixed
+
+- (server) The « Artefacts » index (0.186.0) is built on first use instead of at load: suites that evaluate a route excerpt of `server.js` (`_test_queue_api.mjs`) no longer hit `createArtifactIndex is not defined`.
+- (tests) `_test_interface.mjs` joins `SERIAL_SUITES`: its own 600 s cap (0.186.0) requires a serial suite.
+- (tests) `_test_android_chat_fold.mjs` finds the history fold in `ChatHistoryRule.kt`, where 0.186.2 moved it (the live fold stays in the view model).
+- (tests) `_test_prompt_suggestions.mjs` counts the opt-in second researcher `recherche.rechercher-2` (0.187.0) among the slots without a suggestion (31) and checks it has none.
+- (tests) `_test_chef_pause_relay.mjs` expects the `supervision` source that 0.188.0 put on the unapplied pause-answer ticket.
+
 ## [0.188.0] - 2026-11-19
 
 User request (2026-11-19), verbatim: « Je ne pense pas que je devrais voir ce genre de message ([ALERTE n=1] ...) ». The server's prompts to the chef ([ALERTE n=…], [NEEDS_CHEF_INPUT_FROM:…], pause-answer notices) were written without a source, so the thread showed them as the user's own messages, and the chef's « je note sans intervenir » replies filled it.
@@ -9153,6 +9165,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.188.1]: ./
+[0.188.0]: ./
 [0.187.0]: ./
 [0.186.2]: ./
 [0.186.1]: ./

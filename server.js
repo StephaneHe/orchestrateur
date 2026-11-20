@@ -4359,7 +4359,13 @@ app.get('/api/project/:name/tests', (req, res) => {
 // 0.186.0: what a musician produced for the user — links and deliverable files
 // (scripts/artifacts.mjs: its logs read incrementally + builds/<project>/, a
 // whitelist of deliverable types, never source code, secrets or sensitive data).
-const artifactIndex = createArtifactIndex({ logsDir: LOGS_DIR, buildsDir: BUILDS_DIR, projectsOf: () => config.projects || [] });
+// Built on first use: route excerpts evaluated by the suites never reach it.
+let artifactIndexCache = null;
+const artifactIndex = {
+  get: () => (artifactIndexCache ??= createArtifactIndex({ logsDir: LOGS_DIR, buildsDir: BUILDS_DIR, projectsOf: () => config.projects || [] })),
+  list: (name) => artifactIndex.get().list(name),
+  find: (name, id) => artifactIndex.get().find(name, id),
+};
 const ARTIFACT_INLINE_TYPES = { pdf: 'application/pdf', text: 'text/plain; charset=utf-8' };
 app.get('/api/project/:name/artifacts', async (req, res) => {
   try {

@@ -29,8 +29,11 @@ for (const p of ['NEEDS_CHEF_INPUT_FROM', 'CALLBACK_WAKE', 'ALERTE', 'Ta répons
   ok(rule.includes(p), `prefix ${p} is recognised`);
 }
 ok(/val fold: ChatFold\? = null/.test(vm), 'ChatMsg carries the fold');
-ok((vm.match(/ChatFoldRule\.forUser\(txt\)/g) || []).length >= 2, 'user bubbles get their fold live and from the history');
-ok((vm.match(/ChatFoldRule\.forConductor\(txt\)/g) || []).length >= 2, 'chef bubbles get their fold live and from the history');
+// App 1.12.1 (0.186.2): the history is rebuilt by the pure ChatHistoryRule; the live path stays in the view model.
+const hist = read(A + 'ChatHistoryRule.kt');
+const foldedLiveAndHistory = (call) => vm.includes(call) && (hist.includes(call) || vm.split(call).length > 2);
+ok(foldedLiveAndHistory('ChatFoldRule.forUser(txt)'), 'user bubbles get their fold live and from the history');
+ok(foldedLiveAndHistory('ChatFoldRule.forConductor(txt)'), 'chef bubbles get their fold live and from the history');
 ok(/if \(fold != null && !expanded\) \{ FoldedLine\(/.test(pane) && /private fun FoldedLine\(/.test(pane),
   'a technical message is rendered folded on one line, expanded on tap');
 ok(/clickable \{ expanded = false \}/.test(pane), 'an expanded technical message folds back from its label');
