@@ -12,7 +12,11 @@
 //      the fleet is idle when no musician other than the chef (config.json →
 //      conductor) is LIVE, THINK or STALLED; a failed status check counts as
 //      busy. Needs --checks (3) idle checks IN A ROW; gives up after --max-ms
-//      (24 h) without restarting anything.
+//      (24 h) without restarting anything. 0.191.0: only LIVING work counts (a
+//      turn or lane whose process is dead is logged as an orphan, never waited
+//      for); after --alert-after-ms (2 h) without a restart, the chef gets a
+//      « release non servie » alert with the choice (wait / restart now), again
+//      every --alert-every-ms (6 h); a superseded tag stops the wait at once.
 //   2. <prod>/scripts/restart-orchestrateur.mjs.
 //   3. GET /api/version until it answers; the served version must be the
 //      tag's package.json version.
@@ -38,11 +42,66 @@ export const MAX_WAIT_MS = 24 * 3600_000;
 export const BUSY_STATES = Object.freeze(['live', 'think']);
 const VERSION_WAIT_MS = 120_000;
 
-/** Musicians that keep the restart waiting: anyone but the chef that is LIVE, THINK or STALLED. */
+// 0.191.0: first alert to the chef after this long without a restart, then again every ALERT_EVERY_MS.
+export const ALERT_AFTER_MS = 2 * 3600_000;
+export const ALERT_EVERY_MS = 6 * 3600_000;
+
+/**
+ * What one fleet-status row holds alive (0.191.0). A restart kills the server's
+ * process tree: only a LIVING process is work at risk. A turn whose process is
+ * known dead (main copy `pidAlive === false`, lane `deadInFlight`) is an orphan:
+ * reported, never waited for (a dead lane of a musician kept every idle check
+ * busy for 20 h). A row without `logState` / `lanes` (older fleet-status) keeps
+ * the previous rule: LIVE, THINK or STALLED is busy.
+ * Returns { busy: label|null, orphans: [label] } (new values only).
+ */
+export function workOf(r) {
+  const legacy = !('logState' in r) || !Array.isArray(r.lanes);
+  const state = String(r.state || '').toLowerCase();
+  if (legacy) {
+    const busy = r.stalled || BUSY_STATES.includes(state);
+    return { busy: busy ? `${r.name} (${r.stalled ? 'STALLED' : state.toUpperCase()})` : null, orphans: [] };
+  }
+  const mainInFlight = BUSY_STATES.includes(String(r.logState || '').toLowerCase());
+  const mainOrphan = mainInFlight && r.pidAlive === false && !r.lingering;
+  const deadLanes = r.lanes.filter(l => l && l.deadInFlight);
+  const liveLanes = r.lanes.filter(l => l && !l.deadInFlight);
+  const mainBusy = (mainInFlight && !mainOrphan) || !!r.lingering;
+  const orphans = [
+    ...(mainOrphan ? [`${r.name} (processus perdu)`] : []),
+    ...deadLanes.map(l => `${r.name} couloir ${l.lane} (processus perdu)`),
+  ];
+  if (!mainBusy && !liveLanes.length) return { busy: null, orphans };
+  // STALLED only when a LIVING part is silent (a dead lane's silence is not).
+  const mainStalled = mainBusy && r.stalled && !deadLanes.some(l => l.stalled) && !liveLanes.some(l => l.stalled);
+  const stalled = mainStalled || liveLanes.some(l => l.stalled);
+  const word = stalled ? 'STALLED' : mainInFlight ? String(r.logState).toUpperCase() : 'LIVE';
+  return { busy: `${r.name} (${word}${!mainBusy ? `, couloir ${liveLanes.map(l => l.lane).join(', ')}` : ''})`, orphans };
+}
+
+/** Musicians that keep the restart waiting: anyone but the chef whose LIVING work is LIVE, THINK or STALLED. */
 export function busyMusicians(fleet, conductor = 'chef') {
-  return (Array.isArray(fleet) ? fleet : [])
-    .filter(r => r && r.name !== conductor && (r.stalled || BUSY_STATES.includes(String(r.state || '').toLowerCase())))
-    .map(r => `${r.name} (${r.stalled ? 'STALLED' : String(r.state).toUpperCase()})`);
+  return fleetWork(fleet, conductor).busy;
+}
+
+/** { busy: [label], orphans: [label] } for the whole fleet, chef excluded. */
+export function fleetWork(fleet, conductor = 'chef') {
+  const rows = (Array.isArray(fleet) ? fleet : []).filter(r => r && r.name !== conductor).map(workOf);
+  return { busy: rows.map(w => w.busy).filter(Boolean), orphans: rows.flatMap(w => w.orphans) };
+}
+
+/** The chef's alert when an installed release is still not served (pure). */
+export function notServedText({ expect, waitedMs, busy, orphans = [], restartCommand }) {
+  const h = Math.floor(waitedMs / 3600_000), m = Math.floor((waitedMs % 3600_000) / 60_000);
+  return [
+    `RELEASE NON SERVIE depuis ${h} h ${String(m).padStart(2, '0')} : ${expect ? `la version ${expect} est` : 'la nouvelle version est'} installée en prod, mais le serveur n'a pas redémarré, car la flotte n'est jamais au repos (3 contrôles d'affilée à 30 s).`,
+    `Retiennent le redémarrage (tours vivants, qu'un redémarrage arrêterait) : ${busy.length ? busy.join(', ') : 'aucun au dernier contrôle'}.`,
+    ...(orphans.length ? [`Ignorés (processus déjà mort, rien à perdre) : ${orphans.join(', ')}.`] : []),
+    'Choix :',
+    '1. attendre — rien à faire : le redémarrage part tout seul dès que la flotte est au repos (recommandé si les tours listés finissent bientôt) ;',
+    `2. redémarrer maintenant — arrête les tours listés : ${restartCommand || 'restart-orchestrateur.mjs'}`,
+    'Aucun tour n\'est interrompu sans ta décision.',
+  ].join('\n');
 }
 
 const childEnv = () => {
@@ -56,8 +115,8 @@ export function fleetCheck({ prod, statusScript, conductor }) {
   const r = spawnSync(process.execPath, [statusScript, '--json'], { cwd: prod, env: childEnv(), encoding: 'utf8', timeout: 120_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) return { idle: false, busy: [], error: `fleet-status a échoué (code ${r.status}) : ${String(r.stderr || '').trim().slice(-300)}` };
   try {
-    const busy = busyMusicians(JSON.parse(r.stdout).fleet, conductor);
-    return { idle: !busy.length, busy };
+    const { busy, orphans } = fleetWork(JSON.parse(r.stdout).fleet, conductor);
+    return { idle: !busy.length, busy, orphans };
   } catch (e) { return { idle: false, busy: [], error: `sortie de fleet-status illisible : ${e.message}` }; }
 }
 
@@ -74,26 +133,38 @@ async function servedVersion(url, token) {
  * touch the real production: check() → {idle, busy, error?}, restart() →
  * {ok, out}, version() → string|null, log(line).
  */
-export async function waitIdleThenRestart({ expect, check, restart, version, log, superseded = () => null, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
+export async function waitIdleThenRestart({ expect, check, restart, version, log, superseded = () => null, alert = null, restartCommand = null, alertAfterMs = ALERT_AFTER_MS, alertEveryMs = ALERT_EVERY_MS, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
   const start = now();
-  let streak = 0, n = 0;
-  log(`attente de l’inactivité : ${checks} contrôles d’affilée sans musicien (hors chef) LIVE, THINK ou STALLED, toutes les ${Math.round(intervalMs / 1000)} s, ${Math.round(maxMs / 3600_000)} h au plus`);
+  let streak = 0, n = 0, nextAlert = start + alertAfterMs, alerts = 0;
+  log(`attente de l’inactivité : ${checks} contrôles d’affilée sans tour vivant (hors chef) LIVE, THINK ou STALLED, toutes les ${Math.round(intervalMs / 1000)} s, ${Math.round(maxMs / 3600_000)} h au plus ; un tour au processus mort est ignoré ; alerte au chef après ${Math.round(alertAfterMs / 60_000)} min`);
   for (;;) {
+    // 0.191.0: a newer jump (or a rollback) makes this wait pointless at once,
+    // not only once the fleet is idle (two waiters used to poll side by side).
+    const early = n ? superseded() : null;
+    if (early) { log(`REMPLACÉ : ${early} — attente arrêtée, aucun redémarrage par ce processus`); return { code: 5, checks: n, alerts }; }
     n++;
     const c = check();
     streak = c.idle ? streak + 1 : 0;
-    log(`contrôle ${n} : ${c.error ? `ÉCHEC — ${c.error}` : c.idle ? 'flotte au repos' : `occupé — ${c.busy.join(', ')}`} (${streak}/${checks} d’affilée)`);
+    const orphans = c.orphans?.length ? ` ; ignorés (processus mort) : ${c.orphans.join(', ')}` : '';
+    log(`contrôle ${n} : ${c.error ? `ÉCHEC — ${c.error}` : c.idle ? 'flotte au repos' : `occupé — ${c.busy.join(', ')}`}${orphans} (${streak}/${checks} d’affilée)`);
     if (streak >= checks) break;
+    if (alert && now() >= nextAlert) {
+      alerts++;
+      nextAlert = now() + alertEveryMs;
+      const text = notServedText({ expect, waitedMs: now() - start, busy: c.busy || [], orphans: c.orphans || [], restartCommand });
+      log(`alerte au chef n° ${alerts} : release non servie depuis ${Math.round((now() - start) / 60_000)} min`);
+      try { alert(text); } catch (e) { log(`alerte au chef impossible : ${e.message}`); }
+    }
     if (now() - start + intervalMs > maxMs) {
       log(`ABANDON : flotte jamais au repos ${checks} fois d’affilée en ${Math.round(maxMs / 3600_000)} h — aucun redémarrage ; la prod est déjà sur le tag, le redémarrage reste à faire`);
-      return { code: 2, checks: n };
+      return { code: 2, checks: n, alerts };
     }
     await sleep(intervalMs);
   }
   // 0.182.0: releases jump by themselves; a newer jump (or a rollback) made
   // while this one waited owns the restart: never restart for a stale tag.
   const newer = superseded();
-  if (newer) { log(`REMPLACÉ : ${newer} — aucun redémarrage par ce processus`); return { code: 5, checks: n }; }
+  if (newer) { log(`REMPLACÉ : ${newer} — aucun redémarrage par ce processus`); return { code: 5, checks: n, alerts }; }
   log('redémarrage : restart-orchestrateur.mjs');
   const r = restart();
   if (!r.ok) { log(`ÉCHEC du redémarrage : ${r.out}`); return { code: 3, checks: n }; }
@@ -137,6 +208,13 @@ async function main() {
       return head && mine && head !== mine ? `la prod n'est plus sur ${tag} (HEAD ${head.slice(0, 7)} : passage plus récent ou retour arrière)` : null;
     },
     log,
+    restartCommand: `node "${restartScript}"`,
+    alert: argv.includes('--no-notify') ? null : (text) => {
+      const n = spawnSync(process.execPath, [path.join(prod, 'scripts', 'notify.mjs'), 'chef', `prod-jump ${tag} — ${text}\nJournal : ${logFile}`, '--source', 'prod-jump'], { cwd: prod, env: childEnv(), encoding: 'utf8', timeout: 60_000, windowsHide: true });
+      if (n.status !== 0) throw new Error(`notify.mjs code ${n.status}`);
+    },
+    alertAfterMs: Number(opt('--alert-after-ms', ALERT_AFTER_MS)),
+    alertEveryMs: Number(opt('--alert-every-ms', ALERT_EVERY_MS)),
     intervalMs: Number(opt('--interval-ms', INTERVAL_MS)),
     checks: Number(opt('--checks', IDLE_CHECKS)),
     maxMs: Number(opt('--max-ms', MAX_WAIT_MS)),

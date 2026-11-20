@@ -885,8 +885,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const [cmd, name, laneArg] = process.argv.slice(2);
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const project = config.projects.find(p => p.name === name);
-  if (!project || !['status', 'release', 'prune'].includes(cmd)) { console.error('usage: node scripts/lanes.mjs status <projet> [--json] | release <projet> <couloir> | prune <projet> [--dry-run]'); process.exit(64); }
-  if (cmd === 'prune') {
+  if (!project || !['status', 'release', 'prune', 'recover'].includes(cmd)) { console.error('usage: node scripts/lanes.mjs status <projet> [--json] | release <projet> <couloir> | recover <projet> <couloir> | prune <projet> [--dry-run]'); process.exit(64); }
+  if (cmd === 'recover') {
+    // 0.191.0: close a lane whose turn died (orphan seen STALLED by fleet-status
+    // forever) the way the next dispatch would: work kept on its branch and
+    // archived, turn closed in the lane log, lane freed. Never kills anything.
+    const k = Number(laneArg);
+    if (!(k >= 1)) { console.error('couloir ≥ 1 attendu'); process.exit(64); }
+    const f = laneFiles(LOGS, project.name, k);
+    if (!tryLock(f.lock, { by: 'lanes.mjs recover' })) { console.error(`couloir ${k} : un tour vivant le tient — rien fait`); process.exit(3); }
+    try {
+      const rec = recoverLane({ logsDir: LOGS, project, k, dir: laneDir(ROOT, project, k) });
+      if (!rec) { console.log(`couloir ${k} : aucune tâche interrompue (aucune tâche, ou son processus vit) — rien fait`); process.exitCode = 2; }
+      else fs.appendFileSync(path.join(LOGS, `${project.name}.jsonl`), JSON.stringify({ type: 'system', subtype: 'lane_task', lane: k, task: rec.task, branch: rec.branch, state: 'interrupted', text: rec.text, timestamp: new Date().toISOString() }) + '\n');
+      if (rec) console.log(`couloir ${k} libéré : ${rec.text}`);
+    } finally { releaseLock(f.lock); }
+  } else if (cmd === 'prune') {
     const r = pruneRetainedBranches({ logsDir: LOGS, project, dryRun: process.argv.includes('--dry-run') });
     console.log(`${project.name} : ${r.deleted.length} branche(s) ${process.argv.includes('--dry-run') ? 'à supprimer' : 'supprimée(s)'}${r.deleted.length ? ` (${r.deleted.join(', ')})` : ''}, ${r.kept.length} gardée(s) (moins d'une semaine)${r.moved.length ? `, ${r.moved.length} gardée(s) car modifiée(s) depuis la fin de la tâche (${r.moved.join(', ')})` : ''}`);
   } else if (cmd === 'status') {

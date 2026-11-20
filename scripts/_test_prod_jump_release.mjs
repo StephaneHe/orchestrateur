@@ -21,7 +21,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { devTestsVerdict, DEV_TESTS_RULE, USAGE } from './prod-jump.mjs';
-import { busyMusicians, waitIdleThenRestart } from './prod-jump-restart.mjs';
+import { busyMusicians, fleetWork, waitIdleThenRestart } from './prod-jump-restart.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
@@ -154,6 +154,42 @@ try {
   t = 0;
   const r3 = await waitIdleThenRestart({ expect: '2.0.0', check: () => ({ idle: true, busy: [] }), restart: () => ({ ok: true, out: '' }), version: async () => '1.0.0', log: (l) => lines.push(l), sleep: async (ms) => { t += ms; }, now: () => t });
   ok(r3.code === 4 && lines.some(l => /version servie 1\.0\.0, attendue 2\.0\.0/.test(l)), 'mauvaise version servie après redémarrage ⇒ signalée (code 4)');
+
+  console.log('\n── 2b. Release servie à temps : orphelins ignorés, alerte au chef (0.191.0)');
+  // Constat 2026-11-20 (prod sur 0.188.1 avec 0.189.0 puis 0.190.0 installées
+  // depuis ~20 h ; l'utilisateur : « je ne vois toujours pas le site de gestion
+  // des livres traduits dans la liste des artifacts de collection_trad »).
+  // Rows shaped like the real fleet-status --json of that morning.
+  const deadLane = { lane: 1, state: 'live', stalled: true, deadInFlight: true, pid: 119800 };
+  const fleet = [
+    { name: 'chef', state: 'live', logState: 'live', pidAlive: true, lanes: [] },
+    { name: 'ct', state: 'live', logState: 'idle', stalled: true, deadInFlight: true, pidAlive: null, lingering: null, lanes: [deadLane] },
+    { name: 'old', state: 'live', logState: 'live', stalled: true, pidAlive: false, deadInFlight: true, lingering: null, lanes: [] },
+    { name: 'busy', state: 'live', logState: 'live', stalled: true, deadInFlight: true, pidAlive: true, lingering: null, lanes: [deadLane] },
+    { name: 'linger', state: 'live', logState: 'unread', pidAlive: null, lingering: { pid: 4 }, lanes: [] },
+    { name: 'lane2', state: 'live', logState: 'idle', pidAlive: null, lingering: null, lanes: [{ lane: 2, stalled: false, deadInFlight: false }] },
+    { name: 'nopid', state: 'think', logState: 'think', pidAlive: null, lingering: null, lanes: [] },
+  ];
+  const w = fleetWork(fleet, 'chef');
+  ok(!w.busy.some(b => /^ct /.test(b)) && w.orphans.includes('ct couloir 1 (processus perdu)'), 'couloir au processus mort : ignoré (orphelin nommé), ne retient plus le redémarrage', JSON.stringify(w));
+  ok(!w.busy.some(b => /^old /.test(b)) && w.orphans.includes('old (processus perdu)'), 'tour principal au processus mort : ignoré');
+  ok(w.busy.includes('busy (LIVE)'), 'tour vivant à côté d’un couloir mort : retient, sans « STALLED » dû au seul couloir mort', JSON.stringify(w.busy));
+  ok(w.busy.some(b => /^linger /.test(b)) && w.busy.includes('lane2 (LIVE, couloir 2)') && w.busy.includes('nopid (THINK)'), 'processus vivant après le result, couloir vivant, tour sans pid connu : retiennent toujours');
+  ok(!w.busy.some(b => /^chef /.test(b)) && busyMusicians(fleet, 'chef').join() === w.busy.join(), 'le chef n’est jamais compté ; busyMusicians = mêmes occupés');
+  const lines2 = [], alerts2 = [];
+  let t2 = 0, restarted2 = false;
+  const r4 = await waitIdleThenRestart({ expect: '2.0.0', check: () => ({ idle: false, busy: ['m (LIVE)'], orphans: ['ct couloir 1 (processus perdu)'] }), restart: () => { restarted2 = true; return { ok: true, out: '' }; },
+    version: null, log: (l) => lines2.push(l), alert: (txt) => alerts2.push(txt), restartCommand: 'node "P/scripts/restart-orchestrateur.mjs"', sleep: async (ms) => { t2 += ms; }, now: () => t2 });
+  ok(r4.code === 2 && !restarted2, 'jamais au repos : aucun redémarrage, aucun tour arrêté sans décision');
+  ok(alerts2.length === 4 && r4.alerts === 4, `alerte au chef après 2 h, puis toutes les 6 h (${alerts2.length} en 24 h)`, JSON.stringify(r4));
+  ok(/RELEASE NON SERVIE depuis 2 h 00/.test(alerts2[0]) && /2\.0\.0/.test(alerts2[0]) && /m \(LIVE\)/.test(alerts2[0]) && /ct couloir 1/.test(alerts2[0]) && /attendre/.test(alerts2[0]) && /restart-orchestrateur\.mjs/.test(alerts2[0]) && /sans ta décision/.test(alerts2[0]),
+    'texte de l’alerte : version, durée, tours qui retiennent, orphelins ignorés, choix attendre / redémarrer maintenant', alerts2[0]);
+  ok(lines2.some(l => /ignorés \(processus mort\) : ct couloir 1/.test(l)), 'chaque contrôle journalise les orphelins ignorés');
+  const lines3 = [];
+  let k3 = 0;
+  const r5 = await waitIdleThenRestart({ check: () => ({ idle: false, busy: ['m (LIVE)'] }), restart: () => ({ ok: true, out: '' }), version: null, log: (l) => lines3.push(l),
+    superseded: () => (k3++ >= 2 ? 'la prod n’est plus sur v1' : null), sleep: async () => {}, now: () => 0 });
+  ok(r5.code === 5 && r5.checks === 3 && lines3.some(l => /attente arrêtée/.test(l)), 'tag remplacé pendant l’attente : arrêt aussitôt (plus deux attentes en parallèle)', JSON.stringify(r5));
 
   console.log('\n── 3. Commande complète : refus sur un rouge, rien touché');
   const seqFile = path.join(R, 'seq.json');

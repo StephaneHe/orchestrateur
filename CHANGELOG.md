@@ -11,6 +11,24 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.191.0] - 2026-11-20
+
+Chef report (2026-11-20): production served 0.188.1 while 0.189.0 then 0.190.0 had been installed for ~20 h (`restartRequired: true`); the restart « when the fleet is idle » never came. User, verbatim: « je ne vois toujours pas le site de gestion des livres traduits dans la liste des artifacts de collection_trad » (the fix was delivered but not served).
+
+Diagnosis (journals `logs/prod-jump/v0.189.0-…` and `v0.190.0-…`, 287 + 25 idle checks, none idle): a lane of one musician whose turn had died (process and lock holder dead, log still « in flight », reported STALLED) held 286 of 287 checks by itself; the dev musician's own long turns (251 checks), and other real turns (65, 7). The chef was already excluded. Two waiters (0.189.0 and 0.190.0) polled side by side.
+
+### Fixed
+
+- (server) `prod-jump-restart.mjs`: only LIVING work keeps the restart waiting (`workOf`, `fleetWork`). A turn whose process is known dead (main copy `pidAlive: false`, lane `deadInFlight`) cannot be killed by a restart: it is logged as « ignorés (processus mort) » at every check, never waited for. A living process (turn, lingering process after its result, living lane, turn without a known pid) still holds it; an older fleet-status without `logState` / `lanes` keeps the previous rule. A lane's silence no longer labels a living main turn STALLED.
+- (server) A superseded tag (newer jump or rollback) now stops its waiter at the next check, not only once the fleet is idle.
+
+### Added
+
+- (server) « RELEASE NON SERVIE » alert to the chef (`notServedText`): after 2 h without a restart (`--alert-after-ms`), then every 6 h (`--alert-every-ms`), with the installed version, how long, the living turns holding the restart, the ignored orphans and the choice: wait (restart by itself once idle) or restart now (`restart-orchestrateur.mjs`, which stops the listed turns). Nothing is ever interrupted without that decision; the 24 h give-up is unchanged.
+- (server) `node scripts/lanes.mjs recover <projet> <couloir>`: closes a lane whose turn died the way the next dispatch would (`recoverLane`: work committed on its branch and archived, turn closed in the lane log, `lane_task interrupted` in the main log, lane freed). Refuses (3) while a living turn holds the lane, does nothing (2) if there is no interrupted task. Never kills a process.
+
+Tests: `_test_prod_jump_release.mjs` §2b (rows shaped like that morning's fleet-status), `_test_parallel_lanes.mjs` §10. No restart needed: the waiter is launched per jump from the dev copy, `lanes.mjs` is a CLI.
+
 ## [0.190.0] - 2026-11-20
 
 User report (2026-11-20), verbatim: « j'essaie d'atteindre les fichiers pour vérifier les mises en page, et je suis sur l'application mobile. je ne vois pas d'onglet artefact, je ne vois qu'un onglet file qui pourrait correspondre, mais son contenu est vide. donc je ne peux pas y accéder à partir de mon téléphone portable, de l'application. corrige ». The « Artefacts » tab (0.186.0) existed on the web only; the app's « File » tab is the musician's QUEUE (« file d'attente »), empty when nothing waits.
@@ -9193,6 +9211,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.191.0]: ./
+[0.190.0]: ./
 [0.189.0]: ./
 [0.188.1]: ./
 [0.188.0]: ./

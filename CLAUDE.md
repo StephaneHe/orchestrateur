@@ -315,7 +315,10 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   information seulement. Puis tag de retour, avance rapide, et
   `scripts/prod-jump-restart.mjs` détaché (Win32_Process Create) : 3 contrôles
   `fleet-status --json` d'affilée à 30 s sans musicien hors chef LIVE/THINK/
-  STALLED (24 h au plus), `restart-orchestrateur.mjs`, version servie vérifiée,
+  STALLED (24 h au plus ; depuis 0.191.0 seul un tour VIVANT compte : tour ou
+  couloir au processus mort ignoré et nommé, `workOf` ; alerte « RELEASE NON
+  SERVIE » au chef après 2 h puis toutes les 6 h, choix attendre / redémarrer
+  maintenant ; couloir orphelin : `lanes.mjs recover <p> <k>`), `restart-orchestrateur.mjs`, version servie vérifiée,
   chef prévenu ; journal `logs/prod-jump/<tag>-<horodatage>.log` de la dev.
   `--apply` seul : inchangé (0.156.1). Recette : `_test_prod_jump_release.mjs`.
 - **Chaque release part en prod d'elle-même** (0.182.0, règle « De manière

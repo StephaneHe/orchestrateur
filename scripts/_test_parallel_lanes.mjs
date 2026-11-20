@@ -305,6 +305,36 @@ section('9. Branches de tâches terminées : supprimées après une semaine, jam
   ok(cli.status === 0 && /gardée\(s\) \(moins d'une semaine\)/.test(cli.stdout), `CLI : lanes.mjs prune --dry-run (${cli.stdout.trim()})`, cli.stderr);
 }
 
+// ---------------------------------------------------------------------------
+section('10. Couloir orphelin nettoyé sans attendre un dispatch : lanes.mjs recover (0.191.0)');
+{
+  // Constat 2026-11-20 : un couloir dont le tour était mort restait « STALLED »
+  // dans fleet-status et retenait le redémarrage de la prod pendant 20 h.
+  const FS = await import(pathToFileURL(path.join(ROOT, 'scripts', 'fleet-status-core.mjs')).href);
+  const dir = laneDir('X', 1);
+  g(dir, 'checkout', '-q', '-B', 'lane/1/t-orphelin', 'master');
+  fs.writeFileSync(path.join(dir, 'orphelin.txt'), 'travail du tour mort\n');
+  const lf = (f) => path.join(LOGS, 'lanes', 'X', f);
+  fs.writeFileSync(lf('1.task.json'), JSON.stringify({ task: 't-orphelin', turn: 't-orphelin', branch: 'lane/1/t-orphelin', base: g(dir, 'rev-parse', 'HEAD').stdout.trim(), state: 'running', pid: 999999, lane: 1 }));
+  fs.writeFileSync(lf('1.turnlock'), JSON.stringify({ pid: 999999, at: new Date().toISOString(), turn: 't-orphelin' }));
+  fs.writeFileSync(lf('1.pid'), '999999');
+  const ts = new Date(Date.now() - 3 * 3600_000).toISOString();
+  fs.appendFileSync(lf('1.jsonl'), JSON.stringify({ orch_turn: 't-orphelin', type: 'user_prompt', text: 'Tâche qui meurt', timestamp: ts }) + '\n'
+    + JSON.stringify({ orch_turn: 't-orphelin', type: 'assistant', message: { content: [{ type: 'text', text: 'Je travaille…' }] }, timestamp: ts }) + '\n');
+  const before = FS.scanLanes('X', LOGS);
+  ok(before.length === 1 && before[0].deadInFlight === true, 'avant : le couloir est vu en cours, processus perdu (deadInFlight)', JSON.stringify(before));
+  const cli = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'lanes.mjs'), 'recover', 'X', '1'], { env: { ...baseEnv }, encoding: 'utf8' });
+  ok(cli.status === 0 && /couloir 1 libéré/.test(cli.stdout), `CLI : lanes.mjs recover X 1 (${cli.stdout.trim()})`, cli.stderr);
+  const evs = laneLog('X', 1);
+  ok(evs.some(e => e.type === 'result' && e.subtype === 'error_lane_interrupted'), 'le tour mort est clos dans le journal du couloir');
+  ok(FS.scanLanes('X', LOGS).length === 0, 'après : le couloir n’est plus vu en cours (plus de STALLED)');
+  ok(mainLog('X').some(e => e.subtype === 'lane_task' && e.state === 'interrupted' && e.task === 't-orphelin'), 'la reprise est tracée dans le journal principal du musicien');
+  ok(/orphelin\.txt/.test(g(dirOf('X'), 'show', '--stat', '--oneline', 'lane/1/t-orphelin').stdout), 'son travail reste commité sur sa branche, jamais perdu');
+  ok(!fs.existsSync(lf('1.task.json')), 'le couloir est libéré (plus de tâche en cours)');
+  const again = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'lanes.mjs'), 'recover', 'X', '1'], { env: { ...baseEnv }, encoding: 'utf8' });
+  ok(again.status === 2 && /rien fait/.test(again.stdout), 'relancé : rien à faire (code 2), rien touché', again.stdout + again.stderr);
+}
+
 srv.close();
 for (const p of ['P', 'X']) try { spawnSync('git', ['worktree', 'prune'], { cwd: dirOf(p) }); } catch {}
 try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
