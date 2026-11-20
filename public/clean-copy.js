@@ -1,4 +1,4 @@
-// Clean copy of the dashboard's text (0.186.0).
+// Clean copy of the dashboard's text (0.189.0).
 //
 // User request (2026-11-19): a copy-paste kept the theme's text and background
 // colours (dark theme pasted into a mail) but lost the list numbers and bullets.

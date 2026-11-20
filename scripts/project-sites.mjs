@@ -1,5 +1,5 @@
 // ============================================================================
-// scripts/project-sites.mjs — the addresses of a project's own sites (0.187.0)
+// scripts/project-sites.mjs — the addresses of a project's own sites (0.189.0)
 // ============================================================================
 //
 // User report (2026-11-19): « Je vois, par exemple pour collection_trad, le panel

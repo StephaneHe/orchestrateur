@@ -2275,6 +2275,8 @@ function laneRule() {
     `NE MODIFIE NI le numéro de version (package.json, build.gradle) NI CHANGELOG.md : écris à la place un fragment changelog.d/${LANE.task}.md ` +
     `qui commence par « ---\\nbump: patch|minor|major\\n--- » suivi des sections Keep a Changelog (### Added, ### Fixed…). ` +
     `À la fin de ton tour, l'orchestrateur intègre la branche dans ${LANE.integration} et attribue lui-même la version. ` +
+    `Dans ton compte rendu, n'écris donc jamais que c'est « livré », « en prod » ou « intégré » : écris « prêt à intégrer (branche ${LANE.branch}) » ; ` +
+    `l'orchestrateur confirme l'intégration au chef, ou lui signale qu'elle n'a pas pu se faire. ` +
     `Si tu poses une question (NEEDS_USER_INPUT / NEEDS_CHEF_INPUT), précise que la réponse doit être envoyée avec « --lane ${LANE.k} ».`;
 }
 
@@ -2467,7 +2469,10 @@ async function finishLane(code, opts = {}) {
     : r.outcome === 'nothing' ? 'rien à intégrer' : r.outcome === 'input' ? `en attente d'une réponse (--lane ${LANE.k})` : `intégration en pause : ${r.why}`;
   console.log(`[dispatch] ${projectName} couloir ${LANE.k} : tâche ${say}`);
   if (r.outcome === 'paused') {
-    await notifyConductor(`[INTÉGRATION EN PAUSE] ${projectName}, couloir ${LANE.k} — « ${LANE.title.slice(0, 120)} » : ${r.why}. Le travail reste sur la branche ${r.branch}${r.diff ? ` (différences : ${r.diff})` : ''}. Rien n'a été écrasé ni poussé.`, 'lane-integration');
+    // 0.189.0: said plainly — the musician's own report may already say « livré ».
+    await notifyConductor(`[INTÉGRATION EN PAUSE] ${projectName}, couloir ${LANE.k} — « ${LANE.title.slice(0, 120)} » : NON INTÉGRÉE — ce travail n'est PAS sur ${LANE.integration}, donc pas livré ni en prod, quoi qu'en dise le compte rendu du musicien. Cause : ${r.why}. Le travail reste sur la branche ${r.branch}${r.diff ? ` (différences : ${r.diff})` : ''}. Rien n'a été écrasé ni poussé. À faire : fusionner cette branche dans ${LANE.integration} (conflit à résoudre) ou la relancer ; liste des branches non intégrées : node scripts/lanes.mjs status ${projectName}.`, 'lane-integration');
+  } else if (r.outcome === 'integrated') {
+    await notifyConductor(`[INTÉGRÉE] ${projectName}, couloir ${LANE.k} — « ${LANE.title.slice(0, 120)} » : sur ${LANE.integration} (${r.commit}${r.version ? `, v${r.version}` : ''}).`, 'lane-integration');
   }
 }
 

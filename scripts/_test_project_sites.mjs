@@ -2,7 +2,7 @@
 // ============================================================================
 // scripts/_test_project_sites.mjs — the « Artefacts » tab always shows, first,
 // the addresses of the project's own sites (management page, local site, API)
-// (0.187.0)
+// (0.189.0)
 // ============================================================================
 // User report (2026-11-19, verbatim): « Je vois, par exemple pour
 // gestion_demo, le panel Artefacts ne donne pas l'url du site créé en local

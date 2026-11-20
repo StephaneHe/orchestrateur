@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.189.0] - 2026-11-20
+
+### Added
+
+
+
+
+### Fixed
+
+
+- (server) A finished lane task could stay off the integration branch while its musician reported it delivered (user report 2026-11-20: « Le tab artifact ne contient pas le lien vers le site de gestion des livres de [projet]. Je croyais que le correctif était passé sur orchestrateur »). Cause: `docs/TESTS.md`, rewritten by every release, made two parallel deliveries conflict, so the integration paused on a conflict and the two tasks of 2026-11-19 (clean copy-paste, project sites) never reached dev nor production. `scripts/lanes.mjs`: files the integrator regenerates (`REGENERATED_ON_INTEGRATION`, the test list) merge without conflict, are put back to the integration side and regenerated on the release tree; every paused integration is recorded (`logs/lanes/<p>/unintegrated.json`) until its branch is on the integration branch (`pendingUnintegrated`, `lanesStatus().unintegrated`, « ⚠ NON INTÉGRÉE » in `lanes.mjs status`). `dispatch.mjs` tells the chef « NON INTÉGRÉE — pas livré ni en prod » on a pause and confirms every integration (`[INTÉGRÉE]`); the lane rule asks the musician to write « prêt à intégrer », never « livré ». A genuine conflict still pauses (never -X ours/theirs). Recipe: `_test_lane_integration_lands.mjs`.
+- (server) Both lane branches merged by hand into dev (conflicts in the parity table, the requirements registry, the test list and `server.js`: the site index is now built on first use, like the artefact index).
+
 ## [0.188.1] - 2026-11-20
 
 The after-the-fact full non-regression of c01bf3d was red on five suites (bisect: 97d9bac, 0.186.0). Causes fixed, no requirement test removed or weakened.
@@ -9165,6 +9178,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.189.0]: ./
 [0.188.1]: ./
 [0.188.0]: ./
 [0.187.0]: ./

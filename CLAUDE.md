@@ -1356,6 +1356,20 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
   le log, entrée de file avec `exclusive`, « ⛓ En série » au journal. **Toute
   nouvelle règle : registre + ligne du §3 + cas dans `_test_lane_rules.mjs`.**
 - Lecture : `GET /api/lanes/:projet`, `node scripts/lanes.mjs status <p>`.
+- **Jamais « livrée » sans être sur la branche d'intégration** (0.189.0, signalement
+  « Le tab artifact ne contient pas le lien vers le site de gestion des livres de
+  [projet]. Je croyais que le correctif était passé sur orchestrateur » : deux tâches
+  du couloir 1 en pause sur un conflit de `docs/TESTS.md`, jamais sur dev ni en prod).
+  Les fichiers que l'intégrateur régénère (`REGENERATED_ON_INTEGRATION` : la liste des
+  tests) fusionnent sans conflit, reprennent la version de la branche d'intégration puis
+  sont régénérés sur l'arbre de la release ; **tout autre conflit met toujours en pause**.
+  Toute intégration en pause est inscrite (`logs/lanes/<p>/unintegrated.json`) jusqu'à ce
+  que sa branche soit sur la branche d'intégration (`pendingUnintegrated`,
+  `lanesStatus().unintegrated`, « ⚠ NON INTÉGRÉE » de `lanes.mjs status`) ; le chef reçoit
+  « NON INTÉGRÉE — pas livré ni en prod » (pause) ou `[INTÉGRÉE]` (commit, version) ; la
+  consigne du couloir fait écrire « prêt à intégrer », jamais « livré ». **Tout fichier
+  réécrit à chaque release va dans `REGENERATED_ON_INTEGRATION`.** Recette :
+  `_test_lane_integration_lands.mjs`.
 - Recettes : `_test_parallel_lanes.mjs` (série), `_test_lane_rules.mjs`, HTTP
   `lanes-queue` et `lanes-api`.
 - **Pipelines dans un couloir** (0.115.0, P9, demande « Lances-led ») :
@@ -4681,7 +4695,7 @@ rédigés, ... pas de code source ! ) ».
   « Artefacts » du volet (`salle.js`). L'app Android ne l'affiche pas encore.
   Redémarrage nécessaire (routes).
 - Recettes : `_test_artifacts.mjs`, HTTP `artifacts`, navigateur `artifacts-tab`.
-- **Adresses du projet, en tête, toujours** (0.187.0, « le panel Artefacts ne donne pas
+- **Adresses du projet, en tête, toujours** (0.189.0, « le panel Artefacts ne donne pas
   l'url du site créé en local pour sa gestion. C'est necessaire ») :
   `scripts/project-sites.mjs`, fusion par port local de : `operations.services` de
   `.orchestrateur/pipeline.json` (tâche planifiée comprise), URL locales et « port NNNN »

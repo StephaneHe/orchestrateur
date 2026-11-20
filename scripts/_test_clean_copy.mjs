@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Clean copy-paste of the dashboard's text (0.186.0).
+// Clean copy-paste of the dashboard's text (0.189.0).
 // User request (2026-11-19): « orchestrateur : les copiers collers souvent
 // gardent la couleur de la police et du fond (ce qui est un problème) mais ne
 // gardent pas les numérotations de paragraphes ou les puces de paragraphes (ce
