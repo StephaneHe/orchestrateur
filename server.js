@@ -100,6 +100,7 @@ import { listRequests, buildRequest, TASK_STATES } from './scripts/request-map.m
 import { resolveId, idVocabulary } from './scripts/id-resolve.mjs';
 import { accessFile, splitLine, MEDIA_TYPES } from './scripts/file-access.mjs';
 import { createArtifactIndex } from './scripts/artifacts.mjs';
+import { createSiteIndex } from './scripts/project-sites.mjs';
 import { mountGatewayRoutes } from './scripts/responses-gateway.mjs';
 import './public/attach-policy.js';   // sets globalThis.AttachPolicy (chat attachments, 0.108.0)
 // Clés NVIDIA / OpenRouter saisies dans la page Models (0.43.0).
@@ -4366,12 +4367,22 @@ const artifactIndex = {
   list: (name) => artifactIndex.get().list(name),
   find: (name, id) => artifactIndex.get().find(name, id),
 };
+// 0.189.0: the project's own sites (management page, local site, API), always at the
+// head of the tab: declared services, README/CLAUDE.md, every local URL cited in the
+// whole log history, tailscale serve (phone address), netstat and a probe (state).
+let siteIndexCache = null;
+const siteIndex = {
+  list: (name) => (siteIndexCache ??= createSiteIndex({ logsDir: LOGS_DIR, stateDir: path.join(LOGS_DIR, 'artifacts-sites'), projectsOf: () => config.projects || [] })).list(name),
+};
 const ARTIFACT_INLINE_TYPES = { pdf: 'application/pdf', text: 'text/plain; charset=utf-8' };
 app.get('/api/project/:name/artifacts', async (req, res) => {
   try {
     const l = await artifactIndex.list(String(req.params.name || ''));
     if (!l) return res.status(404).json({ error: `unknown project "${req.params.name}"` });
-    res.set('Cache-Control', 'no-store').json(l);
+    let sites = { sites: [], historyScan: null };
+    try { sites = (await siteIndex.list(String(req.params.name || ''))) || sites; }
+    catch (e) { sites = { sites: [], historyScan: null, error: `adresses illisibles : ${e.message}` }; }
+    res.set('Cache-Control', 'no-store').json({ ...l, sites: sites.sites, sitesScan: sites.historyScan, sitesError: sites.error || null });
   } catch (e) {
     res.status(500).json({ error: `artefacts illisibles : ${e.message}` });
   }

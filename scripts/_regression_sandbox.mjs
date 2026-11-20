@@ -182,7 +182,7 @@ function fleetFixtures(root, keepAlivePid) {
   P('zeta', [prompt('Archiver le projet', 9 * D), init(9 * D),
     tool('Write', { file_path: path.join(zeta, 'brouillons', 'mail-archive.md'), content: '…' }, 9 * D - 50_000),
     tool('Write', { file_path: path.join(zeta, 'src', 'archive.mjs'), content: '…' }, 9 * D - 40_000),
-    said('Archivé.', 9 * D - 60_000),
+    said('Archivé. Suivi : http://127.0.0.1:8799/suivi/?token=SECRET-FICTIF', 9 * D - 60_000),
     result({ result: 'Archivé. Rapport `livrables/rapport-archive.pdf`, affiche `livrables/affiche.png`, code `src/archive.mjs`, clé `.env`, journal `livrables/.prive/notes.pdf`. Page : https://exemple.org/zeta/archive.html?token=SECRET-FICTIF et https://github.com/u/zeta/blob/main/src/archive.mjs' })]);
   P('eta', [prompt('Relancer le scraping', 2 * D), init(2 * D), said('NEEDS_USER_INPUT: Le site a changé, continuer ?', 2 * D - 60_000), result()]);
   // kappa et omega : aucun log (« jamais observé »).
@@ -240,7 +240,9 @@ function writeFixtures(root, keepAlivePid) {
   // 0.186.0 — artefacts of zeta (see its log in fleetFixtures).
   for (const [rel, body] of [['livrables/rapport-archive.pdf', '%PDF-1.4 fictif\n'], ['livrables/affiche.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
     ['brouillons/mail-archive.md', '# Brouillon\nBonjour, le projet est archivé.\n'], ['src/archive.mjs', 'export const archive = 1;\n'],
-    ['.env', 'API_KEY=VALEUR-FICTIVE\n'], ['livrables/.prive/notes.pdf', '%PDF-1.4 privé\n']]) {
+    ['.env', 'API_KEY=VALEUR-FICTIVE\n'], ['livrables/.prive/notes.pdf', '%PDF-1.4 privé\n'],
+    // 0.187.0 — the project's own management site, declared only in its README.
+    ['README.md', '# zeta\n\n| Command | Purpose |\n|---|---|\n| `web [--port P]` | Gestion de la collection (default port 8766) |\n']]) {
     const f = path.join(projDir, 'zeta', rel);
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, body);
