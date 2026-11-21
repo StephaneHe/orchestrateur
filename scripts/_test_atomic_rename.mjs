@@ -70,6 +70,22 @@ try {
   // 0.135.0 — t-cfee05: lanes.json (EPERM in _test_parallel_lanes under load).
   const lanes = fs.readFileSync(path.join(ROOT, 'scripts', 'lanes.mjs'), 'utf8');
   ok(!/fs\.renameSync\(/.test(lanes) && /renameRetry\(tmp, file\)/.test(lanes), 'lanes.mjs : lanes.json et les fichiers de tâche passent par renameRetry');
+
+  // 0.192.0: a refused attachment (up to 500 MB) is removed with retries; a single silent unlink
+  // left such files for good (two .mkv of 406 and 270 MB found in old test instances).
+  console.log('\n── 5. Pièce jointe refusée : suppression avec nouveaux essais');
+  const { unlinkRetry } = await import('./atomic-file.mjs');
+  const busyThen = (n, code) => { let calls = 0; const f = (p, cb) => { calls++; if (calls <= n) { const e = new Error(code); e.code = code; return cb(e); } fs.unlink(p, cb); }; f.calls = () => calls; return f; };
+  const P = path.join(T, 'refused.mkv');
+  fs.writeFileSync(P, 'x');
+  const u1 = busyThen(3, 'EBUSY');
+  ok(await unlinkRetry(P, { unlink: u1 }) === true && !fs.existsSync(P) && u1.calls() === 4, 'EBUSY trois fois puis supprimé', u1.calls());
+  let gaveUp = null;
+  fs.writeFileSync(P, 'x');
+  ok(await unlinkRetry(P, { unlink: busyThen(99, 'EPERM'), totalMs: 300, onGiveUp: (e) => { gaveUp = e.code; } }) === false && gaveUp === 'EPERM', 'toujours occupé : abandon borné et signalé');
+  fs.rmSync(P, { force: true });
+  ok(await unlinkRetry(P) === true, 'fichier déjà absent = supprimé');
+  // The server's use of it is protected end to end by the HTTP check attach-mkv-500.
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
 }

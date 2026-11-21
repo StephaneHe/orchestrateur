@@ -1556,7 +1556,8 @@
         "scripts/id-resolve.mjs",
         "scripts/file-access.mjs",
         "scripts/artifacts.mjs",
-        "scripts/project-sites.mjs"
+        "scripts/project-sites.mjs",
+        "scripts/doc-site.mjs"
       ],
       "suites": [
         "_test_todo.mjs",
@@ -1568,7 +1569,8 @@
         "_test_git_graph.mjs",
         "_test_file_open.mjs",
         "_test_artifacts.mjs",
-        "_test_project_sites.mjs"
+        "_test_project_sites.mjs",
+        "_test_doc_site.mjs"
       ],
       "uses": [
         {
@@ -1577,6 +1579,7 @@
             "_test_artifacts.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
+            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1592,6 +1595,7 @@
             "_test_artifacts.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
+            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1607,6 +1611,7 @@
             "_test_artifacts.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
+            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1620,6 +1625,7 @@
           "perimeter": "outillage",
           "suites": [
             "_test_file_open.mjs",
+            "_test_doc_site.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs"
           ]
@@ -1630,6 +1636,7 @@
             "_test_artifacts.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
+            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1645,6 +1652,7 @@
             "_test_artifacts.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
+            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1660,6 +1668,7 @@
             "_test_artifacts.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
+            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",

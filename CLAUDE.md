@@ -153,7 +153,8 @@ with `NEEDS_USER_INPUT: <reformulated>` instead of `[ANSWER]`.
 
 ## Architecture invariants
 
-- One Node process, one port 7777. No microservices.
+- One Node process, one port 7777 for the dashboard and its API. No microservices. (Same
+  process, second port: the documents site, 0.192.0, a separate origin on purpose.)
 - Sub-agents are headless. One `claude -p` invocation = one turn.
   Session continuity via `--resume <session_id>`. Never fake interactivity
   with a per-project pty.
@@ -1767,6 +1768,39 @@ ouvrir le fichier (local ou web) ».
   Android), `ui/common/FileViewer.kt` (visionneuse, `VideoPlayer` avec barre et plages
   d'octets ; la vidéo citée dans le fil s'y lit aussi). Recettes : HTTP
   `file-open-tailscale` (NA sans IP Tailscale), JVM `FileOpenTest`.
+
+## Site des documents de la flotte (0.192.0)
+
+Demandes utilisateur (2026-11-20) : « Il faut, quand c'est ce genre de fichier, me le servir
+en http, ou le montrer en html. Il faut que je puisse le parcrourir et naviguer s'il contient
+des liens. » puis « … l'orchestrateur peut avoir un serveur web, donc le répertoire racine à
+servir contiendrait des liens symboliques (ou équivalent windows) dans un répertoire spécifique
+par musicien. […] Toutes les documentations, écritures, ... sauf code (équivalent des artefacts
+en fait) doivent apparaitre ici ».
+
+- `scripts/doc-site.mjs` : UN serveur http du processus de l'orchestrateur, sur **son propre
+  port** (`config.json` → `docSite.port`, défaut **7790** ; `docSite.enabled: false` le coupe ;
+  `ORCH_DOC_PORT`, 0 dans le bac à sable) : autre origine que le tableau de bord. Port pris ⇒
+  journalisé, site coupé, le tableau de bord tourne. Même garde réseau (boucle + Tailscale).
+- Racine `docs-site/` (gitignorée) : un dossier par musicien fait de **jonctions** (sans droits
+  admin) vers ses dossiers de documents : `docs/`, `builds/<p>`, dossiers de ses livrables cités
+  (index des artefacts), dossier d'une page HTML citée (à la demande). **Jamais la racine du
+  projet, jamais un dossier du code** (`EXCLUDED_DIRS` d'`artifacts.mjs`), jamais sensible.
+  Rafraîchi 30 s après le démarrage puis toutes les 10 min. **Une jonction ne se retire que par
+  `removeLink` (unlink), jamais par une suppression récursive** : elle viderait le projet.
+- Servi : pages HTML rendues avec leurs ressources relatives ; dossier ⇒ son `index.html`, sinon
+  la liste de ses documents (jamais css / js / json ni code ; `?liste` force la liste) ; racine =
+  les musiciens. **Contenu non fiable** : CSP `sandbox` **sans `allow-same-origin`**, `connect-src
+  'none'`, `form-action 'none'`, ressources du site seulement ; GET / HEAD ; `SERVED_TYPES` seuls ;
+  chemin résolu par NOS jonctions seulement (jonction plantée refusée), puis `file-access.mjs`.
+  **N'ajouter ni `allow-same-origin` ni `connect-src`, ni lier un dossier racine.**
+- `/api/identify` : `file.view` (adresse sur le site, calculée à chaque requête sur l'hôte du
+  client) ; overlay « Ouvrir la page » + « Texte brut ». `GET /api/doc-site` (`?go=1` : menu ⋮
+  « Documents des musiciens »), `docSite` des artefacts (lien de l'onglet). App 1.15.0 : page et
+  dossier dans le navigateur du téléphone (hôte de l'orchestrateur seulement).
+- Limite : un document à la racine d'un projet (README.md…) n'y est pas.
+- Redémarrage nécessaire (serveur du site, routes). Recettes : `_test_doc_site.mjs`, navigateur
+  `html-page-view`, JVM `FileOpenTest`, `ArtifactsTest`.
 
 ## Lecture audio des réponses du chef (0.35.0)
 

@@ -50,6 +50,18 @@ class ArtifactsTest {
         assertEquals("/livres", view.sites[0].paths.single().path)
     }
 
+    /**
+     * User requirement (2026-11-20): « chaque musicien peut facilement exposer ses docs. Toutes
+     * les documentations, écritures, ... sauf code (équivalent des artefacts en fait) doivent
+     * apparaitre ici » — the tab links to the musician's folder on the documents site.
+     */
+    @Test fun docSiteLinkOfTheMusician() {
+        val v = Artifacts.parse(parseJsonOrNull("""{"items":[],"counts":{},"docSite":"http://100.64.1.2:7790/psy/"}"""))
+        assertEquals("http://100.64.1.2:7790/psy/", v.docSite)
+        assertNull(Artifacts.parse(parseJsonOrNull("""{"items":[],"counts":{},"docSite":"javascript:alert(1)"}""")).docSite)
+        assertNull(Artifacts.parse(parseJsonOrNull("""{"items":[],"counts":{}}""")).docSite)
+    }
+
     @Test fun toleratesAnOlderServerOrGarbage() {
         val empty = Artifacts.parse(parseJsonOrNull("""{"items":[{"name":"no id"}],"counts":{}}"""))
         assertTrue(empty.items.isEmpty())

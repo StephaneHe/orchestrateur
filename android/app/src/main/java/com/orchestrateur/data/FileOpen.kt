@@ -16,6 +16,8 @@ data class IdFile(
     val open: String? = null,
     val reason: String? = null,
     val size: Long? = null,
+    /** Server 0.192.0: address of an HTML page of a project on the documents site (own port). */
+    val view: String? = null,
 ) {
     val name: String get() = path.substringAfterLast('\\').substringAfterLast('/')
 }
@@ -24,7 +26,8 @@ data class IdFile(
 fun parseIdFile(j: JsonElement?): IdFile? {
     val f = j.o("file") ?: return null
     val status = f.s("status") ?: return null
-    return IdFile(status = status, path = f.s("path").orEmpty(), open = f.s("open"), reason = f.s("reason"), size = f.l("size"))
+    return IdFile(status = status, path = f.s("path").orEmpty(), open = f.s("open"), reason = f.s("reason"), size = f.l("size"),
+        view = f.s("view")?.takeIf { it.startsWith("http://") || it.startsWith("https://") })
 }
 
 sealed class FileAction {
@@ -55,6 +58,19 @@ object FileOpen {
         }
     }
 
+    /**
+     * The rendered page of an HTML file (server 0.192.0), opened in the phone's browser on
+     * the fleet's documents site: its links and relative resources work there. Only an
+     * address on the same host as the orchestrator (the one the app reached, Tailscale
+     * included); no token is ever appended (the page must never see it).
+     */
+    fun pageUrl(file: IdFile, base: String): String? {
+        val v = file.view?.takeIf { file.status == "ok" } ?: return null
+        val host = { u: String -> runCatching { java.net.URI(u).host?.lowercase() }.getOrNull() }
+        val h = host(v)
+        return v.takeIf { (it.startsWith("http://") || it.startsWith("https://")) && h != null && h == host(base) }
+    }
+
     /** The sentence shown above the path when there is nothing to open (web fileBlockHtml). */
     fun note(file: IdFile): String? = when (file.status) {
         "refused" -> "🔒 Fichier non autorisé : ${file.reason ?: "accès refusé"}."
@@ -65,7 +81,7 @@ object FileOpen {
 
     /** Label of the open button, by what the app will do. */
     fun openLabel(file: IdFile): String = when (file.open) {
-        "text" -> "Ouvrir"
+        "text" -> if (file.view != null) "Texte brut" else "Ouvrir"
         "image" -> "Voir l’image"
         "video" -> "Lire la vidéo"
         "audio" -> "Écouter"

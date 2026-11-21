@@ -79,6 +79,18 @@ try {
     let refused = null;
     try { KG.writeKgSwitch(R0, { key: 'ui', on: true }); } catch (e) { refused = e.message; }
     ok(/kg\.mode = off/.test(refused || ''), 'allumer un interrupteur en mode off est refusé', refused);
+    // 0.192.0: an unreadable model-routing.json is never taken for an empty one (KO kg-tab-mobile:
+    // « kg.mode = off » right after the fixture had turned the mode on; a write would have dropped
+    // every model choice of the file).
+    {
+      const Rb = newRoot('unreadable');
+      const rf = path.join(Rb, 'model-routing.json');
+      const broken = '{"version": 2, "assignments": {"dev.livrer": {"provider": "anthropic", "model": "claude-opus-5-5"}}, "kg": {"mode": "shadow"';
+      fs.writeFileSync(rf, broken);
+      let err = null;
+      try { KG.writeKgSwitch(Rb, { key: 'ui', on: true }); } catch (e) { err = e.message; }
+      ok(/illisible/.test(err || '') && fs.readFileSync(rf, 'utf8') === broken, 'model-routing.json illisible : erreur dite, fichier jamais réécrit (pas « mode off »)', err);
+    }
     const R1 = newRoot('switches');
     ok(!KG.readKgSettings(R1).ui, 'mode ombre : interrupteurs toujours coupés par défaut');
     const pe = (args) => spawnSync(process.execPath, [path.join(REPO, 'scripts', 'pipeline-enforce.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, DISPATCH_ROOT_FOR_TESTS: R1 } });

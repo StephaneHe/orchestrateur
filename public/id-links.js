@@ -166,10 +166,14 @@
     if (file.status === "missing") return block("missing", `<p class="idov-file-note idov-file-missing">⚠ Fichier introuvable : il n’existe pas à cet emplacement.</p>`, copy);
     if (file.status === "directory") return block("directory", `<p class="idov-file-note">C’est un dossier : il n’y a rien à ouvrir.</p>`, copy);
     const open = file.open || "download";
+    // 0.192.0: an HTML page of a project opens rendered on the documents site (its own
+    // port, sandboxed origin), links and relative resources working; its text stays one click away.
+    const page = file.view && /^https?:\/\/[^/]+\//.test(file.view)
+      ? `<a class="idov-link idov-open idov-page" href="${esc(file.view)}" target="_blank" rel="noopener noreferrer">Ouvrir la page</a>` : "";
     const action = open === "download"
-      ? `<a class="idov-link idov-open" href="${esc(fileUrl(p, true))}" download>Ouvrir (télécharger)</a>`
-      : `<button type="button" class="idov-link idov-open" data-file-open="${esc(open)}" data-file-path="${esc(p)}">Ouvrir</button>`;
-    return block("ok", "", action + copy);
+      ? `<a class="idov-link${page ? "" : " idov-open"}" href="${esc(fileUrl(p, true))}" download>${page ? "Télécharger" : "Ouvrir (télécharger)"}</a>`
+      : `<button type="button" class="idov-link${page ? "" : " idov-open"}" data-file-open="${esc(open)}" data-file-path="${esc(p)}">${page ? "Texte brut" : "Ouvrir"}</button>`;
+    return block("ok", "", page + action + copy);
   }
 
   const pure = { linkify, strip, setVocab, splitExplicit, fileBlockHtml, KINDS };

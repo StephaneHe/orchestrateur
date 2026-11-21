@@ -49,11 +49,11 @@ const ALL_EXTS = Object.keys(EXT_KIND);
 
 // Folders whose content is the project's own material (sources, tests, assets of
 // the app, dependencies, tooling), never something produced for the user.
-const EXCLUDED_DIRS = Object.freeze(new Set(['node_modules', '.git', '.svn', '.hg', '.venv', 'venv', '__pycache__',
+export const EXCLUDED_DIRS = Object.freeze(new Set(['node_modules', '.git', '.svn', '.hg', '.venv', 'venv', '__pycache__',
   '.gradle', '.idea', '.vscode', '.claude', 'logs', 'src', 'res', 'public', 'assets', 'static', 'scripts', 'test',
   'tests', '__tests__', 'spec', 'fixtures', 'changelog.d', 'vendor', 'third_party']));
 // Sensitive data, whatever its type.
-const SENSITIVE_SEGMENT = [/^psyprofile-data$/i, /(^|[._-])priv[eé](?=$|[._-])/i];
+export const SENSITIVE_SEGMENT = [/^psyprofile-data$/i, /(^|[._-])priv[eé](?=$|[._-])/i];
 // Repository documents (what the project is, not what it produced).
 const REPO_DOC = /^(readme|changelog|claude|claude\.local|agents|todo_list|user_requirements|tests|license|licence|contributing|memory|security|code_of_conduct|requirements([._-].*)?|robots|cmakelists|notice|authors|copying|known-ko)\.(md|txt)$/i;
 const TEXT_DOC_EXT = new Set(['md', 'txt']);
@@ -64,6 +64,20 @@ const CODE_EXT = new Set(`js mjs cjs jsx ts tsx py kt kts java css scss sass les
 const SENSITIVE_PARAM = /^(token|access_token|refresh_token|id_token|key|api_?key|secret|client_secret|password|passwd|pwd|auth|sig|signature)$/i;
 
 export const LOG_WINDOW = 64 * 1024 * 1024;   // first read without saved state: the log's tail only
+
+/**
+ * 0.192.0: the documents site lists every project's artifacts in the server (30 s after start,
+ * then every 10 min); a cold read of real logs held the event loop up to 3.7 s per project.
+ * → a function to await in a long loop: gives the loop back every `sliceMs`.
+ */
+export function breather(sliceMs = 30) {
+  let since = Date.now();
+  return async () => {
+    if (Date.now() - since < sliceMs) return;
+    await new Promise(r => setImmediate(r));
+    since = Date.now();
+  };
+}
 export const MAX_ENTRIES = 600;                // remembered per project (most recent kept)
 export const MAX_ITEMS = 300;                  // served per request
 export const DIR_MAX_FILES = 60;               // deliverables listed per cited folder (direct children only)
@@ -265,7 +279,9 @@ export function createArtifactIndex({ logsDir, buildsDir, projectsOf, roots = AL
     if (!ls && start > 0) text = text.slice(text.indexOf('\n') + 1);   // cut line at the head
     const nl = text.lastIndexOf('\n');
     let turn = ls?.turn || null;
+    const breathe = breather();
     for (const line of (nl >= 0 ? text.slice(0, nl) : '').split('\n')) {
+      await breathe();
       if (!line || !INTERESTING(line)) continue;
       let ev;
       try { ev = JSON.parse(line); } catch { continue; }
@@ -349,7 +365,9 @@ export function createArtifactIndex({ logsDir, buildsDir, projectsOf, roots = AL
     for (const it of await buildsItems(project.name)) put(it);
     const folders = [...st.entries.values()].filter(r => r.type === 'dir').slice(-DIR_MAX_FOLDERS);
     for (const ref of folders) for (const it of await dirItems(ref)) put(it);
-    for (const ref of st.entries.values()) {
+    const breathe = breather();
+    for (const ref of [...st.entries.values()]) {
+      await breathe();   // fileItem stats each cited file synchronously
       if (ref.type === 'dir') continue;
       if (ref.type === 'link') put({ id: idOf(ref.key), kind: 'link', name: linkName(ref.url), url: ref.url, date: ref.seenAt, origin: ref.origin });
       else { const it = fileItem(ref); if (it) put(it); }

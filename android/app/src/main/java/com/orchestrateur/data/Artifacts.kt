@@ -48,6 +48,8 @@ data class ArtifactsView(
     val sites: List<ProjectSite>,
     val sitesScan: String? = null,
     val sitesError: String? = null,
+    /** Server 0.192.0: this musician's folder on the fleet's documents site (rendered pages). */
+    val docSite: String? = null,
 )
 
 /** Where a link takes the phone: the URL to open, or why it cannot be opened from here. */
@@ -110,7 +112,8 @@ object Artifacts {
                 state = e.s("state") ?: "unknown",
             )
         }
-        return ArtifactsView(items, counts, j.i("total") ?: items.size, sites, j.s("sitesScan"), j.s("sitesError"))
+        return ArtifactsView(items, counts, j.i("total") ?: items.size, sites, j.s("sitesScan"), j.s("sitesError"),
+            j.s("docSite")?.takeIf { it.startsWith("http://") || it.startsWith("https://") })
     }
 
     /** Items of one kind (null = all); never reorders (the server sorts by date). */

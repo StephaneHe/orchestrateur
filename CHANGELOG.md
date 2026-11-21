@@ -11,6 +11,34 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.192.0] - 2026-11-20
+
+User requests (2026-11-20): « Tu viens de me donner accès à un fichier index.html et je peux l'ouvrir quand je click dessus. A part que je ne peux l'ouvrir que comme fichier texte. Il faut, quand c'est ce genre de fichier, me le servir en http, ou le montrer en html. Il faut que je puisse le parcrourir et naviguer s'il contient des liens. » (an `index.html` of mockups cited by the chef opened as plain text only), then « Pour les fichiers index.html et compagnies, peut-être que l'orchestrateur peut avoir un serveur web, donc le répertoire racine à servir contiendrait des liens symboliques (ou équivalent windows) dans un répertoire spécifique par musicien. Ainsi il y a un serveur pour tous les musiciens, et chaque musicien peut facilement exposer ses docs. Toutes les documentations, écritures, ... sauf code (équivalent des artefacts en fait) doivent apparaitre ici ».
+
+### Added
+
+- (server) The fleet's documents web server (`scripts/doc-site.mjs`): ONE http server of the orchestrator process, on its own port (`config.json` → `docSite.port`, default **7790**; `docSite.enabled: false` turns it off; `ORCH_DOC_PORT` for the tests), hence another origin than the dashboard. Its root `docs-site/` (gitignored) holds one folder per musician made of directory JUNCTIONS (no admin rights needed) to that project's documents folders: `docs/`, `builds/<project>/`, every folder holding a deliverable cited by its turns (artifacts index), every folder of a cited HTML page (linked on demand). Never the project's root, never a folder of code, tests, dependencies or tooling, never sensitive data. Links refreshed 30 s after start, then every 10 min; a musician gone from the fleet loses its folder; a junction is only ever unlinked, never deleted recursively (its target is never touched).
+- (server) Served: HTML pages RENDERED with their relative resources (CSS, scripts, images, fonts, other pages) so links work; a folder serves its `index.html`, else a listing of its documents (pages, Markdown, text, PDF, office files, images, videos, sounds, APK; never css / js / json, never code); `?liste` forces the listing; the root lists the musicians. Untrusted content: every HTML page has `Content-Security-Policy: sandbox` without `allow-same-origin` (opaque origin), `connect-src 'none'`, `form-action 'none'`, resources only from the site; listings and other files are sandboxed without scripts; `Referrer-Policy: no-referrer`, nosniff; read-only (GET / HEAD); only the types of `SERVED_TYPES`, never executed on the server; byte ranges for videos; the dashboard's network guard (loopback + Tailscale); every path goes through OUR junctions only, a junction planted by hand is refused, then `file-access.mjs` (secrets, `..`, links below the target, 8.3 names) and the code-folder rule.
+- (server) `GET /api/identify`: the `file` block of a cited HTML page carries `view`, its address on the documents site, built per request on the host the client used (127.0.0.1 or the Tailscale address). `GET /api/doc-site` (site address and each musician's folder; `?go=1` redirects there), `docSite` in `GET /api/project/:name/artifacts`.
+- (server) Dashboard: the identifier overlay of an HTML page shows « Ouvrir la page » (new tab, rendered and browsable); « Texte brut » keeps the text viewer. Menu ⋮ « Documents des musiciens (site) »; « Artefacts » tab: « 📚 Site des documents de <musicien> ».
+- (android) 1.15.0: « Ouvrir la page » opens the rendered page in the phone's browser (only an address on the orchestrator's host); « 📚 Site des documents » in the « Artefacts » tab.
+
+### Fixed
+
+- (tests) Browser check `models-reco`: its cleanup (routing file removed, page reloaded, back to the thread) now runs in `finally`; a KO there left the Models view and its routing file behind and made `api-keys-view` fail in cascade. Its « compte rendu » wait is a 25 s ceiling instead of 8 s (13 KO « pas de compte rendu » on a loaded machine since 2026-10-21).
+- (server) `kg.mjs` read any unreadable `model-routing.json` (not only a missing one) as an empty file: a read racing another process's atomic rename made the memory switches look off (browser KO `kg-tab-mobile` « kg.mode = off » right after its fixture turned the mode on), and a write after such a read would have dropped every model choice of the file. Now only a missing file is new; other errors are retried, then reported, and nothing is written.
+- (tests) `regression.mjs`, HTTP stage: a read (GET / HEAD) of the test instance that fails at the connection level (« fetch failed ») is retried twice, and the network cause is now written in the KO detail. On 2026-11-21 `pipeline-limits` was KO « fetch failed » while the instance was alive and never received the request (same pair of checks as the targeted run cut by the Windows Update reboot of 2026-11-20 23:29 UTC); a dead instance still fails.
+- (tests) HTTP check `pipeline-catalog`: it read the musician's last `result` as soon as `run.json` said « done », before the run's own result line was written, and so judged the PREVIOUS turn's text (KO « synthèse sans source : ✓ omega — pipeline Développement léger terminé », 10 times since 2026-10-26). It now waits for a result written after its own dispatch.
+- (server) A refused attachment (413, partial file up to 500 MB) was removed by ONE silent `fs.unlink`: when Windows still held the just-closed file (antivirus, indexer), it stayed for good (two `.mkv` of 406 and 270 MB found in old test instances; HTTP KO `attach-mkv-500` « fichiers refusés laissés sur le disque », 10 times since 2026-10-22). Now `unlinkRetry` (`scripts/atomic-file.mjs`, asynchronous, retries on EPERM / EBUSY / EACCES for 60 s, a final failure logged). Root cause of the slowness: the upload ignored backpressure, so on a slow disk up to 500 MB piled up in memory and were written in one giant write that the refusal had to wait for (the partial file was still growing 20 s after the 413). The request is now paused until the file catches up.
+- (server) The documents site's sweep lists every project's artifacts inside the server; a cold read of the real fleet logs held the event loop up to 3.7 s per project (70 s for 43 projects, measured read-only on the production logs). `artifacts.mjs` now gives the loop back every 30 ms (`breather`) while reading a log and checking cited files: worst block 162 ms, whole sweep 8 s.
+- (tests) Browser check `models-reco`: its page reloads wait for the DOM only (`.brand` is awaited next), 60 s at most; the dashboard's full « load » exceeded 30 s on a loaded instance.
+- (tests) Browser check `reply-below`: it now targets its own bubble by its text; a chef message arriving live meanwhile added a second bubble and the strict locator found two « répondre » buttons.
+
+### Notes
+
+- A document at the very root of a project (README.md…) is not on the site: the root folder is never linked (it would expose the code).
+- Server restart needed (documents site, routes); the dashboard client is read from disk.
+
 ## [0.191.1] - 2026-11-20
 
 Reported by a Python project (2026-11-20) while delivering its management site (declared in `.orchestrateur/pipeline.json`, `operations.services`, `restartOnDelivery`): « l'orchestrateur ne sait pas lire le numéro de version d'un projet Python comme celui-ci, donc il ne voit jamais de nouvelle version ». User context: the site must stay served up to date.
@@ -9221,6 +9249,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.192.0]: ./
 [0.191.1]: ./
 [0.191.0]: ./
 [0.190.0]: ./

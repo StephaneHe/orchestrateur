@@ -220,6 +220,25 @@ async function check(stage, id, name, fn) {
 }
 function assert(c, msg) { if (!c) throw new Error(msg); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// 0.192.0: the HTTP checks of the test instance. A bare « fetch failed » made checks KO while the
+// instance was alive and never logged the request (2026-11-21, pipeline-limits; same pair as the
+// run cut by the reboot). A read (GET / HEAD) failing at the connection level is retried twice; a
+// dead instance still fails. The network cause is always in the message.
+const nativeFetch = globalThis.fetch;
+async function checkFetch(url, init = {}) {
+  const method = String(init.method || 'GET').toUpperCase();
+  const retries = method === 'GET' || method === 'HEAD' ? 2 : 0;
+  for (let attempt = 0; ; attempt++) {
+    try { return await nativeFetch(url, init); } catch (e) {
+      if (e?.name === 'AbortError' || e?.name === 'TimeoutError') throw e;
+      const cause = e?.cause?.code || e?.cause?.message || '';
+      if (attempt < retries) { await sleep(250 * (attempt + 1)); continue; }
+      throw new Error(`${e?.message || e}${cause ? ` (${cause})` : ''} — ${method} ${String(url).replace(/[?&]token=[^&]*/, '')}${attempt ? `, ${attempt + 1} essais` : ''}`);
+    }
+  }
+}
+globalThis.fetch = checkFetch;
 async function until(fn, timeoutMs, stepMs = 300) {
   const deadline = Date.now() + timeoutMs;
   let last;
@@ -1570,12 +1589,15 @@ async function apiChecks(sb) {
     fs.writeFileSync(routingFile, JSON.stringify({ version: 2, assignments: { 'routage.classifier': { provider: 'anthropic', model: 'claude-haiku-5-5' } }, history: [], enforcement: { projects: ['omega'], pipelines: ENGINE_PIPELINES } }));
     const h0 = g('rev-parse', 'HEAD').stdout.trim();
     let before = new Set((await runsOf()).map(x => x.run));
+    const logAt = readLog('omega').length;
     // Recherche chosen explicitly: a server-launched dispatch cannot be given a scripted model answer.
     const r = await post('/api/dispatch', { project: 'omega', prompt: '/recherche fais un état de l\'art comparatif des bibliothèques de tests et donne les sources' });
     assert(r.status === 202, `dispatch : ${r.status}`);
     const rech = await waitNewRun(before, 150_000);
     assert(rech?.pipeline === 'recherche' && rech.status === 'done' && rech.steps.filter(s => s.status === 'ok').length === 5, `Recherche : ${JSON.stringify(rech && { p: rech.pipeline, s: rech.status, st: rech.steps.map(x => `${x.id}:${x.status}:${x.why || ''}`) })}`);
-    const res = readLog('omega').filter(e => e.type === 'result').pop();
+    // 0.192.0: run.json says « done » before the turn's result line reaches the musician's log;
+    // reading the last result at once could return the PREVIOUS turn's one (KO « synthèse sans source »).
+    const res = await until(async () => readLog('omega').slice(logAt).filter(e => e.type === 'result').pop() || null, 20_000);
     assert(/https?:\/\//.test(res?.result || ''), `synthèse sans source : ${String(res?.result || '').slice(0, 300)}`);
     const h1 = g('rev-parse', 'HEAD').stdout.trim();
     assert(h1 === h0, `commit inattendu : ${g('log', '--format=%h %s', `${h0}..${h1}`).stdout.trim().slice(0, 400)}`);

@@ -64,7 +64,12 @@ fun FileBlock(file: IdFile, onOpen: (FileAction) -> Unit) {
         modifier = Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
     val clipboard = LocalClipboardManager.current
     val action = runCatching { FileOpen.action(file, env.api.baseUrl(), env.api.token()) }.getOrNull()
+    val page = runCatching { FileOpen.pageUrl(file, env.api.baseUrl()) }.getOrNull()
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // An HTML page: rendered by the browser, links included (server 0.192.0).
+        if (page != null) PillButton("Ouvrir la page") {
+            runCatching { uri.openUri(page) }.onFailure { env.toast("Aucun navigateur pour ouvrir cette page") }
+        }
         if (action != null) PillButton(FileOpen.openLabel(file)) {
             // Other types: Android chooses the app (the browser downloads it, a viewer opens it).
             if (action is FileAction.Download) runCatching { uri.openUri(action.url) }.onFailure { env.toast("Aucune app pour ouvrir ce fichier") }

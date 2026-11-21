@@ -29,6 +29,24 @@ export function renameRetry(from, to, { totalMs = 10_000 } = {}) {
   }
 }
 
+/**
+ * Asynchronous unlink with bounded retries on the transient Windows sharing errors (a file just
+ * closed is often still open in the antivirus or the indexer). A missing file counts as removed.
+ * Never blocks the event loop (a server's caller). → true removed, false given up (error passed
+ * to `onGiveUp`). `unlink` is injectable for the tests.
+ */
+export function unlinkRetry(file, { totalMs = 60_000, onGiveUp = () => {}, unlink = fs.unlink } = {}) {
+  const end = Date.now() + totalMs;
+  return new Promise((resolve) => {
+    const attempt = (n) => unlink(file, (e) => {
+      if (!e || e.code === 'ENOENT') return resolve(true);
+      if (!RENAME_RETRY_CODES.has(e.code) || Date.now() >= end) { onGiveUp(e); return resolve(false); }
+      setTimeout(() => attempt(n + 1), Math.min(100 * 2 ** n, 5_000));
+    });
+    attempt(0);
+  });
+}
+
 /** Writes `data` to `file` through `file.tmp` + renameRetry. */
 export function writeFileAtomic(file, data, tmp = `${file}.tmp`) {
   fs.writeFileSync(tmp, data);

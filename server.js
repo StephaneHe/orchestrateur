@@ -91,7 +91,7 @@ import { createRecommendations } from './scripts/model-reco.mjs';
 import { TODO_FILE, parseTodo, sortTodo, countTodo, rejectItem } from './scripts/todo-core.mjs';
 import { withListLock } from './scripts/todo-capture.mjs';
 import { cleanQueueIds, reorderQueue, cleanQueueText, editQueueEntry } from './scripts/queue-order.mjs';
-import { writeFileAtomic } from './scripts/atomic-file.mjs';
+import { writeFileAtomic, unlinkRetry } from './scripts/atomic-file.mjs';
 import { createNotesStore, NOTES_FILE, ITEM_ID_RE, NOTE_MAX } from './scripts/todo-notes.mjs';
 import { createOrderStore, ORDER_FILE, applyOrder, cleanOrder } from './scripts/todo-order.mjs';
 import { readGitGraph, GIT_N_DEFAULT, GIT_N_MAX } from './scripts/git-graph-core.mjs';
@@ -99,6 +99,7 @@ import { releaseList, lastRelease } from './scripts/release-notes.mjs';
 import { listRequests, buildRequest, TASK_STATES } from './scripts/request-map.mjs';
 import { resolveId, idVocabulary } from './scripts/id-resolve.mjs';
 import { accessFile, splitLine, MEDIA_TYPES } from './scripts/file-access.mjs';
+import { createDocSite, DEFAULT_DOC_PORT, isHtmlFile } from './scripts/doc-site.mjs';
 import { createArtifactIndex } from './scripts/artifacts.mjs';
 import { createSiteIndex } from './scripts/project-sites.mjs';
 import { mountGatewayRoutes } from './scripts/responses-gateway.mjs';
@@ -3306,13 +3307,20 @@ app.get('/api/identify', async (req, res) => {
   const kind = typeof req.query.kind === 'string' ? req.query.kind.slice(0, 20) : '';
   const project = typeof req.query.project === 'string' && (config.projects || []).some(p => p?.name === req.query.project) ? req.query.project : null;
   const key = `${kind}\u0000${project}\u0000${id}`;
+  // 0.192.0: an HTML page of a project also opens RENDERED on the documents site, at the
+  // host the client used (127.0.0.1 or the Tailscale address): computed per request.
+  const withView = (body) => {
+    const f = body?.file;
+    const view = f?.status === 'ok' && isHtmlFile(f.path) ? docSite.urlOf(f.path, req.hostname) : null;
+    return view ? { ...body, file: { ...f, view } } : body;
+  };
   const hit = identifyCache.get(key);
-  if (hit && Date.now() - hit.at < IDENTIFY_TTL_MS) return res.json(hit.body);
+  if (hit && Date.now() - hit.at < IDENTIFY_TTL_MS) return res.json(withView(hit.body));
   try {
     const body = await resolveId(id, kind, idContext(project));
     if (identifyCache.size > 500) identifyCache.clear();
     identifyCache.set(key, { at: Date.now(), body });
-    res.json(body);
+    res.json(withView(body));
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -4374,6 +4382,37 @@ let siteIndexCache = null;
 const siteIndex = {
   list: (name) => (siteIndexCache ??= createSiteIndex({ logsDir: LOGS_DIR, stateDir: path.join(LOGS_DIR, 'artifacts-sites'), projectsOf: () => config.projects || [] })).list(name),
 };
+// 0.192.0: the fleet's documents web server (scripts/doc-site.mjs): its own port (another
+// origin than the dashboard), docs-site/<project>/ made of junctions to each project's
+// documents folders (docs/, builds/<p>, folders of its cited deliverables), never code.
+let docSiteCache = null;
+const docSite = new Proxy({}, { get: (_t, k) => {
+  docSiteCache ??= createDocSite({
+    root: __dirname, buildsDir: BUILDS_DIR, projectsOf: () => config.projects || [],
+    isAllowed: (addr) => networkGuard.isAllowed(addr),
+    foldersOf: async (p) => {
+      const l = await artifactIndex.list(p.name);
+      return [...new Set((l?.items || []).filter(it => it.path && it.kind !== 'link').map(it => path.win32.dirname(it.path)))];
+    },
+    log: (m) => { console.log(m); debugLog(m); },
+  });
+  const v = docSiteCache[k];
+  return typeof v === 'function' ? v.bind(docSiteCache) : v;
+} });
+const docSitePort = () => {
+  const env = process.env.ORCH_DOC_PORT;
+  if (env !== undefined && env !== '') return Number(env);
+  return Number(config.docSite?.port) || DEFAULT_DOC_PORT;
+};
+app.get('/api/doc-site', (req, res) => {
+  const port = docSite.port;
+  const projects = (config.projects || []).map(p => ({ name: p.name, url: docSite.projectUrl(p.name, req.hostname) })).filter(p => p.url);
+  // ?go=1: the menu link of the dashboard (a plain link, no script, never blocked as a popup).
+  if (req.query.go === '1') return port ? res.redirect(302, `http://${req.hostname.includes(':') ? `[${req.hostname}]` : req.hostname}:${port}/`)
+    : res.status(503).type('text/plain').send('site des documents coupé (port indisponible ou docSite.enabled = false)');
+  res.set('Cache-Control', 'no-store').json({ ok: !!port, port: port || null,
+    url: port ? `http://${req.hostname.includes(':') ? `[${req.hostname}]` : req.hostname}:${port}/` : null, projects });
+});
 const ARTIFACT_INLINE_TYPES = { pdf: 'application/pdf', text: 'text/plain; charset=utf-8' };
 app.get('/api/project/:name/artifacts', async (req, res) => {
   try {
@@ -4382,7 +4421,8 @@ app.get('/api/project/:name/artifacts', async (req, res) => {
     let sites = { sites: [], historyScan: null };
     try { sites = (await siteIndex.list(String(req.params.name || ''))) || sites; }
     catch (e) { sites = { sites: [], historyScan: null, error: `adresses illisibles : ${e.message}` }; }
-    res.set('Cache-Control', 'no-store').json({ ...l, sites: sites.sites, sitesScan: sites.historyScan, sitesError: sites.error || null });
+    res.set('Cache-Control', 'no-store').json({ ...l, sites: sites.sites, sitesScan: sites.historyScan, sitesError: sites.error || null,
+      docSite: docSite.projectUrl(String(req.params.name || ''), req.hostname) });
   } catch (e) {
     res.status(500).json({ error: `artefacts illisibles : ${e.message}` });
   }
@@ -6952,8 +6992,10 @@ app.post('/api/attach/image', (req, res) => {
   function abort(statusCode, message) {
     if (aborted) return;
     aborted = true;
-    // Unlink once the fd is closed: on Windows an open file cannot be removed.
-    out.once('close', () => fs.unlink(filePath, () => {}));
+    // Unlink once the fd is closed: on Windows an open file cannot be removed. Retried (0.192.0):
+    // a single silent unlink left refused partial files of up to 500 MB for good (antivirus or
+    // indexer still holding the just-closed file).
+    out.once('close', () => unlinkRetry(filePath, { onGiveUp: (e) => debugLog(`[attach] fichier refusé non supprimé : ${filename} (${e.code || e.message})`) }));
     out.destroy();
     if (!res.headersSent) {
       if (statusCode === 413) res.set('Connection', 'close');
@@ -6969,7 +7011,9 @@ app.post('/api/attach/image', (req, res) => {
       res.on('finish', () => req.destroy());
       req.pause();
     } else if (!aborted) {
-      out.write(chunk);
+      // Backpressure (0.192.0): without it a slow disk let up to 500 MB pile up in memory, then
+      // one giant write that a refusal had to wait for before the partial file could be removed.
+      if (!out.write(chunk)) { req.pause(); out.once('drain', () => { if (!aborted) req.resume(); }); }
     }
   });
   req.on('end',   () => { if (!aborted) out.end(); });
@@ -7532,6 +7576,17 @@ httpServer.on('clientError', (err, socket) => {
 });
 
 httpServer.listen(PORT, '0.0.0.0', onListening);
+
+// 0.192.0: documents site, on its own port. Port taken ⇒ logged, site off, the dashboard runs.
+if (config.docSite?.enabled !== false) {
+  docSite.listen(docSitePort()).then((p) => {
+    if (!p) return;
+    console.log(`[doc-site] documents des musiciens : http://127.0.0.1:${p}/`);
+    const sweep = () => docSite.syncAll().catch(e => debugLog(`[doc-site] ${e.message}`));
+    setTimeout(sweep, Number(process.env.ORCH_DOC_SYNC_DELAY_MS) || 30_000).unref();
+    setInterval(sweep, Number(process.env.ORCH_DOC_SYNC_MS) || 10 * 60 * 1000).unref();
+  });
+}
 
 function onListening() {
   _listenAttempts = 0;

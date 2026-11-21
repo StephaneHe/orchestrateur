@@ -1786,7 +1786,10 @@
     const chips = ARTIFACT_KINDS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) =>
       `<button type="button" class="da-filter${st.filter === k ? " is-on" : ""}" data-art-filter="${k}" aria-pressed="${st.filter === k}">${esc(label)} ${k === "all" ? items.length : counts[k]}</button>`).join("");
     const shown = st.filter === "all" ? items : items.filter(i => i.kind === st.filter);
-    pane.innerHTML = sitesHtml(st.data) + `<div class="dj-note">ce que ${esc(name)} a produit pour vous (liens, APK, images, vidéos, sons, documents) — jamais de code source ni de secret</div>` +
+    // 0.192.0: the musician's folder on the documents site (rendered pages, browsable).
+    const docs = st.data.docSite && /^https?:\/\//.test(st.data.docSite)
+      ? `<div class="da-docsite"><a class="da-docsite-link" href="${esc(st.data.docSite)}" target="_blank" rel="noopener noreferrer">📚 Site des documents de ${esc(name)}</a> <span class="dj-note">pages rendues et navigables, docs, maquettes, PDF</span></div>` : "";
+    pane.innerHTML = sitesHtml(st.data) + docs + `<div class="dj-note">ce que ${esc(name)} a produit pour vous (liens, APK, images, vidéos, sons, documents) — jamais de code source ni de secret</div>` +
       (items.length ? `<div class="da-filters" role="group" aria-label="Filtrer par type">${chips}</div><ul class="da-list">${shown.map(it => artifactRowHtml(it, name)).join("")}</ul>`
         : `<div class="dj-note">aucun artefact trouvé dans les derniers tours de ce musicien</div>`) +
       (st.data.total > items.length ? `<div class="dj-note">${st.data.total - items.length} plus anciens non affichés</div>` : "");

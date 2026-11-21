@@ -136,10 +136,20 @@ export function readKgSettings(root) {
     extractSince: k?.extractSince || null, cutoff: k?.cutoff || null };
 }
 
+// Only a MISSING file is a new one. Any other read or parse error (Windows: a read racing another
+// process's atomic rename) is retried, then thrown: read as « empty », it made a switch look off
+// and the next write would have dropped every model choice of the file.
 function readRouting(file) {
-  let j = {};
-  try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* new */ }
-  return j && typeof j === 'object' ? j : {};
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return j && typeof j === 'object' ? j : {};
+    } catch (e) {
+      if (e.code === 'ENOENT') return {};
+      if (attempt >= 4) throw new Error(`model-routing.json illisible (${e.code || e.message}) : rien n’est écrit`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+    }
+  }
 }
 function writeRouting(file, j, entry) {
   j.history = Array.isArray(j.history) ? j.history : [];

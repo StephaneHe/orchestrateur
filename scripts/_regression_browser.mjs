@@ -1823,17 +1823,19 @@ export async function browserChecks(sb, t) {
         App.renderChat();
       });
       try {
-        const sel = '#cv-scroll .cv-bubble.is-conductor';
-        assert(await until(async () => (await pg.locator(`${sel} .cv-reply-btn`).count()) === 1, 5000), 'bouton « répondre » absent');
-        if (await pg.locator(`${sel} .cv-actions .cv-reply-btn`).count() === 0) NA('« répondre » encore dans l’en-tête dans cet état du code');
-        assert(await pg.locator(`${sel} .cv-byline .cv-reply-btn`).count() === 0, '« répondre » encore dans l’en-tête');
-        const body = await pg.locator(`${sel} .cv-body`).boundingBox();
-        const btn = await pg.locator(`${sel} .cv-reply-btn`).boundingBox();
+        // 0.192.0: the bubble of THIS check, by its text — a chef message arriving live meanwhile
+        // added a second bubble and the strict locator found 2 buttons (KO 2026-11-16, 2026-11-21).
+        const bub = pg.locator('#cv-scroll .cv-bubble.is-conductor').filter({ hasText: 'pour la recette « répondre »' });
+        assert(await until(async () => (await bub.locator('.cv-reply-btn').count()) === 1, 5000), 'bouton « répondre » absent');
+        if (await bub.locator('.cv-actions .cv-reply-btn').count() === 0) NA('« répondre » encore dans l’en-tête dans cet état du code');
+        assert(await bub.locator('.cv-byline .cv-reply-btn').count() === 0, '« répondre » encore dans l’en-tête');
+        const body = await bub.locator('.cv-body').boundingBox();
+        const btn = await bub.locator('.cv-reply-btn').boundingBox();
         assert(body && btn && btn.y >= body.y + body.height - 0.5, `« répondre » pas sous le message (bouton y=${btn && Math.round(btn.y)}, fin du texte ${body && Math.round(body.y + body.height)})`);
-        const op = await pg.locator(`${sel} .cv-reply-btn`).evaluate(el => getComputedStyle(el).opacity);
+        const op = await bub.locator('.cv-reply-btn').evaluate(el => getComputedStyle(el).opacity);
         assert(Number(op) === 1, `« répondre » masqué hors survol (opacité ${op})`);
         if (tag === 'mobile') assert(btn.height >= 44, `cible tactile de ${btn.height} px`);
-        await pg.locator(`${sel} .cv-reply-btn`).focus();
+        await bub.locator('.cv-reply-btn').focus();
         await pg.keyboard.press('Enter');
         assert(await until(async () => pg.evaluate(() => !!App.composer.replyingTo), 3000), 'Entrée sur « répondre » ne prépare pas la citation');
         return `${tag} : sous le texte (${Math.round(btn.y - body.y - body.height)} px), visible, clavier OK`;
@@ -2695,12 +2697,17 @@ export async function browserChecks(sb, t) {
       if (!(await hasModels(page))) NA('vue absente de cet état du code');
       const routingPath = path.join(sb.root, 'model-routing.json');
       fs.rmSync(routingPath, { force: true });
+      // 0.192.0: cleanup in `finally` — a KO here used to leave model-routing.json and the open
+      // Models view behind, and the next check (api-keys-view) failed in cascade.
+      try {
       // Avant d'ouvrir : un choix de l'utilisateur et un choix sur un model retiré.
       fs.writeFileSync(routingPath, JSON.stringify({ version: 2, updatedAt: '2026-10-01T00:00:00Z', history: [], assignments: {
         'dev.concevoir': { provider: 'openai', model: 'gpt-6-astra', at: '2026-10-01T00:00:00Z' },
         'maintenance.dette': { provider: 'openai', model: 'gpt-5.5', at: '2026-10-01T00:00:00Z' },
       } }));
-      await page.reload();
+      // The DOM is enough (.brand is awaited next): the full « load » of the dashboard exceeded
+      // 30 s on a loaded instance (KO « page.reload: Timeout 30000ms exceeded », 2026-11-21).
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 });
       await page.locator('.brand').waitFor();
       await setHash(page, '#/models');
       assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
@@ -2765,17 +2772,21 @@ export async function browserChecks(sb, t) {
       assert(JSON.stringify((await api('/api/model-routing')).assignments) === JSON.stringify(before), 'Annuler a modifié des choix');
       await page.click('#models .mr-reco-empty');
       await page.locator('#models .mr-reco-box .mr-reco-ok-btn:not([disabled])').click();
-      assert(await until(async () => /case\(s\) vide\(s\) remplie\(s\)/.test(await page.textContent('#models .mr-reco-wrap').catch(() => '')), 8000), 'pas de compte rendu');
+      // Ceiling, not a delay: applying to every empty slot rewrites the routing file and reloads
+      // the catalog; 8 s was exceeded on a loaded machine (13 KO « pas de compte rendu » since 2026-10-21).
+      assert(await until(async () => /case\(s\) vide\(s\) remplie\(s\)/.test(await page.textContent('#models .mr-reco-wrap').catch(() => '')), 25_000), 'pas de compte rendu');
       const after = (await api('/api/model-routing?history=500'));
       for (const [k, a] of Object.entries(before)) assert(after.assignments[k]?.model === a.model, `case déjà choisie modifiée : ${k}`);
       assert(after.assignments['dev.comprendre']?.model === 'claude-opus-5-5' && after.assignments['routage.lire']?.model === 'claude-haiku-5-5', 'cases vides non remplies');
       assert(!after.assignments['dev.comprendre.codebase'], 'variante qui hérite déjà remplie inutilement');
       assert(after.history.some(h => /cases vides/.test(h.by || '')) && after.history.some(h => h.task === 'dev.concevoir' && /suggestion du rapport/.test(h.by || '')), 'historique sans les suggestions');
       await shot(page, 'models-reco');
-      fs.rmSync(routingPath, { force: true });
-      await page.reload();
-      await page.locator('.brand').waitFor();
-      await setHash(page, '#/');
+      } finally {
+        fs.rmSync(routingPath, { force: true });
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+        await page.locator('.brand').waitFor().catch(() => {});
+        await setHash(page, '#/').catch(() => {});
+      }
     });
     await check(B, 'api-keys-view', 'Clés API dans la page Models : NVIDIA et OpenRouter, état, champ masqué ; Enregistrer → « configurée », valeur jamais affichée ni gardée dans la page, groupe OpenRouter dégrisé pour le jugement ; Supprimer → « absente »', async () => {
       if (!(await hasModels(page))) NA('vue absente de cet état du code');
@@ -3165,6 +3176,62 @@ export async function browserChecks(sb, t) {
       const url = await bubble.locator('a[href="https://exemple.test/page"]').evaluate((a) => ({ target: a.target, rel: a.rel, idref: a.classList.contains('idref'), around: a.parentElement.textContent }));
       assert(url.target === '_blank' && /noopener/.test(url.rel) && !url.idref && !/\[\[/.test(url.around), `URL : ${JSON.stringify(url)}`);
       return 'Markdown sans script, texte échappé, image, téléchargement, absent, non autorisé, URL directe';
+    });
+    // 0.192.0, user request (2026-11-20): « Il faut, quand c'est ce genre de fichier, me le
+    // servir en http, ou le montrer en html. Il faut que je puisse le parcrourir et naviguer
+    // s'il contient des liens. »
+    await check(B, 'html-page-view', 'Page HTML d’un projet : « Ouvrir la page » la rend sur le site des documents (son propre port, CSS et image relatives), ses liens naviguent, origine opaque sans accès à l’API ni au stockage du tableau de bord ; « Texte brut » reste ; dossier listé sans ressources de page', async () => {
+      if (!fs.existsSync(path.join(sb.root, 'scripts', 'doc-site.mjs'))) NA('site des documents absent de cet état du code');
+      const dir = path.join(sb.root, 'projects', 'alpha', 'docs', 'maquettes-nav');
+      fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css"><h1 id="t">Maquettes fictives</h1>' +
+        '<img id="cap" src="capture.png" alt=""><a id="go" href="pages/ecran.html">écran</a>' +
+        '<script>window.__probe = {origin: window.origin}; try { localStorage.getItem("x"); window.__probe.storage = "lu"; } catch (e) { window.__probe.storage = "refusé"; }' +
+        `fetch(${JSON.stringify(sb.url + '/api/version')}).then(() => { window.__probe.api = "lu"; }, () => { window.__probe.api = "refusé"; });</script>`);
+      fs.writeFileSync(path.join(dir, 'style.css'), '#t { color: rgb(1, 2, 3); }');
+      fs.writeFileSync(path.join(dir, 'capture.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+      fs.writeFileSync(path.join(dir, 'pages', 'ecran.html'), '<!doctype html><h2 id="e">Écran 2</h2><a id="back" href="../index.html">retour</a>');
+      const text = `HTMLVIEW [[fichier:${path.join(dir, 'index.html')}]]`;
+      appendLog('chef', [
+        { type: 'user_prompt', text: 'Recette page HTML' },
+        { type: 'system', subtype: 'init', model: 'claude-opus-5-5' },
+        { type: 'assistant', message: { content: [{ type: 'text', text }] } },
+        { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1000, duration_api_ms: 800, result: text },
+      ]);
+      await tp.goto(`${sb.url}/?token=${sb.token}`);
+      await tp.locator('.brand').waitFor();
+      const bubble = tp.locator('#cv-scroll .cv-bubble.is-conductor', { hasText: 'HTMLVIEW' }).last();
+      assert(await until(async () => (await bubble.count()) > 0, 10_000), 'bulle absente');
+      const ref = bubble.locator('a.idref[data-idref$="index.html"]').first();
+      assert(await until(async () => (await ref.count()) > 0, 5000), 'lien vers la page absent du fil');
+      await ref.click();
+      const pageBtn = tp.locator('#idref-overlay a.idov-page');
+      assert(await until(async () => (await pageBtn.count()) > 0, 5000), '« Ouvrir la page » absent');
+      const href = await pageBtn.getAttribute('href');
+      const dash = new URL(sb.url);
+      const site = new URL(href);
+      assert(site.hostname === dash.hostname && site.port !== dash.port && site.pathname === '/alpha/docs/maquettes-nav/index.html' && !/token/.test(href), `adresse de la page : ${href}`);
+      assert((await tp.locator('#idref-overlay [data-file-open="text"]').textContent()) === 'Texte brut', '« Texte brut » absent');
+      const [page] = await Promise.all([tp.context().waitForEvent('page'), pageBtn.click()]);
+      try {
+        await page.waitForLoadState('load');
+        assert(await until(async () => page.evaluate(() => window.__probe && window.__probe.api), 5000), 'script de la page non exécuté');
+        const st = await page.evaluate(() => ({ h1: document.getElementById('t')?.textContent, color: getComputedStyle(document.getElementById('t')).color,
+          img: document.getElementById('cap').naturalWidth, probe: window.__probe }));
+        assert(st.h1 === 'Maquettes fictives' && st.color === 'rgb(1, 2, 3)' && st.img === 1, `page non rendue : ${JSON.stringify(st)}`);
+        assert(st.probe.origin === 'null' && st.probe.storage === 'refusé' && st.probe.api === 'refusé', `la page n’est pas isolée : ${JSON.stringify(st.probe)}`);
+        await shot(page, 'html-page-view');
+        await page.click('#go');
+        await page.waitForSelector('#e');
+        assert(/\/pages\/ecran\.html$/.test(page.url()), `lien non suivi : ${page.url()}`);
+        await page.click('#back');
+        await page.waitForSelector('#t');
+        // The musician's folder on the documents site: documents listed, never page resources.
+        await page.goto(`${site.origin}/alpha/docs/maquettes-nav/?liste`);
+        const names = await page.locator('li a').allTextContents();
+        assert(names.some(n => /index.html/.test(n)) && names.some(n => /capture.png/.test(n)) && !names.some(n => /style.css/.test(n)), `liste : ${names.join(' | ')}`);
+      } finally { await page.close(); await tp.keyboard.press('Escape'); }
+      return 'page rendue sur le site des documents (CSS, image), liens suivis aller-retour, origine opaque : ni stockage ni API du tableau de bord ; liste sans css';
     });
     await check(B, 'tts-settings', 'Lecture audio : réglages (voix, vitesse), lecture automatique d\'une nouvelle réponse, désactivation à chaud', async () => {
       if (!(await tp.evaluate(() => !!window.Tts))) NA('lecture audio absente de cet état du code');

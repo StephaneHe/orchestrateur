@@ -153,6 +153,15 @@ private fun SitesBlock(v: ArtifactsView) {
     val uri = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
     val env = LocalEnv.current
+    // 0.192.0: the musician's documents, rendered and browsable, on the fleet's documents site.
+    v.docSite?.let { url ->
+        Box10 {
+            PillButton("📚 Site des documents", color = Palette.Accent) {
+                runCatching { uri.openUri(url) }.onFailure { env.toast("Aucun navigateur pour ouvrir ce lien") }
+            }
+            Text("pages rendues et navigables, docs, maquettes, PDF", color = Palette.Fg3, fontSize = 10.sp)
+        }
+    }
     if (v.sites.isEmpty() && v.sitesError == null) {
         if (v.sitesScan != null && v.sitesScan != "fait") Text("Recherche des adresses du projet : ${v.sitesScan}…", color = Palette.Fg3, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
         return
