@@ -36,6 +36,25 @@ const HERE = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(HERE), '..');
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+// The "suite" body. With ORCH_TEST_PEER, the run stays inside the lock until the peer has
+// started too (or RENDEZVOUS_MS passed): an "they run together" check no longer depends on
+// both processes starting within 900 ms, which failed under the load of a full regression
+// (starts 5.7 s apart). A lock that wrongly serialises still fails: the peer starts after.
+const RENDEZVOUS_MS = 30000;
+function holdSuite(logFile, who) {
+  fs.appendFileSync(logFile, `start ${who} ${Date.now()}\n`);
+  const peer = process.env.ORCH_TEST_PEER;
+  if (peer) {
+    const until = Date.now() + RENDEZVOUS_MS;
+    const peerStarted = () => { try { return fs.readFileSync(logFile, 'utf8').split('\n').some(l => l.startsWith(`start ${peer} `)); } catch { return false; } };
+    while (!peerStarted() && Date.now() < until) sleepSync(50);
+    sleepSync(300);
+  } else {
+    sleepSync(900);
+  }
+  fs.appendFileSync(logFile, `end ${who} ${Date.now()}\n`);
+}
+
 // --- worker mode: one suite run, as a separate process -----------------------
 if (process.argv[2] === 'worker') {
   const [, , , dir, project, who, tree, full, maxFull, logFile] = process.argv;
@@ -45,9 +64,7 @@ if (process.argv[2] === 'worker') {
     dir, project, who, tree, full: full === '1', maxFull: Number(maxFull), pollMs: 20,
     onWait: (text) => waits.push(text),
   }, () => {
-    fs.appendFileSync(logFile, `start ${who} ${Date.now()}\n`);
-    sleepSync(900);
-    fs.appendFileSync(logFile, `end ${who} ${Date.now()}\n`);
+    holdSuite(logFile, who);
     return { ok: true, who };
   });
   process.stdout.write(JSON.stringify({ who, reused: !!out.reused, result: out.result, waits }));
@@ -60,9 +77,7 @@ if (process.argv[2] === 'lrun') {
   const L = await import(pathToFileURL(path.join(ROOT, 'scripts', 'suite-lock.mjs')).href);
   const waits = [];
   L.lockedSuiteRun({ root: ROOT, cwd, who, full: full === '1', onWait: (t) => waits.push(t) }, () => {
-    fs.appendFileSync(logFile, `start ${who} ${Date.now()}\n`);
-    sleepSync(900);
-    fs.appendFileSync(logFile, `end ${who} ${Date.now()}\n`);
+    holdSuite(logFile, who);
     return { ok: true };
   });
   process.stdout.write(JSON.stringify({ who, waits }));
@@ -72,9 +87,9 @@ if (process.argv[2] === 'lrun') {
 let pass = 0, fail = 0;
 const ok = (c, l, d) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗'} ${l}${!c && d ? `\n      ${String(d).slice(0, 900)}` : ''}`); };
 
-function worker(dir, logFile, { project, who, tree, full = 1, maxFull = 1 }) {
+function worker(dir, logFile, { project, who, tree, full = 1, maxFull = 1, peer = null }) {
   return new Promise((resolve) => {
-    const c = spawn(process.execPath, [HERE, 'worker', dir, project, who, tree, String(full), String(maxFull), logFile], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv() });
+    const c = spawn(process.execPath, [HERE, 'worker', dir, project, who, tree, String(full), String(maxFull), logFile], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv(peer ? { ORCH_TEST_PEER: peer } : {}) });
     let o = '', e = '';
     c.stdout.on('data', d => { o += d; }); c.stderr.on('data', d => { e += d; });
     c.on('close', code => { let json = null; try { json = JSON.parse(o); } catch { /* reported below */ } resolve({ code, json, err: e }); });
@@ -91,7 +106,12 @@ function intervals(logFile) {
   return m;
 }
 // A parent regression run exports ORCH_SUITE_LOCK_HELD to its suites: the workers must not inherit it.
-const cleanEnv = (extra = {}) => { const e = { ...process.env, ...extra }; if (!('ORCH_SUITE_LOCK_HELD' in extra)) delete e.ORCH_SUITE_LOCK_HELD; return e; };
+const cleanEnv = (extra = {}) => {
+  const e = { ...process.env, ...extra };
+  if (!('ORCH_SUITE_LOCK_HELD' in extra)) delete e.ORCH_SUITE_LOCK_HELD;
+  if (!('ORCH_TEST_PEER' in extra)) delete e.ORCH_TEST_PEER;
+  return e;
+};
 function lrun(lockDir, cwd, logFile, who, full = 1, extra = {}) {
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [HERE, 'lrun', cwd, who, String(full), logFile], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: cleanEnv({ ORCH_SUITE_LOCK_DIR: lockDir, ...extra }) });
@@ -140,16 +160,16 @@ console.log('2. limite globale des suites complètes');
 
   const dir2 = tmp(), log2 = path.join(dir2, 'log.txt');
   await Promise.all([
-    worker(dir2, log2, { project: 'alpha', who: 'pa', tree: 'A', full: 1 }),
-    worker(dir2, log2, { project: 'beta', who: 'pb', tree: 'B', full: 0 }),
+    worker(dir2, log2, { project: 'alpha', who: 'pa', tree: 'A', full: 1, peer: 'pb' }),
+    worker(dir2, log2, { project: 'beta', who: 'pb', tree: 'B', full: 0, peer: 'pa' }),
   ]);
   const iv2 = intervals(log2);
   ok(overlap(iv2.pa, iv2.pb), 'un test ciblé n’est pas soumis à la limite globale', JSON.stringify(iv2));
 
   const dir3 = tmp(), log3 = path.join(dir3, 'log.txt');
   await Promise.all([
-    worker(dir3, log3, { project: 'alpha', who: 'pa', tree: 'A', maxFull: 2 }),
-    worker(dir3, log3, { project: 'beta', who: 'pb', tree: 'B', maxFull: 2 }),
+    worker(dir3, log3, { project: 'alpha', who: 'pa', tree: 'A', maxFull: 2, peer: 'pb' }),
+    worker(dir3, log3, { project: 'beta', who: 'pb', tree: 'B', maxFull: 2, peer: 'pa' }),
   ]);
   const iv3 = intervals(log3);
   ok(overlap(iv3.pa, iv3.pb), 'suiteMax = 2 : deux projets tournent ensemble', JSON.stringify(iv3));
@@ -188,7 +208,7 @@ console.log('3. verrou réel : couloirs d’un projet, projets différents, ORCH
   // ORCH_SUITE_LOCK_HELD: same project = nothing to take; another project = own project lock only, no second global slot
   const log3 = path.join(lockDir, 'held.txt');
   const key = L.projectKey(repo);
-  await Promise.all([lrun(lockDir, repo, log3, 'h1', 1, { ORCH_SUITE_LOCK_HELD: key }), lrun(lockDir, repo, log3, 'h2', 1, { ORCH_SUITE_LOCK_HELD: key })]);
+  await Promise.all([lrun(lockDir, repo, log3, 'h1', 1, { ORCH_SUITE_LOCK_HELD: key, ORCH_TEST_PEER: 'h2' }), lrun(lockDir, repo, log3, 'h2', 1, { ORCH_SUITE_LOCK_HELD: key, ORCH_TEST_PEER: 'h1' })]);
   const iv3 = intervals(log3);
   ok(overlap(iv3.h1, iv3.h2), 'ORCH_SUITE_LOCK_HELD du même projet : aucun verrou repris (le parent le tient)', JSON.stringify(iv3));
   const log4 = path.join(lockDir, 'held-other.txt');

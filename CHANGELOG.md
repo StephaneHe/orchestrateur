@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.192.1] - 2026-11-21
+
+Incident: the full non-regression run during the user's inactivity was red on commit f85a058 (`suite:_test_suite_lock.mjs`, « suiteMax = 2 : deux projets tournent ensemble »).
+
+### Fixed
+
+- (server) `_test_suite_lock.mjs`: the checks that expect two suite runs to overlap (targeted run exempt from the global cap, `suiteMax = 2`, `ORCH_SUITE_LOCK_HELD` of the same project) no longer depend on both worker processes starting within 900 ms. Under the load of a full regression the two workers started 5.7 s apart, so a correct lock was reported as serialising. Each run now waits inside the lock until its peer has started (`ORCH_TEST_PEER`, 30 s at most): a lock that wrongly serialises still fails, the peer starting only after. The suite-lock code itself was not at fault and is unchanged.
+
 ## [0.192.0] - 2026-11-20
 
 User requests (2026-11-20): « Tu viens de me donner accès à un fichier index.html et je peux l'ouvrir quand je click dessus. A part que je ne peux l'ouvrir que comme fichier texte. Il faut, quand c'est ce genre de fichier, me le servir en http, ou le montrer en html. Il faut que je puisse le parcrourir et naviguer s'il contient des liens. » (an `index.html` of mockups cited by the chef opened as plain text only), then « Pour les fichiers index.html et compagnies, peut-être que l'orchestrateur peut avoir un serveur web, donc le répertoire racine à servir contiendrait des liens symboliques (ou équivalent windows) dans un répertoire spécifique par musicien. Ainsi il y a un serveur pour tous les musiciens, et chaque musicien peut facilement exposer ses docs. Toutes les documentations, écritures, ... sauf code (équivalent des artefacts en fait) doivent apparaitre ici ».
@@ -9249,6 +9257,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.192.1]: ./
 [0.192.0]: ./
 [0.191.1]: ./
 [0.191.0]: ./
