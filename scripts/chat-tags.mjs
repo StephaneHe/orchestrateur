@@ -288,12 +288,19 @@ export function requestTurnTasks(logsDir, { sinceMs = 0, cache = new Map(), cond
   const dir = path.join(logsDir, 'requests');
   const from = new Date(Math.max(0, sinceMs - 86_400_000)).toISOString().slice(0, 10).replace(/-/g, '');
   const byTurn = new Map();
-  let names = [];
-  try { names = fs.readdirSync(dir); } catch { return byTurn; }
-  for (const f of names) {
-    const m = REQ_FILE_RE.exec(f);
+  // 0.193.0: finished requests move to archive/<YYYY-MM>/ after a day; the months
+  // that can hold requests on or after `from` are read too (the open dir first).
+  const files = [];
+  try { for (const f of fs.readdirSync(dir)) files.push(path.join(dir, f)); } catch { return byTurn; }
+  const fromMonth = `${from.slice(0, 4)}-${from.slice(4, 6)}`;
+  try {
+    for (const month of fs.readdirSync(path.join(dir, 'archive')).filter(x => /^\d{4}-\d{2}$/.test(x) && x >= fromMonth).sort()) {
+      try { for (const f of fs.readdirSync(path.join(dir, 'archive', month))) files.push(path.join(dir, 'archive', month, f)); } catch { /* unreadable month */ }
+    }
+  } catch { /* no archive yet */ }
+  for (const file of files) {
+    const m = REQ_FILE_RE.exec(path.basename(file));
     if (!m || m[1] < from) continue;
-    const file = path.join(dir, f);
     let st; try { st = fs.statSync(file); } catch { continue; }
     let hit = cache.get(file);
     if (!hit || hit.mtimeMs !== st.mtimeMs) {

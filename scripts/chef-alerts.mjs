@@ -172,6 +172,7 @@ function regressionHandling({ project, launcherProject, after, busy }) {
  * the user by the chef, run awaited by the chef (its callback wakes it), the
  * chef's own Routage, a user decision (pauseFamily).
  */
+const pauseRunCache = new Map(); // run.json path → { mtimeMs, size, s } (mutable cache confined to this module)
 export function pauseAlerts({ runsDir, since, conductor, now = Date.now() }) {
   const out = [];
   const sinceT = ts(since);
@@ -181,7 +182,10 @@ export function pauseAlerts({ runsDir, since, conductor, now = Date.now() }) {
     const f = path.join(runsDir, n, 'run.json');
     let st; try { st = fs.statSync(f); } catch { continue; }
     if (st.mtimeMs < sinceT) continue;
-    const s = readJson(f);
+    // 0.193.0: parsed again only when it changed.
+    let c = pauseRunCache.get(f);
+    if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) { c = { mtimeMs: st.mtimeMs, size: st.size, s: readJson(f) }; pauseRunCache.set(f, c); }
+    const s = c.s;
     if (!s || s.status !== 'paused' || !s.project || s.project === conductor) continue;
     const d = s.diagnosis || {};
     const at = ts(d.at) || st.mtimeMs;

@@ -18,6 +18,12 @@
 // sweep reconciles. Nothing reads the registry to decide a turn: removing it
 // changes nothing else. The only effects are the explicit commands below.
 //
+// 0.193.0: what no longer interests the chef leaves the registry by the code —
+// machine-opened turns closed at their end (closeSystemRequest), idle requests
+// and stuck tasks closed by the sweep (autoClose, reopened by `retry`), finished
+// requests archived after 24 h (archive/<YYYY-MM>/), one recap a day for the
+// chef (dailyRecap). The server runs reconcile() in scripts/sweep-worker.mjs.
+//
 //   node scripts/requests.mjs list [--all] | show <id>[#n]
 //     | answer <id> "<texte>" | close <id> [--note "…"]
 //     | retry <id> | retry <id>#<n>
@@ -50,6 +56,29 @@ export const ACK_TIMEOUT_MS = 2 * 60_000;
 /** A non-terminal request silent for 2 h is reported by the sweep. */
 export const STALE_MS = 2 * 3600_000;
 
+// 0.193.0 — user request (2026-11-22): « Commences par nettoyer ce qui n'a pas
+// lieu d'être lu à chaque fois par le chef. Puis détermine un process pour que
+// ce qui n'est plus interessant pour le chef soit sortie » and « rend le système
+// plus intelligent pour qu'il ne soit plus pollué » (registry of 1 956 requests,
+// 258 open, the 60 s sweep blocking the server for minutes).
+/** An open request with no activity for 24 h that waits for no living musician is closed by the sweep. */
+export const AUTO_CLOSE_MS = 24 * 3600_000;
+/** A task « en_cours » whose musician has had no living turn nor queue entry for it for 6 h is closed. */
+export const STUCK_TASK_MS = 6 * 3600_000;
+/** A finished request leaves the registry's directory 24 h after its last change. */
+export const ARCHIVE_AFTER_MS = 24 * 3600_000;
+export const ARCHIVE_DIR = 'archive';
+/** States that wait for nothing a living musician will produce (auto-close candidates). */
+export const IDLE_STATES = new Set(['à_traiter', 'garée', 'attend_utilisateur']);
+/**
+ * Kinds of chef turns opened by the machine, not by the user (wake-up, relayed
+ * question, alert or notice of the server, a musician's report): they are not
+ * requests to follow — closed as soon as their turn ends.
+ */
+export const SYSTEM_KINDS = new Set(['wake', 'question', 'notification']);
+/** Time one reconcile pass may spend (the rest waits for the next pass, same frequency). */
+export const PASS_TIME_MS = 5_000;
+
 /**
  * Every non-terminal state has an exit by chat, by command and by button, or
  * an awaited event with a deadline (§3.4, checked by _test_requests_registry).
@@ -69,6 +98,13 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 const nowIso = (now = Date.now()) => new Date(now).toISOString();
 export const dirOf = (logsDir) => path.join(logsDir, REQUESTS_DIR);
 export const fileOf = (logsDir, id) => path.join(dirOf(logsDir), `${id}.json`);
+/** Archive of a finished request: logs/requests/archive/<YYYY-MM of its id>/<id>.json. */
+export const archiveFileOf = (logsDir, id) => path.join(dirOf(logsDir), ARCHIVE_DIR, `${String(id).slice(2, 6)}-${String(id).slice(6, 8)}`, `${id}.json`);
+/** Where request `id` lives now (open / recent first, then the archive), or null. */
+function locate(logsDir, id) {
+  for (const f of [fileOf(logsDir, id), archiveFileOf(logsDir, id)]) if (fs.existsSync(f)) return f;
+  return null;
+}
 
 export function newRequestId(now = Date.now()) {
   return `r-${new Date(now).toISOString().replace(/[-:.]/g, '').slice(0, 15)}-${crypto.randomBytes(3).toString('hex')}`;
@@ -95,35 +131,83 @@ function withLock(logsDir, id, fn) {
   try { return fn(); } finally { try { fs.rmSync(lock, { force: true }); } catch {} }
 }
 
-export function readRequest(logsDir, id) { return REQUEST_RE.test(String(id)) ? readJson(fileOf(logsDir, id)) : null; }
+export function readRequest(logsDir, id) {
+  if (!REQUEST_RE.test(String(id))) return null;
+  const f = locate(logsDir, id);
+  return f ? readJson(f) : null;
+}
 // The server sweeps every minute and requests accumulate: a file is parsed
-// again only when its mtime or size changed.
-const parsed = new Map();
+// again only when its mtime or size changed. Only the registry's own directory
+// is listed: the open requests and the recently finished ones — the archive is
+// never read here (0.193.0).
+const parsed = new Map(); // mutable cache confined to this module (one per process / worker)
 export function listRequests(logsDir) {
   let names = [];
   try { names = fs.readdirSync(dirOf(logsDir)).filter(f => /^r-.*\.json$/.test(f)); } catch { return []; }
   const out = [];
+  const present = new Set();
   for (const f of names) {
     const file = path.join(dirOf(logsDir), f);
+    present.add(file);
     let st; try { st = fs.statSync(file); } catch { continue; }
     const c = parsed.get(file);
     let r = c && c.mtimeMs === st.mtimeMs && c.size === st.size ? c.r : null;
     if (!r) { r = readJson(file); if (r) parsed.set(file, { mtimeMs: st.mtimeMs, size: st.size, r }); }
     if (r && REQUEST_RE.test(r.id)) out.push(structuredClone(r));
   }
+  for (const k of parsed.keys()) if (path.dirname(k) === dirOf(logsDir) && !present.has(k)) parsed.delete(k);
   return out.sort((a, b) => a.createdAt < b.createdAt ? -1 : 1);
 }
 
-/** Read-modify-write of one request under its lock; `fn` mutates or returns a new object. */
+/** Open requests only, the most recent first, at most `limit` (what the chef reads). */
+export function openRequests(logsDir, { limit = 15 } = {}) {
+  const open = listRequests(logsDir).filter(r => !TERMINAL.has(r.state)).reverse();
+  return { list: open.slice(0, limit), total: open.length };
+}
+
+/**
+ * Read-modify-write of one request under its lock; `fn` mutates or returns a new
+ * object. An archived request that the change reopens goes back to the registry's
+ * directory; one that stays finished stays in the archive.
+ */
 export function updateRequest(logsDir, id, fn, { now = Date.now() } = {}) {
   return withLock(logsDir, id, () => {
-    const r = readRequest(logsDir, id);
+    const where = locate(logsDir, id);
+    const r = where ? readJson(where) : null;
     if (!r) throw new Error(`demande inconnue : ${id}`);
     const out = fn(r) || r;
     out.updatedAt = nowIso(now);
-    writeFileAtomic(fileOf(logsDir, id), JSON.stringify(out, null, 2));
+    const archived = where !== fileOf(logsDir, id);
+    const target = archived && TERMINAL.has(out.state) ? where : fileOf(logsDir, id);
+    writeFileAtomic(target, JSON.stringify(out, null, 2));
+    if (archived && target !== where) { try { fs.rmSync(where, { force: true }); } catch {} }
     return out;
   });
+}
+
+/**
+ * Moves every request finished for `afterMs` to the archive (0.193.0): the
+ * registry's directory keeps only what is open or recent, so each sweep and each
+ * chef turn lists a few dozen files instead of thousands. Returns the ids moved.
+ */
+export function archiveFinished(logsDir, { now = Date.now(), afterMs = ARCHIVE_AFTER_MS, deadline = Infinity } = {}) {
+  const moved = [];
+  for (const r of listRequests(logsDir)) {
+    if (Date.now() > deadline) break;
+    if (!TERMINAL.has(r.state) || now - Date.parse(r.updatedAt || r.createdAt) < afterMs) continue;
+    try {
+      withLock(logsDir, r.id, () => {
+        const src = fileOf(logsDir, r.id);
+        const cur = readJson(src);
+        if (!cur || !TERMINAL.has(cur.state)) return;
+        const dst = archiveFileOf(logsDir, r.id);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.renameSync(src, dst);
+        moved.push(r.id);
+      });
+    } catch { /* busy or unreadable: next pass */ }
+  }
+  return moved;
 }
 
 function setState(r, to, why, by = 'code', now = Date.now()) {
@@ -206,7 +290,30 @@ export function finishTurn(logsDir, id, { turn, result = null, code = 0, infra =
     else if (o.end === 'parked') r.parked = { cause: o.cause, until: o.until || null, detail: o.detail, at: nowIso(now) };
     if (o.end !== 'question' && r.question && !r.question.answeredAt) r.question.answeredAt = nowIso(now);
     setState(r, deriveState(r), o.end === 'parked' ? `tour ${t.turn} : ${o.cause}` : `tour ${t.turn} : ${o.end}`, 'code', now);
+    closeSystemRequest(r, now);
   }, { now });
+}
+
+/**
+ * A chef turn opened by the machine (wake-up, relayed question, alert, notice of
+ * the server, a musician's report) is not a request to follow (0.193.0): once its
+ * turn has ended, the request is closed — `terminée`, or `abandonnée` when the
+ * turn failed — whatever it launched or asked. Its tasks stay recorded (a second
+ * launch of the same task id is still refused) but are no longer followed by the
+ * sweep; the musicians' results reach the chef by their own callbacks. Mutates `r`.
+ */
+export function closeSystemRequest(r, now = Date.now()) {
+  if (!SYSTEM_KINDS.has(r.kind) || TERMINAL.has(r.state)) return false;
+  const last = r.turns[r.turns.length - 1];
+  if (!last || !last.end) return false;
+  const failed = last.end.end === 'parked';
+  const why = `message système (${r.kind}) : pas suivi au-delà de son tour`;
+  if (r.question && !r.question.answeredAt) r.question.answeredAt = nowIso(now);
+  r.systemClosed = { at: nowIso(now), kind: r.kind, turnEnd: last.end.end };
+  // A failed turn stays retryable: `retry <id>` reopens it (parked) and relaunches it.
+  if (failed) r.autoClosed = { at: nowIso(now), from: 'garée', why };
+  setState(r, failed ? 'abandonnée' : 'terminée', why, 'code', now);
+  return true;
 }
 
 /** Registers a task (a dispatch launched from the chef turn, or by a command). */
@@ -362,6 +469,7 @@ const pidAlive = (pid) => { if (!Number.isFinite(pid) || pid <= 0) return false;
 /** The chef turn's own result line in its log (non-phantom), or null. */
 export function turnResult(logFile, turn, offset = null) {
   const text = Number.isFinite(offset) ? (() => { try { const size = fs.statSync(logFile).size; const fd = fs.openSync(logFile, 'r'); const from = Math.max(Math.min(offset, size), size - 8 * 1024 * 1024); const buf = Buffer.alloc(size - from); fs.readSync(fd, buf, 0, buf.length, from); fs.closeSync(fd); return buf.toString('utf8'); } catch { return ''; } })() : tail(logFile, 8 * 1024 * 1024);
+  if (sweepBudget) sweepBudget.left -= Buffer.byteLength(text); // charged to the pass (0.193.0)
   let res = null;
   for (const l of text.split('\n')) {
     if (!l.includes(turn) || !l.includes('"result"')) continue;
@@ -407,6 +515,7 @@ function offsetAtTime(file, iso) {
       const start = Math.max(0, pos - OFFSET_BLOCK);
       const block = Buffer.alloc(pos - start);
       fs.readSync(fd, block, 0, block.length, start);
+      if (sweepBudget) sweepBudget.left -= block.length; // charged to the pass (0.193.0)
       const data = Buffer.concat([block, carry]);
       // Without the file start, the first line may be cut: keep it for the next block.
       const firstNl = start > 0 ? data.indexOf(10) : -1;
@@ -537,17 +646,114 @@ export function reconcile(opts) {
   if (own) sweepBudget = { left: sweepBudgetBytes() };
   try { return reconcileSweep(opts); } finally { if (own) sweepBudget = null; }
 }
-function reconcileSweep({ root, logsDir = path.join(root, 'logs'), now = Date.now(), launch = launchTaskProcess, dryRun = false, staleMs = STALE_MS, alive = pidAlive }) {
-  const out = { changed: [], launched: [], stale: [] };
+
+const pidFileAlive = (file, alive) => {
+  try { const pid = Number(String(fs.readFileSync(file, 'utf8')).trim().split(/\s+/)[0]); return alive(pid); } catch { return false; }
+};
+/** A living turn of `project`: its main pid file or one of its lanes' pid files names a living process. */
+export function musicianLive(logsDir, project, alive = pidAlive) {
+  if (pidFileAlive(path.join(logsDir, `${project}.pid`), alive)) return true;
+  try { for (const f of fs.readdirSync(path.join(logsDir, 'lanes', project))) if (/^\d+\.pid$/.test(f) && pidFileAlive(path.join(logsDir, 'lanes', project, f), alive)) return true; } catch {}
+  return false;
+}
+function queuedTaskId(logsDir, project, tid) {
+  const q = readJson(path.join(logsDir, 'queue', `${project}.json`));
+  const entries = Array.isArray(q) ? q : Array.isArray(q?.queue) ? q.queue : Array.isArray(q?.entries) ? q.entries : [];
+  return entries.some(e => e?.taskId === tid);
+}
+const lastTaskActivity = (t) => Math.max(...[t.ack?.at, t.launchedAt, t.releasedAt, t.history?.at(-1)?.at].map(x => Date.parse(x || '') || 0));
+
+/**
+ * What no longer interests the chef leaves the registry (0.193.0), by the code:
+ *   - a task `en_cours` (not waiting on a pause or a question) whose musician has
+ *     had no living turn and no queue entry for it for STUCK_TASK_MS ⇒ `annulée`,
+ *     marked `autoClosed` (relaunched by `retry <id>#n`);
+ *   - a request with no activity for AUTO_CLOSE_MS, in a state that waits for no
+ *     living musician (IDLE_STATES, or `suivie` whose live tasks all wait on a
+ *     pause / question) ⇒ `abandonnée`, marked `autoClosed` with the state it left
+ *     (reopened by `retry <id>`).
+ * Mutates `r`; returns the closings, for the daily recap.
+ */
+function autoClose(r, { logsDir, now, alive, liveOf }) {
+  const closed = [];
+  for (const t of r.tasks) {
+    if (t.state !== 'en_cours' || t.waiting || now - lastTaskActivity(t) < STUCK_TASK_MS) continue;
+    const tid = taskIdOf(r.id, t.n, t.attempt || 1);
+    if (liveOf(t.projet) || queuedTaskId(logsDir, t.projet, tid)) continue;
+    const why = `close d’office : en cours depuis ${Math.round((now - lastTaskActivity(t)) / 3600_000)} h sans tour vivant ni entrée de file pour elle chez ${t.projet}`;
+    t.autoClosed = { at: nowIso(now), from: t.state, why };
+    setTaskState(t, 'annulée', why, now);
+    closed.push({ id: tid, projet: t.projet, titre: t.titre || null, why });
+  }
+  if (closed.length) setState(r, deriveState(r), 'tâche figée close d’office', 'balayage', now);
+  if (TERMINAL.has(r.state)) return closed;
+  const quiet = now - Date.parse(r.lastActivityAt || r.updatedAt || r.createdAt);
+  const live = r.tasks.filter(t => !TASK_TERMINAL.has(t.state));
+  const waitsOnly = r.state === 'suivie' && live.length && live.every(t => t.state === 'en_cours' && t.waiting);
+  if (quiet < AUTO_CLOSE_MS || !(IDLE_STATES.has(r.state) || waitsOnly)) return closed;
+  if (live.some(t => ['lancée', 'en_file', 'en_attente_de'].includes(t.state) || (t.state === 'en_cours' && liveOf(t.projet)))) return closed;
+  const why = `close d’office : ${r.state}, aucune activité depuis ${Math.round(quiet / 3600_000)} h et rien n’attend un musicien vivant — rouvrir : node scripts/requests.mjs retry ${r.id}`;
+  r.autoClosed = { at: nowIso(now), from: r.state, why };
+  closed.push({ id: r.id, from: r.state, head: String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 80), why });
+  setState(r, 'abandonnée', why, 'balayage', now);
+  return closed;
+}
+
+/** Reopens a request closed by the code (autoClosed): back to the state it left. Mutates `x`. */
+function reopen(x, by, now) {
+  const from = x.autoClosed.from;
+  (x.reopened ||= []).push({ at: nowIso(now), by, closed: x.autoClosed });
+  delete x.autoClosed; delete x.systemClosed;
+  x.history.push({ at: nowIso(now), from: x.state, to: from, by, why: 'rouverte' });
+  x.state = from;
+  x.lastActivityAt = nowIso(now);
+}
+
+export const autoClosedLog = (logsDir) => path.join(dirOf(logsDir), 'auto-closed.ndjson');
+export const recapFile = (logsDir) => path.join(dirOf(logsDir), 'recap.json');
+
+/**
+ * The daily recap for the chef (0.193.0): ONE message per day listing what the
+ * code closed since the previous recap — never one ticket per request. Returns
+ * { text, count } and records the day, or null (already sent today, or nothing).
+ */
+export function dailyRecap(logsDir, { now = Date.now() } = {}) {
+  const day = nowIso(now).slice(0, 10);
+  const st = readJson(recapFile(logsDir)) || {};
+  if (st.day === day) return null;
+  const since = st.at || '';
+  let lines = [];
+  try { lines = fs.readFileSync(autoClosedLog(logsDir), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e && e.at > since); } catch {}
+  if (!lines.length) return null;
+  const reqs = lines.filter(e => !e.id.includes('#')), tasks = lines.filter(e => e.id.includes('#'));
+  const text = `[RÉCAP REGISTRE] ${reqs.length} demande(s) et ${tasks.length} tâche(s) closes d’office depuis le dernier récapitulatif (aucune activité, rien n’attendait un musicien vivant). Aucune action requise ; pour en rouvrir une : node scripts/requests.mjs retry <id>.\n\n` +
+    [...reqs.slice(0, 30).map(e => `- ${e.id} (${e.from}) « ${e.head || ''} »`), ...tasks.slice(0, 30).map(e => `- ${e.id} (${e.projet}) ${e.titre ? `« ${e.titre} »` : ''}`)].join('\n') +
+    (reqs.length + tasks.length > 60 ? `\n… et ${reqs.length + tasks.length - 60} autre(s) : ${autoClosedLog(logsDir)}` : '');
+  try { fs.mkdirSync(dirOf(logsDir), { recursive: true }); writeFileAtomic(recapFile(logsDir), JSON.stringify({ day, at: nowIso(now), count: lines.length })); } catch { return null; }
+  return { text, count: lines.length };
+}
+
+// Requests left over by a pass that ran out of time are taken first by the next one.
+let resumeFrom = null; // module-level cursor, confined to this process / worker
+function reconcileSweep({ root, logsDir = path.join(root, 'logs'), now = Date.now(), launch = launchTaskProcess, dryRun = false, staleMs = STALE_MS, alive = pidAlive, timeMs = PASS_TIME_MS, archive = true }) {
+  const out = { changed: [], launched: [], stale: [], autoClosed: [], archived: [], deferred: 0 };
+  const deadline = Date.now() + timeMs;
   let pendingNow = null;
-  for (const r0 of listRequests(logsDir)) {
-    if (TERMINAL.has(r0.state)) continue;
+  const liveCache = new Map();
+  const liveOf = (p) => { if (!liveCache.has(p)) liveCache.set(p, musicianLive(logsDir, p, alive)); return liveCache.get(p); };
+  const open = listRequests(logsDir).filter(r => !TERMINAL.has(r.state));
+  const at = resumeFrom ? open.findIndex(r => r.id >= resumeFrom) : -1;
+  const ordered = at > 0 ? [...open.slice(at), ...open.slice(0, at)] : open;
+  resumeFrom = null;
+  for (let i = 0; i < ordered.length; i++) {
+    const r0 = ordered[i];
+    if (Date.now() > deadline) { out.deferred = ordered.length - i; resumeFrom = r0.id; break; }
     const toLaunch = [];
     const before = JSON.stringify(r0);
     const apply = (r) => {
       // 1. chef turn
       const last = r.turns[r.turns.length - 1];
-      if (last && !last.end && !alive(last.pid)) {
+      if (last && !last.end && !alive(last.pid) && !budgetSpent()) {
         const result = last.log ? turnResult(last.log, last.turn, last.offset) : null;
         const code = result && !result.is_error ? 0 : 1;
         const o = turnOutcome({ result, code, infra: infraFailure({ code, log: { result } }) });
@@ -560,18 +766,28 @@ function reconcileSweep({ root, logsDir = path.join(root, 'logs'), now = Date.no
         delete r.awaitingTurn;
         r.parked = { cause: 'exit', detail: 'le tour du chef relancé n’a pas démarré', at: nowIso(now) };
       }
-      // 2. tasks
+      // 2. a machine-opened turn is not followed beyond its end
+      if (closeSystemRequest(r, now)) return;
+      // 3. tasks
       for (const t of r.tasks) followTask(r, t, { logsDir, now, alive, toLaunch, pending: () => (pendingNow ||= readPending(logsDir)) });
       setState(r, deriveState(r), 'réconciliation', 'balayage', now);
-      // 3. silent too long
+      // 4. what no longer interests the chef leaves the registry
+      closings = autoClose(r, { logsDir, now, alive, liveOf });
+      // 5. silent too long
       if (!TERMINAL.has(r.state) && now - Date.parse(r.lastActivityAt || r.updatedAt) >= staleMs && !r.staleNotifiedAt) { r.staleNotifiedAt = nowIso(now); out.stale.push(r.id); }
     };
-    if (dryRun) { const copy = JSON.parse(before); apply(copy); if (JSON.stringify(copy) !== before) out.changed.push(r0.id); out.launched.push(...toLaunch.map(t => ({ id: taskIdOf(r0.id, t.n, t.attempt || 1), dryRun: true }))); continue; }
+    let closings = [];
+    if (dryRun) { const copy = JSON.parse(before); apply(copy); if (JSON.stringify(copy) !== before) out.changed.push(r0.id); out.launched.push(...toLaunch.map(t => ({ id: taskIdOf(r0.id, t.n, t.attempt || 1), dryRun: true }))); out.autoClosed.push(...closings); continue; }
     let after = null;
-    try { after = updateRequest(logsDir, r0.id, (r) => { apply(r); }, { now }); } catch { continue; }
+    try { after = updateRequest(logsDir, r0.id, (r) => { closings = []; apply(r); }, { now }); } catch { continue; }
     if (JSON.stringify({ ...after, updatedAt: r0.updatedAt }) !== before) out.changed.push(r0.id);
+    if (closings.length) {
+      out.autoClosed.push(...closings);
+      try { fs.appendFileSync(autoClosedLog(logsDir), closings.map(c => JSON.stringify({ at: nowIso(now), ...c })).join('\n') + '\n'); } catch {}
+    }
     for (const t of toLaunch) out.launched.push({ id: taskIdOf(r0.id, t.n, t.attempt || 1), ...launch(root, after, after.tasks.find(x => x.n === t.n)) });
   }
+  if (archive && !dryRun && Date.now() <= deadline) out.archived = archiveFinished(logsDir, { now, deadline });
   return out;
 }
 
@@ -639,17 +855,26 @@ export function cmdRetry({ root, logsDir, id, by = 'utilisateur', now = Date.now
   if (p) {
     const t = findTask(r, id);
     if (!t) return refuse(64, `tâche inconnue : ${id}`);
-    if (t.state !== 'à_traiter') return refuse(2, `${r.id}#${t.n} n’est pas à traiter (état ${t.state}) : rien à relancer`);
-    return relaunchTask({ root, logsDir, r, n: t.n, by, now, launch: launchTask, why: 'relance de l’opération existante' });
+    const closedTask = t.state === 'annulée' && t.autoClosed;
+    if (t.state !== 'à_traiter' && !closedTask) return refuse(2, `${r.id}#${t.n} n’est pas à traiter (état ${t.state}) : rien à relancer`);
+    return relaunchTask({ root, logsDir, r, n: t.n, by, now, launch: launchTask, why: closedTask ? 'relance d’une tâche close d’office' : 'relance de l’opération existante' });
   }
-  if (r.state !== 'garée') return refuse(2, `${id} n’est pas garée (état ${r.state})`);
-  const u = updateRequest(logsDir, id, (x) => { x.retries = (x.retries || 0) + 1; delete x.parked; x.awaitingTurn = nowIso(now); setState(x, 'reçue', 'relance demandée', by, now); }, { now });
+  // A request closed by the code (0.193.0) is reopened in the state it left;
+  // a parked one is then relaunched as before.
+  if (r.autoClosed && TERMINAL.has(r.state) && r.autoClosed.from !== 'garée') {
+    const u = updateRequest(logsDir, r.id, (x) => { reopen(x, by, now); }, { now });
+    return { ok: true, code: 0, text: `${r.id} rouverte → ${u.state}`, request: u };
+  }
+  if (r.state !== 'garée' && !(r.autoClosed && r.autoClosed.from === 'garée')) return refuse(2, `${id} n’est pas garée (état ${r.state})`);
+  const u = updateRequest(logsDir, r.id, (x) => { if (x.autoClosed) reopen(x, by, now); x.retries = (x.retries || 0) + 1; delete x.parked; x.awaitingTurn = nowIso(now); setState(x, 'reçue', 'relance demandée', by, now); }, { now });
   const l = launchChef(root, u, u.text);
   return { ok: true, code: 0, text: `${id} relancée (tour du chef, pid ${l.pid ?? '?'})`, request: u };
 }
 function relaunchTask({ root, logsDir, r, n, by, now, launch, why, change = {} }) {
   const u = updateRequest(logsDir, r.id, (x) => {
+    if (x.autoClosed && TERMINAL.has(x.state)) reopen(x, by, now);
     const t = x.tasks.find(y => y.n === n);
+    if (t.autoClosed) { (t.reopened ||= []).push(t.autoClosed); delete t.autoClosed; }
     t.attempt = (t.attempt || 1) + 1;
     if (change.projet) t.projet = change.projet;
     t.launch = { ...(t.launch || {}), ...(change.launch || {}) };
@@ -800,7 +1025,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (cmd === 'recheck') print(cmdRecheck({ logsDir: LOGS, id, by }));
   if (cmd === 'reconcile') {
     const r = reconcile({ root: ROOT, logsDir: LOGS, dryRun: argv.includes('--dry-run') });
-    console.log(`changées : ${r.changed.join(', ') || 'aucune'} ; lancées : ${r.launched.map(l => l.id).join(', ') || 'aucune'} ; silencieuses depuis 2 h : ${r.stale.join(', ') || 'aucune'}`);
+    console.log(`changées : ${r.changed.join(', ') || 'aucune'} ; lancées : ${r.launched.map(l => l.id).join(', ') || 'aucune'} ; silencieuses depuis 2 h : ${r.stale.join(', ') || 'aucune'} ; closes d’office : ${r.autoClosed.map(c => c.id).join(', ') || 'aucune'} ; archivées : ${r.archived.length} ; reportées au passage suivant : ${r.deferred}`);
     process.exit(0);
   }
   console.error('usage: node scripts/requests.mjs list [--all] | show <id>[#n] | answer <id> "<texte>" | close <id> [--note …] | retry <id>[#n] | fix <id>#<n> [--pipeline p] [--mode m] [--projet p] [--after <id>#<m>] | cancel <id>#<n> | drop <id> [--reason …] | replay <id> | recheck <id> | reconcile [--dry-run]');

@@ -70,7 +70,9 @@ check('the server source starts the monitor and notes routes', /createLoopMonito
 for (const n of ['sweepRequests', 'sweepRoutagePending', 'sweepQueues', 'sweepQueueHolds', 'sweepInfraRetries', 'sweepChefAlerts', 'sweepUnappliedChefAnswers', 'sweepIdleRegression']) {
   check(`the server source tracks ${n}`, srv.includes(`loopMon.wrap('${n}'`) || srv.includes(`loopMon.tracked('${n}'`));
 }
-check('the server times reconcile() and the infra sweep itself, after their await',
-  srv.includes(`loopMon.tracked('sweepRequests/reconcile'`) && srv.includes(`loopMon.tracked('sweepInfraRetries/sweep'`));
+// 0.193.0: reconcile() no longer runs on the server's loop at all — it runs in the
+// sweep worker (scripts/sweep-worker.mjs, proved by _test_registry_hygiene.mjs §8).
+check('the server runs reconcile() in the sweep worker and times the infra sweep itself, after its await',
+  srv.includes(`createSweepRunner('reconcile')`) && srv.includes('await requestsSweeper.run(') && !srv.includes('rq.reconcile(') && srv.includes(`loopMon.tracked('sweepInfraRetries/sweep'`));
 if (fail) { console.log(`\n${fail} failure(s)`); process.exit(1); }
 console.log('\nall good');
