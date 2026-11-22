@@ -70,6 +70,7 @@ import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { createSweepRunner } from './scripts/sweep-worker.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { rotateIfBig } from './scripts/log-rotate.mjs';
+import { claimServerLock, markServerPhase, releaseServerLock } from './scripts/server-instance.mjs';
 import * as ClaudeLimit from './scripts/claude-limit.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
 import { chefAnswerRelay, unappliedText } from './scripts/chef-relay.mjs';
@@ -144,6 +145,21 @@ const PORT       = 7777;
 const LOGS_DIR        = path.join(__dirname, 'logs');
 const CENTRAL_LOG     = path.join(LOGS_DIR, 'central.log');
 const CRASH_LOG       = path.join(LOGS_DIR, 'server-crash.log');
+
+// 0.193.1 (incident 2026-11-22, up to 8 servers started together): at most ONE
+// server.js per root. Taken before anything else; a second instance exits at
+// once, without the « ==== boot » / « exit code= » lines the watchdog reads as
+// the death of the live server (scripts/server-instance.mjs).
+{
+  const claim = claimServerLock(__dirname);
+  if (!claim.ok) {
+    const line = `[${new Date().toISOString()}] instance refusée pid=${process.pid} : server.js pid=${claim.holder.pid} de cette racine tourne déjà (phase ${claim.holder.phase || '?'}, depuis ${claim.holder.since}) — logs/server.lock\n`;
+    try { fs.appendFileSync(path.join(LOGS_DIR, 'server-debug.log'), line); } catch {}
+    try { process.stderr.write(line); } catch {}
+    process.exit(0);
+  }
+  if (claim.tookOver) try { process.stderr.write(`[instance] verrou repris : pid ${claim.tookOver.pid} n'existe plus\n`); } catch {}
+}
 const TOKEN_PATH      = path.join(__dirname, '.token');
 const CONFIG_PATH     = path.join(__dirname, 'config.json');
 const ATTACHMENTS_DIR = path.join(__dirname, 'attachments');
@@ -238,7 +254,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
   } catch {}
 }
 process.on('beforeExit', (code) => crashLog(`beforeExit code=${code} — event loop empty`));
-process.on('exit', (code) => crashLog(`exit code=${code}`));
+process.on('exit', (code) => { crashLog(`exit code=${code}`); releaseServerLock(__dirname); });
 
 // Heartbeat — appended every 60s. If server-crash.log shows a sequence of
 // heartbeats that stops abruptly without an exit/signal/exception trace
@@ -7559,6 +7575,7 @@ function onListening() {
   console.log(`│  sessions  : ${sessions.size} loaded from sidecars`);
   console.log('└────────────────────────────────────────────────────────────');
   crashLog(`listen ok port=${PORT} projects=${config.projects.length}`);
+  markServerPhase(__dirname, 'listening');
 }
 
 function shutdown(signal) {

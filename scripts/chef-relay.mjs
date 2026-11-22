@@ -22,6 +22,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pausedRunEntries } from './run-index.mjs';
 
 export const CHEF_MARKER_RE = /\[NEEDS_CHEF_INPUT_FROM:([A-Za-z][A-Za-z0-9_.\-]{0,63})\]/;
 const CHEF_MARKER_G = /\[NEEDS_CHEF_INPUT_FROM:([A-Za-z][A-Za-z0-9_.\-]{0,63})\]/g;
@@ -117,26 +118,11 @@ export function readTail(file, maxBytes = 2 * 1024 * 1024) {
  * queued }] where queued is { id, enqueuedAt } when the answer was applied and waits in
  * the musician's queue, else null.
  */
-const runCache = new Map(); // run.json path → { mtimeMs, size, state } (mutable cache confined to this module)
-export function unappliedChefAnswers({ logsDir, conductor, now = Date.now(), graceMs = ANSWER_GRACE_MS, chefEvents = null, maxRuns = 300 }) {
-  const runsDir = path.join(logsDir, 'runs');
-  let runs = [];
-  try { runs = fs.readdirSync(runsDir).filter(r => /^p-\d{8}T\d{6}-[a-z0-9]{4,8}$/.test(r)).sort().reverse().slice(0, maxRuns); } catch { return []; }
-  const pending = [];
-  for (const r of runs) {
-    // 0.193.0: a run.json is parsed again only when it changed (every 30 s, 300 runs).
-    const f = path.join(runsDir, r, 'run.json');
-    let st; try { st = fs.statSync(f); } catch { continue; }
-    let c = runCache.get(f);
-    if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) {
-      let s = null; try { s = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { continue; }
-      const wanted = s.status === 'paused' && s.chefPause?.status === 'pending' && Number.isFinite(s.chefPause.n);
-      c = { mtimeMs: st.mtimeMs, size: st.size, state: wanted ? s : null };
-      runCache.set(f, c);
-    }
-    if (c.state) pending.push({ run: r, state: c.state });
-  }
-  if (runCache.size > 4 * maxRuns) for (const k of [...runCache.keys()].slice(0, runCache.size - 2 * maxRuns)) runCache.delete(k);
+export function unappliedChefAnswers({ logsDir, conductor, now = Date.now(), graceMs = ANSWER_GRACE_MS, chefEvents = null }) {
+  // 0.193.1: the incremental run index (scripts/run-index.mjs) — only new or changed run.json files are read.
+  const pending = pausedRunEntries(path.join(logsDir, 'runs'))
+    .filter(e => e.state.chefPause?.status === 'pending' && Number.isFinite(e.state.chefPause.n))
+    .map(e => ({ run: e.run, state: e.state }));
   if (!pending.length) return [];
   const evs = chefEvents || readTail(path.join(logsDir, `${conductor}.jsonl`));
   const out = [];

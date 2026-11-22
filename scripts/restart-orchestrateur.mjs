@@ -10,14 +10,20 @@
 // you lose the dashboard with no recovery channel. This script is pure
 // mechanics — no Claude in the loop, no shell interpolation, no user input.
 //
-// Steps:
-//   1. Find any process listening on PORT (7777) via spawnSync('netstat').
-//   2. spawnSync('taskkill', ['/PID', pid, '/T', '/F'])  — clean tree kill.
+// Steps (0.193.1: never two servers — incident of 2026-11-22, up to 8 together):
+//   1. Find EVERY server.js of this root (scripts/server-instance.mjs): the
+//      holder of logs/server.lock, node processes whose command line names
+//      <root>server.js, the process listening on PORT (7777) — a server that
+//      is still starting does not listen yet and was missed before.
+//   2. taskkill /T /F each one, then CHECK they are dead. One survivor ⇒
+//      exit 2 without launching anything.
 //   3. Poll until the port is free (TCP TIME_WAIT can hold ~30s).
-//   4. Launch `node server.js` detached via `cmd start /B` (see launchHidden).
-//   5. Poll http://127.0.0.1:7777/ until any HTTP status (401 = token gate
-//      sane, 200 = open).
-//   6. Exit 0 on success, non-zero on failure.
+//   4. Launch `node <root>server.js` (absolute path: identifiable later)
+//      detached via `cmd start /B` (see launchHidden).
+//   5. Poll http://127.0.0.1:7777/ until any HTTP status.
+//   6. Exit 0 when it answers; 5 when the new server is alive but still
+//      starting (the watchdog waits for it, never launches another); 4 when
+//      it died; non-zero on any other failure.
 //
 // Usage:
 //   node I:/orchestrateur/scripts/restart-orchestrateur.mjs
@@ -29,6 +35,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { instancesOfRoot as rootInstances, readServerLock, stopTrees, pidAlive } from './server-instance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -60,14 +67,6 @@ function findListenerPids(port) {
     if (Number.isFinite(pid) && pid > 0) pids.add(pid);
   }
   return [...pids];
-}
-
-/** taskkill on Windows. Returns true if the kill command exited 0.
- *  No shell — args are passed as an array. */
-function killPid(pid) {
-  log(`taskkill /PID ${pid} /T /F`);
-  const r = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'inherit' });
-  return r.status === 0;
 }
 
 /** Wait until no process is listening on the port (or timeout). */
@@ -136,7 +135,12 @@ function launchHidden() {
   // `logs\server.out` work because we set cwd via spawnSync below.
   const outFile = pickOutputFile();
   log(`launching via cmd start /B in ${ROOT} (stdout → ${outFile})`);
-  const r = spawnSync('cmd', ['/c', `start /B node server.js >> ${outFile} 2>&1`], {
+  // 0.193.1: absolute path of server.js (the watchdog and the next restart recognise this
+  // root's server by its command line). Verbatim arguments: Node would otherwise escape the
+  // quotes as \" for cmd, and node would look for « <root>\"<root>\server.js" ». `start ""`
+  // gives an empty title so the quoted path is never taken for one.
+  const r = spawnSync('cmd', ['/d', '/s', '/c', `"start "" /B node "${path.join(ROOT, 'server.js')}" >> ${outFile} 2>&1"`], {
+    windowsVerbatimArguments: true,
     cwd: ROOT,
     stdio: 'ignore',
     // Marqueurs du tour qui relance (pipelines, 0.48.0) : jamais hérités par le serveur.
@@ -150,14 +154,30 @@ function launchHidden() {
   return true;
 }
 
+/** Every server.js of this root, or null when the processes cannot be listed. */
+const instancesOfRoot = () => rootInstances(ROOT, PORT);
+
 async function main() {
+  const found = instancesOfRoot();
+  if (found === null) {
+    // Cannot see the processes: the port listener is the only certainty left.
+    err('process list unreadable (PowerShell/CIM) — falling back to the port listener only');
+  }
+  const instances = found || findListenerPids(PORT).map(pid => ({ pid, why: ['port'] }));
+  if (instances.length) log(`server.js of this root: ${instances.map(i => `pid ${i.pid} (${i.why.join(', ')})`).join(' ; ')}`);
+  else log(`no server.js of this root is running`);
+  if (NO_KILL && instances.length) {
+    log(`--no-kill: a server of this root is already running — not launching a second one`);
+    process.exit(0);
+  }
   if (!NO_KILL) {
-    const pids = findListenerPids(PORT);
-    if (pids.length === 0) {
-      log(`no process listening on ${PORT} — nothing to kill`);
-    } else {
-      log(`found PID(s) on :${PORT}: ${pids.join(', ')}`);
-      for (const pid of pids) killPid(pid);
+    if (instances.length) {
+      const { survivors } = await stopTrees(instances.map(i => i.pid), { log, timeoutMs: 30_000 });
+      if (survivors.length) {
+        err(`still alive after taskkill: ${survivors.join(', ')} — NOT launching another server (never two at once)`);
+        process.exit(2);
+      }
+      log(`stopped and verified dead: ${instances.map(i => i.pid).join(', ')}`);
     }
     log(`waiting for port ${PORT} to free…`);
     const free = await waitPortFree(PORT, 30_000);
@@ -183,10 +203,18 @@ async function main() {
   // 60s, not 30: cold-start of start.ps1 can include Test-Path node_modules,
   // tailscale ip lookup, JIT warm-up, antivirus scan of node.exe — easily
   // pushes first bind past 30s on a loaded machine.
-  log(`waiting for ${HEALTH_URL} to respond (up to 60s)…`);
-  const up = await waitServerUp(60_000);
+  const UP_WAIT_MS = Number(process.env.ORCH_RESTART_UP_WAIT_MS) || 60_000; // shorter in tests only
+  log(`waiting for ${HEALTH_URL} to respond (up to ${UP_WAIT_MS / 1000}s)…`);
+  const up = await waitServerUp(UP_WAIT_MS);
   if (!up) {
-    err(`server did not respond within 60s — check logs/server.out and logs/server-crash.log`);
+    // Its lock may not exist yet (imports still loading on a saturated disk): its command line identifies it too.
+    const lock = readServerLock(ROOT);
+    const starting = (instancesOfRoot() || []).filter(i => pidAlive(i.pid));
+    if (starting.length || (lock && pidAlive(lock.pid))) {
+      log(`server pid ${starting.map(i => i.pid).join(', ') || lock.pid} still starting after ${UP_WAIT_MS / 1000}s (phase ${lock?.phase || 'chargement'}) — left running, NOT launching another`);
+      process.exit(5);
+    }
+    err(`server did not respond within ${UP_WAIT_MS / 1000}s and is not running — check logs/server.out and logs/server-crash.log`);
     process.exit(4);
   }
   log(`server is up`);

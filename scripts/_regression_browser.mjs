@@ -31,8 +31,11 @@ export async function browserChecks(sb, t) {
   let chromium;
   try { ({ chromium } = await import('playwright-core')); }
   catch (e) { record(B, 'launch', 'Lancement du navigateur', 'KO', `playwright-core absent (npm install) : ${e.message}`); return; }
-  let browser;
-  try { browser = await chromium.launch({ channel: 'msedge', headless: true }); }
+  // 0.193.1: launchHeadless — Edge and its temporary profile never outlive this
+  // process (closed in the finally, on exit, and by a detached guard if the
+  // runner is killed; leftovers of a previous killed run are reaped first).
+  let browser, handle;
+  try { const { launchHeadless } = await import('./headless-browser.mjs'); handle = await launchHeadless(chromium, { channel: 'msedge' }); browser = handle.browser; }
   catch (e) { record(B, 'launch', 'Lancement du navigateur', 'KO', e.message); return; }
   record(B, 'launch', 'Lancement du navigateur (Edge headless)', 'OK');
 
@@ -4038,6 +4041,6 @@ export async function browserChecks(sb, t) {
       assert(!pageErrors.length, pageErrors.slice(0, 3).join(' | '));
     });
   } finally {
-    await browser.close().catch(() => {});
+    await handle.close().catch(() => {});
   }
 }
