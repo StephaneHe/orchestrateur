@@ -90,15 +90,17 @@ export function createSweepRunner(job, { hardTimeoutMs = 10 * 60_000, file = SEL
   let seq = 0;
   const fail = (err) => { if (!current) return; const c = current; current = null; clearTimeout(c.timer); c.reject(err); };
   const spawn = () => {
-    worker = new Worker(file, { workerData: { job }, ...(env ? { env } : {}) });
-    worker.unref();
-    worker.on('message', (m) => {
-      if (!current || m?.id !== current.id) return;
+    const w = new Worker(file, { workerData: { job }, ...(env ? { env } : {}) });
+    worker = w;
+    w.unref();
+    w.on('message', (m) => {
+      if (w !== worker || !current || m?.id !== current.id) return;
       const c = current; current = null; clearTimeout(c.timer);
       m.ok ? c.resolve(m.value) : c.reject(new Error(m.error));
     });
-    worker.on('error', (e) => { worker = null; fail(e); });
-    worker.on('exit', (code) => { worker = null; fail(new Error(`travailleur ${job} arrêté (code ${code})`)); });
+    // An old worker (terminated after a hard timeout) never touches the current one's pass.
+    w.on('error', (e) => { if (w !== worker) return; worker = null; fail(e); });
+    w.on('exit', (code) => { if (w !== worker) return; worker = null; fail(new Error(`travailleur ${job} arrêté (code ${code})`)); });
   };
   function run(args = {}) {
     if (current) return Promise.resolve({ skipped: true });

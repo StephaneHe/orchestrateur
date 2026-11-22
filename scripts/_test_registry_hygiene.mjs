@@ -245,6 +245,8 @@ try {
     const killer = createSweepRunner('sleep', { hardTimeoutMs: 300 });
     let err = null; try { await killer.run({ ms: 5000 }); } catch (e) { err = e; }
     ok(err && /travailleur arrêté/.test(err.message), '8. passage au-delà du délai dur : travailleur arrêté, erreur rendue', err?.message);
+    let again = null; try { again = await killer.run({ ms: 1 }); } catch (e) { again = { error: e.message }; }
+    ok(again?.slept === 1, '8. le passage suivant repart sur un travailleur neuf (l’ancien ne le fait jamais échouer)', JSON.stringify(again));
     await Promise.all([runner.close(), sleeper.close(), killer.close()]);
     const u = await runJob('unapplied', { logsDir: L, conductor: 'chef', graceMs: 120_000 });
     ok(Array.isArray(u), '8. travail « unapplied » exécutable dans le travailleur');
