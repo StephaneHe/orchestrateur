@@ -71,7 +71,7 @@ for (const n of ['sweepRequests', 'sweepRoutagePending', 'sweepQueues', 'sweepQu
   check(`the server source tracks ${n}`, srv.includes(`loopMon.wrap('${n}'`) || srv.includes(`loopMon.tracked('${n}'`));
 }
 // 0.193.0: reconcile() no longer runs on the server's loop at all — it runs in the
-// sweep worker (scripts/sweep-worker.mjs, proved by _test_registry_hygiene.mjs §8).
+// sweep worker (its isolation is proved by the registry hygiene suite, §8).
 check('the server runs reconcile() in the sweep worker and times the infra sweep itself, after its await',
   srv.includes(`createSweepRunner('reconcile')`) && srv.includes('await requestsSweeper.run(') && !srv.includes('rq.reconcile(') && srv.includes(`loopMon.tracked('sweepInfraRetries/sweep'`));
 if (fail) { console.log(`\n${fail} failure(s)`); process.exit(1); }
