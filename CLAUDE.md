@@ -4864,6 +4864,52 @@ chercheur.
   de suite.
 - Recettes : `_test_sci_sources.mjs`, HTTP `sci-search`.
 
+## Registre des demandes : ce qui n'intéresse plus le chef sort ; balayages hors de la boucle (0.193.0)
+
+Demandes utilisateur (2026-11-22) : « Commences par nettoyer ce qui n'a pas lieu d'être lu à chaque
+fois par le chef. Puis détermine un process pour que ce qui n'est plus interessant pour le chef soit
+sortie », « ouvrir une fiche de musicien est très long. Comme le journal d'activite par exemple a mis
+je crois 1 minute », « N'espace les vérifications, mais rend le système plus intelligent pour qu'il ne
+soit plus pollué ». Constat : 1 956 demandes dont 258 ouvertes, boucle du serveur bloquée 50 à 228 s
+par la réconciliation, 10 redémarrages du gardien dans la journée.
+
+- **Sortie automatique** (`scripts/requests.mjs`, `autoClose`, au balayage) : demande sans activité
+  depuis 24 h (`AUTO_CLOSE_MS`) en `à_traiter`, `garée`, `attend_utilisateur` (ou `suivie` dont toutes
+  les tâches attendent une pause ou une question) et qui n'attend rien d'un musicien vivant ⇒
+  `abandonnée`, `autoClosed {from, why}` ; tâche `en_cours` (sans pause ni question) dont le musicien
+  n'a ni tour vivant (`logs/<p>.pid`, couloirs) ni entrée de file pour elle depuis 6 h
+  (`STUCK_TASK_MS`) ⇒ `annulée`, `autoClosed`. **Rouvrir** : `requests.mjs retry <id>` (dans l'état
+  quitté ; une garée est relancée), `retry <id>#n` (tâche relancée). Journal
+  `logs/requests/auto-closed.ndjson` ; **un seul récapitulatif par jour** au chef (`dailyRecap`,
+  `[RÉCAP REGISTRE]`, source `supervision`, classe `point`), jamais un ticket par demande.
+- **Messages système** (`SYSTEM_KINDS` : réveil, question relayée, alerte ou avis du serveur, compte
+  rendu d'un musicien) : clos dès la fin de leur tour (`closeSystemRequest`, `systemClosed`) ; tour en
+  échec ⇒ `abandonnée` rouvrable par `retry`. Leurs tâches restent inscrites, plus suivies.
+- **Archivage** (`archiveFinished`) : demande terminée depuis 24 h ⇒ `logs/requests/archive/<AAAA-MM>/`.
+  `listRequests` ne lit plus que les ouvertes et les récentes ; `readRequest` (show, retry, recheck) et
+  les étiquettes du fil (`chat-tags.mjs`) lisent aussi l'archive ; une demande rouverte revient dans
+  le registre. **Ne jamais déplacer ces fichiers à la main.**
+- **Contexte du chef** (`compactContext`) : `openRequests`, ouvertes seulement, la plus récente
+  d'abord, `CONTEXT_REQUESTS` (10) au plus.
+- **Aucun balayage sur la boucle du serveur** (`scripts/sweep-worker.mjs`, `createSweepRunner`) : la
+  réconciliation, les réponses du chef non appliquées et la partie « fichiers » des alertes du chef
+  tournent dans des fils de travail persistants (caches incrémentaux gardés entre deux passages).
+  **Mêmes fréquences** (60 s, 30 s, 30 s) ; passage encore en cours ⇒ le suivant est sauté ; plus de
+  10 min ⇒ travailleur arrêté puis refait. Un passage de réconciliation a une limite de temps
+  (`PASS_TIME_MS`, 5 s) : le reste passe en tête au passage suivant ; lectures du résultat d'un tour
+  mort et d'`offsetAtTime` imputées au budget. **Tout nouveau balayage qui lit des journaux, des
+  `run.json` ou le registre passe par le travailleur**, jamais par la boucle.
+- **Journal d'activité** (`scripts/journal-cache.mjs`) : fenêtre de 4 à 64 Mio lue une seule fois
+  (jamais deux fois les mêmes octets), analysée par tranches qui laissent tourner la boucle, puis
+  tenue à jour en arrière-plan pour chaque musicien (`warm`, toutes les 60 s,
+  `ORCH_JOURNAL_WARM_MS`) : ouvrir une fiche ne lit que ce qui a été ajouté depuis. `/events` lit sa
+  fin de journal en asynchrone.
+- Redémarrage nécessaire (balayages, route du journal) ; `requests.mjs` (commandes, tours du chef)
+  est actif tout de suite.
+- Recettes : `_test_registry_hygiene.mjs` (dont la mesure : boucle jamais bloquée plus de ~1 s
+  avec 2 000 demandes et un journal de 100 Mo), `_test_requests_registry.mjs`,
+  `_test_reconcile_incremental.mjs`, `_test_loop_lag.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
