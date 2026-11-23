@@ -54,6 +54,9 @@ export function keepFailedOutput({ dir, suite, code, out, durationS }) {
 export const SERIAL_SUITES = new Set([
   '_test_model_backoff.mjs',       // timing windows (back-off waits, 300 ms notice)
   '_test_interface.mjs',           // real headless captures, own 600 s timeout
+  '_test_run_index.mjs',           // 1 000 run.json pass measured against ~1 s
+  '_test_server_single_instance.mjs', // real server.js and restart script, process kills, waits
+  '_test_headless_browser_guard.mjs', // real headless Edge, owner processes killed
   '_test_chef_turn_calls.mjs',     // parallel classification measured against the summed times; detached shadow
   '_test_requests_pending_link.mjs', // detached turns released at the end of another turn (waits)
   '_test_permission_prompt.mjs',   // permission timeouts

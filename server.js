@@ -67,10 +67,13 @@ import { scanProject as scanFleetMember, isPhantomResult, awaitedWake, isQuestio
 import { readRuns as readRegressionRuns, progressText as regressionProgressText, reportPath as regressionReportPath } from './scripts/regression-live.mjs';
 import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scripts/lanes.mjs';
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
+import { createSweepRunner } from './scripts/sweep-worker.mjs';
+import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { rotateIfBig } from './scripts/log-rotate.mjs';
+import { claimServerLock, markServerPhase, releaseServerLock } from './scripts/server-instance.mjs';
 import * as ClaudeLimit from './scripts/claude-limit.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
-import { chefAnswerRelay, unappliedChefAnswers, unappliedText } from './scripts/chef-relay.mjs';
+import { chefAnswerRelay, unappliedText } from './scripts/chef-relay.mjs';
 import * as ChefAlerts from './scripts/chef-alerts.mjs';
 import * as QueueRequeue from './scripts/queue-requeue.mjs';
 import * as IdleRegression from './scripts/idle-regression.mjs';
@@ -142,6 +145,21 @@ const PORT       = 7777;
 const LOGS_DIR        = path.join(__dirname, 'logs');
 const CENTRAL_LOG     = path.join(LOGS_DIR, 'central.log');
 const CRASH_LOG       = path.join(LOGS_DIR, 'server-crash.log');
+
+// 0.195.0 (incident 2026-11-22, up to 8 servers started together): at most ONE
+// server.js per root. Taken before anything else; a second instance exits at
+// once, without the « ==== boot » / « exit code= » lines the watchdog reads as
+// the death of the live server (scripts/server-instance.mjs).
+{
+  const claim = claimServerLock(__dirname);
+  if (!claim.ok) {
+    const line = `[${new Date().toISOString()}] instance refusée pid=${process.pid} : server.js pid=${claim.holder.pid} de cette racine tourne déjà (phase ${claim.holder.phase || '?'}, depuis ${claim.holder.since}) — logs/server.lock\n`;
+    try { fs.appendFileSync(path.join(LOGS_DIR, 'server-debug.log'), line); } catch {}
+    try { process.stderr.write(line); } catch {}
+    process.exit(0);
+  }
+  if (claim.tookOver) try { process.stderr.write(`[instance] verrou repris : pid ${claim.tookOver.pid} n'existe plus\n`); } catch {}
+}
 const TOKEN_PATH      = path.join(__dirname, '.token');
 const CONFIG_PATH     = path.join(__dirname, 'config.json');
 const ATTACHMENTS_DIR = path.join(__dirname, 'attachments');
@@ -236,7 +254,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
   } catch {}
 }
 process.on('beforeExit', (code) => crashLog(`beforeExit code=${code} — event loop empty`));
-process.on('exit', (code) => crashLog(`exit code=${code}`));
+process.on('exit', (code) => { crashLog(`exit code=${code}`); releaseServerLock(__dirname); });
 
 // Heartbeat — appended every 60s. If server-crash.log shows a sequence of
 // heartbeats that stops abruptly without an exit/signal/exception trace
@@ -1252,15 +1270,24 @@ setInterval(sweepClaudeLimit, CLAUDE_LIMIT_SWEEP_MS).unref();
 // whose process died, task acknowledgements and results read in the logs and
 // queue files, no acknowledgement after 2 min ⇒ « à traiter » (never a blind
 // relaunch), requests silent for 2 h reported. Recording only.
+// 0.195.0: the pass runs in a worker thread (scripts/sweep-worker.mjs), never on
+// this event loop; it also closes what no longer interests the chef, archives the
+// finished requests, and gives ONE recap a day of what it closed.
+const requestsSweeper = createSweepRunner('reconcile');
 async function sweepRequests() {
   try {
-    const rq = await import('./scripts/requests.mjs');
-    // The wrapper only times the code before the first await; the synchronous work
-    // after it is timed here so a block is attributed to this sweep (0.150.0).
-    if (!loopMon.tracked('sweepRequests/list', () => rq.listRequests(LOGS_DIR)).some(r => !rq.TERMINAL.has(r.state))) return;
-    const r = loopMon.tracked('sweepRequests/reconcile', () => rq.reconcile({ root: __dirname, logsDir: LOGS_DIR }));
+    const r = await requestsSweeper.run({ root: __dirname, logsDir: LOGS_DIR });
+    if (r.skipped) return;
     for (const l of r.launched) { const m = `[requests] ${l.id} lancée (dépendance satisfaite)`; console.log(m); debugLog(m); }
     if (r.stale.length) { const m = `[requests] sans activité depuis 2 h : ${r.stale.join(', ')} — node scripts/requests.mjs show <id>`; console.log(m); debugLog(m); }
+    if (r.autoClosed.length || r.archived || r.deferred) { const m = `[requests] closes d’office : ${r.autoClosed.map(c => c.id).join(', ') || 'aucune'} ; archivées : ${r.archived} ; reportées : ${r.deferred}`; console.log(m); debugLog(m); }
+    if (r.recap) {
+      poolEnqueue({
+        obsId: observeEntry({ entry: 'alerte-chef', project: conductorName(), text: r.recap.text }),
+        class: 'point', text: r.recap.text, source: ChefAlerts.SUPERVISION_SOURCE,
+        displayText: `récapitulatif du registre : ${r.recap.count} clôture(s) d’office`,
+      });
+    }
   } catch (e) { debugLog(`[requests] balayage : ${e.message}`); }
 }
 sweepRequests = loopMon.wrap('sweepRequests', sweepRequests);
@@ -4284,69 +4311,10 @@ app.post('/api/ack/:project', express.json({ limit: '4kb' }), async (req, res) =
 // Les logs dépassent parfois 300 Mo : on ne lit que la fin (fenêtre qui double
 // de 4 à 64 Mio jusqu'à trouver `n` tours), en asynchrone, puis on garde l'état
 // en cache et on ne relit que ce qui a été ajouté depuis.
-const journalCache = new Map();   // nom → { size, offset, partial, journal, windowStart, truncated }
-const journalLocks = new Map();
-const JOURNAL_KEEP = 200;
-const JOURNAL_WINDOW_MAX = 64 * 1024 * 1024;
-
-async function readRange(file, start, end) {
-  const fh = await fsp.open(file, 'r');
-  try {
-    const len = end - start;
-    const buf = Buffer.alloc(len);
-    let off = 0;
-    while (off < len) {
-      const { bytesRead } = await fh.read(buf, off, Math.min(len - off, 4 * 1024 * 1024), start + off);
-      if (!bytesRead) break;
-      off += bytesRead;
-    }
-    return buf.subarray(0, off);
-  } finally { await fh.close(); }
-}
-
-function feedJournal(journal, text) {
-  for (const ln of text.split('\n')) {
-    if (!ln || ln.startsWith('{"type":"stream_event"')) continue;   // deltas : rien pour le journal
-    let ev; try { ev = JSON.parse(ln); } catch { continue; }
-    journal.push(ev);
-  }
-}
-
-async function projectJournal(name, want) {
-  const file = path.join(LOGS_DIR, `${name}.jsonl`);
-  let st; try { st = await fsp.stat(file); } catch { return { turns: [], truncated: false, sizeBytes: 0 }; }
-  let c = journalCache.get(name);
-  if (c && st.size < c.size) c = null;                    // log tronqué/remplacé : on repart
-  if (c && c.windowStart > 0 && c.journal.size < want && c.windowStart < JOURNAL_WINDOW_MAX && st.size > c.size) c = null;
-  if (!c) {
-    let win = 4 * 1024 * 1024;
-    for (;;) {
-      const start = Math.max(0, st.size - win);
-      const buf = await readRange(file, start, st.size);
-      let text = buf.toString('utf8').replace(/\u0000+/g, '');
-      if (start > 0) text = text.slice(text.indexOf('\n') + 1);   // ligne coupée en tête
-      const nl = text.lastIndexOf('\n');
-      const body = nl >= 0 ? text.slice(0, nl + 1) : '';
-      const journal = createJournal({ max: JOURNAL_KEEP });
-      feedJournal(journal, body);
-      c = { size: st.size, partial: nl >= 0 ? text.slice(nl + 1) : text, journal, windowStart: start };
-      if (start === 0 || journal.size >= want + 1 || win >= JOURNAL_WINDOW_MAX) break;
-      win *= 2;
-    }
-    journalCache.set(name, c);
-  } else if (st.size > c.size) {
-    const buf = await readRange(file, c.size, st.size);
-    const text = c.partial + buf.toString('utf8').replace(/\u0000+/g, '');
-    const nl = text.lastIndexOf('\n');
-    feedJournal(c.journal, nl >= 0 ? text.slice(0, nl + 1) : '');
-    c.partial = nl >= 0 ? text.slice(nl + 1) : text;
-    c.size = st.size;
-  }
-  const all = c.journal.list();
-  // Le plus ancien tour d'une fenêtre qui ne commence pas au début du log peut
-  // être amputé de sa demande : on le signale plutôt que de le présenter entier.
-  return { turns: all.slice(0, want), truncated: c.windowStart > 0, sizeBytes: st.size };
-}
+// 0.195.0: scripts/journal-cache.mjs — window read once (never the same bytes twice),
+// parsed in slices that let the event loop run, then only the appended bytes.
+const journals = createJournalCache({ logsDir: LOGS_DIR, createJournal });
+const JOURNAL_KEEP = JOURNAL_KEEP_MAX;
 
 // 0.181.0: the project's list of non-regression tests, each with the feature it
 // protects (docs/TESTS.md of its folder; computed on the fly, never written, when absent).
@@ -4443,16 +4411,21 @@ app.get('/api/project/:name/artifacts/file', async (req, res) => {
     (err) => { if (err && !res.headersSent) res.status(404).end(); });
 });
 
+// 0.195.0 (« ouvrir une fiche de musicien est très long », 35 s to 1 min for a
+// 1 GB log on a USB disk): every musician's journal is kept warm in the
+// background — built once after boot, then each pass reads only what was
+// appended since (async, never the event loop). Opening a sheet then reads a
+// minute of log at most.
+const JOURNAL_WARM_MS = Number(process.env.ORCH_JOURNAL_WARM_MS) || 60_000;
+const warmJournals = () => journals.warm((config.projects || []).map(p => p.name), { onError: (name, e) => debugLog(`[journal-warm] ${name} : ${e.message}`) });
+setTimeout(() => { warmJournals(); setInterval(warmJournals, JOURNAL_WARM_MS).unref?.(); }, Number(process.env.ORCH_JOURNAL_WARM_DELAY_MS) || 20_000).unref?.();
+
 app.get('/api/project/:name/journal', async (req, res) => {
   const name = String(req.params.name || '');
   if (!config.projects.find(p => p.name === name)) return res.status(404).json({ error: `unknown project "${name}"` });
   const want = Math.max(1, Math.min(JOURNAL_KEEP, Number(req.query.n) || 50));
   try {
-    // Une requête à la fois par musicien : deux lectures incrémentales
-    // simultanées pousseraient deux fois les mêmes lignes.
-    const run = (journalLocks.get(name) || Promise.resolve()).catch(() => {}).then(() => projectJournal(name, want));
-    journalLocks.set(name, run);
-    const j = await run;
+    const j = await journals.get(name, want);
     res.json({ project: name, ...j, regressions: (() => { try { const v = regressionsOf(name); return [...v.running, ...v.recent]; } catch { return []; } })() });
   } catch (e) {
     res.status(500).json({ error: `journal illisible : ${e.message}` });
@@ -4832,9 +4805,15 @@ function maybeRelayChefAnswer(parsedEv) {
 const CHEF_ANSWER_WATCH_MS = Number(process.env.ORCH_CHEF_ANSWER_WATCH_MS) || 30_000;
 const CHEF_ANSWER_GRACE_MS = Number(process.env.ORCH_CHEF_ANSWER_GRACE_MS) || 120_000;
 const alertedChefAnswers = new Set();
-function sweepUnappliedChefAnswers() {
+const unappliedSweeper = createSweepRunner('unapplied');
+async function sweepUnappliedChefAnswers() {
   let list = [];
-  try { list = unappliedChefAnswers({ logsDir: LOGS_DIR, conductor: conductorName(), graceMs: CHEF_ANSWER_GRACE_MS }); } catch (e) { debugLog(`[chef-answer-watch] ${e.message}`); return; }
+  try {
+    // 0.195.0: run.json files and the chef's log are read in a worker, off this loop.
+    const v = await unappliedSweeper.run({ logsDir: LOGS_DIR, conductor: conductorName(), graceMs: CHEF_ANSWER_GRACE_MS });
+    if (v?.skipped) return;
+    list = v || [];
+  } catch (e) { debugLog(`[chef-answer-watch] ${e.message}`); return; }
   for (const u of list) {
     // A queued answer has its own key: if its entry vanishes without the pause being
     // decided, the plain key is still free and the pause is reported as unapplied.
@@ -4864,37 +4843,26 @@ setInterval(sweepUnappliedChefAnswers, CHEF_ANSWER_WATCH_MS).unref?.();
 // a lost process wake the chef ONCE per event, grouped, after its current turn.
 // Switch chefAlerts in model-routing.json (off by default: nothing is read).
 const CHEF_ALERTS_SWEEP_MS = Number(process.env.ORCH_CHEF_ALERTS_SWEEP_MS) || 30_000;
-function chefAlertsCollect(settings) {
+// 0.195.0: what comes from files (regressions, run.json, musicians' logs) is read
+// in a worker (scripts/sweep-worker.mjs), off this event loop; only the in-memory
+// parts (queues, the chef's pool) are read here.
+const alertsSweeper = createSweepRunner('alerts');
+function chefAlertsArgs(settings) {
   const conductor = conductorName();
-  const chefNames = new Set([conductor, ...pool.slots.map(s => s.name), `${conductor}-2`, `${conductor}-3`]);
-  const snaps = new Map();
-  const snapOf = (name) => { if (!snaps.has(name)) { let s = null; try { s = scanFleetMember(name, LOGS_DIR); } catch { /* unreadable log */ } snaps.set(name, s); } return snaps.get(name); };
-  const busy = (name) => {
-    const s = config.projects.some(p => p.name === name) ? snapOf(name) : null;
-    // A running lane task is a turn too (0.188.0): its release check is its own.
-    return s && (s.logState === 'live' || s.logState === 'think' || s.lingering || (Array.isArray(s.lanes) && s.lanes.length)) ? { state: s.state, sinceMs: s.turnElapsedMs } : null;
-  };
-  const dirs = [];
-  for (const p of config.projects) { try { for (const d of regressionDirsOf(p)) dirs.push({ project: p.name, ...d }); } catch { /* no checkout */ } }
-  const musicians = config.projects.filter(p => !chefNames.has(p.name)).map(p => p.name);
-  return [
-    ...ChefAlerts.regressionAlerts({ dirs, since: settings.since, busy }),
-    ...ChefAlerts.pauseAlerts({ runsDir: path.join(LOGS_DIR, 'runs'), since: settings.since, conductor }),
-    ...ChefAlerts.stallAlerts({ snapshots: musicians.map(name => ({ name, snap: snapOf(name) })), stallMin: settings.stallMin, excluded: [...chefNames] }),
-    ...IdleRegression.posterioriAlerts({ logsDir: LOGS_DIR, since: settings.since }),
-    ...ChefAlerts.queueAlerts({ queues: [...dispatchQueue].map(([project, entries]) => ({ project, entries })), since: settings.since }),
-  ];
+  const chefNames = [...new Set([conductor, ...pool.slots.map(s => s.name), `${conductor}-2`, `${conductor}-3`])];
+  return { root: __dirname, logsDir: LOGS_DIR, conductor, chefNames, projects: structuredClone(config.projects || []), since: settings.since, stallMin: settings.stallMin };
 }
-function chefAlertsBusy() {
-  if (pool.slots.some(s => s.ticket) || pool.queue.length) return true;
-  try { const s = scanFleetMember(conductorName(), LOGS_DIR); return s.logState === 'live' || s.logState === 'think'; } catch { return true; }
-}
-function sweepChefAlerts() {
+async function sweepChefAlerts() {
   try {
+    const settings = ChefAlerts.readAlertSettings(__dirname);
+    if (!settings.enabled) return;
+    const fromFiles = await alertsSweeper.run(chefAlertsArgs(settings));
+    if (fromFiles.skipped) return;
     ChefAlerts.sweepAlerts({
       root: __dirname, logsDir: LOGS_DIR, log: (m) => { console.log(m); debugLog(m); },
-      settings: () => ChefAlerts.readAlertSettings(__dirname),
-      collect: chefAlertsCollect, chefBusy: chefAlertsBusy,
+      settings: () => settings,
+      collect: (s) => [...fromFiles.alerts, ...ChefAlerts.queueAlerts({ queues: [...dispatchQueue].map(([project, entries]) => ({ project, entries })), since: s.since })],
+      chefBusy: () => pool.slots.some(s => s.ticket) || pool.queue.length > 0 || fromFiles.chefLogBusy,
       enqueue: ({ text, displayText }) => poolEnqueue({
         obsId: observeEntry({ entry: 'alerte-chef', project: conductorName(), text }),
         class: 'decision', text, displayText, chefAlert: true, source: ChefAlerts.SUPERVISION_SOURCE,
@@ -5006,7 +4974,7 @@ async function readFileTailAsync(filePath, maxBytes = 2 * 1024 * 1024) {
   }
 }
 
-app.get('/api/project/:name/events', (req, res) => {
+app.get('/api/project/:name/events', async (req, res) => {
   const name = req.params.name;
   if (!config.projects.find(p => p.name === name)) return res.status(404).json({ error: 'unknown project' });
   const n = Math.min(500, Math.max(1, parseInt(req.query.n, 10) || 120));
@@ -5014,7 +4982,9 @@ app.get('/api/project/:name/events', (req, res) => {
   // Tail-read instead of full readFileSync — log files can hit 90+ MB and
   // doing fs.readFileSync on each request OOM-killed the process under
   // concurrent SSE clients. 2 MB of tail covers ~10× the usual ring depth.
-  const raw = readFileTail(logPath, 2 * 1024 * 1024);
+  // 0.195.0: read asynchronously (a USB disk must never hold the event loop).
+  let raw = '';
+  try { raw = await readFileTailAsync(logPath, 2 * 1024 * 1024); } catch { raw = ''; }
   if (!raw) return res.json([]);
 
   // Walk every line, assembling consecutive delta-kinds per content-block
@@ -7605,6 +7575,7 @@ function onListening() {
   console.log(`│  sessions  : ${sessions.size} loaded from sidecars`);
   console.log('└────────────────────────────────────────────────────────────');
   crashLog(`listen ok port=${PORT} projects=${config.projects.length}`);
+  markServerPhase(__dirname, 'listening');
 }
 
 function shutdown(signal) {

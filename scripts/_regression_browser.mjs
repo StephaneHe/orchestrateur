@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { serverEnv, REPO } from './_regression_sandbox.mjs';
@@ -32,8 +33,11 @@ export async function browserChecks(sb, t) {
   let chromium;
   try { ({ chromium } = await import('playwright-core')); }
   catch (e) { record(B, 'launch', 'Lancement du navigateur', 'KO', `playwright-core absent (npm install) : ${e.message}`); return; }
-  let browser;
-  try { browser = await chromium.launch({ channel: 'msedge', headless: true }); }
+  // 0.195.0: launchHeadless — Edge and its temporary profile never outlive this
+  // process (closed in the finally, on exit, and by a detached guard if the
+  // runner is killed; leftovers of a previous killed run are reaped first).
+  let browser, handle;
+  try { const { launchHeadless } = await import('./headless-browser.mjs'); handle = await launchHeadless(chromium, { channel: 'msedge' }); browser = handle.browser; }
   catch (e) { record(B, 'launch', 'Lancement du navigateur', 'KO', e.message); return; }
   record(B, 'launch', 'Lancement du navigateur (Edge headless)', 'OK');
 
@@ -264,7 +268,12 @@ export async function browserChecks(sb, t) {
         await page.click('#side-panel .rl-copy');
         assert(await until(async () => /Copié/.test((await rl()).copy), 3000), 'Copier sans effet');
         const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('#side-panel .rl-download')]);
-        const body = fs.readFileSync(await dl.path(), 'utf8');
+        // 0.195.0: the browser is reached through launchServer (connected remotely), where
+        // dl.path() is unavailable — saveAs() streams a local copy.
+        const dlFile = path.join(os.tmpdir(), `orch-dl-${process.pid}-${Date.now()}.md`);
+        await dl.saveAs(dlFile);
+        const body = fs.readFileSync(dlFile, 'utf8');
+        try { fs.unlinkSync(dlFile); } catch {}
         assert(/^alpha-release-1\.1\.0\.md$/.test(dl.suggestedFilename()) && body === s.note, `téléchargement : ${dl.suggestedFilename()}`);
         assert(await overflowX(page) <= 0, `débordement horizontal ${await overflowX(page)} px`);
         await shot(page, 'release-panel-desktop');
@@ -1837,8 +1846,12 @@ export async function browserChecks(sb, t) {
         assert(await until(async () => (await bub.locator('.cv-reply-btn').count()) === 1, 5000), 'bouton « répondre » absent');
         if (await bub.locator('.cv-actions .cv-reply-btn').count() === 0) NA('« répondre » encore dans l’en-tête dans cet état du code');
         assert(await bub.locator('.cv-byline .cv-reply-btn').count() === 0, '« répondre » encore dans l’en-tête');
-        const body = await bub.locator('.cv-body').boundingBox();
-        const btn = await bub.locator('.cv-reply-btn').boundingBox();
+        // 0.195.0: both boxes in ONE read — two separate reads straddled a scroll of the thread
+        // (button 108 px « above » the text it follows, KO 2026-11-23).
+        const { body, btn } = await bub.evaluate(el => {
+          const box = (n) => { const r = n && n.getBoundingClientRect(); return r ? { y: r.y, height: r.height } : null; };
+          return { body: box(el.querySelector('.cv-body')), btn: box(el.querySelector('.cv-reply-btn')) };
+        });
         assert(body && btn && btn.y >= body.y + body.height - 0.5, `« répondre » pas sous le message (bouton y=${btn && Math.round(btn.y)}, fin du texte ${body && Math.round(body.y + body.height)})`);
         const op = await bub.locator('.cv-reply-btn').evaluate(el => getComputedStyle(el).opacity);
         assert(Number(op) === 1, `« répondre » masqué hors survol (opacité ${op})`);
@@ -2598,8 +2611,9 @@ export async function browserChecks(sb, t) {
           assert(await page.inputValue(`${ov} .spo-text`) === TXT[pos], 'texte perdu après « Continuer l’édition »');
         }
         await page.click(`${ov} .spo-save`);
-        assert(await until(async () => !(await page.isVisible(ov)), 3000), `éditeur non refermé après Enregistrer (${pos})`);
-        assert(await until(async () => /prompt défini/.test(await page.textContent(btn(pos))) && (await page.textContent(btn(pos))).includes(TXT[pos].slice(0, 12)), 3000), `indicateur et aperçu absents (${pos})`);
+        // 0.195.0: Save waits for the server's PUT — 3 s was too short on a loaded disk (KO 2026-11-23).
+        assert(await until(async () => !(await page.isVisible(ov)), 15000), `éditeur non refermé après Enregistrer (${pos})`);
+        assert(await until(async () => /prompt défini/.test(await page.textContent(btn(pos))) && (await page.textContent(btn(pos))).includes(TXT[pos].slice(0, 12)), 15000), `indicateur et aperçu absents (${pos})`);
       }
       let srv = await api('/api/model-routing');
       const sp = srv.slotPrompts?.['dev.revue'] || {};
@@ -4048,6 +4062,6 @@ export async function browserChecks(sb, t) {
       assert(!pageErrors.length, pageErrors.slice(0, 3).join(' | '));
     });
   } finally {
-    await browser.close().catch(() => {});
+    await handle.close().catch(() => {});
   }
 }

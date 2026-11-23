@@ -4966,6 +4966,98 @@ chercheur.
   de suite.
 - Recettes : `_test_sci_sources.mjs`, HTTP `sci-search`.
 
+## Registre des demandes : ce qui n'intéresse plus le chef sort ; balayages hors de la boucle (0.195.0)
+
+Demandes utilisateur (2026-11-22) : « Commences par nettoyer ce qui n'a pas lieu d'être lu à chaque
+fois par le chef. Puis détermine un process pour que ce qui n'est plus interessant pour le chef soit
+sortie », « ouvrir une fiche de musicien est très long. Comme le journal d'activite par exemple a mis
+je crois 1 minute », « N'espace les vérifications, mais rend le système plus intelligent pour qu'il ne
+soit plus pollué ». Constat : 1 956 demandes dont 258 ouvertes, boucle du serveur bloquée 50 à 228 s
+par la réconciliation, 10 redémarrages du gardien dans la journée.
+
+- **Sortie automatique** (`scripts/requests.mjs`, `autoClose`, au balayage) : demande sans activité
+  depuis 24 h (`AUTO_CLOSE_MS`) en `à_traiter`, `garée`, `attend_utilisateur` (ou `suivie` dont toutes
+  les tâches attendent une pause ou une question) et qui n'attend rien d'un musicien vivant ⇒
+  `abandonnée`, `autoClosed {from, why}` ; tâche `en_cours` (sans pause ni question) dont le musicien
+  n'a ni tour vivant (`logs/<p>.pid`, couloirs) ni entrée de file pour elle depuis 6 h
+  (`STUCK_TASK_MS`) ⇒ `annulée`, `autoClosed`. **Rouvrir** : `requests.mjs retry <id>` (dans l'état
+  quitté ; une garée est relancée), `retry <id>#n` (tâche relancée). Journal
+  `logs/requests/auto-closed.ndjson` ; **un seul récapitulatif par jour** au chef (`dailyRecap`,
+  `[RÉCAP REGISTRE]`, source `supervision`, classe `point`), jamais un ticket par demande.
+- **Messages système** (`SYSTEM_KINDS` : réveil, question relayée, alerte ou avis du serveur, compte
+  rendu d'un musicien) : clos dès la fin de leur tour (`closeSystemRequest`, `systemClosed`) ; tour en
+  échec ⇒ `abandonnée` rouvrable par `retry`. Leurs tâches restent inscrites, plus suivies.
+- **Archivage** (`archiveFinished`) : demande terminée depuis 24 h ⇒ `logs/requests/archive/<AAAA-MM>/`.
+  `listRequests` ne lit plus que les ouvertes et les récentes ; `readRequest` (show, retry, recheck) et
+  les étiquettes du fil (`chat-tags.mjs`) lisent aussi l'archive ; une demande rouverte revient dans
+  le registre. **Ne jamais déplacer ces fichiers à la main.**
+- **Contexte du chef** (`compactContext`) : `openRequests`, ouvertes seulement, la plus récente
+  d'abord, `CONTEXT_REQUESTS` (10) au plus.
+- **Aucun balayage sur la boucle du serveur** (`scripts/sweep-worker.mjs`, `createSweepRunner`) : la
+  réconciliation, les réponses du chef non appliquées et la partie « fichiers » des alertes du chef
+  tournent dans des fils de travail persistants (caches incrémentaux gardés entre deux passages).
+  **Mêmes fréquences** (60 s, 30 s, 30 s) ; passage encore en cours ⇒ le suivant est sauté ; plus de
+  10 min ⇒ travailleur arrêté puis refait. Un passage de réconciliation a une limite de temps
+  (`PASS_TIME_MS`, 5 s) : le reste passe en tête au passage suivant ; lectures du résultat d'un tour
+  mort et d'`offsetAtTime` imputées au budget. **Tout nouveau balayage qui lit des journaux, des
+  `run.json` ou le registre passe par le travailleur**, jamais par la boucle.
+- **Journal d'activité** (`scripts/journal-cache.mjs`) : fenêtre de 4 à 64 Mio lue une seule fois
+  (jamais deux fois les mêmes octets), analysée par tranches qui laissent tourner la boucle, puis
+  tenue à jour en arrière-plan pour chaque musicien (`warm`, toutes les 60 s,
+  `ORCH_JOURNAL_WARM_MS`) : ouvrir une fiche ne lit que ce qui a été ajouté depuis. `/events` lit sa
+  fin de journal en asynchrone.
+- Redémarrage nécessaire (balayages, route du journal) ; `requests.mjs` (commandes, tours du chef)
+  est actif tout de suite.
+- Recettes : `_test_registry_hygiene.mjs` (dont la mesure : boucle jamais bloquée plus de ~1 s
+  avec 2 000 demandes et un journal de 100 Mo), `_test_requests_registry.mjs`,
+  `_test_reconcile_incremental.mjs`, `_test_loop_lag.mjs`.
+
+## Jamais deux serveurs ; balayages par index ; aucun navigateur orphelin (0.195.0)
+
+Incident du 2026-11-22 au soir (« 1. oui » de l'utilisateur) : disque I: saturé, boucle du serveur
+bloquée jusqu'à 78 s (98 % du temps dans `readFileSync` ← `unappliedChefAnswers`, 300 `run.json`
+relus toutes les 30 s), puis jusqu'à 8 `node server.js` lancés ensemble par le gardien.
+
+- **Index des exécutions** (`scripts/run-index.mjs`, un par processus, gardé par le travailleur de
+  balayage) : un passage liste `logs/runs/` une fois, ne relit un `run.json` que nouveau ou changé
+  (mtime, taille), examine les exécutions actives à chaque passage et les terminées par tranches
+  tournantes de 50 (une terminée réécrite est vue en ≤ N/50 passages) ; état complet gardé pour les
+  seules exécutions en pause. Utilisé par `unappliedChefAnswers`, `pauseAlerts` et la réponse
+  automatique (`latestRunOf`). **Mêmes fréquences** (décision de l'utilisateur). **Tout nouveau
+  balayage qui parcourt `logs/runs/` passe par lui.** Limite : `pausedRuns` / `pausedPipelineRuns`
+  (tours de `dispatch.mjs`, processus courts) lisent encore le dossier.
+- **Une seule instance par racine** (`scripts/server-instance.mjs`) : `server.js` prend
+  `logs/server.lock` ({pid, since, phase}) avant toute autre chose ; un second `server.js` de la même
+  racine sort aussitôt (code 0, « instance refusée » dans `server-debug.log`, aucune ligne
+  « boot » / « exit » dans `server-crash.log`). Détenteur mort, ou pid réutilisé par un processus
+  plus récent (`scripts/process-identity.mjs`, ré-exporté par `suite-lock.mjs`) ⇒ verrou repris.
+- **Relance** (`restart-orchestrateur.mjs`) : trouve TOUS les `server.js` de la racine (détenteur du
+  verrou, ligne de commande `<racine>\server.js`, processus à l'écoute du port), `taskkill /T /F`,
+  vérifie qu'ils sont morts (un survivant ⇒ sortie 2, rien n'est lancé), lance `node
+  "<racine>\server.js"` (chemin absolu, arguments passés tels quels à `cmd`) ; neuf encore en
+  démarrage après l'attente ⇒ **sortie 5**, laissé tourner. `--no-kill` avec un serveur vivant :
+  rien. `start.ps1` lance aussi le chemin absolu. Un `node server.js` nu n'est reconnu que par le
+  verrou ou le port (il pourrait être une autre copie).
+- **Gardien** (`server-watchdog.mjs`, règle pure `watchdogDecision`) : battement récent ⇒ attente
+  (règle d'avant) ; instance de la racine de moins de 10 min, ou dont les fichiers (`server.lock`,
+  `server-crash.log`, `server-debug.log`, `server.out`) ont bougé depuis moins de 3 min (au plus
+  30 min) ⇒ « démarrage lent », attente ; liste des processus illisible ⇒ jamais de relance ;
+  sinon relance (arrêt vérifié d'abord). Chaque sonde ratée est journalisée avec sa décision et sa
+  raison (`logs/watchdog.log`) ; sortie 5 du script comprise.
+- **Navigateurs sans écran** (`scripts/headless-browser.mjs`, `launchHeadless`) : Playwright
+  `launchServer` (pid et profil connus), registre machine (`%TEMP%\orchestrateur-browser-guard`,
+  `ORCH_BROWSER_GUARD_DIR`), gardien détaché `scripts/browser-guard.mjs` (tue l'arbre du navigateur
+  et supprime le profil dès que le lanceur meurt), fermeture à `close()` et à la sortie, restes d'un
+  lanceur mort repris au lancement suivant. Seul un profil temporaire (`playwright_*_profile-`,
+  `orch-browser-`) est supprimé. Utilisé par l'étage navigateur de `regression.mjs` et la capture du
+  Design. **Tout nouveau lancement de navigateur sans écran passe par lui.**
+- Redémarrage nécessaire (verrou d'instance, balayages) ; le gardien doit être relancé pour sa
+  nouvelle règle ; le script de redémarrage est actif tout de suite.
+- Recettes : `_test_run_index.mjs` (1 000 `run.json`, passage sous ~1 s),
+  `_test_server_single_instance.mjs` (vrai `server.js` refusé, vrai script de relance sur faux
+  serveurs lents, rejeu de l'incident), `_test_headless_browser_guard.mjs` (vrai Edge),
+  `_test_watchdog_frozen.mjs`, `_test_watchdog_heartbeat.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

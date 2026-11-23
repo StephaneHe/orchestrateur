@@ -19,6 +19,15 @@
 // task has bound the port. Restarting then launches a second instance that
 // races the first — so no restarts during the grace window.
 //
+// 0.195.0 (incident 2026-11-22: up to 8 server.js together): the watchdog
+// never stacks servers. Before any restart it lists the server.js of its root
+// (scripts/server-instance.mjs); one that is still starting — younger than
+// 10 min, or its files written in the last 3 min, or a fresh heartbeat — is
+// WAITED for, not doubled. A restart (restart-orchestrateur.mjs) stops every
+// instance of the root, checks they are dead, then starts one; its exit 5
+// (« still starting ») is waited for too. Every decision is logged with its
+// reason. Pure rule: watchdogDecision().
+//
 // We deliberately don't try to diagnose the death — that's what the
 // crash log + heartbeats are for. The watchdog only ensures uptime
 // between root-cause investigations.
@@ -37,6 +46,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { instancesOfRoot, progressAgeMs, watchdogDecision, WATCH } from './server-instance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -50,13 +60,13 @@ const HEALTH_URL = `http://127.0.0.1:${PORT}/`;
 const WATCHDOG_INTERVAL_MS = 10_000;
 const PROBE_TIMEOUT_MS = 8_000;
 const STARTUP_GRACE_MS = 90_000;
-const CONSEC_DOWN_TO_RESTART = 2;         // ≈ 20s
-const CONSEC_SLOW_TO_RESTART = 18;        // ≈ 3 min of unbroken freeze
+const CONSEC_DOWN_TO_RESTART = WATCH.DOWN_TO_RESTART;   // ≈ 20s
+const CONSEC_SLOW_TO_RESTART = WATCH.SLOW_TO_RESTART;   // ≈ 3 min of unbroken freeze
 const RESTART_COOLDOWN_MS = 60_000;       // don't restart more than once per minute
 // The server writes a heartbeat line to server-crash.log every 60 s from its own
 // event loop. A heartbeat younger than this means the process is alive and was
-// working a moment ago: failed probes are then a stall, not a death.
-const HEARTBEAT_FRESH_MS = 3 * 60_000;
+// working a moment ago: failed probes are then a stall, not a death
+// (WATCH.HEARTBEAT_FRESH_MS, applied by watchdogDecision).
 
 const startedAt = Date.now();
 let consecDown = 0;
@@ -126,11 +136,6 @@ function heartbeatAgeMs(now = Date.now()) {
 
 function triggerRestart(reason) {
   const now = Date.now();
-  const hb = heartbeatAgeMs(now);
-  if (hb != null && hb < HEARTBEAT_FRESH_MS) {
-    log(`restart skipped — server heartbeat ${Math.round(hb / 1000)}s old (< ${HEARTBEAT_FRESH_MS / 1000}s): ${reason} probes are a stall, not a death`);
-    return;
-  }
   if (now - lastRestartTs < RESTART_COOLDOWN_MS) {
     log(`restart skipped — cooldown (${Math.round((now - lastRestartTs) / 1000)}s since last)`);
     return;
@@ -138,15 +143,16 @@ function triggerRestart(reason) {
   lastRestartTs = now;
   restartCount++;
   log(`SERVER ${reason} — calling restart-orchestrateur.mjs (restart #${restartCount})`);
-  // spawnSync blocks until the script returns. The script itself spawns
-  // the new server detached, so it returns once HTTP responds (or after
-  // its own 60s timeout).
+  // spawnSync blocks until the script returns. The script stops every server
+  // of this root (≤ 30 s), waits for the port (≤ 30 s), spawns the new server
+  // detached and returns once HTTP responds (or after its own 60 s).
   const r = spawnSync(process.execPath, [RESTART_SCRIPT], {
     stdio: ['ignore', 'pipe', 'pipe'],
     cwd: ROOT,
-    timeout: 120_000,
+    timeout: 240_000,
   });
-  log(`restart script exit=${r.status} (signal=${r.signal || 'none'})`);
+  const meaning = { 0: 'server up', 2: 'an old server survived taskkill — nothing launched', 4: 'new server died', 5: 'new server still starting — waited for, not doubled' }[r.status] || '';
+  log(`restart script exit=${r.status}${meaning ? ` (${meaning})` : ''} (signal=${r.signal || 'none'})`);
   if (r.stdout) log(`restart stdout: ${r.stdout.toString().trim().split('\n').slice(-3).join(' | ')}`);
   if (r.stderr && r.stderr.length) log(`restart stderr: ${r.stderr.toString().trim().split('\n').slice(-3).join(' | ')}`);
 }
@@ -165,22 +171,22 @@ async function tick() {
     return;
   }
   const inGrace = Date.now() - startedAt < STARTUP_GRACE_MS;
-  if (state === 'down') {
-    consecDown++;
-    consecSlow = 0;
-    log(`probe DOWN #${consecDown}${inGrace ? ' (startup grace)' : ''}`);
-    if (!inGrace && consecDown >= CONSEC_DOWN_TO_RESTART) {
-      triggerRestart('DOWN');
-      consecDown = 0;
-    }
-  } else {
-    consecSlow++;
+  if (state === 'down') { consecDown++; consecSlow = 0; } else { consecSlow++; consecDown = 0; }
+  const now = Date.now();
+  // The process list (PowerShell, ~1 s) is read only when a restart is on the table.
+  const ripe = !inGrace && state === 'down' && consecDown >= CONSEC_DOWN_TO_RESTART;
+  const instances = ripe ? instancesOfRoot(ROOT, PORT) : null;
+  const d = watchdogDecision({
+    probe: state, consecDown, consecSlow, inGrace, instances, now,
+    progressAge: ripe ? progressAgeMs(ROOT, now) : null,
+    heartbeatAge: state === 'slow' || (!inGrace && state === 'down' && consecDown >= CONSEC_DOWN_TO_RESTART) ? heartbeatAgeMs(now) : null,
+  });
+  const what = state === 'down' ? `probe DOWN #${consecDown}` : `probe SLOW #${consecSlow}/${CONSEC_SLOW_TO_RESTART} (port bound, no answer in ${PROBE_TIMEOUT_MS}ms)`;
+  log(`${what} → ${d.action === 'restart' ? 'RESTART' : 'wait'} : ${d.reason}`);
+  if (d.action === 'restart') {
+    triggerRestart(d.reason);
     consecDown = 0;
-    log(`probe SLOW #${consecSlow}/${CONSEC_SLOW_TO_RESTART} (port bound, no answer in ${PROBE_TIMEOUT_MS}ms)`);
-    if (!inGrace && consecSlow >= CONSEC_SLOW_TO_RESTART) {
-      triggerRestart(`FROZEN ${Math.round(consecSlow * WATCHDOG_INTERVAL_MS / 1000)}s`);
-      consecSlow = 0;
-    }
+    consecSlow = 0;
   }
 }
 

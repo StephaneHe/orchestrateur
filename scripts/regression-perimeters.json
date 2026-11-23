@@ -269,7 +269,8 @@
         "data/auto-answer-guardrails.json",
         "scripts/pipeline-run-view.mjs",
         "scripts/loop-lag.mjs",
-        "scripts/log-rotate.mjs"
+        "scripts/log-rotate.mjs",
+        "scripts/server-instance.mjs"
       ],
       "suites": [
         "_test_network_guard.mjs",
@@ -299,7 +300,8 @@
         "_test_loop_lag.mjs",
         "_test_crash_log_rotation.mjs",
         "_test_chat_tags.mjs",
-        "_test_supervision_thread.mjs"
+        "_test_supervision_thread.mjs",
+        "_test_server_single_instance.mjs"
       ],
       "uses": [
         {
@@ -316,7 +318,6 @@
         {
           "perimeter": "dispatch",
           "suites": [
-            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -335,13 +336,14 @@
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
-            "_test_review_decisions.mjs"
+            "_test_review_decisions.mjs",
+            "_test_server_single_instance.mjs",
+            "_test_supervision_thread.mjs"
           ]
         },
         {
           "perimeter": "noyau",
           "suites": [
-            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -360,7 +362,9 @@
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
-            "_test_review_decisions.mjs"
+            "_test_review_decisions.mjs",
+            "_test_server_single_instance.mjs",
+            "_test_supervision_thread.mjs"
           ]
         },
         {
@@ -368,13 +372,13 @@
           "suites": [
             "_test_media_route.mjs",
             "_test_permission_prompt.mjs",
-            "_test_phase2_5_integrated.mjs"
+            "_test_phase2_5_integrated.mjs",
+            "_test_server_single_instance.mjs"
           ]
         },
         {
           "perimeter": "panneaux",
           "suites": [
-            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -393,13 +397,14 @@
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
-            "_test_review_decisions.mjs"
+            "_test_review_decisions.mjs",
+            "_test_server_single_instance.mjs",
+            "_test_supervision_thread.mjs"
           ]
         },
         {
           "perimeter": "pipelines",
           "suites": [
-            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -418,13 +423,16 @@
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
-            "_test_review_decisions.mjs"
+            "_test_review_decisions.mjs",
+            "_test_server_single_instance.mjs",
+            "_test_supervision_thread.mjs",
+            "_test_watchdog_frozen.mjs",
+            "_test_watchdog_heartbeat.mjs"
           ]
         },
         {
           "perimeter": "routage",
           "suites": [
-            "_test_supervision_thread.mjs",
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_attach_documents.mjs",
@@ -443,7 +451,9 @@
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
-            "_test_review_decisions.mjs"
+            "_test_review_decisions.mjs",
+            "_test_server_single_instance.mjs",
+            "_test_supervision_thread.mjs"
           ]
         }
       ],
@@ -522,6 +532,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_android_media.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs"
@@ -532,7 +543,8 @@
           "suites": [
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
-            "_test_projects_view.mjs"
+            "_test_projects_view.mjs",
+            "_test_tts_text.mjs"
           ]
         },
         {
@@ -547,12 +559,6 @@
           "perimeter": "serveur",
           "suites": [
             "_test_projects_view.mjs"
-          ]
-        },
-        {
-          "perimeter": "panneaux",
-          "suites": [
-            "_test_android_media.mjs"
           ]
         }
       ],
@@ -927,7 +933,11 @@
         "scripts/translation.mjs",
         "scripts/test-process.mjs",
         "scripts/test-process-hook.cjs",
-        "scripts/targeted-tests.mjs"
+        "scripts/targeted-tests.mjs",
+        "scripts/run-index.mjs",
+        "scripts/process-identity.mjs",
+        "scripts/headless-browser.mjs",
+        "scripts/browser-guard.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -1001,7 +1011,9 @@
         "_test_suite_lock_pid_reuse.mjs",
         "_test_git_hang.mjs",
         "_test_traduction.mjs",
-        "_test_test_process.mjs"
+        "_test_test_process.mjs",
+        "_test_run_index.mjs",
+        "_test_headless_browser_guard.mjs"
       ],
       "uses": [
         {
@@ -1080,6 +1092,7 @@
             "_test_review_doc_nonblocking.mjs",
             "_test_run_callback.mjs",
             "_test_run_head_guard.mjs",
+            "_test_run_index.mjs",
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
@@ -1160,6 +1173,7 @@
             "_test_reunion_redaction_route.mjs",
             "_test_run_callback.mjs",
             "_test_run_head_guard.mjs",
+            "_test_run_index.mjs",
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
@@ -1178,6 +1192,7 @@
             "_test_chef_alerts.mjs",
             "_test_dev_instance_pipelines.mjs",
             "_test_git_hang.mjs",
+            "_test_headless_browser_guard.mjs",
             "_test_model_reco.mjs",
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_entries.mjs",
@@ -1238,6 +1253,7 @@
             "_test_reunion_redaction_route.mjs",
             "_test_run_callback.mjs",
             "_test_run_head_guard.mjs",
+            "_test_run_index.mjs",
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
@@ -1310,6 +1326,7 @@
             "_test_review_doc_nonblocking.mjs",
             "_test_run_callback.mjs",
             "_test_run_head_guard.mjs",
+            "_test_run_index.mjs",
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
@@ -1341,6 +1358,7 @@
             "_test_pipeline_onboard.mjs",
             "_test_resume_clears_question.mjs",
             "_test_run_callback.mjs",
+            "_test_run_index.mjs",
             "_test_smart_pause.mjs",
             "_test_typed_operations.mjs",
             "_test_video_montage.mjs",
@@ -1366,6 +1384,8 @@
         "tests/request-fixture.mjs",
         "scripts/close-run.mjs",
         "scripts/requests.mjs",
+        "scripts/sweep-worker.mjs",
+        "scripts/journal-cache.mjs",
         "scripts/chef-turn.mjs",
         "scripts/plan-repair.mjs",
         "tests/routage-corpus/cases.json"
@@ -1397,6 +1417,7 @@
         "_test_requests_pipeline_ack.mjs",
         "_test_requests_registry.mjs",
         "_test_reconcile_incremental.mjs",
+        "_test_registry_hygiene.mjs",
         "_test_plan_repair.mjs",
         "_test_chef_turn_calls.mjs",
         "_test_routage_corpus.mjs",
@@ -1429,6 +1450,7 @@
             "_test_pipeline_routage.mjs",
             "_test_plan_repair.mjs",
             "_test_reconcile_incremental.mjs",
+            "_test_registry_hygiene.mjs",
             "_test_report_check.mjs",
             "_test_report_truncation.mjs",
             "_test_request_map.mjs",
@@ -1469,6 +1491,7 @@
             "_test_hors_pipeline_task.mjs",
             "_test_no_dispatch_chef.mjs",
             "_test_pipeline_routage.mjs",
+            "_test_registry_hygiene.mjs",
             "_test_report_check.mjs",
             "_test_report_truncation.mjs",
             "_test_request_map.mjs",
@@ -1506,6 +1529,7 @@
             "_test_hors_pipeline_task.mjs",
             "_test_no_dispatch_chef.mjs",
             "_test_pipeline_routage.mjs",
+            "_test_registry_hygiene.mjs",
             "_test_report_check.mjs",
             "_test_report_truncation.mjs",
             "_test_request_map.mjs",
@@ -1539,6 +1563,7 @@
             "_test_no_dispatch_chef.mjs",
             "_test_pipeline_routage.mjs",
             "_test_plan_repair.mjs",
+            "_test_registry_hygiene.mjs",
             "_test_report_check.mjs",
             "_test_report_truncation.mjs",
             "_test_request_map.mjs",
@@ -1563,6 +1588,7 @@
           "suites": [
             "_test_chef_actions.mjs",
             "_test_chef_typed_actions.mjs",
+            "_test_registry_hygiene.mjs",
             "_test_report_truncation.mjs",
             "_test_request_map.mjs",
             "_test_requests_registry.mjs",
@@ -1608,9 +1634,9 @@
           "perimeter": "client",
           "suites": [
             "_test_artifacts.mjs",
+            "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
-            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1624,9 +1650,9 @@
           "perimeter": "dispatch",
           "suites": [
             "_test_artifacts.mjs",
+            "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
-            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1640,9 +1666,9 @@
           "perimeter": "noyau",
           "suites": [
             "_test_artifacts.mjs",
+            "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
-            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1655,8 +1681,8 @@
         {
           "perimeter": "outillage",
           "suites": [
-            "_test_file_open.mjs",
             "_test_doc_site.mjs",
+            "_test_file_open.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs"
           ]
@@ -1665,9 +1691,9 @@
           "perimeter": "pipelines",
           "suites": [
             "_test_artifacts.mjs",
+            "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
-            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1681,9 +1707,9 @@
           "perimeter": "routage",
           "suites": [
             "_test_artifacts.mjs",
+            "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
-            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
@@ -1697,9 +1723,9 @@
           "perimeter": "serveur",
           "suites": [
             "_test_artifacts.mjs",
+            "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_git_graph.mjs",
-            "_test_doc_site.mjs",
             "_test_project_sites.mjs",
             "_test_release_groups.mjs",
             "_test_release_list.mjs",

@@ -11,6 +11,28 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.195.0] - 2026-11-23
+
+User requests (2026-11-22): « manifestement le process n'est pas bon. Commences par nettoyer ce qui n'a pas lieu d'être lu à chaque fois par le chef » … « N'espace les vérifications, mais rend le système plus intelligent pour qu'il ne soit plus pollué », then « 1. oui » to the chef's proposal after the production server froze for 78 s (hundreds of small files re-read synchronously on every sweep) and the watchdog stacked up to 8 `node server.js`.
+
+### Added
+- (server) Requests registry hygiene (user request 2026-11-22, « rend le système plus intelligent pour qu'il ne soit plus pollué »): a request with no activity for 24 h that waits for no living musician (`à_traiter`, `garée`, `attend_utilisateur`, or `suivie` whose tasks all wait on a pause / question) is closed by the sweep (`abandonnée`, `autoClosed` with the state it left and the reason); a task `en_cours` whose musician has had no living turn nor queue entry for it for 6 h is closed too. `requests.mjs retry <id>` reopens a closed request in the state it left (and relaunches a parked one), `retry <id>#n` relaunches a closed task. ONE recap a day of these closings goes to the chef (`[RÉCAP REGISTRE]`, supervision source), never a ticket per request.
+- (server) A chef turn opened by the machine (wake-up, relayed question, alert or notice of the server, a musician's report) is no longer a request to follow: closed as soon as its turn ends (`systemClosed`; a failed one stays reopenable by `retry`).
+- (server) Finished requests are archived 24 h after their last change in `logs/requests/archive/<YYYY-MM>/`: `listRequests` lists only the open and recent ones; `show`, `retry`, `recheck` and the chat tags still find archived ones; a reopened request goes back to the registry's directory.
+- (server) `scripts/sweep-worker.mjs`: the requests reconcile, the unapplied chef answers and the file part of the chef alerts run in persistent worker threads — never on the server's event loop. Same frequencies as before (60 s, 30 s, 30 s); a pass still running makes the next one skip; a pass over 10 min has its worker terminated.
+- (server) `scripts/journal-cache.mjs`: a musician's activity journal is built from the end of its log without ever reading the same bytes twice (4 → 64 MiB window), parsed in slices that let the event loop run, then kept warm in the background for every musician (only the appended bytes are read): opening a sheet reads at most a minute of log.
+- (server) `scripts/run-index.mjs`: an incremental index of `logs/runs/` (one per process, kept by the sweep worker): a pass lists the folder once and re-reads a `run.json` only when new or changed (mtime, size); active runs are examined every pass, finished ones in rotating slices of 50. Used by `unappliedChefAnswers`, the chef pause alerts and the auto-answer (`latestRunOf`). Same sweep frequencies as before.
+- (server) `scripts/server-instance.mjs`: `server.js` takes `logs/server.lock` before anything else; a second `server.js` of the same root exits at once (code 0, « instance refusée » in `server-debug.log`). A dead holder, or a pid reused by a newer process (`scripts/process-identity.mjs`), is taken over.
+- (server) `scripts/headless-browser.mjs` (`launchHeadless`) and the detached `scripts/browser-guard.mjs`: a headless browser started by the regression browser stage or the Design capture never outlives its launcher; its temporary profile is removed, even on failure or kill.
+- (server) Suites `_test_run_index.mjs`, `_test_server_single_instance.mjs`, `_test_headless_browser_guard.mjs`, `_test_registry_hygiene.mjs`.
+
+### Changed
+- (server) A reconcile pass has a time limit (5 s); requests not examined are taken first by the next pass. The reads of a dead chef turn's result and of `offsetAtTime` are charged to the pass budget.
+- (server) The chef's single-turn context lists the open requests only, most recent first, at most 10 (`openRequests`).
+- (server) `/api/project/:name/events` reads the log tail asynchronously; `unappliedChefAnswers` and the chef pause alerts parse a `run.json` again only when it changed.
+- (server) `restart-orchestrateur.mjs` finds EVERY `server.js` of its root (lock holder, command line, port listener), kills their trees, checks they are dead (a survivor ⇒ exit 2, nothing launched), then launches the absolute path; a new server still starting after the wait ⇒ exit 5, left running. `start.ps1` launches the absolute path too.
+- (server) The watchdog (`watchdogDecision`) waits for a slow start (instance under 10 min old, or its files moved in the last 3 min, at most 30 min) instead of launching a second server; an unreadable process list never triggers a restart; every decision is logged with its reason.
+
 ## [0.194.0] - 2026-11-23
 
 User request (2026-11-23): « si c'est modifier le pipeline pour que tout teste qui lance un navigateur headless le ferme quand il a fini alors c'est à Orchestrateur de le faire […] je ne comprends pas pourquoi tu laisses rejouer des tests qui ne servent à rien et qui font perdre énormément de temps ». At [projet], tests left headless browsers open: the browser held the test command's output, so the suite never ended (stopped at its 25 min timeout, no test failing); the timeout killed only the shell (`spawnSync` with `shell: true`), the browsers survived, and the same step was replayed as is, run after run, for hours. Reproduced here: a detached process sharing the output of a command that already ended keeps `spawnSync` waiting until that process dies.
@@ -9328,6 +9350,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.195.0]: ./
 [0.194.0]: ./
 [0.193.1]: ./
 [0.193.0]: ./

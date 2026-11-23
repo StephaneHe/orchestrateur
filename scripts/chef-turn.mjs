@@ -45,7 +45,10 @@ import { routingContext, conversationExcerpt, pausedRuns, pidAlive } from './pip
 import { classifyTask } from './pipeline-classify.mjs';
 import { resolveClaudeBin } from './language.mjs';
 import { infraFailure } from './model-backoff.mjs';
-import { listRequests, summaryLine, TERMINAL } from './requests.mjs';
+import { openRequests, summaryLine } from './requests.mjs';
+
+/** Open requests shown to the chef's single turn (most recent first). */
+export const CONTEXT_REQUESTS = 10;
 import { splitTodoLines } from './todo-capture.mjs';
 import { chefDiscussion } from './chef-discussion.mjs';
 import { matchOptionKey } from './pause-diagnosis.mjs';
@@ -126,13 +129,15 @@ export function compactContext(root, { logsDir = path.join(root, 'logs'), now = 
   const chef = (cfg.projects || []).find(p => p.name === conductor);
   const chefLog = path.join(logsDir, `${conductor}.jsonl`);
   const projects = (cfg.projects || []).filter(p => p.name !== conductor && !/^chef-\d+$/.test(p.name));
-  const open = listRequests(logsDir).filter(r => !TERMINAL.has(r.state));
+  // 0.195.0: open requests only, the most recent first, bounded — the rest is
+  // closed or archived by the sweep, never re-read at each chef turn.
+  const { list: open, total: openTotal } = openRequests(logsDir, { limit: CONTEXT_REQUESTS });
   return [
     '# Projets (liste fermée : une tâche ne vise que l’un d’eux)', '',
     projects.map(p => `- ${p.name}${p.devOf ? ` (instance de développement de ${p.devOf})` : ''}`).join('\n') || '(aucun)', '',
     routingContext(root, { logsDir, chefLog, chefDir: chef?.path || root }), '',
     '## Demandes non terminées (registre, logs/requests/)', '',
-    open.length ? open.slice(-15).map(r => `- ${summaryLine(r)}`).join('\n') + (open.length > 15 ? `\n⚠ [${open.length - 15} plus ancienne(s) non reprise(s) — node scripts/requests.mjs list]` : '') : '(aucune)', '',
+    open.length ? open.map(r => `- ${summaryLine(r)}`).join('\n') + (openTotal > open.length ? `\n⚠ [${openTotal - open.length} plus ancienne(s) non reprise(s) — node scripts/requests.mjs list]` : '') : '(aucune)', '',
     '## Files d’attente des musiciens', '', queueSection(logsDir), '',
     conversationExcerpt(chefLog, { max: 12, maxChars: 20_000 }),
   ].join('\n');

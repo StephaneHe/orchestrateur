@@ -35,6 +35,7 @@ import { writeFileAtomic } from './atomic-file.mjs';
 import { readRuns } from './regression-live.mjs';
 import { pauseFamily } from './process-pause.mjs';
 import { describeFailures, failureLines } from './test-failures.mjs';
+import { pausedRunEntries } from './run-index.mjs';
 
 export const DEFAULT_STALL_MIN = 10;
 // 0.188.0: the source of every server → chef message (never shown as the user's).
@@ -175,13 +176,10 @@ function regressionHandling({ project, launcherProject, after, busy }) {
 export function pauseAlerts({ runsDir, since, conductor, now = Date.now() }) {
   const out = [];
   const sinceT = ts(since);
-  let names = [];
-  try { names = fs.readdirSync(runsDir); } catch { return out; }
-  for (const n of names) {
-    const f = path.join(runsDir, n, 'run.json');
-    let st; try { st = fs.statSync(f); } catch { continue; }
+  // 0.195.0: the incremental run index (scripts/run-index.mjs) — only new or changed run.json files are read.
+  for (const { run: n, mtimeMs, state: s } of pausedRunEntries(runsDir)) {
+    const st = { mtimeMs };
     if (st.mtimeMs < sinceT) continue;
-    const s = readJson(f);
     if (!s || s.status !== 'paused' || !s.project || s.project === conductor) continue;
     const d = s.diagnosis || {};
     const at = ts(d.at) || st.mtimeMs;

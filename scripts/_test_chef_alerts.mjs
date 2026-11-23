@@ -214,7 +214,15 @@ t('remis en service : nouveau since (les événements antérieurs ne réveillent
 const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 t('server.js : balayage périodique branché', /setInterval\(sweepChefAlerts, CHEF_ALERTS_SWEEP_MS\)/.test(srv));
 t('server.js : file de direction, classe decision, observée', /class: 'decision', text, displayText, chefAlert: true/.test(srv) && /entry: 'alerte-chef'/.test(srv));
-t('server.js : attend le tour du chef (slot occupé, file non vide, journal en cours)', /function chefAlertsBusy\(\) \{\s*if \(pool\.slots\.some\(s => s\.ticket\) \|\| pool\.queue\.length\) return true;/.test(srv));
+t('server.js : attend le tour du chef (slot occupé, file non vide, journal en cours)', /chefBusy: \(\) => pool\.slots\.some\(s => s\.ticket\) \|\| pool\.queue\.length > 0 \|\| fromFiles\.chefLogBusy/.test(srv));
+// 0.195.0: the file part of the alerts runs in a worker, never on the server's loop.
+{
+  const SW = await import('./sweep-worker.mjs');
+  const projects = [{ name: 'p1', path: path.join(tmp, 'nope') }];
+  const v = await SW.runJob('alerts', { root, logsDir: path.join(root, 'logs'), conductor: 'chef', chefNames: ['chef'], projects, since: new Date(0).toISOString(), stallMin: 10 });
+  t('travailleur : relevé des alertes depuis les fichiers (liste + état du journal du chef)', Array.isArray(v.alerts) && typeof v.chefLogBusy === 'boolean', JSON.stringify(v));
+  t('server.js : relevé des alertes confié au travailleur', /createSweepRunner\('alerts'\)/.test(srv) && /await alertsSweeper\.run\(/.test(srv));
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${pass} ok, ${fail} échec(s)`);

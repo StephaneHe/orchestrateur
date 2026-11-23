@@ -27,6 +27,7 @@
 // off by default.
 // ============================================================================
 
+import { launchHeadless } from './headless-browser.mjs';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -206,7 +207,8 @@ async function launchBrowser() {
   const tries = process.env.ORCH_DESIGN_BROWSER ? [{ executablePath: process.env.ORCH_DESIGN_BROWSER }] : [{ channel: 'msedge' }, { channel: 'chrome' }];
   const errs = [];
   for (const t of tries) {
-    try { return { ok: true, browser: await pw.chromium.launch({ ...t, headless: true }) }; } catch (e) { errs.push(String(e.message || e).split('\n')[0]); }
+    // 0.195.0: launchHeadless — the browser and its profile never outlive this process.
+    try { const h = await launchHeadless(pw.chromium, t); return { ok: true, browser: h.browser, close: h.close }; } catch (e) { errs.push(String(e.message || e).split('\n')[0]); }
   }
   return { ok: false, why: `aucun navigateur headless n’a démarré (Edge, Chrome) : ${errs.join(' ; ').slice(0, 300)}` };
 }
@@ -294,7 +296,7 @@ export async function captureScreens({ cwd, cfg = {}, outDir, env = process.env 
       }
     }
   } finally {
-    await b.browser.close().catch(() => {});
+    await b.close().catch(() => {});
     if (child) killTree(child.pid);
   }
   if (errors.length) return { ok: false, why: `capture impossible : ${errors.slice(0, 4).join(' ; ')}` };

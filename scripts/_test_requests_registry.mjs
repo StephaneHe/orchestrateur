@@ -330,7 +330,8 @@ try {
   section('13. Serveur et lanceurs (statique)');
   const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   ok(/args\.push\('--task-id', opts\.taskId\)/.test(server) && /taskId: typeof req\.body\?\.taskId === 'string'/.test(server) && /lane, ressources, taskId, noQueueIfBusy: true/.test(server), 'le serveur garde taskId dans la file et le repasse au lancement (--task-id)');
-  ok(/rq\.reconcile\(\{ root: __dirname, logsDir: LOGS_DIR \}\)/.test(server) && /setInterval\(sweepRequests/.test(server), 'réconciliation dans le balayage de 60 s');
+  // 0.195.0: the pass runs in the sweep worker (scripts/sweep-worker.mjs), off the server's event loop.
+  ok(/createSweepRunner\('reconcile'\)/.test(server) && /requestsSweeper\.run\(\{ root: __dirname, logsDir: LOGS_DIR \}\)/.test(server) && /setInterval\(sweepRequests/.test(server), 'réconciliation dans le balayage de 60 s');
   const rp = fs.readFileSync(path.join(ROOT, 'scripts', 'routage-pending.mjs'), 'utf8');
   const ir = fs.readFileSync(path.join(ROOT, 'scripts', 'infra-retry.mjs'), 'utf8');
   ok(/if \(released\) delete env\.ORCH_REQUEST_ID/.test(rp) && /\{ released: true \}/.test(rp) && /'ORCH_REQUEST_ID'\]\) delete env\[k\]/.test(ir), 'une tâche libérée ou une relance d’infra n’est jamais rattachée à la demande du tour qui la lance');

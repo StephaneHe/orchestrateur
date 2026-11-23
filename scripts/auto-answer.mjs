@@ -41,6 +41,7 @@ import { writeFileAtomic } from './atomic-file.mjs';
 import { tailLines, deriveState, isPhantomResult } from './fleet-status-core.mjs';
 import { matchOptionKey, OPTION_KEYS } from './pause-diagnosis.mjs';
 import { gitBinary, gitTimeoutMs } from './git-run.mjs';
+import { latestRunEntry } from './run-index.mjs';
 
 export const AUTO_MODEL = 'claude-opus-5-5';
 export const MODEL_LABEL = 'Opus 5.5';
@@ -384,14 +385,11 @@ export function dueWaits({ waits, now = Date.now(), idle, settings, ledger = [],
 }
 
 function latestRunOf(logsDir, project) {
+  // 0.195.0: the incremental run index (scripts/run-index.mjs) instead of re-reading 80 run.json per waiting project.
+  // Only a paused run's full state is kept: the caller reads the state only when the run is paused.
   const dir = path.join(logsDir, 'runs');
-  let runs = [];
-  try { runs = fs.readdirSync(dir).filter(r => /^p-\d{8}T\d{6}-[a-z0-9]{4,8}$/.test(r)).sort().reverse(); } catch { return null; }
-  for (const r of runs.slice(0, 80)) {
-    let s; try { s = JSON.parse(fs.readFileSync(path.join(dir, r, 'run.json'), 'utf8')); } catch { continue; }
-    if (s.project === project) return { run: r, state: s, file: path.join(dir, r, 'run.json') };
-  }
-  return null;
+  const e = latestRunEntry(dir, project);
+  return e ? { run: e.run, state: e.state || { status: e.status, project: e.project }, file: path.join(dir, e.run, 'run.json') } : null;
 }
 
 function lastResultTs(lines, mtimeMs) {

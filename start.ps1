@@ -67,6 +67,8 @@ Start-Job -ScriptBlock {
     Start-Process $u
 } -ArgumentList $localUrl | Out-Null
 
-# 7. Launch the server (blocks until Ctrl+C).
-& node server.js
+# 7. Launch the server (blocks until Ctrl+C). Absolute path: the restart script
+#    and the watchdog recognise this root's server.js by its command line.
+#    A second server.js of this root exits at once (logs/server.lock).
+& node (Join-Path $PSScriptRoot 'server.js')
 exit $LASTEXITCODE

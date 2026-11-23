@@ -57,6 +57,8 @@ const rewritten = src
 check('sandbox copy rewrote port and timings',
   rewritten.includes(`PORT = ${port}`) && rewritten.includes('INTERVAL_MS = 150') && rewritten.includes('STARTUP_GRACE_MS = 0'));
 fs.writeFileSync(path.join(root, 'scripts', 'server-watchdog.mjs'), rewritten);
+// 0.195.0: the watchdog decides through server-instance.mjs (never two servers).
+for (const m of ['server-instance.mjs', 'process-identity.mjs']) fs.copyFileSync(path.join(here, m), path.join(root, 'scripts', m));
 
 const wd = spawn(process.execPath, [path.join(root, 'scripts', 'server-watchdog.mjs')], {
   cwd: root, stdio: ['ignore', 'ignore', 'ignore'],
