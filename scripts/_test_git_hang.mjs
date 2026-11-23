@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { gitSync, gitSubcommand, gitTimeoutMs, realGitPath, onGitTimeout, gitCommand, DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS } from './git-run.mjs';
 import { snapshot, runPipeline } from './pipeline-engine.mjs';

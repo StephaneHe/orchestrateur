@@ -125,6 +125,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { derivedToken } from './local-secret.mjs';
 import { readPending, releaseReady, textHash as taskTextHash } from './routage-pending.mjs';
@@ -2067,6 +2068,11 @@ let CODE_PRINCIPLES = '';
 if (!CHEF_TARGET && !DUAL_BRANCH && !dualSynthesis) {
   const cp = await import('./code-principles.mjs');
   if (PIPE_STEP ? cp.writesCode(PIPE_STEP.key) : true) CODE_PRINCIPLES = cp.codePrinciplesRule();
+  // Browser rule (user rule 2026-11-23, « tous les musiciens doivent appliquer cette
+  // règle »): one browser, one session per test suite — every turn that writes tests
+  // or code (scripts/browser-rule.mjs, data/browser-test-rule.md). Same carrier.
+  const br = await import('./browser-rule.mjs');
+  if (PIPE_STEP ? br.writesTests(PIPE_STEP.key, cp.writesCode) : true) CODE_PRINCIPLES += br.browserTestRule();
 }
 if (secondModel && !DUAL_BRANCH && !dualSynthesis) {
   const { runDual } = await import('./dual-run.mjs');

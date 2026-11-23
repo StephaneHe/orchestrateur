@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { attachedFileNote } from './attach-note.mjs';
 

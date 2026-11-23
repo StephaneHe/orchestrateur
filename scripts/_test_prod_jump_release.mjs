@@ -19,6 +19,7 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { devTestsVerdict, DEV_TESTS_RULE, USAGE } from './prod-jump.mjs';
 import { busyMusicians, fleetWork, waitIdleThenRestart } from './prod-jump-restart.mjs';
@@ -225,7 +226,9 @@ try {
 
   console.log('\n── 5. Détachement réel et aide');
   const src = fs.readFileSync(path.join(ROOT, 'scripts', 'prod-jump.mjs'), 'utf8');
-  ok(/Win32_Process -MethodName Create/.test(src.split('export function launchRestartWaiter')[1] || ''), 'hors test, l’attente part par Win32_Process Create (survit à l’arrêt du serveur)');
+  // 0.196.0: through wmiCreateScript (no-window.cjs), the same Win32_Process Create with a hidden window.
+  ok(/wmiCreateScript\(cmd\)/.test(src.split('export function launchRestartWaiter')[1] || '')
+    && /Win32_Process -MethodName Create/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'no-window.cjs'), 'utf8')),'hors test, l’attente part par Win32_Process Create (survit à l’arrêt du serveur)');
   ok(/--apply --restart-when-idle/.test(USAGE) && /UNE commande/.test(USAGE) && /jamais attendue ni exigée/.test(USAGE), 'aide : une seule commande à lancer, la complète jamais attendue');
   const waiter = fs.readFileSync(path.join(ROOT, 'scripts', 'prod-jump-restart.mjs'), 'utf8');
   ok(!/regression\.mjs['"]|idle-regression/.test(waiter.split('async function main')[1] || ''), 'le processus détaché ne lance aucune non-régression');

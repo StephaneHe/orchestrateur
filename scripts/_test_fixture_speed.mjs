@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { FAST_TEST_COMMAND, FIXTURE_GIT_ENV, FIXTURE_SPEED_ACTIVE } from '../tests/fixture-speed.mjs';
 import * as E from './pipeline-engine.mjs';

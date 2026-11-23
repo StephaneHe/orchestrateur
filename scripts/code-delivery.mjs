@@ -26,6 +26,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { commitWork } from './item-delivery.mjs';
 import { withVersionLink } from './changelog-links.mjs';
 import { refreshTestList, guardTestList } from './test-catalog.mjs';
@@ -70,15 +71,38 @@ const README_VERSION_RE = /^([ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?version(?:\*\*|__
 const GENERIC_VERSION_RE = /^(.*?\bversion\b[^\n0-9]{0,40}?v?)(\d+\.\d+\.\d+[0-9A-Za-z.+-]*)/im;
 const SEMVER = /^\d+\.\d+\.\d+/;
 
-/** Mentions to keep equal to the version: [{file, re, declared}] (never a version file itself). */
+// ---------------------------------------------------------------------------
+// A README never blocks a delivery (0.195.1). User decision of 2026-11-23:
+// « on ne peut pas bloquer une livraison à cause d'un README, sors le de la
+// règle sur les tests ». A document listed in `versionFiles` ([projet]:
+// README.md with a badge `version-X.Y.Z` and « current version **X.Y.Z** »)
+// made every program delivery fail (6 /traduction runs on 2026-11-23). A README
+// is now a SOFT mention: updated at best, a warning when it cannot be, never a
+// refusal nor a pause. The real version files (pyproject, package.json,
+// __init__, gradle…) stay checked.
+// ---------------------------------------------------------------------------
+/**
+ * A README (any folder, any extension), never a real version file. Only the
+ * README: another declared mention (docs/INSTALL.md…) keeps its 0.140.0 rule.
+ */
+export function isVersionDocument(file) {
+  const base = String(file || '').replace(/\\/g, '/').split('/').pop() || '';
+  return /^readme(\.[\w.-]+)?$/i.test(base);
+}
+/** The version files the program checks and rewrites: documents left out. */
+export function realVersionFiles(files) {
+  return (Array.isArray(files) ? files : []).filter(f => !isVersionDocument(f));
+}
+
+/** Mentions to keep equal to the version: [{file, re, declared, soft}] (never a real version file). */
 export function versionMentions(cwd, cfg = {}) {
-  const own = new Set((cfg.versionFiles || []).map(f => f.replace(/\\/g, '/').toLowerCase()));
+  const own = new Set(realVersionFiles(cfg.versionFiles).map(f => f.replace(/\\/g, '/').toLowerCase()));
   const out = [];
   const seen = new Set();
   const push = (file, re, declared) => {
     const k = file.replace(/\\/g, '/').toLowerCase();
     if (own.has(k) || seen.has(k)) return;
-    seen.add(k); out.push({ file: file.replace(/\\/g, '/'), re, declared });
+    seen.add(k); out.push({ file: file.replace(/\\/g, '/'), re, declared, soft: isVersionDocument(file) });
   };
   for (const m of Array.isArray(cfg.versionMentions) ? cfg.versionMentions : []) {
     if (typeof m === 'string' && m.trim()) push(m.trim(), null, true);
@@ -88,6 +112,8 @@ export function versionMentions(cwd, cfg = {}) {
       push(m.file, re, true);
     }
   }
+  // A document listed among the version files is a mention (soft), not a version file.
+  for (const f of cfg.versionFiles || []) if (isVersionDocument(f)) push(String(f), null, true);
   let names = []; try { names = fs.readdirSync(cwd); } catch { /* no folder */ }
   const readme = names.find(n => /^readme(\.md|\.markdown|\.txt)?$/i.test(n));
   if (readme) {
@@ -116,10 +142,49 @@ function mentionSlot(text, re) {
  * Writes `version` in every mention. → { updated: [file], stale: [{file, line?, found?, why}] }
  * A declared mention the program cannot find stays stale, named precisely.
  */
-export function syncVersionMentions(cwd, cfg, version) {
-  const updated = [], stale = [];
+/**
+ * A document's version, at best (pure): every line naming « version » that shows
+ * the old version gets the new one (badge `version-X.Y.Z-blue`, « current
+ * version **X.Y.Z** », « Version : X.Y.Z »…); without the old version known, the
+ * « Version : » convention or the declared regex. → {text, changed, found}
+ * (found = the new version is shown on a version line once done).
+ */
+export function syncDocumentVersion(text, { from = null, to, re = null } = {}) {
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const onLine = (v) => new RegExp(`(^|[^0-9.])v?${esc(v)}(?![0-9]|\\.[0-9])`);
+  let out = String(text);
+  if (from && from !== to) {
+    const old = new RegExp(`(^|[^0-9.])(v?)${esc(from)}(?![0-9]|\\.[0-9])`, 'g');
+    out = out.split('\n').map(l => (/version/i.test(l) ? l.replace(old, (x, a, v) => `${a}${v}${to}`) : l)).join('\n');
+  }
+  if (out === text && re !== 'invalid') {
+    const slot = re ? mentionSlot(out, re) : (() => {
+      const m = README_VERSION_RE.exec(out);
+      return m ? { index: m.index + m[1].length, value: m[2] } : null;
+    })();
+    const core = slot && SEMVER.exec(slot.value)?.[0];
+    if (core && core !== to) out = out.slice(0, slot.index) + to + out.slice(slot.index + core.length);
+  }
+  const declared = re && re !== 'invalid' ? mentionSlot(out, re) : null;
+  const found = (declared && SEMVER.exec(declared.value)?.[0] === to) || out.split('\n').some(l => /version/i.test(l) && onLine(to).test(l));
+  return { text: out, changed: out !== text, found };
+}
+
+export function syncVersionMentions(cwd, cfg, version, { from = null } = {}) {
+  const updated = [], stale = [], warnings = [];
   for (const m of versionMentions(cwd, cfg)) {
     const f = path.join(cwd, m.file);
+    if (m.soft) {
+      // A document never blocks the delivery: updated at best, otherwise a warning.
+      let s;
+      try { s = fs.readFileSync(f, 'utf8'); } catch { warnings.push({ file: m.file, why: 'fichier introuvable' }); continue; }
+      try {
+        const r = syncDocumentVersion(s, { from, to: version, re: m.re });
+        if (r.changed) { fs.writeFileSync(f, r.text); updated.push(m.file); }
+        if (!r.found) warnings.push({ file: m.file, why: `version ${version} non écrite (aucune ligne de version reconnue${from ? ` affichant ${from}` : ''})` });
+      } catch (e) { warnings.push({ file: m.file, why: `mise à jour impossible : ${e.message}` }); }
+      continue;
+    }
     let s;
     try { s = fs.readFileSync(f, 'utf8'); } catch { stale.push({ file: m.file, why: 'fichier introuvable' }); continue; }
     const slot = mentionSlot(s, m.re);
@@ -129,7 +194,13 @@ export function syncVersionMentions(cwd, cfg, version) {
     fs.writeFileSync(f, s.slice(0, slot.index) + version + s.slice(slot.index + slot.value.length));
     updated.push(m.file);
   }
-  return { updated, stale };
+  return { updated, stale, warnings };
+}
+
+/** One line for the report: the documents whose version could not be written (never blocking). */
+export function versionWarningText(warnings, version) {
+  if (!warnings?.length) return '';
+  return `⚠ version ${version} non mise à jour dans ${warnings.map(w => `${w.file} (${w.why})`).join(' ; ')} — avertissement seulement, la livraison n’est pas bloquée`;
 }
 
 /** One line naming every stale mention (file, line, value found, expected). */
@@ -168,7 +239,7 @@ export function bumpVersion(v, bump) {
 export function releasePlan(cwd, cfg, { deliveryFixes = [], lane = null } = {}) {
   if (deliveryFixes.length) return { ok: false, why: 'des corrections de documentation sont à faire pendant la livraison (exécution d’un ancien moteur)' };
   if (lane) return { ok: true };
-  for (const vf of cfg.versionFiles || []) {
+  for (const vf of realVersionFiles(cfg.versionFiles)) {
     let txt; try { txt = fs.readFileSync(path.join(cwd, vf), 'utf8'); } catch { return { ok: false, why: `fichier de version ${vf} illisible` }; }
     const slot = versionSlot(vf, txt);
     if (!slot || !/^\d+\.\d+\.\d+/.test(slot.version)) return { ok: false, why: `format de version de ${vf} non pris en charge par le programme` };
@@ -277,7 +348,7 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
     const reqDone = req && versionBase && git(cwd, ['diff', '--name-only', `${versionBase}..HEAD`, '--', cfg.requirements]).out;
     if (req && !reqDone) appendRequirement(req, text.requirement.replace(/\{version\}/g, version));
   } else {
-    const files = cfg.versionFiles || [];
+    const files = realVersionFiles(cfg.versionFiles);
     for (const vf of files) {
       const f = path.join(cwd, vf);
       let s = fs.readFileSync(f, 'utf8');
@@ -294,10 +365,11 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
     if (req) appendRequirement(req, text.requirement.replace(/\{version\}/g, version || ''));
   }
   // Every other mention of the version follows it, or the step fails naming the file.
-  let mentions = [];
+  let mentions = [], versionWarnings = [];
   if (!lane && version) {
-    const sync = syncVersionMentions(cwd, cfg, version);
+    const sync = syncVersionMentions(cwd, cfg, version, { from });
     mentions = sync.updated;
+    versionWarnings = sync.warnings;
     if (sync.stale.length) {
       return { ok: false, version, from, staleVersion: sync.stale,
         why: `mention(s) de version pas à jour après le passage à ${version} : ${staleText(sync.stale, version)} — le programme n’a pas pu l’écrire (déclarer l’emplacement dans .orchestrateur/pipeline.json → versionMentions, ou confier la livraison au model)` };
@@ -346,7 +418,9 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
     const reason = String(c.err).split('\n').map(l => l.trim()).filter(Boolean).slice(0, 12).join(' | ');
     return { ok: false, version, from, changed, why: `commit impossible : ${reason}` };
   }
-  return { ok: true, version, from, mentions, commit: c.commit || null, noCommit: !!c.empty, ...(listed.refused ? { testListRefused: listed.refused } : {}) };
+  return { ok: true, version, from, mentions, commit: c.commit || null, noCommit: !!c.empty,
+    ...(versionWarnings.length ? { versionWarnings, versionWarning: versionWarningText(versionWarnings, version) } : {}),
+    ...(listed.refused ? { testListRefused: listed.refused } : {}) };
 }
 
 /** A delivery without version (Rédaction, media): one commit of what changed. */

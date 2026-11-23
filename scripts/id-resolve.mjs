@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { parseChangelog } from './release-notes.mjs';
 import { accessFile, splitLine } from './file-access.mjs';
 import { readPending, idOf as pendingIdOf, titleOf as pendingTitleOf } from './routage-pending.mjs';

@@ -8,6 +8,7 @@
 // ============================================================================
 
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 

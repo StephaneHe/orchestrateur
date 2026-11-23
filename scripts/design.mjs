@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { pathToFileURL } from 'node:url';
 import { imageSize } from './media-check.mjs';
 

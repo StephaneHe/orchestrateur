@@ -11,6 +11,35 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.196.0] - 2026-11-23
+
+User rule (2026-11-23): « des tests qui n'utilisent qu'un seul navigateur et une seule session : ça ne devrait pas être géré par l'orchestrateur ? tous les musiciens doivent appliquer cette règle », then « go pour la règle du navigateur ». 0.194.0 and 0.195.0 already close what a test command leaves open; this release adds the missing half: one test suite = ONE browser and ONE session. It also ships 0.195.1 below, never committed on its own (its delivery was refused only because `docs/TESTS.md` was not regenerated).
+
+### Added
+- (server) `scripts/browser-rule.mjs`: every test command launched through `test-process.mjs` (engine steps, delivery, release-tree check, clean copy, after-the-fact regression, `regression.mjs` suites, lane release check) has its browser launches counted, for every musician: the hook (`test-process-hook.cjs`) notes each browser a node process spawns (executable, profile, headless, test file) and the tree sampling adds the others (a browser sub-process, or a browser started by another browser — Edge hands over to a new process — is never a launch). More than one launch breaks the rule: said at the end of the test output, in the musician's log (`system/pipeline_browser_rule`), and in the ledger `logs/browser-rule.ndjson`. The result carries `browserRule {ok, launches, profiles, enforced, shared, instances}`.
+- (server) Shared browser provided by the orchestrator: `.orchestrateur/pipeline.json` → `"browser": {"shared": true}` starts ONE headless browser (Edge, else Chrome; `ORCH_SHARED_BROWSER_EXE`, or `browser.exe`) before the test command, gives its address in `ORCH_BROWSER_CDP` / `ORCH_BROWSER_WS`, and kills it with its profile after the command (guarded by `browser-guard.mjs` if the launcher dies). Never counted as one of the suite's launches; an inner command reuses the outer one's.
+- (server) `"browser": {"enforce": true}`: a test command that launches more than one browser is RED (`ok: false`), the step's reason says « tests verts, mais règle du navigateur NON RESPECTÉE ». Set by a project once compliant, so the rule never regresses.
+- (server) Nested test commands (`regression.mjs` runs each suite through `test-process.mjs`): browsers counted by an inner command are never counted again by the outer one (`ORCH_BROWSER_ACCOUNTED`).
+- (server) The rule is told to every musician turn that writes tests or code, any provider, never the chef (`data/browser-test-rule.md`, injected by `dispatch.mjs` with the code principles).
+- (server) `node scripts/browser-rule.mjs audit [--project p] [--json] [--md <file>]`: read-only static audit of every project of `config.json` (launch sites in tracked test files, helpers that wrap a launch counted where they are called, session-scoped pytest fixtures, shared-browser use, `browser-rule: exempt <reason>` marker) plus the last ledger observation, with the fix for each non-compliant project. `ledger [--n N]` lists the latest observations.
+- (server) Suite `_test_browser_rule.mjs` (fake browser executable, real Edge for the shared browser, real `dispatch.mjs`).
+
+### Changed
+- (server) `BROWSER_NAMES` lives in `browser-rule.mjs`, re-exported by `test-process.mjs`; `_test_headless_browser_guard.mjs` carries the exemption marker (it tests the launcher itself).
+
+### Fixed
+- (server) The requests-registry sweep worker (0.195.0) is created on its first pass, no longer when `server.js` loads: the queue-drain block evaluated by `_test_queue_api.mjs` no longer needs it (the suite crashed at load with `createSweepRunner is not defined`), and no worker thread exists before the first sweep.
+- (server) `_test_stale_run.mjs` copies `browser-rule.mjs` with `test-process.mjs`, which now imports it (8 KO: module not found in the sandbox copy).
+- (server) No more console windows flashing open and shut (user request 2026-11-23: « Il y a plein de fenetres node qui s'ouvrent et se ferment, de quoi s'agit-il ? », then « ok » to the fix). On Windows, a console program started by a process without a console (detached child, WMI launch) got a new visible console. New `scripts/no-window.cjs`: loaded by every repository file that uses `child_process` (server, scripts, test launcher, suites, test doubles: 228 files), it makes every `spawn`, `spawnSync`, `exec`, `execSync`, `execFile`, `execFileSync` and `fork` default to `windowsHide: true` (an explicit `false` is kept, the caller's options are never mutated, ESM named imports follow through `syncBuiltinESMExports`) and hands itself to node children through `NODE_OPTIONS --require` (so `node -e …` and other non-repository node processes hide their own children too; the native `claude.exe` ignores it). The three `Win32_Process Create` launches (auto-release watcher, deferred chef action, prod-jump restart) go through `wmiCreateScript` (`ProcessStartupInformation` with `ShowWindow` 0). Not covered: the detached command the musicians' prompt suggests they run themselves. Suite `_test_no_window.mjs` (static check of every launcher, call shapes, live child).
+
+## [0.195.1] - 2026-11-23
+
+User decision (2026-11-23): « on ne peut pas bloquer une livraison à cause d'un README, sors le de la règle sur les tests ». The program delivery refused the 6 /traduction deliveries of the day of a project whose `versionFiles` list its README (badge `version-X.Y.Z` and « current version **X.Y.Z** »).
+
+### Fixed
+- (server) A README is never a condition of a delivery: listed in `versionFiles` (or found by the « Version : » convention, or declared in `versionMentions`), it is a soft mention, updated at best — every line naming « version » that shows the old version gets the new one (shields.io badge, « current version **X.Y.Z** », « Version : X.Y.Z ») — and, when it cannot be updated (no version line, file missing), a warning goes to the report (`versionWarning`, event `system/pipeline_version_warning`, Traduction and Exploitation reports, note of the program's Livrer), never a refusal nor a pause. The real version files (pyproject, package.json, `__init__`, gradle…) stay checked and rewritten exactly as before (`realVersionFiles`): the Livrer criterion, `bumpedInRun`, `releasePlan`. Lane releases update the README the same way.
+- (server) Suite `_test_readme_never_blocks.mjs` replays the real case ([projet], 2026-11-23).
+
 ## [0.195.0] - 2026-11-23
 
 User requests (2026-11-22): « manifestement le process n'est pas bon. Commences par nettoyer ce qui n'a pas lieu d'être lu à chaque fois par le chef » … « N'espace les vérifications, mais rend le système plus intelligent pour qu'il ne soit plus pollué », then « 1. oui » to the chef's proposal after the production server froze for 78 s (hundreds of small files re-read synchronously on every sweep) and the watchdog stacked up to 8 `node server.js`.
@@ -9350,6 +9379,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.195.1]: ./
 [0.195.0]: ./
 [0.194.0]: ./
 [0.193.1]: ./

@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 
 export const DEFAULT_TIMEOUT_MS = 3 * 60_000;
 export const LONG_TIMEOUT_MS = 30 * 60_000;

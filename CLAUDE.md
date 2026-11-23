@@ -4019,6 +4019,15 @@ organisé le process mieux que moi ».
   (`diagnosis.answered`) n'est plus proposée (`excludeAnswered`,
   `diagnosis.excluded`).
 - Recette : `_test_version_mentions.mjs` (rejeu de p-20261023T044621-dc1385).
+- **Un README ne bloque jamais une livraison** (0.195.1, décision « on ne peut pas
+  bloquer une livraison à cause d'un README, sors le de la règle sur les tests ») :
+  un README (`isVersionDocument`), listé dans `versionFiles`, déclaré dans
+  `versionMentions` ou trouvé par la convention, est une mention « au mieux »
+  (`syncDocumentVersion` : chaque ligne qui nomme « version » et montre l'ancienne
+  version — badge, « current version **X.Y.Z** »…) ; impossible ⇒ `versionWarning`
+  dans le compte rendu, jamais un refus ni une pause. Les vrais fichiers de version
+  (`realVersionFiles`) restent vérifiés (critère de Livrer, `bumpedInRun`,
+  `releasePlan`). Recette : `_test_readme_never_blocks.mjs`.
 - **Refus du hook `delivery-gate` au commit de Livrer** (0.151.1, demande
   2026-10-27 : Livrer répondait « L'étape n'a modifié aucun fichier » alors que
   la copie contenait le travail des étapes précédentes, 6 fois les 26-27/10) :
@@ -4933,6 +4942,53 @@ shell tué, l'étape rejouée pendant des heures).
   push ; refusé pendant un tour, un couloir ou une exécution en cours ou en pause).
 - Redémarrage inutile (moteur, runners, dispatch).
 - Recette : `_test_test_process.mjs` (série).
+
+## Une suite de tests = un seul navigateur, une seule session (0.196.0)
+
+Règle utilisateur (2026-11-23) : « des tests qui n'utilisent qu'un seul navigateur et une seule
+session : ça ne devrait pas être géré par l'orchestrateur ? tous les musiciens doivent appliquer cette
+règle », puis « go pour la règle du navigateur ». La fermeture des restes est celle de 0.194.0 / 0.195.0.
+
+- **Compté par le code** (`scripts/browser-rule.mjs`, appelé par `test-process.mjs`) : chaque commande
+  de tests compte ses lancements de navigateur (crochet : exécutable, profil, fichier de test ; plus le
+  relevé de l'arbre ; sous-processus et relance d'Edge = même lancement). Plus d'un = règle non
+  respectée : fin de la sortie des tests, `system/pipeline_browser_rule` dans le journal du musicien,
+  `logs/browser-rule.ndjson`, champ `browserRule` du résultat. **Toute nouvelle commande de tests passe
+  par `test-process.mjs`** (règle de 0.194.0) : elle est donc comptée.
+- **Navigateur partagé** : `.orchestrateur/pipeline.json` → `"browser": {"shared": true}` ⇒ UN Edge
+  (sinon Chrome) sans écran lancé avant la commande, adresse dans `ORCH_BROWSER_CDP` /
+  `ORCH_BROWSER_WS`, tué avec son profil après (gardien `browser-guard.mjs`). Jamais compté ; une
+  commande imbriquée réutilise celui du parent. Désactivable pour un essai : `ORCH_SHARED_BROWSER=0`.
+- **Imposée** : `"browser": {"enforce": true}` ⇒ plus d'un lancement = résultat ROUGE (« tests verts,
+  mais règle du navigateur NON RESPECTÉE »). Posée par le projet une fois conforme. Sans elle : signalé,
+  jamais bloquant.
+- **Commandes imbriquées** (`regression.mjs` lance chaque suite par `test-process.mjs`) : un navigateur
+  compté par la commande interne ne l'est pas par l'externe (`ORCH_BROWSER_ACCOUNTED`). Pour ce dépôt,
+  une suite = un fichier `_test_*.mjs`.
+- **Consigne** : `data/browser-test-rule.md`, injectée par `dispatch.mjs` à tout tour qui écrit des
+  tests ou du code (`writesTests`), tout fournisseur, jamais le chef.
+- **Audit** (lecture seule) : `node scripts/browser-rule.mjs audit [--project p] [--json] [--md <fichier
+  hors dépôt>]` (noms de projets privés : jamais dans le dépôt) ; lancements des fichiers de test
+  suivis, fonctions d'aide comptées là où elles sont appelées, fixtures pytest de session, marque
+  `browser-rule: exempt <raison>` (ex. `_test_headless_browser_guard.mjs`, qui teste le lanceur), plus la
+  dernière observation du registre. `ledger [--n N]`.
+- Redémarrage inutile (moteur, runners, dispatch). Recette : `_test_browser_rule.mjs`.
+
+## Aucune fenêtre console visible (0.196.0)
+
+Demande utilisateur (2026-11-23) : « Il y a plein de fenetres node qui s'ouvrent et se ferment, de
+quoi s'agit-il ? », puis « ok » à la correction.
+
+- `scripts/no-window.cjs` : `windowsHide: true` par défaut pour tout `spawn`, `spawnSync`, `exec`,
+  `execSync`, `execFile`, `execFileSync`, `fork` du processus (un `false` explicite est gardé), et
+  transmis aux enfants node par `NODE_OPTIONS --require` (`node -e`, doublures). **Tout fichier du
+  dépôt qui utilise `child_process` le charge** (`import './no-window.cjs'` ou `require`), contrôlé
+  statiquement. Classé transverse dans la carte des périmètres.
+- **Tout `Win32_Process Create` passe par `wmiCreateScript`** (`ShowWindow` 0) ; sans lui, WMI montre
+  la console du programme lancé. Seule exception : la commande que la consigne des musiciens leur
+  propose de lancer eux-mêmes.
+- Redémarrage nécessaire pour le serveur ; scripts et tests actifs tout de suite.
+  Recette : `_test_no_window.mjs`.
 
 ## Recherche : bases scientifiques et références vérifiées par le code (0.187.0)
 

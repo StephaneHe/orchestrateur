@@ -5,6 +5,7 @@
 // under 500 ms with default config.
 
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';

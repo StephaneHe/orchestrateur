@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { oneShotClaude, chatCompletion } from './language.mjs';
 import { explicitChoice, normalizeText } from './pipeline-observe.mjs';
 import { PIPELINES, applyCustom } from './model-pipelines.mjs';

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { extractCode, snapshotRepo } from './_regression_sandbox.mjs';
 import { selectTargets } from './regression-targets.mjs';

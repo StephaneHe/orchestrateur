@@ -26,6 +26,10 @@
       "reason": "seul lanceur de git, partagé par tous les périmètres"
     },
     {
+      "glob": "scripts/no-window.cjs",
+      "reason": "chargé par tout fichier qui lance des processus (fenêtre cachée), partagé par tous les périmètres"
+    },
+    {
       "glob": "tests/fake_claude/**",
       "reason": "doublure de claude partagée par toutes les suites"
     },
@@ -937,7 +941,8 @@
         "scripts/run-index.mjs",
         "scripts/process-identity.mjs",
         "scripts/headless-browser.mjs",
-        "scripts/browser-guard.mjs"
+        "scripts/browser-guard.mjs",
+        "scripts/browser-rule.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -985,6 +990,7 @@
         "_test_python_version_slot.mjs",
         "_test_gradle_version_code.mjs",
         "_test_version_mentions.mjs",
+        "_test_readme_never_blocks.mjs",
         "_test_release_tree_check.mjs",
         "_test_suite_cache.mjs",
         "_test_inert_cleanup.mjs",
@@ -1013,12 +1019,15 @@
         "_test_traduction.mjs",
         "_test_test_process.mjs",
         "_test_run_index.mjs",
-        "_test_headless_browser_guard.mjs"
+        "_test_headless_browser_guard.mjs",
+        "_test_browser_rule.mjs",
+        "_test_no_window.mjs"
       ],
       "uses": [
         {
           "perimeter": "client",
           "suites": [
+            "_test_browser_rule.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_design.mjs",
             "_test_direct_call_prompts.mjs",
@@ -1033,8 +1042,8 @@
         {
           "perimeter": "dispatch",
           "suites": [
-            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
+            "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
@@ -1083,6 +1092,7 @@
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
             "_test_python_version_slot.mjs",
+            "_test_readme_never_blocks.mjs",
             "_test_release_prebump.mjs",
             "_test_release_tree_check.mjs",
             "_test_resume_clears_question.mjs",
@@ -1099,12 +1109,13 @@
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
             "_test_suite_lock.mjs",
+            "_test_test_process.mjs",
             "_test_tests_per_item.mjs",
             "_test_tool_steps.mjs",
+            "_test_traduction.mjs",
             "_test_typed_operations.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_traduction.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
@@ -1123,8 +1134,8 @@
         {
           "perimeter": "noyau",
           "suites": [
-            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
+            "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
@@ -1179,10 +1190,11 @@
             "_test_smart_pause.mjs",
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
+            "_test_test_process.mjs",
             "_test_tests_per_item.mjs",
+            "_test_traduction.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_traduction.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
@@ -1204,8 +1216,8 @@
         {
           "perimeter": "panneaux",
           "suites": [
-            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
+            "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
@@ -1259,17 +1271,18 @@
             "_test_smart_pause.mjs",
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
+            "_test_test_process.mjs",
             "_test_tests_per_item.mjs",
+            "_test_traduction.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_traduction.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
           "perimeter": "routage",
           "suites": [
-            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
+            "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
@@ -1317,6 +1330,7 @@
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
             "_test_python_version_slot.mjs",
+            "_test_readme_never_blocks.mjs",
             "_test_release_prebump.mjs",
             "_test_release_tree_check.mjs",
             "_test_resume_clears_question.mjs",
@@ -1333,11 +1347,12 @@
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
             "_test_suite_lock.mjs",
+            "_test_test_process.mjs",
             "_test_tests_per_item.mjs",
             "_test_tool_steps.mjs",
+            "_test_traduction.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_traduction.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {

@@ -24,6 +24,7 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import * as Sci from './sci-sources.mjs';
 import * as E from './pipeline-engine.mjs';

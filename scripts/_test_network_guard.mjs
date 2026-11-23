@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { createNetworkGuard, ipInCidr, allowedCidrs, normalizeAddr, DEFAULT_ALLOWED_CIDRS, isCrossOrigin, crossSiteWriteGuard, upgradeOriginAllowed } from './network-guard.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

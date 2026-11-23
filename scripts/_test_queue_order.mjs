@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { cleanQueueIds, reorderQueue, QUEUE_ORDER_MAX } from './queue-order.mjs';
 
 let pass = 0, fail = 0;

@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
 
 export const ATTACHED_RE = /\(\s*revue\s+item\s+(\d+)\s*\)/i;

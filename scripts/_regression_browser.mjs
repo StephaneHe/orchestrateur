@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { pathToFileURL } from 'node:url';
 import { serverEnv, REPO } from './_regression_sandbox.mjs';
 import { gitBinary } from './git-run.mjs';

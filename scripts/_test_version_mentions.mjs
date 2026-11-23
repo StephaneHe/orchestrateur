@@ -36,6 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { versionMentions, syncVersionMentions, staleVersionHints, deliverRelease } from './code-delivery.mjs';
 import { diagnosePause, smartMenu, fixMenu, checkMenu, excludeAnswered, OPTION_KEYS } from './pause-diagnosis.mjs';

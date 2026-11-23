@@ -34,6 +34,7 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import * as KG from './kg.mjs';
 import { corpusCopy } from '../tests/kg-corpus/fixture.mjs';

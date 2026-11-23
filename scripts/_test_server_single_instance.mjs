@@ -39,6 +39,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import {
   claimServerLock, readServerLock, releaseServerLock, markServerPhase, isServerCmdOf, serverProcessesOf,
@@ -146,7 +147,7 @@ try {
   const port = await freePort();
   fs.mkdirSync(path.join(C, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(C, 'logs'), { recursive: true });
-  for (const f of ['server-instance.mjs', 'process-identity.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(C, 'scripts', f));
+  for (const f of ['server-instance.mjs', 'process-identity.mjs', 'no-window.cjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(C, 'scripts', f));
   const restartSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'restart-orchestrateur.mjs'), 'utf8').replace(/const PORT = 7777;/, `const PORT = ${port};`);
   ok(!/7777/.test(restartSrc.replace(/\/\/.*$/gm, '')), 'copie du script : port réécrit, 7777 absent');
   fs.writeFileSync(path.join(C, 'scripts', 'restart-orchestrateur.mjs'), restartSrc);

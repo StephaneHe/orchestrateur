@@ -30,6 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { testTimeoutMs, TEST_TIMEOUT_MAX_MIN, readEnforcement, isEnforced } from './pipeline-engine.mjs';
 import { realRoot, realOnly, readRealConfig, stateHashes, isolatedCopy } from '../tests/real-config.mjs';

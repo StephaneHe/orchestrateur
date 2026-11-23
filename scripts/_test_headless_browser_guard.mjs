@@ -23,12 +23,15 @@
 //      through launchHeadless and close through it in a finally.
 //
 //   node scripts/_test_headless_browser_guard.mjs
+//
+// browser-rule: exempt tests the headless launcher itself (one browser per scenario, owners killed on purpose)
 // ============================================================================
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 

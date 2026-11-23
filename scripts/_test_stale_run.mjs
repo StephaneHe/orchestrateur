@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { createStaleWatch, staleMessage } from './stale-run.mjs';
 import { checkReport } from './delivery-gate.mjs';
@@ -75,7 +76,7 @@ const REPO = path.join(T, 'repo');
 const git = (...a) => spawnSync('git', ['-C', REPO, ...a], { encoding: 'utf8', windowsHide: true });
 fs.mkdirSync(path.join(REPO, 'scripts'), { recursive: true });
 fs.mkdirSync(path.join(REPO, 'docs'), { recursive: true });
-for (const f of ['regression.mjs', '_regression_sandbox.mjs', 'regression-targets.mjs', 'delivery-gate.mjs', 'suite-runner.mjs', 'stale-run.mjs', 'regression-live.mjs', 'atomic-file.mjs', 'prod-guard.mjs', 'git-run.mjs', 'test-process.mjs', 'test-process-hook.cjs'])
+for (const f of ['regression.mjs', '_regression_sandbox.mjs', 'regression-targets.mjs', 'delivery-gate.mjs', 'suite-runner.mjs', 'stale-run.mjs', 'regression-live.mjs', 'atomic-file.mjs', 'prod-guard.mjs', 'git-run.mjs', 'no-window.cjs', 'test-process.mjs', 'test-process-hook.cjs', 'browser-rule.mjs'])
   fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(REPO, 'scripts', f));
 const PIDFILE = path.join(T, 'suite.pid');
 fs.writeFileSync(path.join(REPO, 'scripts', '_test_slow.mjs'),

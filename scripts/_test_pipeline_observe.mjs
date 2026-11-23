@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { explicitChoice, createObserver, TerminalLineBuffer, projectFromCwd, normalizeText, ENTRY_KINDS } from './pipeline-observe.mjs';
 import { classificationPrompt } from './pipeline-classify.mjs';

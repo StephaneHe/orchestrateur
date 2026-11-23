@@ -39,6 +39,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
 
 export const ROLES = ['principal', 'second'];

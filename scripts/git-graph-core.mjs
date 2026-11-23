@@ -17,6 +17,7 @@
 // ============================================================================
 
 import { execFile } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { gitBinary } from './git-run.mjs';
 
 export const GIT_N_DEFAULT = 80;

@@ -40,6 +40,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { waitIdleThenRestart, busyMusicians } from './prod-jump-restart.mjs';
 import { defaultExec, waitForUrl } from './typed-operations.mjs';

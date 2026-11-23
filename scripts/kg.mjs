@@ -54,6 +54,7 @@ import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileAtomic, appendLines, withExclusiveLock, removeFile } from './atomic-file.mjs';
 import '../public/permission-core.js';

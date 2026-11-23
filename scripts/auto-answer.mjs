@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { writeFileAtomic } from './atomic-file.mjs';
 import { tailLines, deriveState, isPhantomResult } from './fleet-status-core.mjs';
 import { matchOptionKey, OPTION_KEYS } from './pause-diagnosis.mjs';

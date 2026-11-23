@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { releaseCommits, ensureTags, devInstance, armFromHook, rollout, watchThenRollout, defaultJump, refusalText, mainCheckout } from './auto-release.mjs';
 import { defaultFrom, devCopies } from './prod-jump.mjs';
@@ -94,7 +95,7 @@ try {
   // The real hook path: delivery-gate.mjs pre-commit with a green report on the staged tree.
   const H = path.join(R, 'hookrepo');
   fs.mkdirSync(path.join(H, 'scripts'), { recursive: true });
-  for (const f of ['delivery-gate.mjs', 'auto-release.mjs', 'git-run.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(H, 'scripts', f));
+  for (const f of ['delivery-gate.mjs', 'auto-release.mjs', 'git-run.mjs', 'no-window.cjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(H, 'scripts', f));
   w(H, '.gitignore', '.regress/\nlogs/\n.orchestrateur-instance.json\n');
   w(H, 'package.json', JSON.stringify({ name: 'h', version: '1.0.0' }));
   g(H, ['init', '-q', '-b', 'dev']); g(H, ['add', '-A']); g(H, ['commit', '-q', '-m', 'init']);
@@ -207,7 +208,9 @@ try {
   ok(/armAutoRelease\(repo\)/.test(src('delivery-gate.mjs')) && /if \(v\.ok\) await armAutoRelease/.test(src('delivery-gate.mjs')), 'contrôle de livraison : armement seulement après acceptation');
   ok(/service-rollout\.mjs'\), 'sweep'/.test(src('dispatch.mjs')), 'fin de tour (dispatch.mjs) : balayage des services livrés');
   ok(/ORCH_AUTO_RELEASE: '0'/.test(src('suite-runner.mjs')), 'aucune suite ne peut armer une vraie mise en prod');
-  ok(/Win32_Process -MethodName Create/.test(src('auto-release.mjs').split('export function launchWatcher')[1] || ''), 'le veilleur part par Win32_Process Create (survit au tour et au redémarrage)');
+  // 0.196.0: through wmiCreateScript (no-window.cjs), the same Win32_Process Create with a hidden window.
+  ok(/wmiCreateScript\(cmd\)/.test(src('auto-release.mjs').split('export function launchWatcher')[1] || '')
+    && /Win32_Process -MethodName Create/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'no-window.cjs'), 'utf8')), 'le veilleur part par Win32_Process Create (survit au tour et au redémarrage)');
 } finally {
   g(D, ['worktree', 'remove', '--force', L]);
   if (!process.env.KEEP_AUTOREL_TMP) fs.rmSync(R, { recursive: true, force: true }); else console.log('tmp:', R);

@@ -34,6 +34,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { gitBinary } from './git-run.mjs';
 
 export const MAX_OPERATIONS = 6;

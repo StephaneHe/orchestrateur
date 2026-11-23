@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 
 export const VENV_DIRS = Object.freeze(['.venv', 'venv']);
 

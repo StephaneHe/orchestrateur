@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { queueHoldPolicy, queueHoldOf, holdReportDue, holdReport, holdLine, queueLengthOf, QUEUE_HOLD_DEFAULTS } from './queue-hold.mjs';
 import { scanProject } from './fleet-status-core.mjs';

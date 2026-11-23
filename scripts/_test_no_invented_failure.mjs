@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { diagnosePause, smartMenu, fixMenu, checkMenu, readTestOutput } from './pause-diagnosis.mjs';
 import { suiteFailWhy } from './pipeline-engine.mjs';
 import { parseTestOutput } from './test-failures.mjs';

@@ -24,6 +24,7 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { checkDevSplit, INSTANCE_FILE } from './dev-split.mjs';
 import { checkFixedPort } from './_regression_sandbox.mjs';

@@ -30,6 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { countTestCases } from './item-tests.mjs';
 import { attachedCase } from './item-review.mjs';
 import { parseTestOutput } from './test-failures.mjs';

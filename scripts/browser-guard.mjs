@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { holderAlive } from './process-identity.mjs';
 import { removeProfile } from './headless-browser.mjs';
 

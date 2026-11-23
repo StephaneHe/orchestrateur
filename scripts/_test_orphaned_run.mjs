@@ -30,6 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { reclaimOrphanedRun, reclaimOrphanedRuns, pidAlive } from './pipeline-engine.mjs';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';

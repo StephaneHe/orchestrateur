@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import '../public/turn-core.js';
 import { scanProject } from './fleet-status-core.mjs';
 

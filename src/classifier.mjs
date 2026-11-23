@@ -10,6 +10,7 @@
 // ============================================================================
 
 import { spawn } from 'node:child_process';
+import '../scripts/no-window.cjs'; // no console window for child processes
 
 const HAIKU = 'claude-haiku-4-5-20251001';
 const PROMPT_TEMPLATE = `You are a binary classifier helping an AI agent orchestrator decide whether to interrupt an in-flight task.

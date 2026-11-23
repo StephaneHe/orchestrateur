@@ -20,6 +20,7 @@
 // ============================================================================
 
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
 
 /** Default sampling interval; ORCH_REGRESS_STALE_MS overrides it (tests). */

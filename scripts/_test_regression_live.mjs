@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import * as RL from './regression-live.mjs';
 
@@ -73,7 +74,7 @@ section('2. Vrai regression.mjs dans une copie du dépôt');
 const C = path.join(T, 'copy');
 {
   for (const d of ['scripts', 'tests', 'docs']) fs.mkdirSync(path.join(C, d), { recursive: true });
-  for (const f of fs.readdirSync(path.join(ROOT, 'scripts'))) if (!/^_test_/.test(f) && /\.(mjs|json)$/.test(f)) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(C, 'scripts', f));
+  for (const f of fs.readdirSync(path.join(ROOT, 'scripts'))) if (!/^_test_/.test(f) && /\.(mjs|cjs|json)$/.test(f)) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(C, 'scripts', f));
   for (const f of ['package.json', 'docs/known-ko.json', '.gitignore']) if (fs.existsSync(path.join(ROOT, f))) fs.copyFileSync(path.join(ROOT, f), path.join(C, f));
   // Two base suites stand in for the real ones: one green (slow enough to be seen), one red.
   fs.writeFileSync(path.join(C, 'scripts', '_test_repo_hygiene.mjs'), "await new Promise(r => setTimeout(r, Number(process.env.FAKE_SUITE_MS || 5000)));\nconsole.log('1 ok, 0 KO');\n");

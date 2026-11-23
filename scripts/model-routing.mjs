@@ -25,6 +25,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS, slotsOf, applyCustom } from './model-pipelines.mjs';
 import { effectiveCustom } from './inert-custom.mjs';
 import { renameRetry } from './atomic-file.mjs';

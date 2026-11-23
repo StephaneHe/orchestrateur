@@ -32,6 +32,7 @@ import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 
 export const ORCHESTRATOR_PORTS = Object.freeze([7777, 7778]);
 const MIN_PORT = 1024;

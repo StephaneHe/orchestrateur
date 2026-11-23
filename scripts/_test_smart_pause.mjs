@@ -34,6 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { diagnosePause, diagnoseWithModel, smartMenu, fixMenu, checkMenu, matchOptionKey, menuQuestion, CAUSE_KINDS, TRANSIENT_KINDS, OPTION_KEYS } from './pause-diagnosis.mjs';
 import { resumeMessage, orchArtefactNames } from './pipeline-engine.mjs';

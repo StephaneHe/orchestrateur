@@ -27,6 +27,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
 
 // Machine-local paths, never part of the tested content (run artefacts, CLI settings).

@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { checkCleanCopy, addCleanWorktree, removeWorktree } from './clean-copy-check.mjs';
 import { runCopySetup, setupOf, NPM_POSTINSTALL } from './copy-setup.mjs';

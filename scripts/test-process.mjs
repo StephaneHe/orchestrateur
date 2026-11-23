@@ -25,7 +25,12 @@
 //     after a short grace = a process left behind (`heldOpen`);
 //   - at the end, normal or stopped at its timeout, every tracked process
 //     still alive is killed and reported (`leftovers`), browsers first;
-//   - `leftoverText` names them, with the test that started them.
+//   - `leftoverText` names them, with the test that started them;
+//   - 0.196.0, browser rule (browser-rule.mjs): the browsers the command
+//     launched are counted (`browserRule`: one browser, one session per suite),
+//     a declared shared browser is started before it (ORCH_BROWSER_CDP) and
+//     killed after it, and a project that enforces the rule gets a red result
+//     when the command launched more than one.
 // ORCH_TEST_TREE=0 turns the tracking off (plain launch, as before).
 // ============================================================================
 
@@ -33,15 +38,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, execFile } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
+import { BROWSER_NAMES, browserInstances, browserVerdict, instancesText, readBrowserDecl, findBrowserExe, startSharedBrowser, recordObservation } from './browser-rule.mjs';
 
 export const SAMPLE_MS = Math.max(500, Number(process.env.ORCH_TEST_TREE_SAMPLE_MS) || 5000);
 export const GRACE_MS = Math.max(200, Number(process.env.ORCH_TEST_TREE_GRACE_MS) || 3000);
 export const trackingOn = (env = process.env) => env.ORCH_TEST_TREE !== '0';
 
-/** Executables of the browsers a test may start (headless or not). */
-export const BROWSER_NAMES = Object.freeze(['chrome.exe', 'msedge.exe', 'chromium.exe', 'chrome-headless-shell.exe', 'headless_shell.exe', 'firefox.exe',
-  'chrome', 'chromium', 'chromium-browser', 'chrome-headless-shell', 'headless_shell', 'msedge', 'firefox']);
+/** Executables of the browsers a test may start (headless or not): browser-rule.mjs, single list. */
+export { BROWSER_NAMES };
 const NOISE = new Set(['conhost.exe']);
 const isBrowser = (p) => BROWSER_NAMES.includes(String(p?.name || '').toLowerCase());
 
@@ -249,6 +255,51 @@ function removeDir(dir) {
   }
 }
 
+// ── Browser rule (0.196.0, browser-rule.mjs) ─────────────────────────────────
+/**
+ * Before the command: the project's declaration, the shared browser when it is
+ * declared and no outer command already gives one, and the file where inner
+ * test commands write the browsers they counted (never counted twice).
+ * `base`: the command's own folder (null when the tree is not tracked).
+ */
+function prepareBrowsers(cwd, env, base) {
+  const decl = cwd ? readBrowserDecl(cwd) : { shared: false, enforce: false, exe: null };
+  if (!base) return { decl, shared: null, error: null, inherited: !!env.ORCH_BROWSER_CDP, accounted: null, env: {} };
+  const accounted = path.join(base, 'browsers.log');
+  const inherited = !!env.ORCH_BROWSER_CDP;
+  let shared = null, error = null;
+  if (decl.shared && !inherited && env.ORCH_SHARED_BROWSER !== '0') {
+    const s = startSharedBrowser({ exe: findBrowserExe(env, decl.exe), profile: path.join(base, 'shared-browser'), env });
+    if (s.error) error = s.error; else shared = s;
+  }
+  return { decl, shared, error, inherited, accounted, env: { ...(shared ? shared.env : {}), ORCH_BROWSER_ACCOUNTED: accounted } };
+}
+
+/**
+ * After the command: its browser launches judged against the rule, told to the
+ * outer command, written to the ledger. → {verdict, note} (verdict null untracked)
+ */
+function judgeBrowsers(prep, tracker, pidsFile, { cwd, command, env = process.env }) {
+  prep.shared?.close();
+  if (!tracker || !prep.accounted) return { verdict: null, note: '' };
+  const read = (f) => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; } };
+  const inner = notedPids(read(prep.accounted));
+  const instances = browserInstances({ known: tracker.known(), noted: read(pidsFile), exclude: [...inner, ...(prep.shared ? prep.shared.pids : [])], ownerOf });
+  const verdict = browserVerdict(instances, { enforced: prep.decl.enforce, shared: !!(prep.shared || prep.inherited || prep.decl.shared) });
+  const up = process.env.ORCH_BROWSER_ACCOUNTED;
+  if (up && up !== prep.accounted && instances.length) { try { fs.appendFileSync(up, instances.map(i => `${i.pid}\n`).join('')); } catch { /* outer gone */ } }
+  if (instances.length || prep.shared || prep.error) {
+    recordObservation({ at: new Date().toISOString(), cwd: cwd || process.cwd(), command: String(command || '').slice(0, 300), ok: verdict.ok, launches: verdict.launches,
+      profiles: verdict.profiles, shared: verdict.shared, enforced: verdict.enforced, sharedError: prep.error || null, instancesText: instancesText(instances), instances: instances.slice(0, 10) }, env);
+  }
+  const notes = [];
+  if (prep.error && prep.decl.shared) notes.push(`navigateur partagé non démarré : ${prep.error}`);
+  if (!verdict.ok) notes.push(verdict.text);
+  return { verdict, note: notes.map(n => `\n[orchestrateur] ${n}\n`).join('') };
+}
+/** A result made red by an enforced rule (pure). */
+const ruleRed = (v) => !!(v && v.enforced && !v.ok);
+
 // ── Synchronous launcher (engine and the sync checks) ────────────────────────
 // The command runs in a small node child that writes its result to a file; this
 // process polls it (synchronously, so callers are unchanged), emits ticks and
@@ -279,7 +330,8 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   const tmp = track && privateTmpOn(env) ? path.join(dir, 'tmp') : null;
   if (tmp) fs.mkdirSync(tmp);
   const pids = tmp && hookOn(env) ? path.join(dir, 'pids.log') : null;
-  const child = spawn(process.execPath, ['-e', RUNNER, spec], { cwd, env: tmp ? privateTempEnv(env, tmp, pids) : env, stdio: 'ignore', windowsHide: true });
+  const prep = prepareBrowsers(cwd, env, track ? dir : null);
+  const child = spawn(process.execPath, ['-e', RUNNER, spec], { cwd, env: { ...(tmp ? privateTempEnv(env, tmp, pids) : env), ...prep.env }, stdio: 'ignore', windowsHide: true });
   child.on('error', () => {});
   child.unref();
   const tracker = track ? createTracker(child.pid, { marker: tmp || '', since: new Date(t0 - 2000).toISOString() }) : null;
@@ -306,10 +358,11 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   } else if (alive()) {
     try { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); else child.kill('SIGKILL'); } catch { /* gone */ }
   }
+  const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
   removeDir(dir);
   if (!res) res = { code: null, out: 'le processus de test s’est arrêté sans bilan', timedOut: false };
-  const out = String(res.out || '') + (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '');
-  return { ok: res.code === 0 && !res.timedOut, code: res.code, out: out.slice(-keep), ms: Date.now() - t0, timedOut: !!res.timedOut, heldOpen: !!res.heldOpen, leftovers, leftoverText: leftoverText(leftovers) };
+  const out = String(res.out || '') + (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + br.note;
+  return { ok: res.code === 0 && !res.timedOut && !ruleRed(br.verdict), code: res.code, out: out.slice(-keep), ms: Date.now() - t0, timedOut: !!res.timedOut, heldOpen: !!res.heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict };
 }
 
 // ── Asynchronous launcher (regression suites, after-the-fact runner) ────────
@@ -329,10 +382,11 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
     const tmp = base ? path.join(base, 'tmp') : null;
     if (tmp) fs.mkdirSync(tmp);
     const pids = tmp && hookOn(env) ? path.join(base, 'pids.log') : null;
+    const prep = prepareBrowsers(cwd, env, base);
     try {
       c = spawn(shell ? command : (command === 'node' ? process.execPath : command), shell ? [] : args,
-        { cwd, env: tmp ? privateTempEnv(env, tmp, pids) : env, shell, windowsHide: true, stdio: stdio != null ? ['ignore', stdio, stdio] : ['ignore', 'pipe', 'pipe'] });
-    } catch (e) { if (base) removeDir(base); resolve({ ok: false, code: 127, out: String(e.message), ms: 0, timedOut: false, heldOpen: false, leftovers: [], leftoverText: '' }); return; }
+        { cwd, env: { ...(tmp ? privateTempEnv(env, tmp, pids) : env), ...prep.env }, shell, windowsHide: true, stdio: stdio != null ? ['ignore', stdio, stdio] : ['ignore', 'pipe', 'pipe'] });
+    } catch (e) { prep.shared?.close(); if (base) removeDir(base); resolve({ ok: false, code: 127, out: String(e.message), ms: 0, timedOut: false, heldOpen: false, leftovers: [], leftoverText: '' }); return; }
     onSpawn?.(c);
     if (stdio == null) { c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; }); }
     const tracker = track ? createTracker(c.pid, { marker: tmp || '', since: new Date(t0 - 2000).toISOString() }) : null;
@@ -359,11 +413,12 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
       } else if (timedOut) {
         try { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); else c.kill('SIGKILL'); } catch { /* gone */ }
       }
+      const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
       if (base) removeDir(base);
-      const note = leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '';
+      const note = (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + br.note;
       if (note && stdio != null) { try { fs.writeSync(stdio, note); } catch { /* closed */ } }
       const text = stdio != null ? '' : `${out}${note}`;
-      resolve({ ok: exitCode === 0 && !timedOut, code: timedOut ? null : exitCode, out: Number.isFinite(keep) ? text.slice(-keep) : text, ms: Date.now() - t0, timedOut, heldOpen, leftovers, leftoverText: leftoverText(leftovers) });
+      resolve({ ok: exitCode === 0 && !timedOut && !ruleRed(br.verdict), code: timedOut ? null : exitCode, out: Number.isFinite(keep) ? text.slice(-keep) : text, ms: Date.now() - t0, timedOut, heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict });
     };
     const timer = setTimeout(() => { timedOut = true; fin(); }, timeoutMs);
     c.on('error', (e) => { out += `\n${e.message}`; exitCode = 127; fin(); });

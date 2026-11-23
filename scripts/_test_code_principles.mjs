@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { CATALOG_PIPELINES, catalogSteps } from './pipeline-catalog.mjs';
 import { codePrinciplesRule, reviewCriterion, writesCode, CODE_WRITING_STEPS } from './code-principles.mjs';

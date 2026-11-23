@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { parseTestOutput, describeFailures, koIds, failureLines } from './test-failures.mjs';
 import { checkCleanCopy, readCleanChecks, cleanCheckNeeded, USER_AGREEMENT } from './clean-copy-check.mjs';

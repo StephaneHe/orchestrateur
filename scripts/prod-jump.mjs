@@ -66,6 +66,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { readKnownKo, checkUnitReport, findUnitReport } from './delivery-gate.mjs';
 import { readSettings as readIdleSettings, readState as readIdleState } from './idle-regression.mjs';
@@ -271,7 +272,7 @@ export function launchRestartWaiter({ prod, tag, expect, log, sync = process.env
   // only a WMI-created process (parent: WMI) survives it.
   const q = (s) => `"${String(s).replace(/"/g, '')}"`;
   const cmd = [q(process.execPath), ...args.map(q)].join(' ');
-  const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${cmd.replace(/'/g, "''")}'} | Select-Object -ExpandProperty ReturnValue`;
+  const ps = wmiCreateScript(cmd);
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
   return { ok: r.status === 0 && String(r.stdout).trim() === '0', code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
 }

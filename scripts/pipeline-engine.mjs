@@ -35,6 +35,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
 import { derivedToken } from './local-secret.mjs';
 import { renameRetry, writeFileAtomic } from './atomic-file.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
@@ -70,7 +71,7 @@ import * as Files from './files-check.mjs';
 import * as Doc from './document-check.mjs';
 import { diagnosePause, diagnoseWithModel, smartMenu, fixMenu, menuQuestion, menuBlock, matchOptionKey, readTestOutput, excludeAnswered } from './pause-diagnosis.mjs';
 import { routePause, pauseSignature, decisionText } from './process-pause.mjs';
-import { releasePlan, parseDeliveryText, deliverRelease, deliverCommit, staleVersionHints, staleText, versionMentions } from './code-delivery.mjs';
+import { releasePlan, parseDeliveryText, deliverRelease, deliverCommit, staleVersionHints, staleText, versionMentions, realVersionFiles, isVersionDocument } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { hasVersionLinks, missingVersionLink } from './changelog-links.mjs';
 import { cachedSuite } from './suite-cache.mjs';
@@ -571,8 +572,14 @@ function runCommand(cwd, command, env, timeoutMs = TEST_TIMEOUT_MS, tick = null)
   if (!command) return { ok: true, code: 0, out: '' };
   const t = runCommandTicking(cwd, command, env, timeoutMs, { onTick: tick });
   if (t.leftovers?.length) reportLeftovers({ command, ...t });
+  if (t.browserRule && !t.browserRule.ok) reportBrowserRule({ command, ...t });
   return t;
 }
+
+// A test command that launched more than one browser (0.196.0, browser-rule.mjs):
+// said in the musician's log, through the run's hook when one is set.
+let browserRuleHook = null;
+function reportBrowserRule(t) { try { browserRuleHook?.(t); } catch { /* never breaks the run */ } }
 
 // Leftover processes closed after a test command (0.194.0) are said where the
 // run is followed: the musician's log, through the run's hook when one is set.
@@ -591,6 +598,8 @@ export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
   const stop = t?.timedOut ? `, arrêtée à son délai après ${Math.round((t.ms || 0) / 60_000)} min` : '';
   const first = `${head} (${cmd}${code ? `, code ${t?.code}` : ''}${stop}) :`;
   if (f.kind === 'tests' && f.failed.length) return [first, `${f.counts?.failed ?? f.failed.length} test(s) en échec :`, ...failureLines(f, { max: 8 })].join('\n');
+  // Tests green, red only by the enforced browser rule (0.196.0): that is the thing to fix.
+  if (t?.browserRule?.enforced && !t.browserRule.ok && t.code === 0 && !t.timedOut) return [first, `tests verts, mais ${t.browserRule.text}`].join('\n');
   const left = t?.leftovers?.length ? leftoverText(t.leftovers) : '';
   const none = left && (t.timedOut || t.heldOpen)
     ? `aucun test en échec dans la sortie : la suite ne se terminait pas parce que des processus qu’elle a lancés sont restés ouverts — ${left}${hasBrowser(t.leftovers) ? ' (navigateur headless jamais fermé)' : ''}. L’orchestrateur les a fermés. Le test qui les lance doit les fermer à sa fin ; relancer la suite telle quelle finirait de la même façon.`
@@ -750,7 +759,7 @@ export function readVersion(file, text) {
  * release). Null when one file is unchanged or unreadable: the strict rule applies.
  */
 export function bumpedInRun(cwd, cfg, from, to) {
-  const files = cfg.versionFiles || [];
+  const files = realVersionFiles(cfg.versionFiles);
   if (!files.length || !from || !to || from === to) return null;
   let first = null;
   for (const vf of files) {
@@ -1102,14 +1111,21 @@ function deliveryTextPrompt(L, ctx, art, T) {
   L.push('Ne modifie AUCUN fichier du projet et ne lance ni git add ni git commit : le programme le fait, et refuse l’étape si un fichier a changé.');
 }
 
-/** Version files of the areas the run touched (all of them without `areas`). */
+/**
+ * Version files of the areas the run touched (all of them without `areas`).
+ * A document (README…) is never one (0.195.1): a soft mention, never checked.
+ */
 function deliveryVersionFiles(ctx) {
   const { cwd, cfg } = ctx;
-  if (!Array.isArray(cfg.areas) || !cfg.areas.length) return cfg.versionFiles || [];
+  if (!Array.isArray(cfg.areas) || !cfg.areas.length) return realVersionFiles(cfg.versionFiles);
   try {
     const v = Speed.selectAreaTests({ cwd, cfg, changed: Speed.changedSince(cwd, ctx.versionBase || ctx.base) }).versionFiles;
-    return v.length ? v : cfg.versionFiles || [];
-  } catch { return cfg.versionFiles || []; }
+    return realVersionFiles(v.length ? v : cfg.versionFiles);
+  } catch { return realVersionFiles(cfg.versionFiles); }
+}
+/** The same, plus the documents of `versionFiles`, which the release updates at best. */
+function deliveryFilesWithDocs(ctx) {
+  return [...new Set([...deliveryVersionFiles(ctx), ...(ctx.cfg.versionFiles || []).filter(isVersionDocument)])];
 }
 
 /** The model's Livrer writes the reference line too, when the project's CHANGELOG keeps them. */
@@ -1125,7 +1141,7 @@ function mentionList(ctx) {
 
 /** The tests that read what a release wrote, on the final tree, under the suite lock. */
 function finalTreeCheck(ctx) {
-  const cfg = { ...ctx.cfg, versionFiles: deliveryVersionFiles(ctx) };
+  const cfg = { ...ctx.cfg, versionFiles: deliveryFilesWithDocs(ctx) };
   return (dir) => runReleaseTreeCheck(dir, cfg, { run: (command, full) => runTestCommand(ctx, dir, command, full) });
 }
 
@@ -1140,7 +1156,7 @@ function releaseFromText(ctx, step, before, after) {
   if (git(cwd, ['rev-parse', 'HEAD']).out !== ctx.headAtStep) return { ok: false, textProblem: true, changed: [], why: 'étape de texte : le model ne commite pas, le programme fait le commit' };
   const text = parseDeliveryText(readArtefact(ctx, step.artefact), { needBump: !ctx.prebump || !!ctx.lane, needRequirement: !!cfg.requirements });
   if (text.error) return { ok: false, textProblem: true, changed: [], why: `${step.artefact} : ${text.error}` };
-  const d = deliverRelease(cwd, { ...cfg, versionFiles: deliveryVersionFiles(ctx) }, text, { prebump: ctx.lane ? null : ctx.prebump, versionBase: ctx.versionBase, lane: ctx.lane, run: ctx.run,
+  const d = deliverRelease(cwd, { ...cfg, versionFiles: deliveryFilesWithDocs(ctx) }, text, { prebump: ctx.lane ? null : ctx.prebump, versionBase: ctx.versionBase, lane: ctx.lane, run: ctx.run,
     gateCheck: cfg.testCommand ? (dir) => runTestCommand(ctx, dir, cfg.testCommand) : null, treeCheck: finalTreeCheck(ctx) });
   return d.ok ? d : { changed: [], ...d };
 }
@@ -1601,7 +1617,7 @@ function runChefActions({ actions, scriptsDir, logsDir, waitPid, env = process.e
       // restart kills the server tree, which this turn belongs to.
       const q = (s) => `"${String(s).replace(/"/g, '')}"`;
       const cmd = [q(process.execPath), q(path.join(scriptsDir, 'chef-action-deferred.mjs')), '--wait-pid', String(waitPid), '--script', def.script, '--log', q(path.join(logsDir, 'chef-actions.log'))].join(' ');
-      const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${cmd.replace(/'/g, "''")}'} | Select-Object -ExpandProperty ReturnValue`;
+      const ps = wmiCreateScript(cmd);
       const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { env: childEnv, encoding: 'utf8', timeout: 60_000, windowsHide: true });
       const ok = r.status === 0 && String(r.stdout).trim() === '0';
       out.push({ ...rec, status: ok ? 'scheduled' : 'failed', code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim().slice(-600) });
@@ -2282,7 +2298,8 @@ const CODE_STEPS = {
           what: `les contrôles et les tests sont verts, mais le commit a échoué : ${d.why}. Les fichiers restent dans le projet, non commités.`, input: { why: d.why, extra: { stage: 'livraison', operation: 'commit' } } } };
       }
       state.tradDelivery = { version: d.version || null, from: d.from || null, commit: d.commit || null };
-      line = d.noCommit ? 'Rien de nouveau à commiter.' : `Commit ${String(d.commit || '').slice(0, 12)} fait par le programme (aucun model)${d.version ? ` : version ${d.from} → ${d.version} (patch)` : ''}, entrée du CHANGELOG ; ${dirty.length} fichier(s). Pas de push.`;
+      line = d.noCommit ? 'Rien de nouveau à commiter.' : `Commit ${String(d.commit || '').slice(0, 12)} fait par le programme (aucun model)${d.version ? ` : version ${d.from} → ${d.version} (patch)` : ''}, entrée du CHANGELOG${d.mentions?.length ? `, mentions de version (${d.mentions.join(', ')})` : ''} ; ${dirty.length} fichier(s). Pas de push.${d.versionWarning ? `\n\n${d.versionWarning}` : ''}`;
+      if (d.versionWarning) state.tradDelivery.versionWarning = d.versionWarning;
       writeEvent({ type: 'system', subtype: 'pipeline_traduction_delivered', pipeline: { run, step: 'livrer' }, version: d.version || null, commit: d.commit || null, files: dirty, text: `livraison de la traduction par le programme : ${line}` });
     }
     let review = null;
@@ -2311,7 +2328,7 @@ const CODE_STEPS = {
       const d = deliverRelease(ctx.cwd, { ...ctx.cfg, requirements: null }, { bump: 'patch', changelog: p.changelog || '### Changed\n\n- exploitation', requirement: '', summary: p.report || '' }, { lane: ctx.lane, run, only: own ? changed : null, treeCheck: finalTreeCheck(ctx) });
       if (!d.ok) return { ok: false, why: `livraison par le programme : ${d.why} — les fichiers modifiés restent dans le projet, non commités (${changed.slice(0, 6).join(', ')})` };
       state.exploitDelivery = { version: d.version || null, from: d.from || null, commit: d.commit || null };
-      line = d.noCommit ? 'Rien de nouveau à commiter.' : `Commit ${String(d.commit || '').slice(0, 12)} fait par le programme (aucun model)${d.version ? ` : version ${d.from} → ${d.version} (patch)` : ''}, entrée du CHANGELOG${d.mentions?.length ? `, mentions de version (${d.mentions.join(', ')})` : ''} ; fichiers : ${changed.slice(0, 8).map(f => `\`${f}\``).join(', ')}. Pas de push.`;
+      line = d.noCommit ? 'Rien de nouveau à commiter.' : `Commit ${String(d.commit || '').slice(0, 12)} fait par le programme (aucun model)${d.version ? ` : version ${d.from} → ${d.version} (patch)` : ''}, entrée du CHANGELOG${d.mentions?.length ? `, mentions de version (${d.mentions.join(', ')})` : ''} ; fichiers : ${changed.slice(0, 8).map(f => `\`${f}\``).join(', ')}. Pas de push.${d.versionWarning ? `\n\n${d.versionWarning}` : ''}`;
       writeEvent({ type: 'system', subtype: 'pipeline_exploitation_delivered', pipeline: { run, step: 'livrer' }, version: d.version || null, commit: d.commit || null, files: changed, text: `livraison de l’exploitation par le programme : ${line}` });
     }
     const md = ['## Compte rendu', '', (p.report || '').trim() || '—', '',
@@ -4249,6 +4266,10 @@ async function runPipelineInner(o) {
   leftoverHook = (t) => writeEvent({ type: 'system', subtype: 'pipeline_leftover_processes', pipeline: { run, step: current?.id || null },
     command: t.command, timedOut: !!t.timedOut, heldOpen: !!t.heldOpen, leftovers: t.leftovers.slice(0, 30),
     text: `🧹 processus restés ouverts après les tests, fermés par l’orchestrateur : ${t.leftoverText}${t.heldOpen ? ' — ils gardaient la sortie des tests ouverte (la commande ne se serait jamais terminée)' : t.timedOut ? ' — tests arrêtés à leur délai' : ''}` });
+  // Browser rule (0.196.0): more than one browser launched by one test command.
+  browserRuleHook = (t) => writeEvent({ type: 'system', subtype: 'pipeline_browser_rule', pipeline: { run, step: current?.id || null },
+    command: t.command, launches: t.browserRule.launches, enforced: t.browserRule.enforced, shared: t.browserRule.shared,
+    instances: (t.browserRule.instances || []).slice(0, 10), text: `🌐 ${t.browserRule.text}` });
   // Lever targetedTests: where the item's changes are measured from (its last delivery).
   ctx.targetFrom = () => (state.itemDelivery ? state.lastDelivered || base : base);
   ctx.onSuiteTargeted = (sel) => {
@@ -4832,10 +4853,14 @@ async function runPipelineInner(o) {
         if (stale.length && !d.staleVersion) rec.why = `${rec.why}\nmention(s) de version restée(s) à ${d.from} : ${staleText(stale, d.version)}`;
       }
       if (c.ok && d.mentions?.length) rec.versionMentions = d.mentions;
+      if (c.ok && d.versionWarning) {
+        rec.versionWarning = d.versionWarning;
+        writeEvent({ type: 'system', subtype: 'pipeline_version_warning', pipeline: { run, step: step.id, key }, files: d.versionWarnings.map(w => w.file), text: d.versionWarning });
+      }
       rec.changed = c.changed?.slice(0, 50);
       rec.byCode = 'version, CHANGELOG, exigence et commit écrits par le programme';
       if (c.test) rec.test = { ok: c.test.ok, code: c.test.code, ms: c.test.ms, ...(c.test.cached ? { cached: true } : {}) };
-      if (c.ok) writeArtefactNote(step, `\n\n## Livraison faite par le programme\n\n${c.version ? `- version ${c.version}\n` : ''}- commit ${String(c.commit || '').slice(0, 12)}${c.noCommit ? ' (aucun commit nécessaire : déjà livré)' : ''}\n`);
+      if (c.ok) writeArtefactNote(step, `\n\n## Livraison faite par le programme\n\n${c.version ? `- version ${c.version}\n` : ''}- commit ${String(c.commit || '').slice(0, 12)}${c.noCommit ? ' (aucun commit nécessaire : déjà livré)' : ''}\n${d.versionWarning ? `- ${d.versionWarning}\n` : ''}`);
       // A text problem is the model's to fix (new try); a refusal of the
       // program's release (red suite, build…) would repeat identically.
       return { rec, crit: { ...c, noRetry: !c.ok && !d.textProblem, ...(rec.codeDelivery ? { codeDelivery: rec.codeDelivery } : {}) }, info, before, after: after2, log };

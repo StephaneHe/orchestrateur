@@ -32,6 +32,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { renameRetry } from './atomic-file.mjs';
 import { withVersionLink } from './changelog-links.mjs';
@@ -597,7 +598,7 @@ export function applyFragments(dir, { date = new Date().toISOString().slice(0, 1
   const at = cl.search(/^## \[\d/m);
   fs.writeFileSync(changelog, withVersionLink(at === -1 ? `${cl.replace(/\s*$/, '\n\n')}${entry}` : cl.slice(0, at) + entry + cl.slice(at), next));
   // A declared mention that cannot be updated is judged by the tests of the final tree.
-  syncVersionMentions(dir, { ...cfg, versionFiles }, next);
+  syncVersionMentions(dir, { ...cfg, versionFiles }, next, { from: current });
   for (const f of frags) fs.rmSync(path.join(dir, f.file), { force: true });
   return { version: next, bump, fragments: frags.map(f => f.file) };
 }

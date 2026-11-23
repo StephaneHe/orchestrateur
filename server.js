@@ -132,6 +132,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import './scripts/no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 
 import express from 'express';
@@ -1273,9 +1274,11 @@ setInterval(sweepClaudeLimit, CLAUDE_LIMIT_SWEEP_MS).unref();
 // 0.195.0: the pass runs in a worker thread (scripts/sweep-worker.mjs), never on
 // this event loop; it also closes what no longer interests the chef, archives the
 // finished requests, and gives ONE recap a day of what it closed.
-const requestsSweeper = createSweepRunner('reconcile');
+// Created on the first pass, not at load: no worker thread before the first sweep.
+let requestsSweeper = null;
 async function sweepRequests() {
   try {
+    requestsSweeper ??= createSweepRunner('reconcile');
     const r = await requestsSweeper.run({ root: __dirname, logsDir: LOGS_DIR });
     if (r.skipped) return;
     for (const l of r.launched) { const m = `[requests] ${l.id} lancée (dépendance satisfaite)`; console.log(m); debugLog(m); }

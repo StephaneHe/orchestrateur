@@ -1,0 +1,5 @@
+BROWSER TESTS (user rule for the whole fleet, 2026-11-23): one test suite = ONE browser and ONE session, closed at the end.
+- A test command (the whole suite) starts at most one browser. Start it once for the suite (Playwright globalSetup or a worker/session fixture, pytest `scope="session"` fixture, a shared helper) and give each test a new context or page, never a new browser.
+- When ORCH_BROWSER_CDP is set, the orchestrator already started that browser for you: connect to it (Playwright `chromium.connectOverCDP(process.env.ORCH_BROWSER_CDP)`, Python `p.chromium.connect_over_cdp(os.environ["ORCH_BROWSER_CDP"])`, Selenium `debuggerAddress`, Puppeteer `connect({browserURL})`) instead of launching one; keep a launch only as the fallback when it is not set.
+- Close what you open (contexts, pages, the browser you launched), even when a test fails.
+- The orchestrator counts the browsers every test command launches; more than one breaks the rule and is reported (a project that declares `"browser": {"enforce": true}` in .orchestrateur/pipeline.json gets a red suite).

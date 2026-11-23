@@ -41,6 +41,7 @@ import fs     from 'node:fs';
 import path   from 'node:path';
 import readline from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
+import '../../scripts/no-window.cjs'; // no console window for child processes
 
 // Shape of the 2026-10-13 report that reached the chef cut (TODO t-a7f8ca):
 // the test count sits in a middle paragraph, the last paragraph is long.

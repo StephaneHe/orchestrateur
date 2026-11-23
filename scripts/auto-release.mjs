@@ -35,6 +35,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { gitSync } from './git-run.mjs';
 
@@ -199,7 +200,7 @@ export function launchWatcher({ main, version, script = path.join(HERE, 'auto-re
   }
   const q = (s) => `"${String(s).replace(/"/g, '')}"`;
   const cmd = [q(process.execPath), q(script), 'watch', '--version', q(version), '--repo', q(main)].join(' ');
-  const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${cmd.replace(/'/g, "''")}'} | Select-Object -ExpandProperty ReturnValue`;
+  const ps = wmiCreateScript(cmd);
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
   return { ok: r.status === 0 && String(r.stdout).trim() === '0', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
 }
