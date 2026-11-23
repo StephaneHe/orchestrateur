@@ -41,6 +41,7 @@ import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { refreshTestList, guardTestList, TEST_LIST_FILE } from './test-catalog.mjs';
 import { gitSync } from './git-run.mjs';
 import { runTestCommandSync } from './test-process.mjs';
+import { holderAlive } from './process-identity.mjs';
 
 export const HARD_CAP = 4;
 // User decision Q1 (2026-10-15): « Q1: defaut a 2, et on monitore pour verifier
@@ -294,19 +295,78 @@ export function runReleaseCheck(dir, { base, version, logsDir, project, task }) 
  * work is frozen on the task branch and archived, the turn is closed in the
  * lane log, and the lane is reset. Same pattern as dual-run's recoverInterrupted.
  */
-export function recoverLane({ logsDir, project, k, dir }) {
+export function recoverLane({ logsDir, project, k, dir, dead = false, cause = null, stoppedBy = null }) {
   const files = laneFiles(logsDir, project.name, k);
   const t = readTask(files.task);
-  if (!t || t.state !== 'running' || (t.pid && pidIsAlive(t.pid) && t.pid !== process.pid)) return null;
+  // `dead`: the caller already proved the owner gone (pid reused by another process).
+  if (!t || t.state !== 'running' || (!dead && t.pid && pidIsAlive(t.pid) && t.pid !== process.pid)) return null;
   const diff = archiveLane(logsDir, project.name, dir, `${t.task}.interrupted`, t.base);
   commitLeftovers(dir, `wip(lane): tâche interrompue ${t.task}`);
   git(dir, ['checkout', '-q', '--detach']);
   const at = new Date().toISOString();
-  const text = `Tâche ${t.task} interrompue (processus ${t.pid} arrêté) : son travail reste sur la branche ${t.branch}${diff ? `, différences archivées dans ${path.basename(diff)}` : ''}.`;
-  fs.appendFileSync(files.log, JSON.stringify({ orch_turn: t.turn || null, type: 'system', subtype: 'lane_interrupted', lane: k, task: t.task, branch: t.branch, diff, text, timestamp: at }) + '\n'
-    + JSON.stringify({ orch_turn: t.turn || null, type: 'result', subtype: 'error_lane_interrupted', is_error: true, num_turns: 0, duration_ms: 0, result: text, timestamp: at }) + '\n');
+  const text = `Tâche ${t.task} interrompue (processus ${t.pid} arrêté${cause ? ` — ${cause}` : ''}) : son travail reste sur la branche ${t.branch}${diff ? `, différences archivées dans ${path.basename(diff)}` : ''}.`;
+  const result = stoppedBy
+    ? { subtype: 'error_killed_by_conductor', stopped_by: stoppedBy, ...(cause ? { reason: cause } : {}) }
+    : { subtype: 'error_lane_interrupted' };
+  fs.appendFileSync(files.log, JSON.stringify({ orch_turn: t.turn || null, type: 'system', subtype: 'lane_interrupted', lane: k, task: t.task, branch: t.branch, diff, ...(cause ? { cause } : {}), text, timestamp: at }) + '\n'
+    + JSON.stringify({ orch_turn: t.turn || null, type: 'result', ...result, is_error: true, num_turns: 0, duration_ms: 0, result: text, timestamp: at }) + '\n');
   try { fs.unlinkSync(files.task); } catch {}
-  return { task: t.task, branch: t.branch, diff, text };
+  try { fs.unlinkSync(files.pid); } catch {}
+  return { task: t.task, branch: t.branch, diff, text, pid: t.pid ?? null };
+}
+
+/** Is the task's dispatch process still the one that started it? (pid reuse aware) */
+export function laneTaskAlive(t, { isAlive = pidIsAlive, startOf } = {}) {
+  if (!t || !t.pid) return false;
+  return holderAlive({ pid: t.pid, since: t.resumedAt || t.startedAt }, { isAlive, ...(startOf ? { startOf } : {}) });
+}
+
+/**
+ * Lanes whose task is `running` while its process is gone: cheap, no git, no
+ * process start time (the server sweep calls it on its loop). A pid alive is
+ * trusted here; `reapDeadLanes` checks pid reuse.
+ */
+export function deadLaneCandidates(logsDir, projectName, { isAlive = pidIsAlive } = {}) {
+  const out = [];
+  for (let k = 1; k < HARD_CAP; k++) {
+    const t = readTask(laneFiles(logsDir, projectName, k).task);
+    if (t && t.state === 'running' && !(t.pid && isAlive(t.pid))) out.push(k);
+  }
+  return out;
+}
+
+/**
+ * 0.200.0 — user report (2026-11-23) « Pourquoi [projet] a toujours un
+ * processus perdu d'affiché ? »: a lane task whose dispatch was killed kept
+ * `running` (task file, lane log, `lane_task` of the main log) until that very
+ * lane was taken again — « processus perdu » shown, and an alert at every turn
+ * of the musician. Each such lane is closed now, the way the next dispatch would
+ * (recoverLane: work kept on its branch, turn closed in the lane log, lane
+ * freed), with its cause in the main log. Never kills anything; a lane whose
+ * lock is held by another living process is left alone.
+ */
+export function reapDeadLanes({ root, logsDir, project, cause = 'processus du tour disparu sans clôture (tué ou arrêté brutalement) ; clôturée automatiquement',
+  stoppedBy = null, lanes = null, isAlive = pidIsAlive, startOf } = {}) {
+  const out = [];
+  for (let k = 1; k < HARD_CAP; k++) {
+    if (lanes && !lanes.includes(k)) continue;
+    const f = laneFiles(logsDir, project.name, k);
+    const t = readTask(f.task);
+    if (!t || t.state !== 'running' || laneTaskAlive(t, { isAlive, startOf })) continue;
+    // The lock may still name the dead owner (or its reused pid): take it over.
+    const h = lockHolder(f.lock);
+    if (h && h.pid !== t.pid) continue;
+    if (h) { try { fs.unlinkSync(f.lock); } catch {} }
+    if (!tryLock(f.lock, { by: 'lanes.mjs reap' })) continue;
+    try {
+      const rec = recoverLane({ logsDir, project, k, dir: laneDir(root, project, k), dead: true, cause, stoppedBy });
+      if (!rec) continue;
+      fs.appendFileSync(path.join(logsDir, `${project.name}.jsonl`), JSON.stringify({ orch_turn: t.turn || null, type: 'system', subtype: 'lane_task', lane: k, task: rec.task, branch: rec.branch,
+        state: 'interrupted', cause, ...(stoppedBy ? { stopped_by: stoppedBy } : { closedBy: 'orchestrateur' }), text: rec.text, timestamp: new Date().toISOString() }) + '\n');
+      out.push({ lane: k, ...rec });
+    } finally { releaseLock(f.lock); }
+  }
+  return out;
 }
 
 /**
@@ -889,8 +949,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const [cmd, name, laneArg] = process.argv.slice(2);
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const project = config.projects.find(p => p.name === name);
-  if (!project || !['status', 'release', 'prune', 'recover'].includes(cmd)) { console.error('usage: node scripts/lanes.mjs status <projet> [--json] | release <projet> <couloir> | recover <projet> <couloir> | prune <projet> [--dry-run]'); process.exit(64); }
-  if (cmd === 'recover') {
+  if (!project || !['status', 'release', 'prune', 'recover', 'reap'].includes(cmd)) { console.error('usage: node scripts/lanes.mjs status <projet> [--json] | release <projet> <couloir> | recover <projet> <couloir> | reap <projet> | prune <projet> [--dry-run]'); process.exit(64); }
+  if (cmd === 'reap') {
+    // 0.200.0: close every lane task of <projet> whose process is gone (server sweep, by hand).
+    const r = reapDeadLanes({ root: ROOT, logsDir: LOGS, project });
+    for (const x of r) console.log(`couloir ${x.lane} clôturé : ${x.text}`);
+    if (!r.length) { console.log(`${project.name} : aucune tâche de couloir au processus disparu`); process.exitCode = 2; }
+  } else if (cmd === 'recover') {
     // 0.191.0: close a lane whose turn died (orphan seen STALLED by fleet-status
     // forever) the way the next dispatch would: work kept on its branch and
     // archived, turn closed in the lane log, lane freed. Never kills anything.

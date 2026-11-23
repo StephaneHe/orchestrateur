@@ -1318,6 +1318,29 @@ async function sweepLaneBranches() {
 }
 setInterval(sweepLaneBranches, Number(process.env.ORCH_LANE_BRANCH_SWEEP_MS) || 3600_000).unref();
 
+// 0.200.0 — a lane task whose process is gone (killed by the chef, crashed) is
+// closed by itself: its state no longer says « running » forever (« processus
+// perdu » shown, an alert at every turn of the musician). Here only a cheap read
+// of the lane task files; the closing (git: work kept on its branch) runs in a
+// child, `lanes.mjs reap`, never on the loop.
+const laneReaping = new Set();
+async function sweepDeadLanes() {
+  try {
+    const lanes = await import('./scripts/lanes.mjs');
+    for (const p of config.projects || []) {
+      if (laneReaping.has(p.name) || !lanes.deadLaneCandidates(LOGS_DIR, p.name).length) continue;
+      laneReaping.add(p.name);
+      const child = spawn(process.execPath, [path.join(__dirname, 'scripts', 'lanes.mjs'), 'reap', p.name], { cwd: __dirname, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      child.stdout.on('data', d => { out += d; });
+      child.stderr.on('data', d => { out += d; });
+      child.on('error', e => { laneReaping.delete(p.name); debugLog(`[lane-reap] ${p.name} : ${e.message}`); });
+      child.on('close', code => { laneReaping.delete(p.name); debugLog(`[lane-reap] ${p.name} (code ${code}) : ${out.trim().slice(0, 600)}`); });
+    }
+  } catch (e) { debugLog(`[lane-reap] balayage : ${e.message}`); }
+}
+setInterval(sweepDeadLanes, Number(process.env.ORCH_LANE_REAP_SWEEP_MS) || 60_000).unref();
+
 // ---------- File de direction (pool P0-A, 0.22.0) ---------------------------
 //
 // Jusqu'à 0.21.3, écrire au chef pendant qu'il travaillait TUAIT son tour

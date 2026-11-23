@@ -1375,6 +1375,19 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
   consigne du couloir fait écrire « prêt à intégrer », jamais « livré ». **Tout fichier
   réécrit à chaque release va dans `REGENERATED_ON_INTEGRATION`.** Recette :
   `_test_lane_integration_lands.mjs`.
+- **Tâche de couloir au processus disparu : close d'elle-même** (0.200.0, question
+  « Pourquoi [projet] a toujours un processus perdu d'affiché ? » : tâche tuée par
+  le chef, restée « running » jusqu'à la reprise de CE couloir, alerte à chaque tour).
+  `reapDeadLanes` (`lanes.mjs`) : tâche `running` dont le dispatch est mort (ou pid
+  réutilisé, `laneTaskAlive`) ⇒ `recoverLane` (travail sur sa branche, tour clos dans le
+  journal du couloir) + `lane_task` `interrupted` avec `cause` dans le journal principal ;
+  jamais un couloir tenu par un autre processus vivant, rien n'est tué. Appelé à chaque
+  tour du musicien (`dispatch.mjs`) et par le balayage du serveur (60 s,
+  `ORCH_LANE_REAP_SWEEP_MS`, lecture seule sur la boucle, clôture dans `lanes.mjs reap
+  <p>`). **Arrêter UNE tâche de couloir : `kill-stalled.mjs <p> --lane <n> [--reason …]`**
+  (jamais `taskkill` à la main) : arbre tué, tâche close « arrêtée par le chef ».
+  Recette : `_test_lane_dead_task_closed.mjs`. Redémarrage nécessaire pour le balayage
+  seulement.
 - Recettes : `_test_parallel_lanes.mjs` (série), `_test_lane_rules.mjs`, HTTP
   `lanes-queue` et `lanes-api`.
 - **Pipelines dans un couloir** (0.115.0, P9, demande « Lances-led ») :

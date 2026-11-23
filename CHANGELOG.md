@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.200.0] - 2026-11-23
+
+User question (2026-11-23): « Pourquoi [projet] a toujours un processus perdu d'affiché ? ». The chef had stopped a lane task by killing its dispatch.mjs (`taskkill /T`): the task file kept `running`, the lane log stayed in flight and the main log kept `lane_task … running` until that very lane was taken again by a new task. Result: « processus perdu » on the dashboard and a chef alert at every new turn of the musician (the alert key follows the main copy's turn).
+
+### Added
+- (server) `reapDeadLanes` (`scripts/lanes.mjs`): every lane task whose dispatch process is gone (pid dead, or reused by a later process: `laneTaskAlive`, start time checked by `process-identity.mjs`) is closed the way the next dispatch of that lane would (`recoverLane`: work committed and kept on its branch, diff archived, turn closed in the lane log, lane freed), with its cause: `lane_interrupted` + result in the lane log, `lane_task` `state: interrupted`, `cause`, `closedBy` (or `stopped_by`) in the main log. A lane held by another living process is never touched; nothing is killed.
+- (server) Called by `dispatch.mjs` at every turn of a musician with lanes (before the lane choice), and by a server sweep every 60 s (`ORCH_LANE_REAP_SWEEP_MS`): a cheap read of the lane task files on the loop (`deadLaneCandidates`), the closing in a child `node scripts/lanes.mjs reap <projet>` (also usable by hand).
+- (server) `kill-stalled.mjs <projet> --lane <n> [--reason …] [--by …]`: stops ONE lane task (its dispatch tree, its pid file, its lock holder), then closes it « arrêtée par le chef — motif » (`error_killed_by_conductor`, `stopped_by`, `reason`). The main copy and the other lanes are not touched. A lane without a task or a task waiting for an answer: exit 2, nothing done; `--lane 0`: 64.
+- (server) Suite `_test_lane_dead_task_closed.mjs` (replay of the incident, living task kept, pid reuse, `kill-stalled --lane`, `lanes.mjs reap`, wiring).
+
+### Changed
+- (server) `recoverLane` takes `dead`, `cause`, `stoppedBy`, and removes the lane pid file of the closed task.
+
 ## [0.199.0] - 2026-11-23
 
 User request (2026-11-23): « il faut une manière plus souple de relancer le serveur orchestrateur. Devoir attendre que tous les musiciens soient à l'arrêt est une contrainte trop grosse. Il faut que toute file lancée puisse continuer même en cas d'arrêt du serveur orchestrateur, et que lorsque le serveur redémarre, les fils sont récupérés. » First step: turns survive a stop or restart of the server, and the next server takes them back. Causes found: server.js spawned dispatch.mjs attached (libuv puts every attached child of a node process in a job object that kills it when node exits), `restart-orchestrateur.mjs` killed the whole process tree (`taskkill /T`), and the next server read every log from its end, so a turn that ended meanwhile was absorbed silently (no card, no wake, no queue drain, no relay).
@@ -9424,6 +9437,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.200.0]: ./
 [0.199.0]: ./
 [0.198.0]: ./
 [0.197.0]: ./

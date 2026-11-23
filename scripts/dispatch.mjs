@@ -1484,6 +1484,11 @@ if (TURN_LOCK && LANES_MAX > 1) {
   const declared = rulesMod.parseResources(ressourcesArg);
   if (declared.unknown.length) console.error(`[dispatch] --ressources : ${declared.unknown.join(', ')} inconnu(s), ignoré(s) (liste fermée : ${rulesMod.DECLARED_RESOURCES.join(', ')})`);
   const sameTask = SAME_TASK || FORCE_RESUME || /^\s*\[CHEF_ANSWER\]/i.test(prompt);
+  // 0.200.0: a lane task whose process is gone is closed at every turn of the
+  // musician, not only when that very lane is taken again.
+  try {
+    for (const r of lanesMod.reapDeadLanes({ root: ROOT, logsDir: LOGS, project })) console.error(`[dispatch] ${projectName} : couloir ${r.lane} clôturé — ${r.text}`);
+  } catch (e) { console.error(`[dispatch] ${projectName} : clôture des couloirs au processus disparu : ${e.message}`); }
   const reserved = lanesMod.reservedLanes(LOGS, projectName, LANES_MAX);
   // P9: a reply to a paused pipeline run (« continuer », « accepter »,
   // « abandonner »…, or --pipeline-resume) goes back to the lane that holds it;
