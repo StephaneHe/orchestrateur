@@ -1142,7 +1142,9 @@ function mentionList(ctx) {
 /** The tests that read what a release wrote, on the final tree, under the suite lock. */
 function finalTreeCheck(ctx) {
   const cfg = { ...ctx.cfg, versionFiles: deliveryFilesWithDocs(ctx) };
-  return (dir) => runReleaseTreeCheck(dir, cfg, { run: (command, full) => runTestCommand(ctx, dir, command, full) });
+  // 0.197.0: with the after-the-fact full run on, the release check runs the tests that read what
+  // the release wrote, never the whole suite (user decision « psyAI : je valide tes propositions »).
+  return (dir) => runReleaseTreeCheck(dir, cfg, { run: (command, full) => runTestCommand(ctx, dir, command, full), lean: !!ctx.idleRegression });
 }
 
 /**
@@ -4275,7 +4277,8 @@ async function runPipelineInner(o) {
   ctx.onSuiteTargeted = (sel) => {
     state.targetedRuns = (state.targetedRuns || 0) + 1;
     writeEvent({ type: 'system', subtype: 'pipeline_suite_targeted', pipeline: { run, step: current?.id || ctx.suiteStep || null }, files: sel.files, requirement: sel.requirement, total: sel.total, ...(sel.why ? { why: sel.why } : {}),
-      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
+      ...(sel.deferred?.length ? { deferred: sel.deferred } : {}),
+      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length} atteint(s) seulement par imports indirects, laissé(s) à la suite complète` : ''} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
   };
   // 0.142.0 (idle-regression.mjs), frozen in run.json at the start: the test
   // command's targeted run never falls back to the full one (done later, while idle).

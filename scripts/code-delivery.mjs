@@ -380,8 +380,10 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
     if (t?.ran && !t.ok) {
       const staleHints = staleVersionHints(cwd, from, version, cfg);
       restoreReleaseFiles(cwd, saved);
-      return { ok: false, version, from, changed: [], staleHints, test: { ok: false, code: t.code, out: t.out },
-        why: `la suite échoue après la livraison (${t.command}) — commit refusé, version et CHANGELOG remis comme avant, le travail reste dans la copie :\n${String(t.out).slice(-1500)}` };
+      // 0.197.0: a run stopped at its time limit says so, with its duration (never a bare tail of ✔ lines).
+      const stop = t.timedOut ? `, arrêtée à son délai après ${Math.max(1, Math.round((t.ms || 0) / 60_000))} min, code null — suite trop longue / délai dépassé` : '';
+      return { ok: false, version, from, changed: [], staleHints, test: { ok: false, code: t.code, out: t.out, ms: t.ms, timedOut: !!t.timedOut, heldOpen: !!t.heldOpen, leftovers: t.leftovers || [] },
+        why: `la suite échoue après la livraison (${t.command}${stop}) — commit refusé, version et CHANGELOG remis comme avant, le travail reste dans la copie :\n${String(t.out).slice(-1500)}` };
     }
   }
   // 0.181.0: the list of the project's tests (docs/TESTS.md, when it exists) follows the delivery.

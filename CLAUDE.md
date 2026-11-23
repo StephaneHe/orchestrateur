@@ -4943,6 +4943,32 @@ shell tué, l'étape rejouée pendant des heures).
 - Redémarrage inutile (moteur, runners, dispatch).
 - Recette : `_test_test_process.mjs` (série).
 
+## Moins de tests par étape, jamais la complète à la livraison (0.197.0)
+
+Décisions utilisateur (2026-11-23) : « psyAI : je valide tes propositions », puis « arrête le
+teste en cours et passe à la modif directe qui diminue le volume des tests » (petite correction :
+84 fichiers de test sur 98 « ciblés », dont 79 d'exigence, ~15 min par étape ; livraison qui relance
+`npm test`, arrêtée au délai sans échec, diagnostiquée « échec sans test nommé »).
+
+Seulement quand la complète tourne a posteriori pour le projet (`idleRegression`, `ctx.idleRegression`) :
+- **Rattachement direct** (`selectForChanged`, `lean`) : un test est lancé s'il importe LUI-MÊME un
+  fichier modifié (`importDepths` = 1) ou le nomme ; tests d'exigence compris, même règle. Atteint
+  seulement par d'autres modules : laissé à la complète (`deferred`, dit dans
+  `pipeline_suite_targeted`) ; un fichier sans test direct lance les plus proches (plus petite
+  distance d'import). Sans a posteriori : toute la clôture d'imports, comme avant.
+- **Commentaire ≠ lecture** : `readersOf` ne cherche que dans le code (`codeOnly` : blocs `/* */`,
+  lignes `//`, `#`, ` * ` retirés).
+- **Livraison** : `runReleaseTreeCheck(…, {lean})` (via `finalTreeCheck`) ne lance jamais la suite
+  entière : les lecteurs de ce que la livraison écrit, quel que soit leur nombre, sinon reportés
+  (`deferred`).
+- **Délai dépassé** (toujours) : `deliverRelease` garde `timedOut`, `ms` du contrôle et le dit
+  (« arrêtée à son délai après N min, code null — suite trop longue / délai dépassé ») ; diagnostic
+  `suite_timeout` (« Suite trop longue / délai dépassé », durée toujours donnée), étape mise en pause
+  aussitôt (`testStuck`), jamais `no_failure`.
+- Une vérification lourde à la fois par projet : le verrou de suite (0.158.0) le fait déjà pour toute
+  commande de tests, ciblée comprise.
+- Redémarrage inutile (moteur, livraison). Recette : `_test_lean_test_volume.mjs`.
+
 ## Une suite de tests = un seul navigateur, une seule session (0.196.0)
 
 Règle utilisateur (2026-11-23) : « des tests qui n'utilisent qu'un seul navigateur et une seule

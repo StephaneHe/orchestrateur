@@ -389,14 +389,16 @@ export function diagnosePause(input = {}) {
     if (t.kind === 'test_wrong') return withRepeat(out('test_wrong', `Le test lui-même est en erreur (${t.line}, dans \`${t.file}${t.at ? `:${t.at}` : ''}\`), pas le code qu’il vérifie.`, { file: t.file }), input);
     if (t.kind === 'no_failure' && (input.limit === 'green' || /la suite échoue/i.test(motif))) {
       const ts = input.test || {};
-      const timedOut = !!ts.timedOut || (ts.code === null && /code null/.test(motif));
-      const mins = ts.ms ? ` (arrêtée après ${Math.round(ts.ms / 60_000)} min)` : '';
+      const timedOut = !!ts.timedOut || (ts.code === null && /code null/.test(motif)) || /arrêtée à son délai/.test(motif);
+      // The duration always said (0.197.0): from the run, else from the reason (« après N min »).
+      const said = /après (\d+) min/.exec(motif);
+      const mins = ts.ms ? ` (arrêtée après ${Math.max(1, Math.round(ts.ms / 60_000))} min)` : said ? ` (arrêtée après ${said[1]} min)` : '';
       ev.push({ source: 'sortie des tests', text: timedOut ? 'délai dépassé, aucun test en échec dans la sortie' : `aucun test en échec dans la sortie${t.reason ? ` (${t.reason})` : ''}` });
       // 0.185.2 (run p-20261118T133405-3870a4): a timeout without failure is its own cause — the
       // suite is too long or stuck; nothing to « fix », and never a blind change of approach.
       if (timedOut) {
         const scope = ts.targeted ? 'les tests ciblés de l’étape' : 'la suite de tests';
-        return withRepeat(out('suite_timeout', `${cap(scope)} n’${ts.targeted ? 'ont' : 'a'} pas fini dans le délai${mins} : arrêté${ts.targeted ? 's' : 'e'} sans qu’aucun test soit en échec dans la sortie. Il n’y a donc pas d’échec précis à corriger : ${ts.targeted ? 'un test qui ne se termine pas, ou un processus resté ouvert' : 'la suite est trop longue pour ce délai, ou un test ne se termine pas'} — c’est ce qu’il faut trouver, pas « faire passer » un test.`,
+        return withRepeat(out('suite_timeout', `Suite trop longue / délai dépassé — ${scope} n’${ts.targeted ? 'ont' : 'a'} pas fini dans le délai${mins} : arrêté${ts.targeted ? 's' : 'e'} sans qu’aucun test soit en échec dans la sortie. Il n’y a donc pas d’échec précis à corriger : ${ts.targeted ? 'un test qui ne se termine pas, ou un processus resté ouvert' : 'la suite est trop longue pour ce délai, ou un test ne se termine pas'} — c’est ce qu’il faut trouver, pas « faire passer » un test.`,
           { failure: null, timedOut: true, targeted: !!ts.targeted, timeoutFactor: ts.timeoutFactor || 1 }), input);
       }
       return withRepeat(out('no_failure', `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.`,

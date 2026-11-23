@@ -145,6 +145,28 @@ export function importClosure(cwd, file, cache = new Map(), limit = 400) {
   return seen;
 }
 
+/**
+ * Import distance from `file` to every file its relative imports reach (pure
+ * reads, bounded): the test itself is 0, what it imports directly is 1.
+ * → Map<file, depth>
+ */
+export function importDepths(cwd, file, cache = new Map(), limit = 400) {
+  const depth = new Map([[posix(file), 0]]);
+  const queue = [posix(file)];
+  while (queue.length && depth.size < limit) {
+    const f = queue.shift();
+    if (!CODE_EXT.test(f)) continue;
+    let deps = cache.get(f);
+    if (!deps) {
+      let s = ''; try { s = fs.readFileSync(path.join(cwd, f), 'utf8'); } catch {}
+      deps = [...s.matchAll(IMPORT_RE)].map(m => resolveImport(cwd, f, m[2])).filter(Boolean);
+      cache.set(f, deps);
+    }
+    for (const d of deps) if (!depth.has(d)) { depth.set(d, depth.get(f) + 1); queue.push(d); }
+  }
+  return depth;
+}
+
 /** Files changed since `from` (committed or not), untracked included, run artefacts excluded. */
 export function changedSince(cwd, from) {
   const tracked = git(cwd, ['diff', '--name-only', from]).out.split('\n');
@@ -252,15 +274,28 @@ export function readTexts(cwd, tests) {
  */
 export function readersOf(tests, texts, files) {
   const out = new Map();
+  // A file named only in a comment is not read (0.197.0, psyAI: 50 requirement tests whose header
+  // says « Requirement of … (docs/USER_REQUIREMENTS.md) » counted as readers of the registry).
+  const code = new Map(tests.map(t => [t, codeOnly(texts.get(t) || '')]));
   for (const f of [...new Set(files.map(posix))].slice(0, MAX_SEARCHED)) {
     const base = path.posix.basename(f);
     if (!base) continue;
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // the name must stand alone: « theme.html » does not cite « dark_theme.html »
     const re = new RegExp(`(?:^|[^\\w.-])(?:${esc(f)}|${esc(base)})(?![\\w-])`);
-    for (const t of tests) if (t !== f && !out.has(t) && re.test(texts.get(t) || '')) out.set(t, `lit ${f}`);
+    for (const t of tests) if (t !== f && !out.has(t) && re.test(code.get(t))) out.set(t, `lit ${f}`);
   }
   return out;
+}
+
+/**
+ * A source text without its comments (pure): block comments, and lines that
+ * are only a comment (`//`, `#`, ` * `). A trailing comment after code stays —
+ * removing it would need a tokenizer (« 'http://…' » is not a comment).
+ */
+export function codeOnly(text) {
+  return String(text).replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .split('\n').filter(l => !/^\s*(?:\/\/|#|\*)/.test(l)).join('\n');
 }
 
 /**
@@ -313,13 +348,28 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   // Tests that READ a changelog, registry, version or doc file, or a file of another zone (post-mortem A4).
   const readers = readersOf(tests, texts, [...changed.filter(f => !isTest(f) && isNeutral(f, cfg)), ...others.filter(f => !isTest(f))]);
   const uncovered = [];
+  const indirect = new Set();
   for (const src of sources) {
     let hit = false;
+    // lean (0.197.0, user decision « psyAI : je valide tes propositions »): a test is linked to a
+    // changed file DIRECTLY — it imports it itself, or names it — requirement tests included.
+    // Tests that reach it only through other modules (84 of 98 at psyAI, via its server) run
+    // only when the file has no direct test, the nearest ones; the rest is left to the full
+    // after-the-fact run. Without lean: the whole import closure, as before.
+    const far = [];
     for (const t of tests) {
-      const closure = importClosure(cwd, t, cache);
-      if (closure.has(src)) { add(t, `importe ${src}`); hit = true; continue; }
+      const depth = (lean ? importDepths(cwd, t, cache) : null)?.get(src);
+      if (lean ? depth === 1 : importClosure(cwd, t, cache).has(src)) { add(t, `importe ${src}`); hit = true; continue; }
       const s = texts.get(t);
-      if (s.includes(src) || s.includes(path.posix.basename(src))) { add(t, `nomme ${src}`); hit = true; }
+      if (s.includes(src) || s.includes(path.posix.basename(src))) { add(t, `nomme ${src}`); hit = true; continue; }
+      if (depth > 1) far.push([t, depth]);
+    }
+    if (lean && far.length) {
+      const nearest = hit ? Infinity : Math.min(...far.map(([, d]) => d));
+      for (const [t, d] of far) {
+        if (d === nearest) { add(t, `importe ${src} (indirectement, niveau ${d})`); hit = true; }
+        else indirect.add(t);
+      }
     }
     // lean: a class name is not an import path (.kt…): tests naming the class count.
     if (!hit && lean) {
@@ -330,7 +380,8 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
     }
     if (!hit && fs.existsSync(path.join(cwd, src))) uncovered.push(src);
   }
-  for (const t of reasons.keys()) readers.delete(t);
+  for (const t of reasons.keys()) { readers.delete(t); indirect.delete(t); }
+  for (const t of readers.keys()) indirect.delete(t);
   const max = citedMax(cfg);
   if (readers.size > max) return { targeted: false, why: tooManyReaders(readers.size, max) };
   for (const [t, why] of readers) add(t, why);
@@ -338,12 +389,13 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   // full suite at each step — the full run happens once, after the fact (idle regression).
   if (uncovered.length && !lean) return { targeted: false, why: `fichier modifié couvert par aucun test : ${uncovered.slice(0, 4).join(', ')}` };
   const files = [...reasons.keys()].sort();
-  if (!files.length && lean) return { targeted: true, empty: true, command: null, files, reasons: {}, requirement: [], total: tests.length, uncovered };
+  const deferred = indirect.size ? { deferred: [...indirect].sort() } : {};
+  if (!files.length && lean) return { targeted: true, empty: true, command: null, files, reasons: {}, requirement: [], total: tests.length, uncovered, ...deferred };
   if (!files.length) return { targeted: false, why: 'aucun test touché par les fichiers modifiés' };
   const cmd = targetedCommand(cwd, cfg, files);
   if (!cmd.command) return { targeted: false, why: cmd.why };
   const req = requirementTests(cwd, cfg, files);
-  return { targeted: true, command: cmd.command, files, reasons: Object.fromEntries(reasons), requirement: [...req], total: tests.length, ...(uncovered.length ? { uncovered } : {}) };
+  return { targeted: true, command: cmd.command, files, reasons: Object.fromEntries(reasons), requirement: [...req], total: tests.length, ...(uncovered.length ? { uncovered } : {}), ...deferred };
 }
 
 // ---------------------------------------------------------------------------

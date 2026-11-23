@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.197.0] - 2026-11-23
+
+User decisions (2026-11-23): « psyAI : je valide tes propositions », then « arrête le teste en cours et passe à la modif directe qui diminue le volume des tests ». At a project, for a small fix, the « targeted » tests ran 84 test files out of 98 (79 requirement tests, ~15 min a step), the delivery then ran the whole suite, stopped at its time limit with no failing test and diagnosed as a failure with no test named (run p-20261123T142301-c48fbb, twice that day). Everything below applies only when the after-the-fact full run is on for the project (idle regression): it is what catches up.
+
+### Changed
+- (server) Targeted tests of a pipeline step are linked to a changed file DIRECTLY: the test imports it itself, or names it — requirement tests included, same rule. A test reached only through other modules (the 79 requirement tests reached through the project's server) is left to the full after-the-fact run; when the file has no direct test, the nearest ones run (smallest import distance). The step's log says how many were left (`deferred` of `pipeline_suite_targeted`). Measured on the real case: 84 → 5 test files. Without the after-the-fact run: the whole import closure, as before.
+- (server) A file named only in a comment is no longer « read » by a test (`codeOnly`, used by `readersOf`): the 50 requirement tests whose header says « Requirement of … (docs/USER_REQUIREMENTS.md) » no longer count as readers of the registry, at a step nor at the delivery.
+- (server) The delivery's release-tree check never runs the whole suite when the full run happens after the fact: it runs the tests that read what the release wrote, whatever their number, or defers them (said in the result) when no command can name them.
+
+### Fixed
+- (server) A delivery whose release-tree check is stopped at its time limit says so, with its duration (« arrêtée à son délai après N min, code null — suite trop longue / délai dépassé »), and passes the timeout to the diagnosis: cause `suite_timeout` (« Suite trop longue / délai dépassé », duration always given, read from the reason when the run's record is missing), never « no failing test named », and the step is paused at once instead of being replayed.
+
+### Added
+- (server) Suite `_test_lean_test_volume.mjs`. It also checks again that one heavy check runs at a time per project — already enforced by code (suite lock, 0.158.0: every test command of a project, targeted ones included, waits for the previous one); the three verifications seen on 2026-11-23 ran one after the other, the others waiting for the lock.
+
 ## [0.196.0] - 2026-11-23
 
 User rule (2026-11-23): « des tests qui n'utilisent qu'un seul navigateur et une seule session : ça ne devrait pas être géré par l'orchestrateur ? tous les musiciens doivent appliquer cette règle », then « go pour la règle du navigateur ». 0.194.0 and 0.195.0 already close what a test command leaves open; this release adds the missing half: one test suite = ONE browser and ONE session. It also ships 0.195.1 below, never committed on its own (its delivery was refused only because `docs/TESTS.md` was not regenerated).
@@ -9379,6 +9394,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.197.0]: ./
+[0.196.0]: ./
 [0.195.1]: ./
 [0.195.0]: ./
 [0.194.0]: ./

@@ -51,20 +51,24 @@ function mainCommand(dir, cfg, files) {
  * What to run for a release tree: [{area, command, files}], [] when no test
  * reads what the release wrote. Beyond the reader bound, the zone's whole suite.
  */
-export function releaseCheckPlan(dir, cfg, changed) {
+export function releaseCheckPlan(dir, cfg, changed, { lean = false } = {}) {
   const areas = Array.isArray(cfg.areas) ? cfg.areas : [];
   const globs = [...(cfg.mainTestGlobs || cfg.testGlobs || DEFAULT_TEST_GLOBS), ...areas.flatMap(a => a.testGlobs || [])].map(areaGlob);
   const tests = runnableTests(dir, (f) => globs.some(g => g.test(f)));
   const readers = [...readersOf(tests, readTexts(dir, tests), releaseFiles(cfg, changed)).keys()].sort();
   const areaOf = (t) => areas.find(a => (a.paths || []).some(g => areaGlob(g).test(t))) || null;
   const zones = [...new Set(readers.map(areaOf))];
-  const tooMany = readers.length > citedTestsMax(cfg);
+  // lean (0.197.0, the after-the-fact full run is on): never the whole suite here — the readers
+  // only, whatever their number; none can be named in one command ⇒ deferred, said.
+  const tooMany = !lean && readers.length > citedTestsMax(cfg);
   return zones.flatMap((a) => {
     const files = readers.filter(t => areaOf(t) === a);
     const whole = a ? a.testCommand : cfg.testCommand;
     const narrow = tooMany ? null
       : a ? (String(a.targetedTestCommand || '').includes('{files}') ? a.targetedTestCommand.replace('{files}', files.join(' ')) : null)
+      : lean ? (targetedCommand(dir, cfg, files).command || null)
       : mainCommand(dir, cfg, files);
+    if (lean && !narrow) return [{ area: a?.name || null, command: null, files, full: false, deferred: true }];
     const command = narrow || whole;
     return command ? [{ area: a?.name || null, command, files, full: command === whole }] : [];
   });
@@ -76,7 +80,7 @@ function defaultRun(dir, command, timeoutMs) {
   // The command comes from the project's VERSIONED pipeline.json, never from a network input.
   // test-process.mjs: nothing the tests start survives them (0.194.0).
   const r = runTestCommandSync({ cwd: dir, command, env, timeoutMs });
-  return { ok: r.ok, code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers };
+  return { ok: r.ok, code: r.code, out: r.out, ms: r.ms, timedOut: r.timedOut, leftovers: r.leftovers };
 }
 
 /** Puts back what the tests left in the tree, so the commit carries only the release. */
@@ -94,16 +98,19 @@ export function dropLeftovers(dir, before) {
  * else `root` gives the machine-wide suite lock to a plain run.
  * → {ran:false, ok:true} | {ran:true, ok, code, out, command, files}
  */
-export function runReleaseTreeCheck(dir, cfg, { run = null, root = null, who = 'release', timeoutMs = 45 * 60_000 } = {}) {
+export function runReleaseTreeCheck(dir, cfg, { run = null, root = null, who = 'release', timeoutMs = 45 * 60_000, lean = false } = {}) {
   const before = treeEntries(dir);
-  const plan = releaseCheckPlan(dir, cfg, before.map(e => e.path));
-  if (!plan.length) return { ran: false, ok: true };
+  const all = releaseCheckPlan(dir, cfg, before.map(e => e.path), { lean });
+  const deferred = all.filter(p => p.deferred).flatMap(p => p.files);
+  const plan = all.filter(p => !p.deferred);
+  const later = deferred.length ? { deferred } : {};
+  if (!plan.length) return { ran: false, ok: true, ...later };
   const runOne = run || ((command, full) => lockedSuiteRun({ root, cwd: dir, who, key: command, full }, () => defaultRun(dir, command, timeoutMs)));
   const files = plan.flatMap(p => p.files);
   for (const p of plan) {
     const t = runOne(p.command, p.full);
-    if (!t.ok) { dropLeftovers(dir, before); return { ran: true, ok: false, code: t.code, out: String(t.out || ''), command: p.command, files }; }
+    if (!t.ok) { dropLeftovers(dir, before); return { ran: true, ok: false, code: t.code, out: String(t.out || ''), ms: t.ms, timedOut: !!t.timedOut, heldOpen: !!t.heldOpen, leftovers: t.leftovers || [], command: p.command, files }; }
   }
   dropLeftovers(dir, before);
-  return { ran: true, ok: true, command: plan.map(p => p.command).join(' ; '), files };
+  return { ran: true, ok: true, command: plan.map(p => p.command).join(' ; '), files, ...later };
 }
