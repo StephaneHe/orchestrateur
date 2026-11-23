@@ -38,6 +38,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { derivedToken } from './local-secret.mjs';
 import { renameRetry, writeFileAtomic } from './atomic-file.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
+import { runTestCommandSync, suiteStuck, leftoverText, hasBrowser } from './test-process.mjs';
 import { notificationReportText } from './turn-report.mjs';
 import { readBranchLog } from './dual-run.mjs';
 import { languageFor, languageGate, localize, workingLanguage } from './language.mjs';
@@ -523,31 +524,12 @@ export function isTestFile(f, globs) { return (globs || []).some(g => globToRe(g
 
 // spawnSync freezes the event loop: during a test pass of 20-30 min the engine's
 // pipeline_progress interval never fired and the server alerted « musician
-// blocked » (2026-10-26, p-20261026T090638-774755). A pass that has a tick runs
-// in a child that writes its result to a file, and this process polls it
-// (synchronously, so callers are unchanged) while emitting its own ticks.
-const TICK_CHILD = `const cp=require('node:child_process'),fs=require('node:fs');const [cmd,to,file]=process.argv.slice(1);
-const r=cp.spawnSync(cmd,{shell:true,encoding:'utf8',windowsHide:true,timeout:Number(to),env:process.env,maxBuffer:32*1024*1024});
-fs.writeFileSync(file+'.tmp',JSON.stringify({code:r.status,out:((r.stdout||'')+(r.stderr||'')).slice(-12000),timedOut:!!r.error&&r.error.code==='ETIMEDOUT'}));fs.renameSync(file+'.tmp',file);`;
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// blocked » (2026-10-26, p-20261026T090638-774755). The command runs in a child
+// polled synchronously while this process emits its own ticks — and, since
+// 0.194.0, through test-process.mjs: every process it started (a headless
+// browser left open by a test) is closed at the end, timeout included, and named.
 export function runCommandTicking(cwd, command, env, timeoutMs, { tickMs = PROGRESS_MS, pollMs = 500, onTick } = {}) {
-  const t0 = Date.now();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-cmd-'));
-  const file = path.join(dir, 'status.json');
-  const child = spawn(process.execPath, ['-e', TICK_CHILD, command, String(timeoutMs), file], { cwd, env, stdio: 'ignore', windowsHide: true });
-  child.unref();
-  let nextTick = t0 + tickMs, res = null;
-  const alive = () => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
-  for (;;) {
-    if (fs.existsSync(file)) { try { res = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* being renamed */ } if (res) break; }
-    if (!alive() && !fs.existsSync(file)) break;
-    if (Date.now() - t0 > timeoutMs + 20_000) { try { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); else child.kill('SIGKILL'); } catch { /* gone */ } res = { code: null, out: '', timedOut: true }; break; }
-    if (onTick && Date.now() >= nextTick) { nextTick += tickMs; try { onTick(Date.now() - t0); } catch { /* never breaks the run */ } }
-    sleepSync(pollMs);
-  }
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ }
-  if (!res) res = { code: null, out: 'le processus de test s’est arrêté sans bilan', timedOut: false };
-  return { ok: res.code === 0, code: res.code, out: String(res.out || '').slice(-12_000), ms: Date.now() - t0, timedOut: !!res.timedOut };
+  return runTestCommandSync({ cwd, command, env, timeoutMs, tickMs, pollMs, onTick: onTick || null });
 }
 
 /**
@@ -583,16 +565,19 @@ export function suiteProgressText(cwd) {
   } catch { return ''; }
 }
 
+// La commande vient du fichier VERSIONNÉ du projet (.orchestrateur/pipeline.json),
+// jamais d'une entrée réseau : un shell est nécessaire (« npm test »).
 function runCommand(cwd, command, env, timeoutMs = TEST_TIMEOUT_MS, tick = null) {
   if (!command) return { ok: true, code: 0, out: '' };
-  if (tick) return runCommandTicking(cwd, command, env, timeoutMs, { onTick: tick });
-  const t0 = Date.now();
-  // La commande vient du fichier VERSIONNÉ du projet (.orchestrateur/pipeline.json),
-  // jamais d'une entrée réseau : un shell est nécessaire (« npm test »).
-  const r = spawnSync(command, { cwd, shell: true, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env, maxBuffer: 32 * 1024 * 1024 });
-  const out = `${r.stdout || ''}${r.stderr || ''}`;
-  return { ok: r.status === 0, code: r.status, out: out.slice(-12_000), ms: Date.now() - t0, timedOut: r.error?.code === 'ETIMEDOUT' };
+  const t = runCommandTicking(cwd, command, env, timeoutMs, { onTick: tick });
+  if (t.leftovers?.length) reportLeftovers({ command, ...t });
+  return t;
 }
+
+// Leftover processes closed after a test command (0.194.0) are said where the
+// run is followed: the musician's log, through the run's hook when one is set.
+let leftoverHook = null;
+function reportLeftovers(t) { try { leftoverHook?.(t); } catch { /* never breaks the run */ } }
 
 /**
  * Reason of a red suite, as handed to the next attempt and to the diagnosis:
@@ -606,11 +591,28 @@ export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
   const stop = t?.timedOut ? `, arrêtée à son délai après ${Math.round((t.ms || 0) / 60_000)} min` : '';
   const first = `${head} (${cmd}${code ? `, code ${t?.code}` : ''}${stop}) :`;
   if (f.kind === 'tests' && f.failed.length) return [first, `${f.counts?.failed ?? f.failed.length} test(s) en échec :`, ...failureLines(f, { max: 8 })].join('\n');
-  const none = t?.timedOut
+  const left = t?.leftovers?.length ? leftoverText(t.leftovers) : '';
+  const none = left && (t.timedOut || t.heldOpen)
+    ? `aucun test en échec dans la sortie : la suite ne se terminait pas parce que des processus qu’elle a lancés sont restés ouverts — ${left}${hasBrowser(t.leftovers) ? ' (navigateur headless jamais fermé)' : ''}. L’orchestrateur les a fermés. Le test qui les lance doit les fermer à sa fin ; relancer la suite telle quelle finirait de la même façon.`
+    : t?.timedOut
     ? 'aucun test en échec dans la sortie : la suite n’a pas fini dans son délai (un test qui ne se termine pas, un processus resté ouvert, une suite trop lente). Il n’y a pas d’échec précis à corriger.'
     : `aucun test en échec nommé dans la sortie${f.reason ? ` (${f.reason})` : ''}.`;
   const tail = f.tail.filter(l => !/^\s*(?:✔|ok \d+\b|PASS(?:ED)?\b)/.test(l)).slice(-8);
   return [first, none, ...(tail.length ? ['Dernières lignes de la sortie (hors tests réussis) :', ...tail] : [])].join('\n');
+}
+
+/**
+ * A red test result that did not end by itself with no failing test named (pure):
+ * stopped at its timeout, or held open by a process it left behind. Its step is
+ * never replayed as is (0.194.0, user request « je ne comprends pas pourquoi tu
+ * laisses rejouer des tests qui ne servent à rien »): it pauses at once, the
+ * leftover processes named.
+ */
+export function testStuck(t) {
+  if (!t || t.ok) return false;
+  // Read as a failed run: a timeout (code null) may still name the tests that failed before it.
+  const f = parseTestOutput(t.out || '', { code: t.code ?? 1 });
+  return suiteStuck(t, f.kind === 'tests' && f.failed.length > 0);
 }
 
 /**
@@ -621,7 +623,7 @@ export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
 export function incidentStartOutcome(t) {
   const f = parseTestOutput(t?.out || '', { code: t?.code ?? null });
   const named = f.kind === 'tests' && f.failed.length > 0;
-  return t?.timedOut && !named ? { red: false, timedOut: true } : { red: true, timedOut: !!t?.timedOut };
+  return suiteStuck(t, named) ? { red: false, timedOut: true } : { red: true, timedOut: !!t?.timedOut };
 }
 
 /**
@@ -4243,6 +4245,10 @@ async function runPipelineInner(o) {
     text: `vérification par les tests en cours depuis ${fmtDur(ms)}${suiteProgressText(ctx.cwd)}` });
   // Suite lock waits (suite-lock.mjs) are said in the musician's log.
   ctx.onSuiteWait = (text) => writeEvent({ type: 'system', subtype: 'pipeline_progress', pipeline: { run, step: current?.id || null, tests: true, suiteLock: true }, text });
+  // Processes a test command left open, closed by the orchestrator (0.194.0): said in the log.
+  leftoverHook = (t) => writeEvent({ type: 'system', subtype: 'pipeline_leftover_processes', pipeline: { run, step: current?.id || null },
+    command: t.command, timedOut: !!t.timedOut, heldOpen: !!t.heldOpen, leftovers: t.leftovers.slice(0, 30),
+    text: `🧹 processus restés ouverts après les tests, fermés par l’orchestrateur : ${t.leftoverText}${t.heldOpen ? ' — ils gardaient la sortie des tests ouverte (la commande ne se serait jamais terminée)' : t.timedOut ? ' — tests arrêtés à leur délai' : ''}` });
   // Lever targetedTests: where the item's changes are measured from (its last delivery).
   ctx.targetFrom = () => (state.itemDelivery ? state.lastDelivered || base : base);
   ctx.onSuiteTargeted = (sel) => {
@@ -4536,7 +4542,8 @@ async function runPipelineInner(o) {
     const canAccept = limit === 'review' || (limit === 'items_blocked' && (state.aside || []).some(a => a.limit === 'review'));
     const defects = limit === 'review' ? String(why || '').replace(/^la revue relève encore\s*:\s*/i, '').split(/\s*;\s*/).filter(Boolean) : [];
     return pauseWith({ limit, what: M.what, notice,
-      input: { step, why, testOutput: lastOutput, test: lastTest ? { code: lastTest.code ?? null, timedOut: !!lastTest.timedOut, ms: lastTest.ms || null, targeted: !!lastTest.targeted, timeoutFactor: timeoutFactor(state.testTimeoutFactor) } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
+      input: { step, why, testOutput: lastOutput, test: lastTest ? { code: lastTest.code ?? null, timedOut: !!lastTest.timedOut, ms: lastTest.ms || null, targeted: !!lastTest.targeted, timeoutFactor: timeoutFactor(state.testTimeoutFactor),
+        heldOpen: !!lastTest.heldOpen, leftovers: (lastTest.leftovers || []).slice(0, 30) } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
         written: limit === 'item_tests' ? value : undefined, defects, codeDelivery,
         aside: (state.aside || []).map(a => ({ group: a.group, limit: a.limit, reason: ASIDE_WORDS[a.limit] || a.limit, why: plainWhy(a.why) })),
         extra: { rounds: value, duration: fmtDur(limits.runMs) } },
@@ -4911,8 +4918,8 @@ async function runPipelineInner(o) {
   const incidentStart = pipeline === 'incident' && state.index === 0 && !resumed && cfg.testCommand ? runSuite(ctx) : null;
   const startOutcome = incidentStart && !incidentStart.ok ? incidentStartOutcome(incidentStart) : null;
   if (startOutcome?.timedOut) {
-    writeEvent({ type: 'system', subtype: 'pipeline_suite_timeout', pipeline: { run }, ms: incidentStart.ms || null,
-      text: `la suite (${cfg.testCommand}) n’a pas fini dans son délai au départ, sans test en échec : elle ne montre pas le problème ; un test qui le reproduit sera écrit, et les étapes suivantes ne lanceront que des tests ciblés` });
+    writeEvent({ type: 'system', subtype: 'pipeline_suite_timeout', pipeline: { run }, ms: incidentStart.ms || null, leftovers: (incidentStart.leftovers || []).slice(0, 30),
+      text: `la suite (${cfg.testCommand}) n’a pas fini dans son délai au départ, sans test en échec${incidentStart.leftovers?.length ? ` (processus restés ouverts, fermés : ${leftoverText(incidentStart.leftovers)})` : ''} : elle ne montre pas le problème ; un test qui le reproduit sera écrit, et les étapes suivantes ne lanceront que des tests ciblés` });
   }
   if (startOutcome?.red) {
     state.failingAtStart = ctx.failingAtStart = failingTestFiles(cwd, cfg, incidentStart.out, incidentStart.code ?? 1);
@@ -5627,6 +5634,15 @@ async function runPipelineInner(o) {
           text: `↩ item ${n} : 4b juge son test faux (« ${wrong.slice(0, 300)} ») — retour à 4a pour corriger ce test, puis 4b (${round}/${Rework.TEST_WRONG_ROUNDS})` });
         saveState();
         continue steps;
+      }
+      // A suite that never ended by itself, no test failing (timeout, a process left open):
+      // replaying the step would run the same suite to the same end (0.194.0) — pause now.
+      const stuck = testStuck(r.crit?.test);
+      if (stuck) {
+        writeEvent({ type: 'system', subtype: 'pipeline_suite_stuck', pipeline: { run, step: step.id, key: r.rec.key, attempt },
+          timedOut: !!r.crit.test.timedOut, heldOpen: !!r.crit.test.heldOpen, leftovers: (r.crit.test.leftovers || []).slice(0, 30),
+          text: `⛔ tests non terminés sans échec (${r.crit.test.timedOut ? 'arrêtés à leur délai' : 'sortie gardée ouverte'})${r.crit.test.leftovers?.length ? ` — processus restés ouverts : ${leftoverText(r.crit.test.leftovers)}` : ''} : l’étape n’est pas rejouée telle quelle, pause avec le diagnostic` });
+        return pauseForLimit({ limit: step.id === 'vert' ? 'green' : 'criteria', value: attempt, step, why: r.rec.why, lastOutput: r.crit?.test?.out, lastTest: r.crit?.test || null, codeDelivery: r.rec.codeDelivery || null });
       }
       // The program's own work refused (phase 0 b/3): a new try would repeat it identically.
       if (attempt >= maxAttempts || r.crit?.noRetry) {

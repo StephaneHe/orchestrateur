@@ -20,7 +20,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runTestCommandAsync } from './test-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { isProdRoot } from './prod-guard.mjs';
@@ -69,21 +69,19 @@ export async function runStep(step) {
     lock = acquireSuiteLock({ dir: suiteLockDir(), project: lockKey, label: path.basename(sharedRoot(step.path)), who: `non-régression a posteriori ${step.commit?.slice(0, 7) || ''}`,
       full: !step.argv.includes('--only-suites'), maxFull, onWait: (t) => write(`[idle-regression] ${t}\n`) });
     const from = fs.fstatSync(logFd).size;
-    const code0 = await new Promise((resolve) => {
-      const c = spawn(shell ? cmd : (cmd === 'node' ? process.execPath : cmd), shell ? [] : args, { cwd, shell, windowsHide: true, stdio: ['ignore', logFd, logFd],
+    // test-process.mjs (0.194.0): every process the command starts is closed at its end, and named
+    // in the log. No timeout of its own here (the idle sweep stops the runner); 0 = none.
+    const runOne = async (command, argv, sh) => {
+      const r = await runTestCommandAsync({ cwd, command, args: argv, shell: sh, stdio: logFd, timeoutMs: 2 ** 31 - 1,
         env: { ...process.env, ORCH_REGRESS_LAUNCHER: LAUNCHER, ORCH_SUITE_LOCK_HELD: lockKey } });
-      c.on('error', (e) => { write(`[idle-regression] ${e.message}\n`); resolve(127); });
-      c.on('exit', (c2) => resolve(c2 ?? 1));
-    });
-    let code = code0;
+      if (r.code === 127) write('[idle-regression] la commande n’a pas pu être lancée\n');
+      return r.code ?? 1;
+    };
+    let code = await runOne(cmd, args, shell);
     // Areas' commands of a declared full run (2026-10-29): each runs after it, the first failure code is kept.
     for (const ac of Array.isArray(step.areaCommands) ? step.areaCommands : []) {
       write(`\n$ ${ac}   (zone, cwd ${cwd}, commit ${step.commit})\n`);
-      const c3 = await new Promise((resolve) => {
-        const c = spawn(ac, [], { cwd, shell: true, windowsHide: true, stdio: ['ignore', logFd, logFd], env: { ...process.env, ORCH_REGRESS_LAUNCHER: LAUNCHER, ORCH_SUITE_LOCK_HELD: lockKey } });
-        c.on('error', (e) => { write(`[idle-regression] ${e.message}\n`); resolve(127); });
-        c.on('exit', (c2) => resolve(c2 ?? 1));
-      });
+      const c3 = await runOne(ac, [], true);
       if (code === 0) code = c3;
     }
     let ko = null, reportRel = null, failures = null, ignored = [];

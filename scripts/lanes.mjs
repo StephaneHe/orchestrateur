@@ -39,6 +39,7 @@ import { syncVersionMentions } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { refreshTestList, guardTestList, TEST_LIST_FILE } from './test-catalog.mjs';
 import { gitSync } from './git-run.mjs';
+import { runTestCommandSync } from './test-process.mjs';
 
 export const HARD_CAP = 4;
 // User decision Q1 (2026-10-15): « Q1: defaut a 2, et on monitore pour verifier
@@ -278,12 +279,13 @@ export function runReleaseCheck(dir, { base, version, logsDir, project, task }) 
   const timeout = (Number(cfg.releaseCheckTimeoutMin) || 45) * 60_000;
   const env = { ...process.env };
   for (const v of ['ORCH_TURN_PROJECT', 'ORCH_TURN_ID', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN']) delete env[v];
-  const r = spawnSync(args[0] === 'node' ? process.execPath : args[0], args.slice(1), { cwd: dir, encoding: 'utf8', windowsHide: true, timeout, env, maxBuffer: 64 * 1024 * 1024 });
-  const output = `${r.stdout || ''}${r.stderr || ''}`;
+  // test-process.mjs: nothing the check starts survives it, timeout included (0.194.0).
+  const r = runTestCommandSync({ cwd: dir, command: args[0], args: args.slice(1), shell: false, timeoutMs: timeout, env, keep: 16 * 1024 * 1024 });
+  const output = r.out || '';
   let file = null;
   try { file = logFile(); fs.writeFileSync(file, `$ ${args.join(' ')}\n${output}`); } catch {}
-  if (r.status === 0) return { ok: true, ran: true, output: file };
-  return { ok: false, ran: true, code: r.status, output: file, why: r.error ? r.error.message : `code ${r.status}, voir ${file}` };
+  if (r.ok) return { ok: true, ran: true, output: file };
+  return { ok: false, ran: true, code: r.code, output: file, why: r.timedOut ? `délai dépassé (${Math.round(timeout / 60_000)} min), voir ${file}` : `code ${r.code}, voir ${file}` };
 }
 
 /**

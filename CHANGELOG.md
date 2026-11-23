@@ -11,6 +11,24 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.194.0] - 2026-11-23
+
+User request (2026-11-23): « si c'est modifier le pipeline pour que tout teste qui lance un navigateur headless le ferme quand il a fini alors c'est à Orchestrateur de le faire […] je ne comprends pas pourquoi tu laisses rejouer des tests qui ne servent à rien et qui font perdre énormément de temps ». At [projet], tests left headless browsers open: the browser held the test command's output, so the suite never ended (stopped at its 25 min timeout, no test failing); the timeout killed only the shell (`spawnSync` with `shell: true`), the browsers survived, and the same step was replayed as is, run after run, for hours. Reproduced here: a detached process sharing the output of a command that already ended keeps `spawnSync` waiting until that process dies.
+
+### Added
+
+- (server) `scripts/test-process.mjs`, the one launcher of a project's test command (`runTestCommandSync`, `runTestCommandAsync`): every process the command starts is tracked (process table sampled every 5 s, identity = pid + creation time; a process whose parent died stays the command's; between samples, `scripts/test-process-hook.cjs`, loaded into every node process of the command through `NODE_OPTIONS`, notes each child it starts, and the command runs with its own temp folder, so a browser whose profile lives there is recognized). The command is over when its own process exits: output still held after 3 s = a process left behind (`heldOpen`). At the end, normal or at the timeout, every tracked process still alive is killed and named (`leftovers`, browsers first, with the test that started them) in the output. `ORCH_TEST_TREE=0`, `ORCH_TEST_PRIVATE_TMP=0`, `ORCH_TEST_HOOK=0` turn the parts off; `ORCH_TEST_TREE_SAMPLE_MS`, `ORCH_TEST_TREE_GRACE_MS`.
+- (server) Every launcher goes through it: engine steps, delivery and scanners (`runCommandTicking`, `runCommand`), the release-tree check, the test-list guard, the clean-copy check, the after-the-fact regression runner, `regression.mjs`'s suites (`suite-runner.mjs`), the lanes' release check, the onboarding check.
+- (server) Engine: a step whose suite did not end by itself with no failing test named (timeout, or output held by a leftover process) is never replayed as is: it pauses after that attempt (`system/pipeline_suite_stuck`). Leftovers closed after any test command are written in the musician's log (`system/pipeline_leftover_processes`). The reason given to the step and the pause names them.
+- (server) Pause diagnosis: cause `lingering_process` (« un processus lancé par les tests est resté ouvert »), menu « corriger la fermeture » (the step is told which test starts what, and to close it at the end of each test) and « abandonner » — never « relancer l’étape » nor « allonger le délai ». A process pause: the chef can settle it.
+- (server) `scripts/targeted-tests.mjs`: `report` lists, for the whole fleet, whether each project's targeted test command is declared, deduced or missing (whole suite at every step), with a command read from the project; `set <projet> "<cmd {files}>"` checks the command on ONE test file, writes the line in `.orchestrateur/pipeline.json` and commits that file alone (no push), refused while the project has a turn, a lane or a pipeline run in progress or paused.
+- (server) `scripts/_test_test_process.mjs` (serial): pure rules, real leftover processes (sync and async launchers, regression suites, hung command, orphan never sampled), every launcher wired, the diagnosis, a real pipeline run paused after one attempt with the leftover dead, the targeted command deduction and the declaration tool.
+
+### Fixed
+
+- (server) Targeted tests deduced from a `node --test` script no longer keep the script's own paths or globs (« node --test "tests/*.test.mjs" » + the files ran the whole suite: 5 projects). Deduced now also: pytest behind any interpreter (a project's `.venv`), npm scripts running vitest, jest or mocha (through `npx`), Gradle test tasks followed by options (7 Android projects).
+- (server) An Incident whose start suite is held open by a leftover process does not « reproduce the problem ».
+
 ## [0.193.1] - 2026-11-23
 
 Incident (2026-11-22, [projet], twice): `git write-tree` (step « tests ciblés ») then `git hash-object -w --stdin-paths` (start of a resumed run) stayed 5 to 11 minutes with no CPU; the turn went STALLED until the chef killed git by hand. Request: « Chaque appel git de l'orchestrateur doit avoir un délai et une entrée fermée, et s'il échoue, l'erreur doit remonter clairement au lieu de figer le tour. »
@@ -9310,6 +9328,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.194.0]: ./
 [0.193.1]: ./
 [0.193.0]: ./
 [0.192.2]: ./

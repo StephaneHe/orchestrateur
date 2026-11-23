@@ -13,26 +13,27 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runTestCommandAsync } from './test-process.mjs';
 
 // Suites started by THIS process and still running: a stale run (0.94.0,
 // scripts/stale-run.mjs) stops exactly these, never anything else.
 export const liveSuites = new Set();
 
-/** Runs `file` with node in `cwd`; → {code, out} (stdout + stderr interleaved). */
-export function runNode(file, cwd, timeoutMs = 300_000) {
-  return new Promise((resolve) => {
-    // ORCH_REGRESS_LIVE=0: a regression a suite starts on its fixtures is not a
-    // run of this checkout and stays out of the dashboard (0.119.0).
-    // ORCH_AUTO_RELEASE=0: a commit a suite makes never arms a production jump (0.182.0).
-    const c = spawn(process.execPath, [file], { cwd, env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1' }, windowsHide: true });
-    liveSuites.add(c);
-    let out = '';
-    c.stdout.on('data', d => { out += d; });
-    c.stderr.on('data', d => { out += d; });
-    const t = setTimeout(() => { try { c.kill(); } catch {} }, timeoutMs);
-    c.on('close', (code) => { clearTimeout(t); liveSuites.delete(c); resolve({ code, out }); });
-  });
+/**
+ * Runs `file` with node in `cwd`; → {code, out, timedOut, leftovers} (stdout + stderr
+ * interleaved). Through test-process.mjs (0.194.0): every process the suite starts
+ * is closed at its end, timeout included, and named in its output.
+ */
+export async function runNode(file, cwd, timeoutMs = 300_000) {
+  let child = null;
+  // ORCH_REGRESS_LIVE=0: a regression a suite starts on its fixtures is not a
+  // run of this checkout and stays out of the dashboard (0.119.0).
+  // ORCH_AUTO_RELEASE=0: a commit a suite makes never arms a production jump (0.182.0).
+  const r = await runTestCommandAsync({ cwd, command: process.execPath, args: [file], shell: false, timeoutMs,
+    env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1' },
+    onSpawn: (c) => { child = c; liveSuites.add(c); } });
+  if (child) liveSuites.delete(child);
+  return { code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers };
 }
 
 /** Writes the full output of a failed suite; → path of the file. */
@@ -90,6 +91,7 @@ export const SERIAL_SUITES = new Set([
   '_test_code_deliver.mjs',        // 115 s alone, 299 s under parallel load, one second from the cap (0.165.1)
   '_test_smart_pause.mjs',         // 115 s alone, 297 s under parallel load, three seconds from the cap (0.165.1)
   '_test_interface.mjs',           // 265 s alone, killed at 300 s with 4 suites in parallel (0.186.0); its own cap requires serial
+  '_test_test_process.mjs',        // real leftover processes, timed ends (grace, timeouts) and a real pipeline run (0.194.0)
 ]);
 
 // Suites known to run close to the default 300 s cap even alone get their own
@@ -123,6 +125,8 @@ export const SUITE_TIMEOUT_MS = Object.freeze({
   '_test_pipeline_catalog.mjs': 600_000,
   // 0.186.0: killed at 300 s in a targeted run with 4 suites in parallel; 265 s alone, all 91 checks green.
   '_test_interface.mjs': 600_000,
+  // 0.194.0: ~180 s alone (real processes, a real pipeline run, process-table reads).
+  '_test_test_process.mjs': 600_000,
 });
 
 // Suites that assert a wall-clock cap on a spawned process and failed ALONE on

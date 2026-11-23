@@ -39,9 +39,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { gitSync } from './git-run.mjs';
+import { runTestCommandSync } from './test-process.mjs';
 import { readEnforcement, writeEnforcement, isEnforced, readVersion, isLocalOnly, ENGINE_PIPELINES } from './pipeline-engine.mjs';
 import { checkCleanCopy, recordCleanCheck, readCleanChecks, cleanCheckNeeded, declaredCommand, detailLines, DEFAULT_TIMEOUT_MIN } from './clean-copy-check.mjs';
 
@@ -320,10 +320,11 @@ export function serviceNewProject(root, { name, dir, fresh = false, scaffolded =
   }
 
   // 4. The suite must really pass (the Development pipeline starts on a green base).
-  const t = spawnSync(testCommand, { cwd: dir, shell: true, encoding: 'utf8', windowsHide: true, timeout: 10 * 60_000 });
-  if (t.status !== 0) {
-    const tail = `${t.stdout || ''}${t.stderr || ''}`.trim().split(/\r?\n/).slice(-6).join(' | ').slice(0, 400);
-    return exclude(`suite de tests rouge (« ${testCommand} », code ${t.status ?? t.error?.code}) : ${tail} — la rendre verte, puis relancer new-project.mjs ${name}`);
+  // test-process.mjs: nothing the tests start survives them (0.194.0).
+  const t = runTestCommandSync({ cwd: dir, command: testCommand, timeoutMs: 10 * 60_000 });
+  if (!t.ok) {
+    const tail = String(t.out || '').trim().split(/\r?\n/).slice(-6).join(' | ').slice(0, 400);
+    return exclude(`suite de tests rouge (« ${testCommand} », code ${t.code ?? (t.timedOut ? 'délai dépassé' : '?')}) : ${tail} — la rendre verte, puis relancer new-project.mjs ${name}`);
   }
   actions.push(`suite verte : ${testCommand}`);
 

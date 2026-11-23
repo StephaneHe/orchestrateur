@@ -26,7 +26,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { runTestCommandSync } from './test-process.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { provisionPipelineLane, PIPELINE_LINKS } from './lanes.mjs';
 import { parseTestOutput, describeFailures, failureLines, compactFailures } from './test-failures.mjs';
@@ -148,12 +148,13 @@ export function checkCleanCopy({ dir, testCommand, commit = 'HEAD', timeoutMs = 
     const lock = acquireSuiteLock({ dir: suiteLockDir(), project: lockKey, label: path.basename(sharedRoot(dir)), who: `copie propre ${String(sha).slice(0, 7)}`, full: true, maxFull });
     let t;
     try {
-      t = spawnSync(a.shell ? a.cmd : (a.cmd === 'node' ? process.execPath : a.cmd), a.shell ? [] : a.args,
-        { cwd: wt, shell: a.shell, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, env: { ...env, ORCH_REGRESS_LIVE: '0', ORCH_SUITE_LOCK_HELD: lockKey } });
+      // test-process.mjs: nothing the tests start survives them, timeout included (0.194.0).
+      t = runTestCommandSync({ cwd: wt, command: a.cmd, args: a.shell ? [] : a.args, shell: a.shell, timeoutMs, keep: 4 * 1024 * 1024,
+        env: { ...env, ORCH_REGRESS_LIVE: '0', ORCH_SUITE_LOCK_HELD: lockKey } });
     } finally { lock.release(undefined); }
-    const output = `${w.out}$ ${commandText(testCommand)}   (copie propre ${wt}, commit ${sha})\n${t.stdout || ''}${t.stderr || ''}${t.error ? `\n[clean-copy] ${t.error.message}\n` : ''}`;
-    const timedOut = t.error?.code === 'ETIMEDOUT' || t.signal === 'SIGTERM';
-    const code = t.status ?? (t.error?.code === 'ENOENT' ? 127 : 1);
+    const output = `${w.out}$ ${commandText(testCommand)}   (copie propre ${wt}, commit ${sha})\n${t.out || ''}`;
+    const timedOut = t.timedOut;
+    const code = t.code ?? 1;
     if (code === 0 && !timedOut) return done({ ok: true, code: 0, failures: null, ignored: [], output });
     const failures = parseTestOutput(output, { code: timedOut ? null : code });
     if (timedOut) { failures.kind = 'not-run'; failures.reason = `délai dépassé (${Math.round(timeoutMs / 60_000)} min)`; }

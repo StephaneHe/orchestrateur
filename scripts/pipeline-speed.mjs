@@ -167,6 +167,32 @@ export function requirementTests(cwd, cfg, tests) {
   return new Set(tests.filter(t => s.includes(t) || s.includes(path.basename(t))));
 }
 
+const JS_RUNNER_RE = /^(?:npx\s+(?:--no-install\s+)?)?(jest|vitest(?:\s+run)?|mocha)(?=\s|$)/;
+// Same form as the release-tree check's vitest command (release-tree-check.mjs mainCommand).
+const PYTEST_RE = /^(\S*python[\d.]*(?:\.exe)?)\s+-m\s+pytest(?:\s|$)/i;
+// Options of node / test runners that take their value as the NEXT word.
+const VALUE_OPTIONS = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader', '--test-reporter', '--test-reporter-destination',
+  '--test-concurrency', '--test-timeout', '--test-name-pattern', '--test-skip-pattern', '--env-file', '--conditions', '-C', '--config', '-c',
+  '--reporter', '--environment', '--project', '--testTimeout', '--pool', '--dir', '--root']);
+/**
+ * A test command line without its positional paths or globs (pure): the program,
+ * its sub-command (`vitest run`) and its options, values included.
+ * « node --test --import ./test/setup.ts "test/**\/*.test.ts" » → « node --test --import ./test/setup.ts ».
+ */
+export function optionsOnly(command) {
+  const words = String(command).trim().match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  const keep = words.slice(0, 1);
+  let i = 1;
+  if (words[1] === 'run' && /vitest$/.test(words[0])) { keep.push('run'); i = 2; }
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (!w.startsWith('-')) continue;
+    keep.push(w);
+    if (!w.includes('=') && VALUE_OPTIONS.has(w) && i + 1 < words.length) keep.push(words[++i]);
+  }
+  return keep.join(' ');
+}
+
 /**
  * The command that runs only `files`: `targetedTestCommand` of
  * .orchestrateur/pipeline.json (« {files} » replaced), else, for a Node
@@ -184,10 +210,20 @@ export function targetedCommand(cwd, cfg, files) {
     if (/^npm(\.cmd)?\s+(run\s+)?test$/.test(tc)) {
       try { script = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).scripts?.test || null; } catch {}
     } else if (/^node\s/.test(tc)) script = tc;
-    if (script && /^node\s/.test(script.trim()) && /(^|\s)--test(\s|$)/.test(script) && !/[&|;<>]/.test(script)) command = `${script.trim()} ${list}`;
-    // Deduced like « node --test » (2026-10-29): pytest takes the files, Gradle takes classes.
-    else if (/^python3?(\.exe)?\s+-m\s+pytest(\s|$)/.test(tc) && !/[&|;<>]/.test(tc)) command = `python -m pytest -q ${list}`;
-    else if (/(^|[\\/\s])gradlew(\.bat)?\s+\S*[tT]est\S*\s*$/.test(tc) && !/[&|;<>]/.test(tc)) {
+    // The script's own paths or globs (« node --test "tests/*.test.mjs" ») would run the whole
+    // suite beside the files (0.194.0): only its options are kept.
+    if (script && /^node\s/.test(script.trim()) && /(^|\s)--test(\s|$)/.test(script) && !/[&|;<>]/.test(script)) command = `${optionsOnly(script.trim())} ${list}`;
+    // 0.194.0: an npm script that runs jest, vitest or mocha takes the files too (the
+    // runner reached through npx: node_modules/.bin is on the PATH of npm scripts only).
+    else if (script && !/[&|;<>]/.test(script) && JS_RUNNER_RE.test(script.trim())) {
+      const m = JS_RUNNER_RE.exec(script.trim());
+      command = `npx ${m[1] === 'vitest' ? 'vitest run' : m[1]} ${optionsOnly(`x ${script.trim().slice(m[0].length)}`).slice(2)}`.replace(/\s+$/, '') + ` ${list}`;
+    }
+    // Deduced like « node --test » (2026-10-29): pytest takes the files, Gradle takes classes;
+    // 0.194.0: whatever the interpreter (a project's .venv).
+    else if (PYTEST_RE.test(tc) && !/[&|;<>]/.test(tc)) command = `${PYTEST_RE.exec(tc)[1]} -m pytest -q ${list}`;
+    // 0.194.0: the test task may be followed by options (« testDebugUnitTest -q "-Dorg.gradle…" »).
+    else if (/(^|[\\/\s])gradlew(\.bat)?\s+(?:-\S+\s+|"-[^"]*"\s+)*:?[\w:-]*[tT]est\w*(?=\s|$)(?:\s+(?:-\S+|"-[^"]*"))*\s*$/.test(tc) && !/[&|;<>]/.test(tc)) {
       const classes = [...new Set(files.map(f => path.posix.basename(posix(f)).replace(/\.[^.]+$/, '')).filter(Boolean))];
       command = `${tc} ${classes.map(c => `--tests "*.${c}"`).join(' ')}`;
     }

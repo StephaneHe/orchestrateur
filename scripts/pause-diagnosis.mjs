@@ -31,6 +31,7 @@
 
 import path from 'node:path';
 import { parseTestOutput, expectedActualText } from './test-failures.mjs';
+import { leftoverText } from './test-process.mjs';
 import { gateOptions } from './video-montage.mjs';
 import { gateOptions as interfaceGateOptions, GATE_LIMIT as INTERFACE_GATE } from './interface.mjs';
 
@@ -71,6 +72,7 @@ export const CAUSE_KINDS = Object.freeze({
   code_wrong: 'le code ne fait pas encore passer le test (assertion en échec)',
   no_failure: 'la suite de tests s’arrête en erreur sans nommer aucun test en échec (processus arrêté, sortie sans échec)',
   suite_timeout: 'les tests n’ont pas fini dans leur délai, sans aucun test en échec : suite trop longue ou bloquée',
+  lingering_process: 'un processus lancé par les tests (navigateur headless, serveur…) est resté ouvert et empêchait la suite de se terminer',
   no_change: 'l’étape n’a modifié aucun fichier',
   missing_sections: 'le compte rendu de l’étape n’a pas les sections exigées',
   scope_violation: 'l’étape a modifié des fichiers qu’elle n’a pas le droit de toucher',
@@ -367,6 +369,16 @@ export function diagnosePause(input = {}) {
 
   // 2. Test output.
   const t = readTestOutput(input.testOutput || (/la suite échoue/i.test(motif) ? why : ''));
+  // 0.194.0: the suite did not end by itself, no test failing, and the orchestrator found (and
+  // closed) the processes it left open — that is the cause, named; never a blind replay.
+  const lg = Array.isArray(input.test?.leftovers) ? input.test.leftovers : [];
+  if (lg.length && (input.test.timedOut || input.test.heldOpen) && !['code_wrong', 'test_wrong'].includes(t?.kind)) {
+    const names = leftoverText(lg);
+    const owners = [...new Set(lg.map(l => l.owner).filter(Boolean))];
+    ev.push({ source: 'processus', text: `restés ouverts après les tests, fermés par l’orchestrateur : ${names}` });
+    return withRepeat(out('lingering_process', `Les tests ne se terminaient pas : ${lg.some(l => l.browser) ? 'un navigateur headless lancé par les tests n’a jamais été fermé' : 'un processus lancé par les tests n’a jamais été fermé'} (${names})${input.test.timedOut ? `, et la suite a été arrêtée à son délai${input.test.ms ? ` après ${Math.round(input.test.ms / 60_000)} min` : ''}` : ', et il gardait la sortie des tests ouverte'}. Aucun test n’est en échec. L’orchestrateur a fermé ces processus ; ${owners.length ? `c’est ${owners.length > 1 ? 'les tests' : 'le test'} ${owners.map(o => `\`${o}\``).join(', ')} qui doi${owners.length > 1 ? 'vent' : 't'} les fermer` : 'le test qui les lance doit les fermer'} à sa fin. Relancer la suite telle quelle finirait de la même façon.`,
+      { failure: null, timedOut: !!input.test.timedOut, leftovers: lg.slice(0, 10), owners }), input);
+  }
   if (t) {
     if (t.line) ev.push({ source: 'sortie des tests', text: t.line });
     if (t.kind === 'env_disk') return out('env_disk', `Les tests échouent parce que le disque est plein (${t.line}).`);
@@ -475,7 +487,7 @@ export const OPTION_KEYS = Object.freeze({
   'compléter le compte rendu': 'resume', 'respecter le périmètre': 'resume', 'corriger le format': 'resume',
   'réparer': 'resume', 'réparé': 'resume', 'confier au model': 'resume', 'reconnecté': 'resume', 'relancer après correction': 'resume', 'garder les doutes': 'resume',
   'reprendre les items': 'resume', 'écarter l’item': 'resume', 'relancer l’étape': 'resume', 'refaire le commit': 'resume',
-  'autoriser': 'resume', 'relancer l’opération': 'resume', 'allonger le délai': 'resume', 'chercher le blocage': 'resume',
+  'autoriser': 'resume', 'relancer l’opération': 'resume', 'allonger le délai': 'resume', 'chercher le blocage': 'resume', 'corriger la fermeture': 'resume',
   'valider le plan': 'resume', 'corriger le plan': 'resume', 'valider le montage': 'resume', 'corriger le montage': 'resume',
   'valider la maquette': 'resume', 'corriger la maquette': 'resume', 'décider à ma place': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
@@ -557,6 +569,15 @@ export function smartMenu(d, ctx = {}) {
       rec = d.targeted || f >= 4
         ? ['chercher le blocage', d.targeted ? 'même les tests ciblés de l’étape n’ont pas fini : un test ou un processus ne se termine pas, allonger le délai n’y changerait rien.' : 'le délai a déjà été allongé au maximum : il faut trouver ce qui ne se termine pas.']
         : ['allonger le délai', 'aucun test n’est en échec et la suite entière a été lancée : elle est trop longue pour ce délai ; l’allonger pour cette exécution débloque l’étape sans rien changer au code (la suite complète reste vérifiée a posteriori).'];
+      break;
+    }
+    case 'lingering_process': {
+      // A process the tests left open: never « relancer l’étape » nor « allonger le délai »
+      // (the same suite would end the same way); the fix is the test that opens it.
+      const who = (d.owners || []).length ? (d.owners || []).join(', ') : 'le test qui les lance';
+      add('corriger la fermeture', `je relance « ${step} » avec une seule consigne : faire fermer par ${who} ce qu’il lance (${clean(leftoverText(d.leftovers || []), 160)}), à la fin de chaque test, même en échec ; vérifier en lançant ce test seul qu’il se termine.`,
+        { message: `PROCESSUS RESTÉS OUVERTS (décision prise à la pause, cause : ${d.cause}) — aucun test n’est en échec : ne modifie pas le code testé. Trouve où ${who} lance ${clean(leftoverText(d.leftovers || []), 200)} et ajoute sa fermeture à la fin de chaque test, même en échec (after/afterEach, finally, close(), kill de l’arbre du processus). Vérifie en lançant ce test seul, avec un délai, qu’il se termine sans rien laisser ouvert ; écris la cause et la correction dans l’artefact.` });
+      rec = ['corriger la fermeture', 'le processus resté ouvert est la seule cause : tant que le test ne le ferme pas, chaque passage de la suite finit pareil.'];
       break;
     }
     case 'no_failure':

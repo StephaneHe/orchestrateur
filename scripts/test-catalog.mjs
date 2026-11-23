@@ -39,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 import { readTexts, readersOf, targetedCommand } from './pipeline-speed.mjs';
 import { treeEntries, dropLeftovers } from './release-tree-check.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
+import { runTestCommandSync } from './test-process.mjs';
 import { autoTrailer } from './run-head-guard.mjs';
 import { gitSync } from './git-run.mjs';
 
@@ -626,8 +627,9 @@ function defaultCheckRun(root, command, timeoutMs) {
   const env = { ...process.env };
   for (const v of ['ORCH_TURN_PROJECT', 'ORCH_TURN_ID', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN']) delete env[v];
   // The command comes from the project's VERSIONED .orchestrateur/pipeline.json, never from a network input.
-  const r = spawnSync(command, { cwd: root, shell: true, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env, maxBuffer: 32 * 1024 * 1024 });
-  return { ok: r.status === 0, code: r.status, out: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`.slice(-12_000) };
+  // test-process.mjs: nothing the tests start survives them (0.194.0).
+  const r = runTestCommandSync({ cwd: root, command, env, timeoutMs });
+  return { ok: r.ok, code: r.code, out: r.out };
 }
 
 /** Default report to the chef (notify.mjs of this orchestrator); never from a test root. */

@@ -924,7 +924,10 @@
         "scripts/pipeline-speed-bench.mjs",
         "tests/speed-bench-cases.json",
         "scripts/suite-lock.mjs",
-        "scripts/translation.mjs"
+        "scripts/translation.mjs",
+        "scripts/test-process.mjs",
+        "scripts/test-process-hook.cjs",
+        "scripts/targeted-tests.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -997,7 +1000,8 @@
         "_test_suite_lock.mjs",
         "_test_suite_lock_pid_reuse.mjs",
         "_test_git_hang.mjs",
-        "_test_traduction.mjs"
+        "_test_traduction.mjs",
+        "_test_test_process.mjs"
       ],
       "uses": [
         {
@@ -1017,6 +1021,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
@@ -1105,6 +1110,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
@@ -1168,6 +1174,7 @@
         {
           "perimeter": "outillage",
           "suites": [
+            "_test_test_process.mjs",
             "_test_chef_alerts.mjs",
             "_test_dev_instance_pipelines.mjs",
             "_test_git_hang.mjs",
@@ -1182,6 +1189,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",
@@ -1244,6 +1252,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_test_process.mjs",
             "_test_aside_rework.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_pause_relay.mjs",

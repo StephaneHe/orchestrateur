@@ -4903,6 +4903,37 @@ l'erreur doit remonter clairement au lieu de figer le tour. »
 - Redémarrage inutile (moteur, dispatch) ; le serveur lit git par `git-graph-core.mjs` et
   `id-resolve.mjs`, servis après redémarrage. Recette : `_test_git_hang.mjs`.
 
+## Commande de tests : rien ne lui survit, jamais rejouée bloquée (0.194.0)
+
+Demande utilisateur (2026-11-23) : « si c'est modifier le pipeline pour que tout teste qui lance un
+navigateur headless le ferme quand il a fini alors c'est à Orchestrateur de le faire […] je ne comprends
+pas pourquoi tu laisses rejouer des tests qui ne servent à rien et qui font perdre énormément de temps »
+(navigateurs headless laissés ouverts : sortie gardée ouverte, suite arrêtée à 25 min sans échec, seul le
+shell tué, l'étape rejouée pendant des heures).
+
+- **`scripts/test-process.mjs`, seul lanceur d'une commande de tests** (`runTestCommandSync`,
+  `runTestCommandAsync`) : moteur (étapes, livraison, scanners), contrôle de l'arbre final, garde de la
+  liste des tests, copie propre, a posteriori, suites de `regression.mjs`, contrôle de release des
+  couloirs, onboarding. **Toute nouvelle commande de tests passe par lui.** Arbre suivi (relevé toutes les
+  5 s, pid + heure de création ; parent mort = toujours à la commande ; `test-process-hook.cjs` chargé par
+  `NODE_OPTIONS` note chaque enfant d'un processus node ; dossier temporaire privé, reconnu dans la ligne
+  de commande d'un navigateur). Fin = sortie du processus lancé ; sortie encore tenue 3 s après =
+  `heldOpen`. À la fin, délai compris : tout ce qui vit encore est tué et nommé (`leftovers`, navigateurs
+  d'abord, avec le test qui les a lancés). `ORCH_TEST_TREE=0`, `ORCH_TEST_PRIVATE_TMP=0`,
+  `ORCH_TEST_HOOK=0` coupent chaque partie.
+- **Jamais rejouée** (`testStuck`) : une étape dont la suite ne s'est pas terminée seule sans test en échec
+  nommé (délai, ou sortie tenue par un reste) met en pause après cet essai (`pipeline_suite_stuck`) ;
+  cause `lingering_process`, choix « corriger la fermeture » / « abandonner », jamais « relancer
+  l'étape » ni « allonger le délai » ; pause de processus (chef). Restes fermés :
+  `system/pipeline_leftover_processes`.
+- **Tests ciblés** : la déduction ne garde plus les chemins ou motifs du script (`optionsOnly`), et couvre
+  pytest de tout interpréteur, vitest / jest / mocha (`npx`), Gradle suivi d'options. Les
+  autres : `node scripts/targeted-tests.mjs report` (toute la flotte, commande proposée) puis
+  `set <projet> "<cmd {files}>"` (vérifiée sur un fichier de test, commit de `pipeline.json` seul, sans
+  push ; refusé pendant un tour, un couloir ou une exécution en cours ou en pause).
+- Redémarrage inutile (moteur, runners, dispatch).
+- Recette : `_test_test_process.mjs` (série).
+
 ## Recherche : bases scientifiques et références vérifiées par le code (0.187.0)
 
 Accord utilisateur (2026-11-19, « vas y ») : « commencer par Ai2 Asta [Semantic Scholar] … avec la

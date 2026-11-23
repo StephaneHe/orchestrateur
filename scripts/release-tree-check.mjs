@@ -13,7 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { runTestCommandSync } from './test-process.mjs';
 import { areaGlob, citedTestsMax, readTexts, readersOf, runnableTests, targetedCommand } from './pipeline-speed.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
 import { gitSync } from './git-run.mjs';
@@ -74,8 +74,9 @@ function defaultRun(dir, command, timeoutMs) {
   const env = { ...process.env };
   for (const v of ['ORCH_TURN_PROJECT', 'ORCH_TURN_ID', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN']) delete env[v];
   // The command comes from the project's VERSIONED pipeline.json, never from a network input.
-  const r = spawnSync(command, { cwd: dir, shell: true, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env, maxBuffer: 32 * 1024 * 1024 });
-  return { ok: r.status === 0, code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.slice(-12_000) };
+  // test-process.mjs: nothing the tests start survives them (0.194.0).
+  const r = runTestCommandSync({ cwd: dir, command, env, timeoutMs });
+  return { ok: r.ok, code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers };
 }
 
 /** Puts back what the tests left in the tree, so the commit carries only the release. */
