@@ -28,6 +28,7 @@ import { effectiveCustom } from './inert-custom.mjs';
 import { readTuning, tuningFor } from './pipeline-tuning.mjs';
 import { OPERATION_IDS } from './typed-operations.mjs';
 import { directCallPrompt } from './slot-prompts.mjs';
+import { followUpRule } from './discussion-followup.mjs';
 
 export const CLASSIFIER_SLOT = 'routage.classifier';
 export const CLASSIFY_FILE = 'pipeline-classify.ndjson';
@@ -135,7 +136,11 @@ const meetingRule = (choices) => (choices.some(p => p.id === 'reunion') ? MEETIN
 const KINDS = { comportement: 'simple', simple: 'simple', bugfix: 'bugfix', mecanique: 'mecanique', 'mécanique': 'mecanique' };
 
 /** `fixed`: what the user already chose explicitly (pipeline and/or mode) — the model fills the rest. */
-export function classificationPrompt(text, fixed = {}, choices = CHOICES) {
+/**
+ * `context` (0.198.0): the Discussion answer this message replies to (discussion-followup.mjs);
+ * the model then also says whether the reply decides the action prepared there ("suite").
+ */
+export function classificationPrompt(text, fixed = {}, choices = CHOICES, context = null) {
   const list = choices.map(p => `- ${p.id}: ${p.label} — ${p.when || p.purpose || ''}`).join('\n');
   const imposed = [fixed.pipeline && `pipeline "${fixed.pipeline}"`, fixed.mode && `mode "${fixed.mode}"`].filter(Boolean);
   return '[CLASSIFY] You route requests sent to a software project agent, by their MEANING. Pick the ONE pipeline that fits the request below.\n' +
@@ -148,7 +153,8 @@ export function classificationPrompt(text, fixed = {}, choices = CHOICES) {
     'For dev, also the nature: "bugfix" (a defect to reproduce then fix), "mecanique" (a mechanical edit that changes no behaviour: rename, replace, reformat), or "comportement" (a behaviour to add or change). ' +
     'Other pipelines: mode "complet" unless the request is clearly small.\n' +
     'If the request asks for an ACTION that no pipeline covers, answer "discussion" and set "lacune" to one sentence proposing the missing pipeline or step; otherwise leave it out.\n' +
-    `Answer with ONE JSON object and nothing else: {"pipeline":"<id>","mode":${modeList(choices)},"nature":"comportement"|"bugfix"|"mecanique","raison":"<one short sentence in French>","lacune":"<optional, French>"${interfaceField(choices)}${opFields(choices)}}\n\n` +
+    (context ? followUpRule(context) : '') +
+    `Answer with ONE JSON object and nothing else: {"pipeline":"<id>","mode":${modeList(choices)},"nature":"comportement"|"bugfix"|"mecanique","raison":"<one short sentence in French>","lacune":"<optional, French>"${context ? ',"suite":true|false' : ''}${interfaceField(choices)}${opFields(choices)}}\n\n` +
     `Request:\n<<<\n${normalizeText(text).slice(0, 6000)}\n>>>`;
 }
 
@@ -172,7 +178,9 @@ export function parseClassification(answer, fixed = {}, choices = CHOICES) {
   const lacune = typeof j.lacune === 'string' && j.lacune.trim() ? j.lacune.replace(/\s+/g, ' ').trim().slice(0, 400) : null;
   // A Development request that touches the interface (0.180.0): only when the Interface pipeline is offered.
   const ui = pipeline === 'dev' && j.interface === true && choices.some(p => p.id === INTERFACE_PIPELINE);
-  return { pipeline, mode, kind, raison, lacune, ...(ui ? { interface: true } : {}), ...(pipeline === 'operations' ? operationsOf(j) : {}) };
+  return { pipeline, mode, kind, raison, lacune, ...(ui ? { interface: true } : {}), ...(pipeline === 'operations' ? operationsOf(j) : {}),
+    // 0.198.0: the reply decides the action a Discussion prepared (asked only with that context).
+    ...(j.suite === true ? { suite: true } : {}) };
 }
 
 /**
@@ -300,7 +308,7 @@ async function askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, ti
  * → { pipeline, mode, kind, explicit, classifier, raison?, lacune? }
  *   | { failed: true, why, explicit }   (the caller pauses and asks the user)
  */
-export async function classifyEntry({ root, logsDir, text, project = null, entry = null, fixed = {}, oneShot = null, keys, fetchImpl, timeoutMs = 60_000, env = process.env } = {}) {
+export async function classifyEntry({ root, logsDir, text, project = null, entry = null, fixed = {}, context = null, oneShot = null, keys, fetchImpl, timeoutMs = 60_000, env = process.env } = {}) {
   const generic = genericFor(root, project);
   const exploitation = exploitationFor(root, project);
   const design = designFor(root, project);
@@ -319,17 +327,19 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
   }
   const fixedForModel = { ...(want.pipeline ? { pipeline: want.pipeline } : {}), ...(want.mode ? { mode: want.mode } : {}) };
   const choices = classifierChoices(root, { generic, exploitation, design, interface: ui, traduction });
-  const r = await askClassifier({ root, prompt: classificationPrompt(text, fixedForModel, choices), parse: (t) => parseClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
+  const r = await askClassifier({ root, prompt: classificationPrompt(text, fixedForModel, choices, context), parse: (t) => parseClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
+  const about = context ? { followUpOf: context.run } : {};
   if (!r.ok) {
-    record(logsDir, { project, entry, provider: r.provider || null, model: r.model || null, ok: false, why: r.why, fixed: fixedForModel, ...traced(r) });
+    record(logsDir, { project, entry, provider: r.provider || null, model: r.model || null, ok: false, why: r.why, fixed: fixedForModel, ...about, ...traced(r) });
     return { failed: true, why: r.why, explicit: !!want.pipeline, fixed: fixedForModel };
   }
   const v = r.value;
-  record(logsDir, { project, entry, provider: r.provider, model: r.model, ok: true, model_result: v, fixed: fixedForModel, ...traced(r) });
+  record(logsDir, { project, entry, provider: r.provider, model: r.model, ok: true, model_result: v, fixed: fixedForModel, ...about, ...traced(r) });
   return {
     pipeline: v.pipeline, mode: v.mode, kind: v.kind, explicit: !!want.pipeline, confidence: 'model',
     reasons: [`${r.model} : ${v.raison || 'sans raison'}`], classifier: `model:${r.model}`,
     raison: v.raison, ...(v.lacune ? { lacune: v.lacune } : {}), ...(v.interface ? { interface: true } : {}),
+    ...(context && v.suite ? { suite: true, followUpOf: context.run } : {}),
     ...(v.operations ? { operations: v.operations, ...(v.autorisation ? { autorisation: v.autorisation } : {}) } : {}),
   };
 }

@@ -507,7 +507,8 @@ function pipelineStep(text) {
     case 'comprendre': w(artefact, `# Compréhension\n\nLa question porte sur le projet. Fichiers utiles : \`package.json\`${bad ? ', `inexistant/fichier.js`' : ''}${String(process.env.FAKE_PIPE_CITE || '').split(',').filter(Boolean).map(c => `, \`${c}\``).join('')}.\n`); break;
     case 'rechercher': w(artefact, '# Recherche\n\n- package.json : script de test « node --test ».\n'); if (bad) w('pollution.txt', 'modifié par la recherche\n'); break;
     // FAKE_PIPE_LANG=en : la réponse est écrite en anglais (portier de langue du moteur).
-    case 'repondre': w(artefact, process.env.FAKE_PIPE_LANG === 'en'
+    // FAKE_PIPE_ANSWER=<text>: the answer written as is (e.g. one proposing an action, 0.198.0).
+    case 'repondre': w(artefact, process.env.FAKE_PIPE_ANSWER ? process.env.FAKE_PIPE_ANSWER : process.env.FAKE_PIPE_LANG === 'en'
       ? '# Answer\n\nSimulated answer: the project is tested with `npm test`, and there is nothing to change for this request at the moment.\n'
       : '# Réponse\n\nRéponse simulée : le projet se teste avec `npm test`. Recommandation : rien à changer.\n'); break;
     case 'concevoir':

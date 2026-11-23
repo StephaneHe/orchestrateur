@@ -1841,6 +1841,7 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
   }
   const pipeNotes = [];
   let kind = pipelineKindArg || null;
+  let followUpCtx = null;
   // A request the classifier model could not classify is KEPT (never lost,
   // never classified by keywords — 0.66.0) until the user answers the pause:
   // « continuer » retries the model, an explicit prefix (/dev /léger…) chooses,
@@ -1888,8 +1889,14 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
     // Phase 5 (0.52.0), 0.66.0: classification by the MEANING, by the model of
     // the routage.classifier slot — no keyword fallback.
     const { classifyEntry } = await import('./pipeline-classify.mjs');
+    // 0.198.0: a direct reply of the user (or one relayed by the chef) to the project's
+    // last Discussion is classified WITH that answer: the model says whether it decides
+    // the action the Discussion prepared (user request 2026-11-23).
+    if (!pipe && (!sourceProject || /^\s*\[CHEF_ANSWER\]/i.test(prompt))) {
+      try { followUpCtx = (await import('./discussion-followup.mjs')).followUpContext({ logsDir: LOGS, project: projectName, projectDir: project.path }); } catch { followUpCtx = null; }
+    }
     const c = await classifyEntry({ root: ROOT, logsDir: LOGS, text: prompt, project: projectName, entry: sourceProject ? `source:${sourceProject}` : 'dispatch',
-      fixed: { ...(pipe ? { pipeline: pipe } : {}), ...(mode ? { mode } : {}), ...(kind ? { kind } : {}) } });
+      fixed: { ...(pipe ? { pipeline: pipe } : {}), ...(mode ? { mode } : {}), ...(kind ? { kind } : {}) }, context: followUpCtx });
     if (c.failed) {
       // Model unavailable, slot empty or invalid answer: a pause with a question,
       // the request kept — never a classification by keywords.
@@ -1913,7 +1920,9 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
       // 0.180.0: a Development request that touches the interface (the classifier's word, by meaning).
       ...(c.interface ? { interface: true } : {}),
       // Pipelines phase 1: the operations named by the classifier (the engine then skips « Préparer »).
-      ...(c.operations ? { operations: c.operations, ...(c.autorisation ? { autorisation: c.autorisation } : {}) } : {}) };
+      ...(c.operations ? { operations: c.operations, ...(c.autorisation ? { autorisation: c.autorisation } : {}) } : {}),
+      // 0.198.0: the reply decides the action of a Discussion.
+      ...(c.suite ? { suite: true, followUpOf: c.followUpOf } : {}) };
     if (!kind && c.kind) kind = c.kind;
     // A gap is reported by the MODEL (« lacune »), never detected on words (0.66.0).
     if (c.lacune) {
@@ -1942,6 +1951,16 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
       pipeNotes.push(`pipeline « ${c.pipeline} » pas encore en service — traité en Discussion (rien n'est modifié). Pour agir : relancer avec /dev (ou le sélecteur « Développement »).`);
     }
   }
+  // 0.198.0: the reply decides the action a Discussion prepared — that action is launched
+  // in the pipeline the model chose, with the plan and the decision verbatim.
+  let actionPrompt = null;
+  if (!resumeRun && followUpCtx && classification?.suite && pipe && pipe !== 'discussion') {
+    const FU = await import('./discussion-followup.mjs');
+    actionPrompt = FU.actionRequest({ reply: prompt.replace(/^\s*\[CHEF_ANSWER\]\s*/i, ''), ctx: followUpCtx });
+    FU.markFollowedUp(LOGS, followUpCtx.run, { pipeline: pipe, mode: mode || null, reply: prompt.slice(0, 2000), by: sourceProject || 'utilisateur' });
+    // Shown with the run's user_prompt (modeNote) and kept in run.json (classification.followUpOf).
+    pipeNotes.push(`suite de la Discussion ${followUpCtx.run} : l’action préparée est lancée avec votre décision`);
+  }
   if (NEW_SESSION) pipeNotes.push('--new-session sans effet : chaque exécution a ses propres sessions, par étape et par model');
   // --pipeline dev sans --mode : c'est le model de classement qui a choisi (Q9 : hésitation → léger, dans sa consigne).
   if (pipe === 'dev' && !mode && classification?.mode) mode = classification.mode;
@@ -1955,8 +1974,8 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
     const code = await pipeEngine.runPipeline({
       root: ROOT, logsDir: LOGS, project, projectName,
       prompt: (imagePaths.length || videoPaths.length
-        ? `${prompt}\n\nPièces jointes (à lire avec l'outil Read) :\n${[...imagePaths, ...videoPaths].map(p => `- ${p}`).join('\n')}`
-        : prompt) + (classification?.notInService
+        ? `${actionPrompt || prompt}\n\nPièces jointes (à lire avec l'outil Read) :\n${[...imagePaths, ...videoPaths].map(p => `- ${p}`).join('\n')}`
+        : actionPrompt || prompt) + (classification?.notInService
         ? `\n\n[Note de l'orchestrateur : cette demande relève du pipeline « ${classification.notInService} », pas encore en service sur ce projet. ` +
           'Elle est traitée en Discussion : ne modifie rien ; si elle demande une action, termine ta réponse en disant à l’utilisateur de la relancer avec /dev.]'
         : ''),

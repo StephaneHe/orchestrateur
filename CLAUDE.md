@@ -4182,6 +4182,25 @@ relecture qui ne voit pas le rendu).
   suffit) ; les choix de la pause y sont des boutons, comme toute pause.
 - Recette : `_test_interface.mjs`.
 
+## Une Discussion qui prépare une action y mène (0.198.0)
+
+Demande utilisateur (2026-11-23) : « Il semblerait que les discussions avec un musicien ne permettent
+pas d'enchainer sur des actions / tâches quand il faut. Il faudra y remédier. » (réponses « oui et oui »,
+« go pour la correction » classées seules, donc en Discussion, plan jamais exécuté).
+
+- `scripts/discussion-followup.mjs` : une réponse directe de l'utilisateur (ou relayée, `[CHEF_ANSWER]`)
+  sans `--pipeline` est classée AVEC la réponse de la dernière Discussion du projet (`followUpContext` :
+  dernière exécution du projet, Discussion terminée, non suivie, moins de 7 jours ; réponse lue dans
+  `run.json.answer`, sinon `reponse.md`). Le model dit par le sens si la réponse décide l'action préparée
+  (`"suite": true`) et quel pipeline la porte ; **jamais de mots-clés**.
+- Décidée : le pipeline choisi part avec `actionRequest` (décision verbatim, puis le plan) ; fil = la
+  réponse telle que tapée ; `classification.suite` / `followUpOf` ; la Discussion reçoit `followUp`
+  (jamais relancée). Sinon : Discussion, comme avant.
+- **Le plan recopié n'est jamais un mot de l'utilisateur** : `userSaid` ne lit que `userPart(demande)`
+  (avant `FOLLOWUP_MARK`). Ne pas retirer cette coupe.
+- Consigne des étapes Répondre (`PROPOSE_ACTION_RULE`) : section « ## Action proposée » et « Je lance ? ».
+- Redémarrage inutile (dispatch, moteur). Recette : `_test_discussion_followup.mjs`.
+
 ## Pipeline « Traduction » : contenu sans TDD, contrôlé par le code (0.193.0)
 
 Demande utilisateur (2026-11-22) : « Il faut absoluement et urgement faire un pipeline adapté à une

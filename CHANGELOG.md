@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.198.0] - 2026-11-23
+
+User request (2026-11-23): « Il semblerait que les discussions avec un musicien ne permettent pas d'enchainer sur des actions / tâches quand il faut. Il faudra y remédier. » At a project, a Discussion ended on a plan and two questions; the user answered « oui et oui », then « go pour la correction ». Each reply was classified alone, without the answer it replied to, so each became a new Discussion, which modifies nothing: the plan was never carried out (three runs in a row).
+
+### Added
+- (server) A user's direct reply to a musician (or a reply the chef relays, `[CHEF_ANSWER]`) is classified WITH the project's last Discussion answer when that Discussion is the project's latest run, finished, not followed up yet and less than a week old (`scripts/discussion-followup.mjs`, `followUpContext`). The classifier model reads the answer (its « ## Action proposée » section first, else its end, where the questions are) and says, by meaning, whether the reply decides the action prepared there (`"suite": true`).
+- (server) Such a reply launches the action in the pipeline the model chose, with the user's decision verbatim and the Discussion's plan (`actionRequest`), without the user rephrasing anything nor going through the chef. The thread shows the reply as typed; the run's classification keeps `suite` and `followUpOf`; the Discussion's `run.json` is marked `followUp` and never relaunched by a later reply. A reply that asks something else stays a Discussion.
+- (server) A Discussion that prepares an action proposes it explicitly: section « ## Action proposée » (what, on what, how it is checked) and a final « NEEDS_USER_INPUT: Je lance ? … » (`PROPOSE_ACTION_RULE`, both answer steps). Its answer and proposal are kept in `run.json.answer`; a Discussion of an older engine is read from its `reponse.md`.
+- (server) Suite `_test_discussion_followup.mjs`: the exact production case replayed (old Discussion, « oui et oui »), the follow-up never relaunched, a question that stays a Discussion, no context without a recent Discussion.
+
+### Security
+- (server) The plan carried into the launched request was written by a model: it never counts as the user's own words (`userPart`, used by the engine's `userSaid`), so an authorization can only come from what the user typed.
+
 ## [0.197.0] - 2026-11-23
 
 User decisions (2026-11-23): « psyAI : je valide tes propositions », then « arrête le teste en cours et passe à la modif directe qui diminue le volume des tests ». At a project, for a small fix, the « targeted » tests ran 84 test files out of 98 (79 requirement tests, ~15 min a step), the delivery then ran the whole suite, stopped at its time limit with no failing test and diagnosed as a failure with no test named (run p-20261123T142301-c48fbb, twice that day). Everything below applies only when the after-the-fact full run is on for the project (idle regression): it is what catches up.
@@ -9394,6 +9407,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.198.0]: ./
 [0.197.0]: ./
 [0.196.0]: ./
 [0.195.1]: ./

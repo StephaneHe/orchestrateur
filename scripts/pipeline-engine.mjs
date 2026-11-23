@@ -87,6 +87,7 @@ import * as Trad from './translation.mjs';
 import * as Sci from './sci-sources.mjs';
 import { withProjectEnv, venvOf } from './project-env.mjs';
 import { gitSync, onGitTimeout, GitFailure } from './git-run.mjs';
+import { answerRecord, userPart, PROPOSAL_HEADING } from './discussion-followup.mjs';
 
 /** Changelog fragment a lane task delivers (P9; same slug as the integrator's, scripts/lanes.mjs). */
 export function laneFragmentPath(task) { return `changelog.d/${String(task).replace(/[^\w.-]/g, '_')}.md`; }
@@ -325,8 +326,11 @@ export function planSteps(pipeline, { mode = 'leger', kind = 'simple', tuning = 
 }
 
 export const RESEARCH_MARK = 'RECHERCHE_NECESSAIRE';
+// 0.198.0 (user request 2026-11-23): a Discussion that prepares an action says so and asks
+// « Je lance ? »; the user's positive reply launches it (discussion-followup.mjs).
+export const PROPOSE_ACTION_RULE = `Si ta réponse prépare une action (une modification ou une tâche que l’utilisateur semble vouloir), ajoute une section « ## ${PROPOSAL_HEADING} » : ce qui sera fait, sur quoi, comment ce sera vérifié, assez complet pour être exécuté tel quel. Termine alors par une ligne « NEEDS_USER_INPUT: Je lance ? … » qui le propose explicitement (avec tes questions éventuelles et ta recommandation) : une réponse positive de l’utilisateur lancera la tâche, avec ce plan, sans qu’il ait à la reformuler. N’écris pas « rien ne se passera tant que… » : c’est sa réponse qui lance.`;
 export const DISCUSSION_ONE = { id: 'repondre', title: '1 Répondre (en un appel)', chain: ['discussion.repondre'], group: 'discussion', artefact: 'reponse.md', kind: 'judge', judge: true, final: true,
-  role: `RÉPONDRE à la question de l’utilisateur (demande.md), en UN seul tour et en lecture seule : comprends ce qui est réellement demandé, lis ce qu’il faut (code, docs, journaux ; le web si c’est utile et permis), puis écris la réponse directe, argumentée, avec une recommandation. Si un fichier recherche.md existe dans le dossier, appuie-toi dessus. Si la réponse exige une recherche approfondie que tu ne peux pas mener dans ce tour, écris en tête une ligne « ${RESEARCH_MARK}: <ce qu’il faut chercher> » : l’orchestrateur lance alors la recherche, puis te redonne la main. Ne modifie AUCUN fichier ; si une modification est souhaitable, propose-la : elle deviendra une tâche si l’utilisateur la confirme.`,
+  role: `RÉPONDRE à la question de l’utilisateur (demande.md), en UN seul tour et en lecture seule : comprends ce qui est réellement demandé, lis ce qu’il faut (code, docs, journaux ; le web si c’est utile et permis), puis écris la réponse directe, argumentée, avec une recommandation. Si un fichier recherche.md existe dans le dossier, appuie-toi dessus. Si la réponse exige une recherche approfondie que tu ne peux pas mener dans ce tour, écris en tête une ligne « ${RESEARCH_MARK}: <ce qu’il faut chercher> » : l’orchestrateur lance alors la recherche, puis te redonne la main. Ne modifie AUCUN fichier ; si une modification est souhaitable, propose-la : elle deviendra une tâche si l’utilisateur la confirme. ${PROPOSE_ACTION_RULE}`,
   checks: { sections: ['Réponse', 'Sources'], citedPaths: true, researchMark: RESEARCH_MARK } };
 export const VERIFY_VERDICTS = ['vrai', 'faux', 'partiel', 'indetermine'];
 export const DISCUSSION_VERIFY = { id: 'verifier', title: '1 Vérifier (constats et preuves)', chain: ['discussion.verifier', 'discussion.repondre'], group: 'discussion', artefact: 'verification.json', kind: 'judge', judge: true, final: true,
@@ -936,6 +940,7 @@ export function stepPrompt(ctx, step, extra) {
       L.push('Ton rôle : RÉPONDRE à l’utilisateur, à partir de comprehension.md et recherche.md : une réponse directe, argumentée, avec une recommandation.');
       L.push(`Écris la réponse complète, en Markdown, dans ${art('reponse.md')} : c'est elle que l'utilisateur lira.`);
       L.push('Ne modifie AUCUN fichier du projet. Si une modification est souhaitable, propose-la : elle deviendra une tâche si l’utilisateur la confirme.');
+      L.push(PROPOSE_ACTION_RULE);
       break;
     case 'concevoir':
       L.push('Ton rôle : étape 2 CONCEVOIR. À partir de comprehension.md : la structure retenue, les compromis, et le découpage en étapes vérifiables. Aucune ligne de code.');
@@ -1643,7 +1648,8 @@ function userSaid(ctx, quote) {
   // A musician's relayed question or a wake-up is not the user speaking: a
   // musician must never authorize itself.
   const relayed = (s) => /\[(NEEDS_CHEF_INPUT_FROM:|CALLBACK_WAKE)/.test(s);
-  const demande = readArtefact(ctx, 'demande.md') || '';
+  // 0.198.0: the plan of a Discussion carried into the request was written by a model, not the user.
+  const demande = userPart(readArtefact(ctx, 'demande.md') || '');
   return norm([relayed(demande) ? '' : demande, ...userLines(ctx).filter(l => !relayed(l))].join('\n')).includes(q);
 }
 
@@ -6098,6 +6104,9 @@ async function runPipelineInner(o) {
     result = verificationMarkdown(parseJsonArtefact(readArtefact(ctx, 'verification.json') || '') || {});
   } else if (pipeline === 'discussion') {
     result = (readArtefact(ctx, 'reponse.md') || '').trim() || '(réponse vide)';
+    // 0.198.0: kept for the user's next message, which may decide the action it prepares.
+    const rec = answerRecord(readArtefact(ctx, 'reponse.md'));
+    if (rec) state.answer = rec;
   } else if (catalog) {
     result = catalogResult();
   } else {
