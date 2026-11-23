@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.201.0] - 2026-11-24
+
+User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (psyAI: 4 772 min wall time for 242 min of model, step « vert » 17 min on average). Lot 2, « less test time ». Three levers of `pipeline-tuning.mjs`, off by default and frozen per run like every lever; off = 0.200.0 exactly.
+
+### Added
+- (server) `scripts/test-pool.mjs`, lever `testFileCache`: a targeted test file green on identical content (its text, its direct relative imports, the changed files that selected it, the command, Node, the test environment) is not run again for 24 h (`logs/test-file-cache/<project>.json`, green batches only). Never used for the red proof. An indirect import is not part of the key: the full after-the-fact regression stays the guarantee. Said in the log (`pipeline_test_files_cached`).
+- (server) Lever `testPool`: the targeted test files run in parallel batches balanced by their last known duration, one test command per batch, all under the same suite lock (`node scripts/test-pool.mjs run <spec>`, each batch through `runTestCommandAsync`: leftovers and browser rule judged per batch). `testPool.workers` of `.orchestrateur/pipeline.json` (1 to 8; default a quarter of the cores, 1 to 4). A red batch keeps its whole output, last.
+- (server) Lever `suiteBudget`: a test command longer than `testPool.suiteMaxMin` (default 10 min, 1 to 120) is said in the log (`pipeline_suite_over_budget`) and reported to the chef once per step (`[SUITE TROP LONGUE …]`, slowest batches named). The budget never stops a suite (`testTimeoutMin` still does).
+- (server) `selectForChanged` returns `via` (changed files that linked each selected test).
+- Turn on: `node scripts/pipeline-enforce.mjs tuning <testFileCache|testPool|suiteBudget> on [<project>]` (read at each dispatch, no restart). Limit: declared `areas` keep their own command (not pooled).
+
 ## [0.200.0] - 2026-11-23
 
 User question (2026-11-23): « Pourquoi [projet] a toujours un processus perdu d'affiché ? ». The chef had stopped a lane task by killing its dispatch.mjs (`taskkill /T`): the task file kept `running`, the lane log stayed in flight and the main log kept `lane_task … running` until that very lane was taken again by a new task. Result: « processus perdu » on the dashboard and a chef alert at every new turn of the musician (the alert key follows the main copy's turn).

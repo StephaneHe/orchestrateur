@@ -340,7 +340,12 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   if (!tests.length) return { targeted: false, why: 'aucun fichier de test reconnu' };
   const sources = changed.filter(f => !isTest(f) && !isNeutral(f, cfg));
   const reasons = new Map();
-  const add = (t, why) => { if (!reasons.has(t)) reasons.set(t, why); };
+  // via: the changed files that linked each test (0.201.0, test-pool.mjs: part of its cache key).
+  const via = new Map();
+  const add = (t, why, src = null) => {
+    if (!reasons.has(t)) reasons.set(t, why);
+    if (src) via.set(t, [...new Set([...(via.get(t) || []), src])]);
+  };
   for (const f of include) if (tests.includes(f)) add(f, 'test en échec à l’ouverture de l’incident');
   for (const f of changed) if (tests.includes(f)) add(f, 'test de l’item (modifié)');
   const cache = new Map();
@@ -359,15 +364,15 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
     const far = [];
     for (const t of tests) {
       const depth = (lean ? importDepths(cwd, t, cache) : null)?.get(src);
-      if (lean ? depth === 1 : importClosure(cwd, t, cache).has(src)) { add(t, `importe ${src}`); hit = true; continue; }
+      if (lean ? depth === 1 : importClosure(cwd, t, cache).has(src)) { add(t, `importe ${src}`, src); hit = true; continue; }
       const s = texts.get(t);
-      if (s.includes(src) || s.includes(path.posix.basename(src))) { add(t, `nomme ${src}`); hit = true; continue; }
+      if (s.includes(src) || s.includes(path.posix.basename(src))) { add(t, `nomme ${src}`, src); hit = true; continue; }
       if (depth > 1) far.push([t, depth]);
     }
     if (lean && far.length) {
       const nearest = hit ? Infinity : Math.min(...far.map(([, d]) => d));
       for (const [t, d] of far) {
-        if (d === nearest) { add(t, `importe ${src} (indirectement, niveau ${d})`); hit = true; }
+        if (d === nearest) { add(t, `importe ${src} (indirectement, niveau ${d})`, src); hit = true; }
         else indirect.add(t);
       }
     }
@@ -376,7 +381,7 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
       const stem = path.posix.basename(src).replace(/\.[^.]+$/, '');
       const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const re = stem.length >= 3 ? new RegExp('\\b' + esc + '\\b') : null;
-      if (re) for (const t of tests) if (re.test(texts.get(t))) { add(t, `nomme la classe ${stem}`); hit = true; }
+      if (re) for (const t of tests) if (re.test(texts.get(t))) { add(t, `nomme la classe ${stem}`, src); hit = true; }
     }
     if (!hit && fs.existsSync(path.join(cwd, src))) uncovered.push(src);
   }
@@ -384,7 +389,7 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   for (const t of readers.keys()) indirect.delete(t);
   const max = citedMax(cfg);
   if (readers.size > max) return { targeted: false, why: tooManyReaders(readers.size, max) };
-  for (const [t, why] of readers) add(t, why);
+  for (const [t, why] of readers) add(t, why, why.replace(/^lit /, ''));
   // lean (lever targetedTests): a changed file no test reaches no longer forces the
   // full suite at each step — the full run happens once, after the fact (idle regression).
   if (uncovered.length && !lean) return { targeted: false, why: `fichier modifié couvert par aucun test : ${uncovered.slice(0, 4).join(', ')}` };
@@ -395,7 +400,7 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   const cmd = targetedCommand(cwd, cfg, files);
   if (!cmd.command) return { targeted: false, why: cmd.why };
   const req = requirementTests(cwd, cfg, files);
-  return { targeted: true, command: cmd.command, files, reasons: Object.fromEntries(reasons), requirement: [...req], total: tests.length, ...(uncovered.length ? { uncovered } : {}), ...deferred };
+  return { targeted: true, command: cmd.command, files, reasons: Object.fromEntries(reasons), via: Object.fromEntries(files.filter(t => via.has(t)).map(t => [t, via.get(t)])), requirement: [...req], total: tests.length, ...(uncovered.length ? { uncovered } : {}), ...deferred };
 }
 
 // ---------------------------------------------------------------------------

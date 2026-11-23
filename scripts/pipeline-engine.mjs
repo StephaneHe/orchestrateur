@@ -62,6 +62,7 @@ import { DECLARED_RESOURCES } from './lane-rules.mjs';
 import * as Swarm from './swarm.mjs';
 import { cleanTuning, runTuning, readTuning, tuningFor, cleanValues, runTuningValues } from './pipeline-tuning.mjs';
 import * as Speed from './pipeline-speed.mjs';
+import * as Pool from './test-pool.mjs';
 import { runIdleRegression } from './idle-regression.mjs';
 import { applyDocFindingsPolicy } from './review-doc-policy.mjs';
 import { judgeCitedPaths, observedInTurn, toolUsesInTurn } from './cited-paths.mjs';
@@ -541,11 +542,75 @@ export function runCommandTicking(cwd, command, env, timeoutMs, { tickMs = PROGR
  * once for a project, `full` ones capped machine-wide. The wait is said in the
  * musician's log through ctx.onSuiteWait.
  */
-function runTestCommand(ctx, cwd, command, full = true) {
+function runTestCommand(ctx, cwd, command, full = true, { budget = true } = {}) {
   if (!command) return { ok: true, code: 0, out: '' };
+  const t = lockedTestCommand(ctx, cwd, command, full);
+  if (budget) checkSuiteBudget(ctx, command, t);
+  return t;
+}
+function lockedTestCommand(ctx, cwd, command, full) {
   return lockedSuiteRun({ root: ctx.root, cwd, who: `${ctx.projectName || 'projet'} · ${ctx.run || 'exécution'}`, key: command, full, onWait: ctx.onSuiteWait },
     // ORCH_SUITE_LOCK_HELD: the command (regression.mjs) must not wait for the lock we hold.
     ({ heldKey }) => runCommand(cwd, command, { ...ctx.testEnv, ...stepLauncherEnv(ctx), ORCH_SUITE_LOCK_HELD: heldKey }, testTimeoutMs(ctx.cfg) * timeoutFactor(ctx.testTimeoutFactor), ctx.testTick));
+}
+
+/**
+ * Lever suiteBudget (0.201.0, test-pool.mjs): a test command longer than the
+ * project's `testPool.suiteMaxMin` is said, once per step, to the log and the chef.
+ */
+function checkSuiteBudget(ctx, command, t, batches = []) {
+  if (!ctx.tuning?.suiteBudget || !t || t.cached) return;
+  const { suiteMaxMin } = Pool.poolSettings(ctx.cfg);
+  if (Pool.overBudget(t.ms, Pool.budgetMs(suiteMaxMin))) ctx.onSuiteOverBudget?.({ ms: t.ms, suiteMaxMin, command, batches });
+}
+
+/**
+ * Levers testFileCache and testPool (0.201.0, test-pool.mjs): the targeted test
+ * files, minus those green on identical content since, in parallel batches.
+ * Same contract as runTestCommand; adds `pool`.
+ */
+export function runPooledTests(ctx, sel) {
+  const { cwd, cfg } = ctx;
+  const settings = Pool.poolSettings(cfg);
+  const useCache = !!ctx.tuning?.testFileCache && !ctx.noFileCache && !!ctx.testFileCacheFile;
+  const workers = ctx.tuning?.testPool ? settings.workers : 1;
+  const store = ctx.testFileCacheFile ? Pool.readStore(ctx.testFileCacheFile) : { entries: {}, durations: {} };
+  const commandId = cfg.targetedTestCommand || cfg.testCommand;
+  const plan = Pool.poolPlan({ cwd, files: sel.files, via: sel.via || {}, commandId, env: ctx.testEnv, store, useCache, workers });
+  if (plan.cached.length) ctx.onTestFilesCached?.({ cached: plan.cached, ran: plan.toRun.length });
+  if (!plan.toRun.length) {
+    return { ok: true, code: 0, ms: 0, cached: true, out: `(${plan.cached.length} fichier(s) de test ciblé(s), tous verts sur ce même contenu depuis leur dernier passage : non relancés)`, pool: { cached: plan.cached.length, ran: 0, batches: [] } };
+  }
+  const jobs = plan.batches.map(files => ({ files, command: Speed.targetedCommand(cwd, cfg, files).command }));
+  let t, batches;
+  if (jobs.length === 1 || jobs.some(j => !j.command)) {
+    const command = jobs.length === 1 && jobs[0].command ? jobs[0].command : Speed.targetedCommand(cwd, cfg, plan.toRun).command || sel.command;
+    t = runTestCommand(ctx, cwd, command, false, { budget: false });
+    batches = [{ files: plan.toRun, command, ok: t.ok, ms: t.ms }];
+  } else {
+    const n = (ctx.poolSeq = (ctx.poolSeq || 0) + 1);
+    const spec = path.join(ctx.runDir, `test-pool-${ctx.stepKey || 'suite'}-${n}.json`);
+    const result = `${spec.slice(0, -5)}.result.json`;
+    try { fs.rmSync(result, { force: true }); } catch {}
+    // The batches outlive the pool command by a minute: the outer timeout stops (and closes) everything first.
+    fs.writeFileSync(spec, JSON.stringify({ cwd, jobs, timeoutMs: testTimeoutMs(cfg) * timeoutFactor(ctx.testTimeoutFactor) + 60_000, result }));
+    t = runTestCommand(ctx, cwd, `"${process.execPath}" "${Pool.SCRIPT}" run "${spec}"`, false, { budget: false });
+    const r = readJson(result);
+    batches = r?.batches || [];
+    if (r) t = { ...t, heldOpen: t.heldOpen || !!r.heldOpen, leftovers: [...(t.leftovers || []), ...(r.leftovers || [])] };
+  }
+  checkSuiteBudget(ctx, batches.map(b => b.command).join(' & '), t, batches);
+  if (ctx.testFileCacheFile) {
+    try {
+      const timings = batches.flatMap(b => b.files.map(f => ({ file: f, key: plan.keys[f], ms: Math.round((b.ms || 0) / b.files.length), ok: !!b.ok })));
+      const greens = timings.filter(x => x.ok);
+      let next = Pool.withDurations(store, timings.filter(x => !x.ok));
+      // Green batches only (each judged by test-process.mjs: leftovers and the browser rule included), never after a timeout.
+      if (useCache || ctx.tuning?.testFileCache) next = Pool.withGreens(next, t.timedOut ? [] : greens);
+      Pool.writeStore(ctx.testFileCacheFile, next);
+    } catch { /* cache only */ }
+  }
+  return { ...t, pool: { workers: jobs.length, cached: plan.cached.length, ran: plan.toRun.length, batches: batches.map(b => ({ files: b.files.length, ms: b.ms, ok: b.ok })) } };
 }
 
 /**
@@ -717,7 +782,8 @@ function runMainSuite(ctx, lean) {
     if (sel.targeted && sel.empty) return { ok: true, code: 0, out: '', ms: 0, skipped: true };
     if (sel.targeted) {
       command = sel.command;
-      run = () => ({ ...runTestCommand(ctx, cwd, sel.command, false), targeted: { files: sel.files.length, total: sel.total } });
+      const pooled = !!(ctx.tuning?.testFileCache || ctx.tuning?.testPool);
+      run = () => ({ ...(pooled ? runPooledTests(ctx, sel) : runTestCommand(ctx, cwd, sel.command, false)), targeted: { files: sel.files.length, total: sel.total } });
     }
   }
   if (!ctx.tuning?.suiteCache || !command || !ctx.suiteCacheFile) return run();
@@ -3512,8 +3578,11 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
   const failed = Speed.restoreFromSnapshot(cwd, code, before);
   try {
     if (failed.length) return { ok: false, why: `preuve du rouge impossible : ${failed.slice(0, 4).join(', ')} non restaurable(s)`, changed };
+    // Never a cached green here (test-pool.mjs): the red must be seen running.
+    ctx.noFileCache = true;
     red = runSuite(ctx);
   } finally {
+    ctx.noFileCache = false;
     const back = Speed.restoreFromSnapshot(cwd, code, after);
     if (back.length) return { ok: false, why: `fichiers de l’étape non remis après la preuve du rouge : ${back.join(', ')}`, changed };
   }
@@ -4292,6 +4361,24 @@ async function runPipelineInner(o) {
   saveState();
   ctx.suiteCacheFile = path.join(logsDir, 'suite-cache', `${projectName}.json`);
   ctx.suiteCacheIndex = path.join(runDir, 'suite-cache.idx');
+  // Levers testFileCache, testPool, suiteBudget (0.201.0, test-pool.mjs).
+  ctx.testFileCacheFile = path.join(logsDir, 'test-file-cache', `${projectName}.json`);
+  ctx.onTestFilesCached = (c) => {
+    const savedMs = c.cached.reduce((a, x) => a + (x.ms || 0), 0);
+    state.testFileCache = { hits: (state.testFileCache?.hits || 0) + c.cached.length, savedMs: (state.testFileCache?.savedMs || 0) + savedMs };
+    writeEvent({ type: 'system', subtype: 'pipeline_test_files_cached', pipeline: { run, step: current?.id || null }, files: c.cached.map(x => x.file), ran: c.ran, savedMs,
+      text: `${c.cached.length} fichier(s) de test non relancé(s) : verts depuis, sur le même contenu (eux, leurs imports directs, les fichiers modifiés qui les ont choisis) — ≈ ${fmtDur(savedMs)} évitées ; ${c.ran} relancé(s)` });
+  };
+  ctx.onSuiteOverBudget = (b) => {
+    const step = current?.id || ctx.suiteStep || null;
+    const key = `${ctx.stepKey || step}`;
+    state.suiteBudgetAlerts = state.suiteBudgetAlerts || [];
+    const first = !state.suiteBudgetAlerts.includes(key);
+    if (first) state.suiteBudgetAlerts.push(key);
+    writeEvent({ type: 'system', subtype: 'pipeline_suite_over_budget', pipeline: { run, step }, ms: b.ms, suiteMaxMin: b.suiteMaxMin,
+      text: `⏱ tests plus longs que le temps maximum du projet : ${fmtDur(b.ms)} pour ${b.suiteMaxMin} min${first ? ' — chef prévenu' : ''}` });
+    if (first) postNotify(root, conductorOf(root), Pool.budgetText({ project: projectName, run, step, ms: b.ms, suiteMaxMin: b.suiteMaxMin, command: b.command, batches: b.batches }), 'suite-budget');
+  };
   ctx.onSuiteCached = (c) => {
     state.suiteCache = { hits: (state.suiteCache?.hits || 0) + 1, savedMs: (state.suiteCache?.savedMs || 0) + (c.ms || 0) };
     writeEvent({ type: 'system', subtype: 'pipeline_suite_cached', pipeline: { run, step: current?.id || null }, tree: c.tree, at: c.at, savedMs: c.ms,

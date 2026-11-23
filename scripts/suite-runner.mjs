@@ -94,6 +94,7 @@ export const SERIAL_SUITES = new Set([
   '_test_code_deliver.mjs',        // 115 s alone, 299 s under parallel load, one second from the cap (0.165.1)
   '_test_smart_pause.mjs',         // 115 s alone, 297 s under parallel load, three seconds from the cap (0.165.1)
   '_test_interface.mjs',           // 265 s alone, killed at 300 s with 4 suites in parallel (0.186.0); its own cap requires serial
+  '_test_test_pool.mjs',           // two batches measured as concurrent, real node --test runs (0.201.0)
   '_test_test_process.mjs',        // real leftover processes, timed ends (grace, timeouts) and a real pipeline run (0.194.0)
 ]);
 
