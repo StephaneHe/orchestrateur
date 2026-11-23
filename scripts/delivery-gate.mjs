@@ -28,12 +28,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitSync } from './git-run.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const KNOWN_KO_FILE = path.join('docs', 'known-ko.json');
 
 function git(repo, args, env) {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: env ? { ...process.env, ...env } : process.env, windowsHide: true });
+  const r = gitSync(['-C', repo, ...args], { encoding: 'utf8', env: env ? { ...process.env, ...env } : process.env, windowsHide: true });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 

@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitSync } from './git-run.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const WATCH_TIMEOUT_MS = 3 * 3600_000;
@@ -45,7 +46,7 @@ export const EXPRESS_FOLLOWUP_STATUSES = Object.freeze(['jumped', 'refused', 'in
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/;
 
 const git = (repo, args) => {
-  const r = spawnSync('git', ['-C', repo, '-c', 'user.name=orchestrateur', '-c', 'user.email=orchestrateur@localhost', ...args], { encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['-C', repo, '-c', 'user.name=orchestrateur', '-c', 'user.email=orchestrateur@localhost', ...args], { encoding: 'utf8', windowsHide: true });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 };
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };

@@ -17,6 +17,7 @@
 // ============================================================================
 
 import { execFile } from 'node:child_process';
+import { gitBinary } from './git-run.mjs';
 
 export const GIT_N_DEFAULT = 80;
 export const GIT_N_MAX = 300;
@@ -115,7 +116,7 @@ export function readGitGraph(dir, { n = GIT_N_DEFAULT, timeoutMs = 10_000 } = {}
   const count = Math.max(1, Math.min(GIT_N_MAX, Number(n) || GIT_N_DEFAULT));
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
   return new Promise((resolve) => {
-    execFile('git', ['-C', dir, ...gitReadArgs(count + 1)], { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(gitBinary(), ['-C', dir, ...gitReadArgs(count + 1)], { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message || '');
         if (/not a git repository/i.test(msg)) return resolve({ repo: false, commits: [] });

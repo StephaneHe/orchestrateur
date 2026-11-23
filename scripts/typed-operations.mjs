@@ -34,6 +34,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { spawnSync } from 'node:child_process';
+import { gitBinary } from './git-run.mjs';
 
 export const MAX_OPERATIONS = 6;
 const REF_RE = /^(?!-)[\w./-]{1,120}$/;
@@ -49,7 +50,8 @@ export function defaultExec(argv, { cwd, env, timeoutMs = 10 * 60_000, input } =
 }
 
 const run = (ctx, argv, o = {}) => (ctx.exec || defaultExec)(argv, { cwd: o.cwd || ctx.cwd, env: ctx.env || process.env, ...o });
-const bin = (ctx, name) => ctx.bins?.[name] || (name === 'node' ? process.execPath : name);
+// git: the real binary, never the Git for Windows launcher (git-run.mjs).
+const bin = (ctx, name) => ctx.bins?.[name] || (name === 'node' ? process.execPath : name === 'git' ? gitBinary() : name);
 const git = (ctx, args, o = {}) => run(ctx, [bin(ctx, 'git'), ...args], o);
 const first = (s) => String(s || '').split('\n').map(l => l.trim()).find(Boolean) || '';
 const sha256 = (f) => { try { return crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex'); } catch { return null; } };

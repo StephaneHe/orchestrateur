@@ -84,6 +84,7 @@ import * as Interface from './interface.mjs';
 import * as Trad from './translation.mjs';
 import * as Sci from './sci-sources.mjs';
 import { withProjectEnv, venvOf } from './project-env.mjs';
+import { gitSync, onGitTimeout, GitFailure } from './git-run.mjs';
 
 /** Changelog fragment a lane task delivers (P9; same slug as the integrator's, scripts/lanes.mjs). */
 export function laneFragmentPath(task) { return `changelog.d/${String(task).replace(/[^\w.-]/g, '_')}.md`; }
@@ -410,7 +411,7 @@ export function checkItem(md, n) {
 /** Lignes changées entre deux instantanés (fichiers hors tests) : une mesure grossière mais stable. */
 export function lineDelta(cwd, before, after, files) {
   let n = 0;
-  const read = (h) => { if (!h) return []; const r = spawnSync('git', ['-C', cwd, 'cat-file', 'blob', h], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout.split('\n') : []; };
+  const read = (h) => { if (!h) return []; const r = gitSync(['-C', cwd, 'cat-file', 'blob', h], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout.split('\n') : []; };
   for (const f of files) {
     const a = read(before.get(f)), b = read(after.get(f));
     const sa = new Set(a), sb = new Set(b);
@@ -423,8 +424,14 @@ export function lineDelta(cwd, before, after, files) {
 // Git, instantanés, globs
 // ---------------------------------------------------------------------------
 function git(cwd, args, opts = {}) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
-  return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
+  const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
+  return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim(), timedOut: !!r.timedOut };
+}
+/** The error that stops the work when git could not answer where a wrong answer would mislead the run. */
+function gitFailure(what, cwd, res) {
+  const why = res.timedOut ? (res.err.split('\n').reverse().find(l => l.includes('[orchestrateur]')) || res.err).replace(/^\[orchestrateur\]\s*/, '')
+    : `git a échoué${res.err ? ` : ${res.err.split('\n').slice(-3).join(' ').slice(0, 400)}` : ''}`;
+  return new GitFailure(`Impossible de ${what} dans ${cwd} : ${why}`, { cwd, timedOut: !!res.timedOut });
 }
 const RUNS_PREFIX = '.orchestrateur/runs/';
 // Fichiers locaux à la machine, jamais livrés (phase 7, 0.56.0) : les artefacts
@@ -450,24 +457,49 @@ const KNOWN_GIT_REPOS = new Set();
 function isGitWorkTree(cwd) {
   const k = path.resolve(cwd);
   if (KNOWN_GIT_REPOS.has(k)) return true;
-  const yes = git(cwd, ['rev-parse', '--is-inside-work-tree']).out === 'true';
+  const r = git(cwd, ['rev-parse', '--is-inside-work-tree']);
+  if (r.timedOut) throw gitFailure('savoir si le dossier est un dépôt git', cwd, r);
+  const yes = r.out === 'true';
   if (yes) KNOWN_GIT_REPOS.add(k);
   return yes;
 }
 
-/** Empreinte de chaque fichier suivi ou non ignoré (hors artefacts d'exécution). */
+/** Hashes of `files` (one per file, same order), writing their objects when `write`. Throws when git does not answer. */
+function hashPaths(cwd, files, write) {
+  const r = gitSync(['-C', cwd, 'hash-object', ...(write ? ['-w'] : []), '--stdin-paths'], { input: files.join('\n') + '\n', encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const hashes = (r.stdout || '').split('\n').map(s => s.trim()).filter(Boolean);
+  if (r.status !== 0 || hashes.length !== files.length) throw gitFailure('prendre l’empreinte des fichiers', cwd, { err: String(r.stderr || '').trim(), timedOut: !!r.timedOut });
+  return hashes;
+}
+/** Which of `hashes` the object store lacks. Throws when git does not answer. */
+function missingObjects(cwd, hashes) {
+  if (!hashes.length) return new Set();
+  const r = gitSync(['-C', cwd, 'cat-file', '--batch-check'], { input: hashes.join('\n') + '\n', encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) throw gitFailure('vérifier les objets git', cwd, { err: String(r.stderr || '').trim(), timedOut: !!r.timedOut });
+  return new Set((r.stdout || '').split('\n').map(l => l.trim().split(/\s+/)).filter(p => p[1] === 'missing').map(p => p[0]));
+}
+
+/**
+ * Empreinte de chaque fichier suivi ou non ignoré (hors artefacts d'exécution).
+ * Only the objects the store lacks are written (0.192.3): `hash-object -w` on
+ * every file « refreshed » every existing loose object, ~30 ms each on a
+ * repository without packs, minutes under load (collection_trad, 2026-11-22).
+ * The restore (`cat-file blob`) still finds every hash: the others already exist.
+ */
 export function snapshot(cwd) {
   if (!isGitWorkTree(cwd)) return walkSnapshot(cwd);
-  const files = git(cwd, ['ls-files', '-c', '-o', '--exclude-standard']).out.split('\n').filter(f => f && !isLocalOnly(f));
-  const uniq = [...new Set(files)];
-  const map = new Map();
-  const present = uniq.filter(f => fs.existsSync(path.join(cwd, f)));
-  if (present.length) {
-    const r = spawnSync('git', ['-C', cwd, 'hash-object', '-w', '--stdin-paths'], { input: present.join('\n') + '\n', encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-    const hashes = (r.stdout || '').split('\n');
-    present.forEach((f, i) => map.set(f, hashes[i] || ''));
-  }
-  return map;
+  const ls = git(cwd, ['ls-files', '-c', '-o', '--exclude-standard']);
+  if (!ls.ok) throw gitFailure('lister les fichiers', cwd, ls);
+  const files = ls.out.split('\n').filter(f => f && !isLocalOnly(f));
+  const present = [...new Set(files)].filter(f => fs.existsSync(path.join(cwd, f)));
+  if (!present.length) return new Map();
+  const hashes = hashPaths(cwd, present, false);
+  const missing = missingObjects(cwd, [...new Set(hashes)]);
+  const toWrite = present.filter((f, i) => missing.has(hashes[i]));
+  // A file changed between the two reads keeps the hash of what was written.
+  const writtenHashes = toWrite.length ? hashPaths(cwd, toWrite, true) : [];
+  const written = new Map(toWrite.map((f, i) => [f, writtenHashes[i]]));
+  return new Map(present.map((f, i) => [f, written.get(f) || hashes[i]]));
 }
 export function changedFiles(a, b) {
   const out = [];
@@ -2518,7 +2550,7 @@ const CODE_STEPS = {
       const before = base.backups.get(o.source);
       L.push(`| \`${o.output}\`${o.output !== o.source ? ` (depuis \`${o.source}\`)` : ''} | ${before ? sha(before) : '—'} | ${sha(fs.readFileSync(absOut))} |`);
       const bf = base.files.get(o.source);
-      if (bf) diffs.push(spawnSync('git', ['diff', '--no-index', '--no-color', '--', bf, absOut], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 }).stdout || '');
+      if (bf) diffs.push(gitSync(['diff', '--no-index', '--no-color', '--', bf, absOut], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 }).stdout || '');
     }
     const inGit = isGitWorkTree(ctx.cwd);
     let commitLine = 'Dossier hors git : la copie d’avant est gardée dans la sauvegarde de l’exécution (`logs/runs/' + run + '/sauvegarde/`), avec les empreintes et le diff ci-dessous.';
@@ -3088,7 +3120,7 @@ function checkTraduction(ctx, step, before, after) {
   if (step.checks.traduction === 'travail' && !changed.length) return fail('aucun fichier du projet n’a changé : le travail de traduction doit être fait dans les fichiers de contenu (l’artefact ne suffit pas)');
   if (step.checks.traduction === 'travail' && changed.length && !Trad.changelogOf(art)) return fail('section « ## CHANGELOG » attendue (### Changed…, sans la ligne de version) — le programme écrit la version et fait le commit');
   const glossary = Trad.parseGlossary(main);
-  const blob = (h) => { if (!h) return null; const r = spawnSync('git', ['-C', ctx.cwd, 'cat-file', 'blob', h], { windowsHide: true, maxBuffer: 256 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
+  const blob = (h) => { if (!h) return null; const r = gitSync(['-C', ctx.cwd, 'cat-file', 'blob', h], { windowsHide: true, maxBuffer: 256 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
   const problems = [];
   for (const f of changed.filter(Trad.isTextFile)) {
     const p = path.join(ctx.cwd, f);
@@ -3707,7 +3739,32 @@ export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
 /** Extra fields the caller adds to an event of the musician's log (never throws). */
 function eventTagOf(o, ev) { try { return (typeof o?.eventTag === 'function' && o.eventTag(ev)) || {}; } catch { return {}; } }
 
-export async function runPipeline(o) {
+/**
+ * Git guard of an engine entry point (0.192.3): every git time-out is written
+ * in the musician's log as it happens (`system/git_timeout`), and a git failure
+ * that stops the work (GitFailure) ends the turn with a clear error result
+ * instead of a crash or a frozen turn. The run itself stays as it was: a run
+ * left « running » by this process is reclaimed as interrupted (paused) by the
+ * next « continuer » or resume, at the step it was in.
+ */
+async function withGitGuard(o, fn) {
+  const projectLog = o.logFile || path.join(o.logsDir, `${o.projectName}.jsonl`);
+  const writeEvent = (ev) => { try { fs.appendFileSync(projectLog, JSON.stringify({ ...(process.env.ORCH_TURN_ID ? { orch_turn: process.env.ORCH_TURN_ID } : {}), ...eventTagOf(o, ev), ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
+  const stop = onGitTimeout((f) => writeEvent({ type: 'system', subtype: 'git_timeout', args: f.args, cwd: f.cwd, ms: f.ms, text: `⏱ ${f.text}` }));
+  try { return await fn(); }
+  catch (e) {
+    if (!e?.gitFailure) throw e;
+    console.error(`[pipeline] ${e.message}`);
+    writeEvent({ type: 'system', subtype: 'pipeline_git_failure', text: e.message, timedOut: !!e.timedOut });
+    writeEvent({ type: 'result', subtype: 'error_git', is_error: true, num_turns: 0, duration_ms: 0, duration_api_ms: 0, total_cost_usd: 0,
+      result: `✕ ${e.message}\nLe tour s’arrête ici au lieu de rester bloqué ; rien n’est perdu. Quand git répond de nouveau, « continuer » reprend l’exécution à l’étape interrompue.` });
+    return 1;
+  } finally { stop(); }
+}
+
+export async function runPipeline(o) { return withGitGuard(o, () => runPipelineInner(o)); }
+
+async function runPipelineInner(o) {
   const { root, logsDir, project, projectName, prompt, dispatchScript, callbackProject, sourceProject, obsId, classification } = o;
   const say = (m) => console.log(`[pipeline] ${m}`);
   // P9: a run may work in a lane of the musician (git worktree, task branch):
@@ -3758,7 +3815,7 @@ export async function runPipeline(o) {
   if (!ENGINE_PIPELINES.includes(pipeline)) return refuse(64, `« ${pipeline} » n'est pas en service (${ENGINE_PIPELINES.join(', ')}).`);
   // A mode may have its own preconditions (Rédaction « document »: outside git, tree not clean).
   const needs = pipelineNeeds(pipeline, state?.mode || o.mode);
-  const isGit = git(cwd, ['rev-parse', '--is-inside-work-tree']).out === 'true';
+  const isGit = isGitWorkTree(cwd); // a git that does not answer is a GitFailure, never « not a repository »
   // Le Routage (dossier du chef, hors git) se juge sur une empreinte du dossier.
   if (!isGit && needs.git !== false) {
     return refuse(64, `${cwd} n'est pas un dépôt git (les critères de sortie s'appuient sur git).`);
@@ -6031,7 +6088,11 @@ export async function runPipeline(o) {
  *   changer le model → reste en pause, dit quelle case changer, attend « continuer ».
  * Un tour côté musicien : user_prompt + result. Renvoie le code de sortie.
  */
-export async function answerPausedRun({ logsDir, project, projectName, run, answer, promptForLog, sourceProject, callbackProject, testLabel, logFile = null, cwd = null, eventTag = null, chefDecision = null, chefCallback = null }) {
+export async function answerPausedRun(a) {
+  return withGitGuard({ logsDir: a.logsDir, projectName: a.projectName, logFile: a.logFile, eventTag: a.eventTag }, () => answerPausedRunInner(a));
+}
+
+async function answerPausedRunInner({ logsDir, project, projectName, run, answer, promptForLog, sourceProject, callbackProject, testLabel, logFile = null, cwd = null, eventTag = null, chefDecision = null, chefCallback = null }) {
   const f = path.join(logsDir, 'runs', run, 'run.json');
   const state = readJson(f);
   if (!state || state.status !== 'paused' || state.project !== projectName) { console.error(`[pipeline] aucune exécution en pause ${run} pour ${projectName}`); return 65; }
@@ -6247,7 +6308,7 @@ function restoreFiles(cwd, before, after, resetTo) {
     // Dossier hors git (chef) : le contenu d'avant a été gardé par l'empreinte.
     const kept = WALK_CONTENT.get(before)?.get(f);
     if (kept) { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, kept); continue; }
-    const r = spawnSync('git', ['-C', cwd, 'cat-file', 'blob', h], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    const r = gitSync(['-C', cwd, 'cat-file', 'blob', h], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     if (r.status === 0) { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, r.stdout); }
   }
 }

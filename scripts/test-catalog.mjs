@@ -40,6 +40,7 @@ import { readTexts, readersOf, targetedCommand } from './pipeline-speed.mjs';
 import { treeEntries, dropLeftovers } from './release-tree-check.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
 import { autoTrailer } from './run-head-guard.mjs';
+import { gitSync } from './git-run.mjs';
 
 const ORCH_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TEST_LIST_FILE = 'docs/TESTS.md';
@@ -121,7 +122,7 @@ const CODE_EXT = /\.(m?[jt]sx?|cjs|py|kt|kts|java|go|cs|rs|dart|swift|rb|php)$/i
 const SKIP_DIR = /(^|\/)(node_modules|vendor|dist|build|out|\.venv|venv|__pycache__|\.gradle|fixtures?|__snapshots__|__fixtures__|testdata|\.git)(\/|$)/i;
 
 function git(cwd, args) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || '').trim() };
 }
 

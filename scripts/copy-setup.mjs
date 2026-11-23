@@ -30,6 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { usefulTail } from './test-failures.mjs';
+import { gitSync } from './git-run.mjs';
 
 export const DEFAULT_SETUP_TIMEOUT_MIN = 10;
 export const NPM_POSTINSTALL = 'npm run postinstall --if-present';
@@ -64,7 +65,7 @@ export function setupKey(dir, s) {
 }
 
 function stampFile(dir) {
-  const r = spawnSync('git', ['-C', dir, 'rev-parse', '--git-path', 'orch-setup.json'], { encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['-C', dir, 'rev-parse', '--git-path', 'orch-setup.json'], { encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) return null;
   const p = (r.stdout || '').trim();
   return p ? path.resolve(dir, p) : null;

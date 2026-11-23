@@ -100,7 +100,7 @@ try {
   const args = gitReadArgs(10);
   ok(args.includes('log') && !args.some(a => /^(commit|push|pull|fetch|checkout|switch|reset|merge|rebase|tag|branch|gc|stash|clean|rm|add)$/.test(a)), `seule commande : git log (${args.slice(0, 3).join(' ')} …)`);
   const core = fs.readFileSync(path.join(ROOT, 'scripts', 'git-graph-core.mjs'), 'utf8');
-  ok((core.match(/execFile\(/g) || []).length === 1 && /execFile\('git', \['-C', dir, \.\.\.gitReadArgs\(/.test(core)
+  ok((core.match(/execFile\(/g) || []).length === 1 && /execFile\(gitBinary\(\), \['-C', dir, \.\.\.gitReadArgs\(/.test(core)
     && (core.match(/from 'node:child_process'/g) || []).length === 1 && /import \{ execFile \} from 'node:child_process';/.test(core) && !/shell:\s*true/.test(core),
     'un seul appel git (execFile, seul import de child_process), argv en tableau, sans shell');
 

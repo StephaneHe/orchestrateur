@@ -69,12 +69,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readKnownKo, checkUnitReport, findUnitReport } from './delivery-gate.mjs';
 import { readSettings as readIdleSettings, readState as readIdleState } from './idle-regression.mjs';
+import { gitSync } from './git-run.mjs';
 
 const DEV = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
 const git = (repo, args) => {
-  const r = spawnSync('git', ['-C', repo, '-c', 'user.name=orchestrateur', '-c', 'user.email=orchestrateur@localhost', ...args], { encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['-C', repo, '-c', 'user.name=orchestrateur', '-c', 'user.email=orchestrateur@localhost', ...args], { encoding: 'utf8', windowsHide: true });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 };
 
@@ -367,7 +368,7 @@ export function applyJump({ prod, tag, from = 'origin', keep = [] }) {
   for (const f of keep) {
     const to = path.join(prod, f);
     if (fs.existsSync(to)) continue;
-    const r = spawnSync('git', ['-C', prod, 'show', `prod-before-${tag}:${f}`], { windowsHide: true });
+    const r = gitSync(['-C', prod, 'show', `prod-before-${tag}:${f}`], { windowsHide: true });
     if (r.status !== 0) return { ok: false, step: `keep ${f}`, err: String(r.stderr || '') };
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.writeFileSync(to, r.stdout);

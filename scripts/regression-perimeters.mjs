@@ -47,6 +47,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BASE_SUITES as TARGETED_BASE, HTTP_ROOTS, BROWSER_ROOTS, referenceGraph, coverageOf, importClosure, repoFiles, changedFiles } from './regression-targets.mjs';
+import { gitSync } from './git-run.mjs';
 
 export const PERIMETERS_FILE = 'scripts/regression-perimeters.json';
 /** Always run, whatever changed: the targeted base plus the map's own check. */
@@ -55,7 +56,7 @@ const SUITE_RE = /^scripts\/(_test_[^/]+\.mjs)$/;
 const STAGES = ['http', 'browser'];
 
 function git(repo, args) {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const r = gitSync(['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   return { ok: r.status === 0, out: r.status === 0 ? (r.stdout || '') : '' };
 }
 

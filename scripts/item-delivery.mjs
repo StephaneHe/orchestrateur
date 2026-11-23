@@ -18,13 +18,14 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { worktreeTree } from './item-review.mjs';
 import { safeSoftReset } from './run-head-guard.mjs';
+import { gitSync } from './git-run.mjs';
 
 const EXCLUDES = [':(exclude).orchestrateur/runs', ':(exclude).claude'];
 // Never delivered (run artefacts, local CLI settings) — same rule as isLocalOnly.
 const LOCAL_ONLY = ['.orchestrateur/runs', '.claude'];
 
 function git(cwd, args, opts = {}) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
+  const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
   return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
 }
 

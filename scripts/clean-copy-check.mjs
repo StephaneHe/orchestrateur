@@ -33,12 +33,13 @@ import { parseTestOutput, describeFailures, failureLines, compactFailures } from
 import { runCopySetup, setupFailures } from './copy-setup.mjs';
 import { acquireSuiteLock, suiteLockDir, sharedRoot, projectKey } from './suite-lock.mjs';
 import { readTuningValues } from './pipeline-tuning.mjs';
+import { gitSync } from './git-run.mjs';
 
 export const USER_AGREEMENT = 'oui';
 export const DEFAULT_TIMEOUT_MIN = 30;
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const git = (dir, args) => {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const r = gitSync(['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
 };
 
@@ -62,7 +63,7 @@ export function removeWorktree(main, wt) {
  */
 export function addCleanWorktree(main, wt, commit, { setup = true, env = process.env } = {}) {
   removeWorktree(main, wt);
-  const r = spawnSync('git', ['-C', main, 'worktree', 'add', '--detach', wt, commit], { encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['-C', main, 'worktree', 'add', '--detach', wt, commit], { encoding: 'utf8', windowsHide: true });
   let out = `${r.stdout || ''}${r.stderr || ''}`;
   if (r.status !== 0) return { ok: false, out };
   let provisioned = [];

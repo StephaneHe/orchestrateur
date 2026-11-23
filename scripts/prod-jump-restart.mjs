@@ -35,6 +35,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitSync } from './git-run.mjs';
 
 export const INTERVAL_MS = 30_000;
 export const IDLE_CHECKS = 3;
@@ -203,7 +204,7 @@ async function main() {
     },
     version: url === 'none' ? null : () => servedVersion(url, token),
     superseded: () => {
-      const rev = (ref) => (spawnSync('git', ['-C', prod, 'rev-parse', ref], { encoding: 'utf8', windowsHide: true }).stdout || '').trim();
+      const rev = (ref) => (gitSync(['-C', prod, 'rev-parse', ref], { encoding: 'utf8', windowsHide: true }).stdout || '').trim();
       const head = rev('HEAD'), mine = rev(`${tag}^{commit}`);
       return head && mine && head !== mine ? `la prod n'est plus sur ${tag} (HEAD ${head.slice(0, 7)} : passage plus récent ou retour arrière)` : null;
     },

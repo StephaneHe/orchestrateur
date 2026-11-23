@@ -94,7 +94,7 @@ try {
   // The real hook path: delivery-gate.mjs pre-commit with a green report on the staged tree.
   const H = path.join(R, 'hookrepo');
   fs.mkdirSync(path.join(H, 'scripts'), { recursive: true });
-  for (const f of ['delivery-gate.mjs', 'auto-release.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(H, 'scripts', f));
+  for (const f of ['delivery-gate.mjs', 'auto-release.mjs', 'git-run.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(H, 'scripts', f));
   w(H, '.gitignore', '.regress/\nlogs/\n.orchestrateur-instance.json\n');
   w(H, 'package.json', JSON.stringify({ name: 'h', version: '1.0.0' }));
   g(H, ['init', '-q', '-b', 'dev']); g(H, ['add', '-A']); g(H, ['commit', '-q', '-m', 'init']);

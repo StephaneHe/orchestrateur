@@ -46,6 +46,7 @@ import { fileURLToPath } from 'node:url';
 import * as Speed from './pipeline-speed.mjs';
 import { parseItems, isTestFile } from './pipeline-engine.mjs';
 import { groupOf } from './item-review.mjs';
+import { gitSync } from './git-run.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'tests', 'fake_claude', 'fake_claude.mjs');
@@ -57,7 +58,7 @@ const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const median = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 const min = (ms) => Math.round(ms / 6000) / 10;
 // Read-only git: never rewrites the project's index.
-const gitRO = (cwd, a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+const gitRO = (cwd, a) => gitSync(['-C', cwd, ...a], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
 
 // ---------------------------------------------------------------------------
 // extract
@@ -197,7 +198,7 @@ async function replayCase(c, on) {
   fs.writeFileSync(path.join(T, 'model-routing.json'), JSON.stringify({ version: 2,
     assignments: { 'routage.classifier': { provider: 'anthropic', model: 'claude-haiku-5-5' }, ...Object.fromEntries(['comprendre', 'concevoir', 'liste-tests', 'rouge', 'vert', 'refactor', 'revue', 'livrer'].map(s => [`dev.${s}`, { provider: 'anthropic', model: 'claude-sonnet-5-5' }])) },
     history: [], enforcement: { projects: ['P'], pipelines: ['discussion', 'dev'], ...(on ? { tuning: Object.fromEntries(LEVERS.map(l => [l, true])) } : {}) } }));
-  const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: P, encoding: 'utf8' });
+  const g = (...a) => gitSync(['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: P, encoding: 'utf8' });
   fs.writeFileSync(path.join(P, 'package.json'), JSON.stringify({ name: 'p', version: '1.0.0', type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n');
   for (const d of ['test', 'src', 'docs', '.orchestrateur']) fs.mkdirSync(path.join(P, d));
   fs.writeFileSync(path.join(P, 'test', 'base.test.mjs'), "import { test } from 'node:test';\ntest('base', () => {});\n");

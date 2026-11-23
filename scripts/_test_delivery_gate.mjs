@@ -39,7 +39,7 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-gate-'));
 const git = (...a) => spawnSync('git', ['-C', T, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { encoding: 'utf8', windowsHide: true });
 fs.mkdirSync(path.join(T, 'scripts'), { recursive: true });
 fs.mkdirSync(path.join(T, 'docs'), { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'scripts', 'delivery-gate.mjs'), path.join(T, 'scripts', 'delivery-gate.mjs'));
+for (const f of ['delivery-gate.mjs', 'git-run.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(T, 'scripts', f));
 fs.writeFileSync(path.join(T, '.gitignore'), '.regress/\n');
 fs.writeFileSync(path.join(T, 'package.json'), JSON.stringify({ name: 'g', version: '1.0.0' }, null, 2) + '\n');
 fs.writeFileSync(path.join(T, 'docs', 'known-ko.json'), '[]\n');

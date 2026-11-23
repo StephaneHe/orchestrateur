@@ -39,6 +39,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { gitSync } from './git-run.mjs';
 
 export const ROLES = ['principal', 'second'];
 const OPENAI_RE = /^(gpt|o\d|codex)\b/i;
@@ -55,7 +56,7 @@ export function newRunId(now = new Date()) {
 }
 
 function git(cwd, args, opts = {}) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, ...opts });
+  const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, ...opts });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim(), status: r.status };
 }
 

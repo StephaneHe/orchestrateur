@@ -29,12 +29,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitSync } from './git-run.mjs';
 
 export const INSTANCE_FILE = '.orchestrateur-instance.json';
 const norm = (p) => path.resolve(String(p || '')).replace(/[\\/]+$/, '').toLowerCase();
 const inside = (a, b) => { const r = path.relative(norm(b), norm(a)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
-const git = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true }); return { ok: r.status === 0, out: (r.stdout || '').trim() }; };
+const git = (cwd, args) => { const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true }); return { ok: r.status === 0, out: (r.stdout || '').trim() }; };
 
 /**
  * → { ok, problems: [..], facts: {...} }. `prodPort` defaults to 7777.

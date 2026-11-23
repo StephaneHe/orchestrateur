@@ -29,11 +29,12 @@ import { spawnSync } from 'node:child_process';
 import { commitWork } from './item-delivery.mjs';
 import { withVersionLink } from './changelog-links.mjs';
 import { refreshTestList, guardTestList } from './test-catalog.mjs';
+import { gitSync } from './git-run.mjs';
 
 const BUMPS = ['patch', 'minor', 'major'];
 
 function git(cwd, args) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
 }
 

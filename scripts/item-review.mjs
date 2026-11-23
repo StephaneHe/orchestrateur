@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './git-run.mjs';
 
 export const ATTACHED_RE = /\(\s*revue\s+item\s+(\d+)\s*\)/i;
 
@@ -72,8 +73,16 @@ export function insertAttachedCases(md, g, defects) {
 const EXCLUDES = [':(exclude).orchestrateur/runs', ':(exclude).claude'];
 
 function git(cwd, args, env) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: env ? { ...process.env, ...env } : process.env });
-  return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
+  const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: env ? { ...process.env, ...env } : process.env });
+  return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim(), timedOut: !!r.timedOut };
+}
+
+/** Copies the checkout's index (a lane's own one for a lane) to `dest`; false when there is none. */
+function copyRealIndex(cwd, dest) {
+  const p = git(cwd, ['rev-parse', '--git-path', 'index']);
+  if (!p.ok || !p.out) return false;
+  const src = path.resolve(cwd, p.out);
+  try { if (!fs.statSync(src).isFile()) return false; fs.copyFileSync(src, dest); return true; } catch { return false; }
 }
 
 /**
@@ -83,14 +92,22 @@ function git(cwd, args, env) {
  */
 export function worktreeTree(cwd, indexFile) {
   const env = { GIT_INDEX_FILE: path.resolve(indexFile) };
+  const seedFromHead = () => { if (!git(cwd, ['read-tree', 'HEAD'], env).ok) git(cwd, ['read-tree', '--empty'], env); };
+  let seededFromIndex = false;
   if (!fs.existsSync(env.GIT_INDEX_FILE)) {
     fs.mkdirSync(path.dirname(env.GIT_INDEX_FILE), { recursive: true });
-    // Seeded from HEAD so later `add -A` only rehashes what changed.
-    if (!git(cwd, ['read-tree', 'HEAD'], env).ok) git(cwd, ['read-tree', '--empty'], env);
+    // Seeded from the checkout's own index (0.192.3): it knows the files'
+    // dates, so `add -A` only rehashes what changed. Seeded from HEAD, every
+    // file was rehashed and its object refreshed: about a minute per call on a
+    // repository without packs under load (collection_trad, 2026-11-22).
+    seededFromIndex = copyRealIndex(cwd, env.GIT_INDEX_FILE);
+    if (!seededFromIndex) seedFromHead();
   }
   // No exclude pathspec here: `add` fails on a pathspec that is already
   // ignored (run artefacts usually are); local-only paths are dropped after.
-  if (!git(cwd, ['add', '-A'], env).ok) return null;
+  let added = git(cwd, ['add', '-A'], env);
+  if (!added.ok && seededFromIndex && !added.timedOut) { fs.rmSync(env.GIT_INDEX_FILE, { force: true }); seedFromHead(); added = git(cwd, ['add', '-A'], env); }
+  if (!added.ok) return null;
   git(cwd, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', '.orchestrateur/runs', '.claude'], env);
   const t = git(cwd, ['write-tree'], env);
   return t.ok && /^[0-9a-f]{40,64}$/.test(t.out) ? t.out : null;

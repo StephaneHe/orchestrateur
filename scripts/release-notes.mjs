@@ -27,6 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './git-run.mjs';
 
 export const SECTION_ORDER = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'];
 const VERSION_RE = /^##\s*\[([^\]]+)\](?:\s*[-–—]\s*(\d{4}-\d{2}-\d{2}))?/;
@@ -170,7 +171,7 @@ export function releaseNote({ versions, release = {}, project = '' }) {
 
 /** Latest `v*` tag reachable from HEAD (read-only git), or null. */
 export function latestVersionTag(dir) {
-  const r = spawnSync('git', ['-C', dir, 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const r = gitSync(['-C', dir, 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   const tag = (r.stdout || '').trim();
   return r.status === 0 && tag ? tag : null;
 }

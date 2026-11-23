@@ -38,6 +38,7 @@ import { withVersionLink } from './changelog-links.mjs';
 import { syncVersionMentions } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { refreshTestList, guardTestList, TEST_LIST_FILE } from './test-catalog.mjs';
+import { gitSync } from './git-run.mjs';
 
 export const HARD_CAP = 4;
 // User decision Q1 (2026-10-15): « Q1: defaut a 2, et on monitore pour verifier
@@ -154,7 +155,7 @@ function writeJson(file, obj) {
 
 // ---------- git ---------------------------------------------------------------
 export function git(dir, args, opts = {}) {
-  const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, ...opts });
+  const r = gitSync(args, { cwd: dir, encoding: 'utf8', windowsHide: true, ...opts });
   return { ok: r.status === 0, status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 function identityArgs(dir) {
@@ -504,7 +505,7 @@ export function enforceChangelogRule(dir, { intTip, task, title }) {
   const cfg = laneConfig(dir);
   const changelogRel = cfg.changelog || 'CHANGELOG.md';
   const show = (rel) => {                       // untrimmed: compared and written back byte for byte
-    const r = spawnSync('git', ['show', `${intTip}:${rel}`], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    const r = gitSync(['show', `${intTip}:${rel}`], { cwd: dir, encoding: 'utf8', windowsHide: true });
     return r.status === 0 ? r.stdout : null;
   };
   const read = (rel) => { try { return fs.readFileSync(path.join(dir, rel), 'utf8'); } catch { return null; } };

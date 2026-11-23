@@ -20,6 +20,7 @@
 // ============================================================================
 
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './git-run.mjs';
 
 /** Default sampling interval; ORCH_REGRESS_STALE_MS overrides it (tests). */
 export function staleIntervalMs(env = process.env) {
@@ -58,7 +59,7 @@ export function createStaleWatch({ read, intervalMs = staleIntervalMs(), confirm
 
 /** Paths that differ between two trees of `repo` (for the message). */
 export function changedPaths(repo, a, b, max = 12) {
-  const r = spawnSync('git', ['-C', repo, 'diff-tree', '-r', '--name-only', a, b], { encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['-C', repo, 'diff-tree', '-r', '--name-only', a, b], { encoding: 'utf8', windowsHide: true });
   const all = (r.stdout || '').split('\n').map(s => s.trim()).filter(Boolean);
   return { paths: all.slice(0, max), more: Math.max(0, all.length - max) };
 }

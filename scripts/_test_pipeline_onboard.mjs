@@ -23,6 +23,9 @@ const ok = (c, l, d) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗
 const section = (n) => console.log(`\n── ${n}`);
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-onboard-'));
 fs.mkdirSync(path.join(T, 'logs'));
+// Private suite locks: onboarding runs the clean-copy check, which would otherwise
+// wait for the machine-wide « complete suite » slot held by a real pipeline run.
+process.env.ORCH_SUITE_LOCK_DIR = path.join(T, 'locks');
 const g = (cwd, ...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd, encoding: 'utf8' });
 function repo(name, { claudeTracked = false, claudeUntracked = false, dirty = false } = {}) {
   const dir = path.join(T, name);

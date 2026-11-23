@@ -22,6 +22,10 @@
       "reason": "utilitaire d'écriture partagé par tous les périmètres"
     },
     {
+      "glob": "scripts/git-run.mjs",
+      "reason": "seul lanceur de git, partagé par tous les périmètres"
+    },
+    {
       "glob": "tests/fake_claude/**",
       "reason": "doublure de claude partagée par toutes les suites"
     },
@@ -992,6 +996,7 @@
         "_test_pipeline_speed.mjs",
         "_test_suite_lock.mjs",
         "_test_suite_lock_pid_reuse.mjs",
+        "_test_git_hang.mjs",
         "_test_traduction.mjs"
       ],
       "uses": [
@@ -1030,6 +1035,7 @@
             "_test_generic_files.mjs",
             "_test_generic_modes.mjs",
             "_test_generic_operations.mjs",
+            "_test_git_hang.mjs",
             "_test_gradle_version_code.mjs",
             "_test_inert_cleanup.mjs",
             "_test_infra_retry.mjs",
@@ -1115,6 +1121,7 @@
             "_test_generic_files.mjs",
             "_test_generic_modes.mjs",
             "_test_generic_operations.mjs",
+            "_test_git_hang.mjs",
             "_test_infra_retry.mjs",
             "_test_interface.mjs",
             "_test_item_delivery.mjs",
@@ -1163,6 +1170,7 @@
           "suites": [
             "_test_chef_alerts.mjs",
             "_test_dev_instance_pipelines.mjs",
+            "_test_git_hang.mjs",
             "_test_model_reco.mjs",
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_entries.mjs",
@@ -1190,6 +1198,7 @@
             "_test_generic_files.mjs",
             "_test_generic_modes.mjs",
             "_test_generic_operations.mjs",
+            "_test_git_hang.mjs",
             "_test_infra_retry.mjs",
             "_test_interface.mjs",
             "_test_item_delivery.mjs",
@@ -1252,6 +1261,7 @@
             "_test_generic_files.mjs",
             "_test_generic_modes.mjs",
             "_test_generic_operations.mjs",
+            "_test_git_hang.mjs",
             "_test_gradle_version_code.mjs",
             "_test_inert_cleanup.mjs",
             "_test_infra_retry.mjs",

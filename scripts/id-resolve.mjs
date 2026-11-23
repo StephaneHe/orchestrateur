@@ -31,6 +31,7 @@ import { execFile } from 'node:child_process';
 import { parseChangelog } from './release-notes.mjs';
 import { accessFile, splitLine } from './file-access.mjs';
 import { readPending, idOf as pendingIdOf, titleOf as pendingTitleOf } from './routage-pending.mjs';
+import { gitBinary } from './git-run.mjs';
 
 export const KINDS = {
   todo: 'Item de TODO list',
@@ -100,7 +101,7 @@ export function guessKinds(value, { projects = [], pipelines = [] } = {}) {
 
 function gitLog(dir, rev) {
   return new Promise((resolve) => {
-    execFile('git', ['-C', dir, 'log', '-1', '--format=%H%x1f%an%x1f%aI%x1f%s%x1f%D', `${rev}^{commit}`, '--'],
+    execFile(gitBinary(), ['-C', dir, 'log', '-1', '--format=%H%x1f%an%x1f%aI%x1f%s%x1f%D', `${rev}^{commit}`, '--'],
       { env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, timeout: 4000, windowsHide: true, encoding: 'utf8' },
       (err, out) => resolve(err ? null : String(out).trim() || null));
   });

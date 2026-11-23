@@ -21,6 +21,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_PIPELINES } from './pipeline-engine.mjs';
+import { gitSync } from './git-run.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -46,7 +47,7 @@ for (const f of ['package.json', 'README.md', '.orchestrateur/pipeline.json', 's
   fs.mkdirSync(path.dirname(path.join(P, f)), { recursive: true });
   fs.copyFileSync(from, path.join(P, f));
 }
-const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: P, encoding: 'utf8', windowsHide: true });
+const g = (...a) => gitSync(['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: P, encoding: 'utf8', windowsHide: true });
 g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'init');
 fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ conductor: 'chef', defaults: { model: 'claude-sonnet-5-5', allowedTools: 'Read,Edit,Write,Bash,Grep,Glob', provider: 'claude' },
   projects: [{ name: 'chef', path: path.join(T, 'chef') }, { name: 'P', path: P }] }));

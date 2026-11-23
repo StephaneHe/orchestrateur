@@ -32,6 +32,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './git-run.mjs';
 
 export const DOC = 'docs/PLAN-parallel-tasks-same-musician.md';
 
@@ -94,7 +95,7 @@ export function ruleText(id, evidence) {
 }
 
 function git(dir, args) {
-  const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const r = gitSync(args, { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 

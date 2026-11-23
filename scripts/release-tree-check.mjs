@@ -16,13 +16,14 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { areaGlob, citedTestsMax, readTexts, readersOf, runnableTests, targetedCommand } from './pipeline-speed.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
+import { gitSync } from './git-run.mjs';
 
 const DEFAULT_TEST_GLOBS = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*'];
 const posix = (f) => String(f).replace(/\\/g, '/');
 
 /** Uncommitted entries: [{path, untracked}] (a rename counts for its new path). */
 export function treeEntries(dir) {
-  const r = spawnSync('git', ['-C', dir, 'status', '--porcelain', '-z'], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const r = gitSync(['-C', dir, 'status', '--porcelain', '-z'], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   const parts = (r.stdout || '').split('\0').filter(Boolean);
   return parts.flatMap((p, i) => {
     if (i > 0 && /^[RC]/.test(parts[i - 1])) return [];
@@ -82,7 +83,7 @@ export function dropLeftovers(dir, before) {
   const known = new Set(before.map(e => e.path));
   for (const e of treeEntries(dir).filter(x => !known.has(x.path))) {
     if (e.untracked) fs.rmSync(path.join(dir, e.path), { recursive: true, force: true });
-    else spawnSync('git', ['-C', dir, 'checkout', '-q', '--', e.path], { windowsHide: true });
+    else gitSync(['-C', dir, 'checkout', '-q', '--', e.path], { windowsHide: true });
   }
 }
 

@@ -41,11 +41,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitSync } from './git-run.mjs';
 import { readEnforcement, writeEnforcement, isEnforced, readVersion, isLocalOnly, ENGINE_PIPELINES } from './pipeline-engine.mjs';
 import { checkCleanCopy, recordCleanCheck, readCleanChecks, cleanCheckNeeded, declaredCommand, detailLines, DEFAULT_TIMEOUT_MIN } from './clean-copy-check.mjs';
 
 const ROOT = process.env.DISPATCH_ROOT_FOR_TESTS ? path.resolve(process.env.DISPATCH_ROOT_FOR_TESTS) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', windowsHide: true }); return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() }; };
+const git = (cwd, ...a) => { const r = gitSync(['-C', cwd, ...a], { encoding: 'utf8', windowsHide: true }); return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() }; };
 
 const GLOBS = {
   node: ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*'],

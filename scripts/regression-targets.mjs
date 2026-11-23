@@ -29,6 +29,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gitSync } from './git-run.mjs';
 
 /** Fast suites always run in targeted mode (a few seconds in total). */
 export const BASE_SUITES = ['_test_repo_hygiene.mjs', '_test_user_requirements.mjs', '_test_delivery_gate.mjs', '_test_targeted_regression.mjs', '_test_regression_perimeters.mjs'];
@@ -69,7 +70,7 @@ const REF_RE = /[\w.-]+\.(?:mjs|cjs|js|json|html|css)\b/g;
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"`]([^'"`\n]+\.(?:mjs|cjs|js))['"`]/g;
 
 function git(repo, args) {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const r = gitSync(['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? (r.stdout || '') : '';
 }
 

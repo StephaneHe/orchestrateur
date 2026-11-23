@@ -59,6 +59,7 @@ import { writeFileAtomic, appendLines, withExclusiveLock, removeFile } from './a
 import '../public/permission-core.js';
 import { proposalDuplicate, pendingDuplicates, proposalOrder } from './kg-dedup.mjs';
 import { directCallPrompt } from './slot-prompts.mjs';
+import { gitSync } from './git-run.mjs';
 
 export { proposalDuplicate, pendingDuplicates } from './kg-dedup.mjs';
 
@@ -669,7 +670,7 @@ function extractTodo(acc, src) {
 }
 
 function gitRun(repo, args) {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const r = gitSync(['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return r.status === 0 ? r.stdout || '' : '';
 }
 

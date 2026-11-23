@@ -66,6 +66,7 @@ import { runNode, runSuite } from './suite-runner.mjs';
 import { runPool, SERIAL_SUITES, defaultJobs, liveSuites } from './suite-runner.mjs';
 import { createStaleWatch, changedPaths, staleMessage, killOwnTree } from './stale-run.mjs';
 import { createLiveRun } from './regression-live.mjs';
+import { gitSync } from './git-run.mjs';
 
 // 0.125.0, user rule: never a non-regression in production (this checkout or
 // --dir), whatever the mode. First statement: nothing is written before it.
@@ -180,7 +181,7 @@ if (flag('--perimeters')) {
   const { perimeterPlan, planLines } = await import('./regression-perimeters.mjs');
   let base = opt('--since');
   if (!base && opt('--prod')) {
-    base = (spawnSync('git', ['-C', path.resolve(opt('--prod')), 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout || '').trim();
+    base = (gitSync(['-C', path.resolve(opt('--prod')), 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout || '').trim();
     if (!base) { console.error(`--prod : version en prod illisible dans ${opt('--prod')}`); process.exit(64); }
   }
   if (!base && source.ref) { console.error('--perimeters --ref exige --since <version en prod> ou --prod <dépôt de prod>'); process.exit(64); }
@@ -1374,7 +1375,7 @@ async function apiChecks(sb) {
     c.on('exit', code => resolve({ code, out }));
   });
   const omegaRepo = () => {
-    const g = (...a) => spawnSync('git', ['-c', 'user.name=r', '-c', 'user.email=r@localhost', ...a], { cwd: omegaDir, encoding: 'utf8' });
+    const g = (...a) => gitSync(['-c', 'user.name=r', '-c', 'user.email=r@localhost', ...a], { cwd: omegaDir, encoding: 'utf8' });
     if (fs.existsSync(path.join(omegaDir, '.git'))) return g;
     fs.writeFileSync(path.join(omegaDir, 'package.json'), JSON.stringify({ name: 'omega', version: '1.0.0', type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n');
     fs.mkdirSync(path.join(omegaDir, 'test'), { recursive: true });
@@ -1463,8 +1464,8 @@ async function apiChecks(sb) {
     const chef = notices.slice(nNotices).find(n => n.path === '/api/notify' && n.project === 'chef' && n.source === 'pipeline-limit');
     assert(chef && /omega/.test(chef.text) && /Limite atteinte/.test(chef.text), `chef non prévenu (POST /api/notify, source pipeline-limit) : ${JSON.stringify(notices.slice(nNotices))}`);
     await post('/api/question/omega/resolve', { note: 'recette' });
-    spawnSync('git', ['checkout', '-q', '--', '.'], { cwd: omegaDir });
-    spawnSync('git', ['clean', '-qfd', '-e', '.orchestrateur'], { cwd: omegaDir });
+    gitSync(['checkout', '-q', '--', '.'], { cwd: omegaDir });
+    gitSync(['clean', '-qfd', '-e', '.orchestrateur'], { cwd: omegaDir });
     fs.rmSync(routingFile, { force: true });
     return 'les 3 signaux partent : log, dashboard, chef';
   });
@@ -2945,7 +2946,7 @@ function writeReport(tree, extra = {}) {
   for (const r of results) c[r.status]++;
   const out = reportOut();
   const narrowed = selection && !selection.full;
-  const commit = (spawnSync('git', ['-C', REPO, 'rev-parse', source.ref || 'HEAD'], { encoding: 'utf8' }).stdout || '').trim() || null;
+  const commit = (gitSync(['-C', REPO, 'rev-parse', source.ref || 'HEAD'], { encoding: 'utf8' }).stdout || '').trim() || null;
   // "full" = every stage on every suite: the only kind a production jump accepts.
   // "perimeter" (0.106.0) = the impacted perimeters only: accepted by a
   // production jump when its base is the production version (prod-jump.mjs).
@@ -3077,7 +3078,7 @@ async function main() {
     if (staleWatch.start && end && end !== staleWatch.start) await abortStale({ start: staleWatch.start, current: end, at: new Date().toISOString() });
   }
   const tree = staleWatch?.start || (source.worktree ? worktreeTree(REPO)
-    : source.ref ? (spawnSync('git', ['-C', REPO, 'rev-parse', `${source.ref}^{tree}`], { encoding: 'utf8' }).stdout || '').trim() || null : null);
+    : source.ref ? (gitSync(['-C', REPO, 'rev-parse', `${source.ref}^{tree}`], { encoding: 'utf8' }).stdout || '').trim() || null : null);
   const { report, out, c, mode } = writeReport(tree);
   live?.finish({ status: c.KO ? 'ko' : 'ok', counts: c, reportAt: report.at, durationS: Math.round((Date.now() - t0) / 1000) });
   console.log(`\n=== ${mode === 'full' ? 'COMPLÈTE' : mode === 'targeted' ? (selection?.kind === 'express' ? 'CIBLÉE (VOIE EXPRESS)' : 'CIBLÉE') : mode === 'perimeter' ? 'PAR PÉRIMÈTRE' : 'PARTIELLE'} : ${c.OK} OK · ${c.KO} KO · ${c.NA} NA — ${Math.round((Date.now() - t0) / 1000)} s — rapport : ${out}`);

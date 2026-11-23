@@ -11,6 +11,24 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.193.1] - 2026-11-23
+
+Incident (2026-11-22, [projet], twice): `git write-tree` (step « tests ciblés ») then `git hash-object -w --stdin-paths` (start of a resumed run) stayed 5 to 11 minutes with no CPU; the turn went STALLED until the chef killed git by hand. Request: « Chaque appel git de l'orchestrateur doit avoir un délai et une entrée fermée, et s'il échoue, l'erreur doit remonter clairement au lieu de figer le tour. »
+
+Cause found: (1) on this machine `git` resolves to the Git for Windows launcher `Git\cmd\git.exe`, which starts the real git as a child and waits with 0 CPU — the process the chef killed; the real git kept running, orphaned; (2) the real git was slow, not stuck: the engine's snapshot ran `hash-object -w` on EVERY file and the suite lock rebuilt a git tree from an empty index (`add -A` + `write-tree`), and git « refreshes » every existing loose object it writes again (permission change + date, ~30 ms each); [projet] has no pack (2 280 loose objects), so each call took 20 to 60 s idle and minutes under the load of parallel suites; (3) none of these calls had a time limit. Stdin was not the cause (it was already closed), it is now guaranteed.
+
+### Fixed
+
+- (server) `scripts/git-run.mjs`, the one way the orchestrator runs git (`gitSync`, drop-in for `spawnSync('git', …)`): the real binary (the launcher `Git\cmd\git.exe` / `Git\bin\git.exe` is replaced by `mingw64\bin\git.exe`), stdin always closed unless input is given, no prompt (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`), a time limit per call (3 min, 30 min for commands that run hooks or the network; `ORCH_GIT_TIMEOUT_MS`, `ORCH_GIT_LONG_TIMEOUT_MS`), and at the limit git is killed WITH what it started, the result says in plain words which command, where and after how long, and the registered reporters are told. Every git spawn of the scripts goes through it (36 files; `execFile` callers and the typed operations use `gitBinary()`).
+- (server) Pipeline engine: `snapshot()` writes only the objects the store lacks (hash, then `cat-file --batch-check`, then `hash-object -w` on the missing ones): an existing object is never refreshed; [projet]: minutes → 0.6 s. A git that does not answer makes it throw a clear `GitFailure` (never an empty or wrong fingerprint), and the « is it a git repository » check of a run no longer reads a silent git as « not a repository ».
+- (server) Engine entry points (`runPipeline`, `answerPausedRun`) are guarded: every git time-out is written in the musician's log as it happens (`system/git_timeout`), and a git failure ends the turn with `system/pipeline_git_failure` and an error result `error_git` that says the cause and that « continuer » resumes at the interrupted step — instead of a frozen turn or a crash.
+- (server) Suite lock: the « same content ⇒ reuse the report » identity is a content fingerprint computed without writing anything in the repository (`contentFingerprint`: listed files and their hashes), no longer a git tree built from an empty index; [projet]: 6 to 60 s → 0.5 s per test run. `worktreeTree` (item review) starts from a copy of the checkout's own index (file dates known), so only changed files are rehashed.
+- (tests) `_test_pipeline_onboard.mjs`, `_test_new_project_service.mjs` and `_test_traduction.mjs` use private suite locks (`ORCH_SUITE_LOCK_DIR` in their temporary folder): run on their own (outside `regression.mjs`), the clean-copy check of onboarding waited for the machine-wide « complete suite » slot held by a real pipeline run of another project, and the suite timed out (first delivery attempt of this fix, 2026-11-23).
+
+### Added
+
+- (server) `scripts/_test_git_hang.mjs`: no direct git spawn left (static scan), a git that never answers and whose grandchild holds the pipes is stopped with it at its limit, closed stdin, real binary and limits, the engine's clear error in the musician's log, objects not refreshed by the snapshot, the suite lock's fingerprint.
+
 ## [0.193.0] - 2026-11-23
 
 User request (2026-11-22): « Il faut absoluement et urgement faire un pipeline adapté à une traduction de texte. Ce n'est pas possible de perdre autant de temps. Fais le au plus vite ». Reworking the text of a 2 500-word tale (source in modernised spelling, aligned translation, lexicon, double review, EPUB and PDF rebuilt) had gone through the complete Development in TDD: 9 items, each Red → Green → Refactor → Review with 3 to 7 min of book rebuilds, more than 2 h for one book.
@@ -9292,6 +9310,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.193.1]: ./
 [0.193.0]: ./
 [0.192.2]: ./
 [0.192.1]: ./

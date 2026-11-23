@@ -4876,6 +4876,33 @@ groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont
   d'un projet va dans `AUTO_COMMITS` et écrit sa marque.**
 - Redémarrage inutile (moteur, dispatch). Recette : `_test_run_head_guard.mjs`.
 
+## Appels git : un seul lanceur, un délai, une erreur claire (0.193.1)
+
+Incident (2026-11-22, [projet], deux fois) : `git write-tree` puis `git hash-object -w
+--stdin-paths` « figés » 5 à 11 min, tour STALLED jusqu'à ce que le chef tue git. Demande :
+« Chaque appel git de l'orchestrateur doit avoir un délai et une entrée fermée, et s'il échoue,
+l'erreur doit remonter clairement au lieu de figer le tour. »
+
+- Cause : `git` = le lanceur `Git\cmd\git.exe` (il attend son enfant, 0 CPU : c'est lui que le
+  chef tuait ; le vrai git restait orphelin) ; le vrai git était lent, pas bloqué : `hash-object
+  -w` sur TOUS les fichiers et `write-tree` depuis un index vide « rafraîchissent » chaque objet
+  existant (~30 ms pièce sur un dépôt sans pack, des minutes sous charge) ; aucun délai.
+- **`scripts/git-run.mjs`, seul lanceur de git** (`gitSync`, remplaçant de `spawnSync('git', …)` ;
+  `gitBinary()` pour `execFile`) : vrai binaire (`mingw64\bin\git.exe`), entrée fermée sauf
+  `input`, aucune invite, délai (3 min ; 30 min pour commit, merge, push, worktree… ;
+  `ORCH_GIT_TIMEOUT_MS`, `ORCH_GIT_LONG_TIMEOUT_MS`), à l'échéance git ET ce qu'il a lancé sont
+  tués, stderr dit la commande, le dossier et la durée, les rapporteurs (`onGitTimeout`) sont
+  prévenus. **Tout nouvel appel à git passe par lui** (scan statique de la recette). `ORCH_GIT_BIN`
+  (chemin ou argv JSON) pour les tests.
+- Moteur : `snapshot()` n'écrit que les objets absents ; git muet ⇒ `GitFailure` (jamais une
+  empreinte vide ou fausse, jamais « pas un dépôt git ») ; `runPipeline` / `answerPausedRun`
+  écrivent `system/git_timeout`, puis `system/pipeline_git_failure` et le result `error_git`
+  (« continuer » reprend à l'étape interrompue).
+- Verrou de suite : empreinte du contenu sans rien écrire (`contentFingerprint`, `fp:…`), plus un
+  arbre git. `worktreeTree` (relecture d'item) part de la copie de l'index du dépôt.
+- Redémarrage inutile (moteur, dispatch) ; le serveur lit git par `git-graph-core.mjs` et
+  `id-resolve.mjs`, servis après redémarrage. Recette : `_test_git_hang.mjs`.
+
 ## Recherche : bases scientifiques et références vérifiées par le code (0.187.0)
 
 Accord utilisateur (2026-11-19, « vas y ») : « commencer par Ai2 Asta [Semantic Scholar] … avec la

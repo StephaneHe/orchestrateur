@@ -14,6 +14,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { serverEnv, REPO } from './_regression_sandbox.mjs';
+import { gitBinary } from './git-run.mjs';
 
 /** Tour réel (copie de dispatch.mjs de l'instance + faux claude) qui demande
  *  une autorisation et attend la décision prise dans le navigateur (0.45.0). */
@@ -1430,7 +1431,7 @@ export async function browserChecks(sb, t) {
       const { execFileSync } = await import('node:child_process');
       const logs = path.join(sb.root, 'logs');
       const repo = path.join(sb.root, 'auto-answer-repo');
-      const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      const git = (...a) => execFileSync(gitBinary(), ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
       fs.mkdirSync(repo, { recursive: true });
       git('init', '-q'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 'recette');
       fs.writeFileSync(path.join(repo, 'a.txt'), 'v1\n'); git('add', '-A'); git('commit', '-qm', 'init');

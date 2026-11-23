@@ -40,6 +40,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { tailLines, deriveState, isPhantomResult } from './fleet-status-core.mjs';
 import { matchOptionKey, OPTION_KEYS } from './pause-diagnosis.mjs';
+import { gitBinary, gitTimeoutMs } from './git-run.mjs';
 
 export const AUTO_MODEL = 'claude-opus-5-5';
 export const MODEL_LABEL = 'Opus 5.5';
@@ -690,7 +691,7 @@ export function runOpus(prompt, { model = AUTO_MODEL, cwd = process.cwd(), addDi
 // Recovery point and undo
 // ---------------------------------------------------------------------------
 function git(repo, args, opts = {}) {
-  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  return execFileSync(gitBinary(), ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: gitTimeoutMs(args), killSignal: 'SIGKILL',
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, ...opts }).trim();
 }
 const samePath = (a, b) => {

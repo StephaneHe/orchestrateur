@@ -24,6 +24,9 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-np-service-'));
 const ROOT = path.join(T, 'root');
 const DEV = path.join(T, 'Dev');
 fs.mkdirSync(ROOT); fs.mkdirSync(DEV);
+// Private suite locks (also inherited by new-project.mjs): the clean-copy check would
+// otherwise wait for the machine-wide « complete suite » slot held by a real pipeline run.
+process.env.ORCH_SUITE_LOCK_DIR = path.join(T, 'locks');
 fs.cpSync(path.join(REPO, 'templates'), path.join(ROOT, 'templates'), { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'config.json'), JSON.stringify({ conductor: 'chef', defaults: {}, projects: [{ name: 'chef', path: path.join(DEV, 'Chef') }] }, null, 2));
 // Enforcement already in place, as in production (other projects + chef in Routage).

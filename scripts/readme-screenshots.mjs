@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO, startSandbox } from './_regression_sandbox.mjs';
+import { gitSync } from './git-run.mjs';
 
 const argv = process.argv.slice(2);
 const outArg = argv.includes('--out') ? argv[argv.indexOf('--out') + 1] : 'docs/screenshots';
@@ -26,7 +27,7 @@ function demoHistory(dir) {
   let day = 1;
   const g = (...a) => {
     const stamp = `2026-10-${String(day).padStart(2, '0')}T10:00:00`;
-    const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...env, GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp } });
+    const r = gitSync(a, { cwd: dir, encoding: 'utf8', env: { ...env, GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp } });
     if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`);
     return r.stdout;
   };

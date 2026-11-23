@@ -27,7 +27,32 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { worktreeTree } from './item-review.mjs';
+import { gitSync } from './git-run.mjs';
+
+// Machine-local paths, never part of the tested content (run artefacts, CLI settings).
+const LOCAL_ONLY = /^(?:\.orchestrateur\/runs\/|\.claude(?:\/|$))/;
+
+/**
+ * Identity of the content of `cwd` (tracked + untracked, not ignored), for
+ * « same content ⇒ reuse the report », or null when git fails. Computed
+ * WITHOUT writing anything in the repository (0.192.3): the git tree used
+ * before (`add -A` + `write-tree` in a fresh index) refreshed every object of
+ * the project, ~1 min per test run on a repository without packs under load
+ * (collection_trad, 2026-11-22), and the turn froze meanwhile.
+ */
+export function contentFingerprint(cwd) {
+  const ls = gitSync(['-C', cwd, 'ls-files', '-c', '-o', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (ls.status !== 0) return null;
+  const files = [...new Set(String(ls.stdout).split('\0').filter(f => f && !LOCAL_ONLY.test(f)))]
+    .filter(f => { try { return fs.statSync(path.join(cwd, f)).isFile(); } catch { return false; } }).sort();
+  if (!files.length) return 'fp:empty';
+  const h = gitSync(['-C', cwd, 'hash-object', '--stdin-paths'], { input: files.join('\n') + '\n', encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const hashes = String(h.stdout || '').split('\n').map(s => s.trim()).filter(Boolean);
+  if (h.status !== 0 || hashes.length !== files.length) return null;
+  const sum = crypto.createHash('sha1');
+  files.forEach((f, i) => sum.update(`${f}\0${hashes[i]}\n`));
+  return `fp:${sum.digest('hex')}`;
+}
 import { readTuningValues } from './pipeline-tuning.mjs';
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -82,7 +107,7 @@ export const suiteLockDir = () => process.env.ORCH_SUITE_LOCK_DIR || path.join(o
 
 /** Main checkout of `cwd`: a pipeline lane (worktree) shares the locks of its project's main copy. */
 export function sharedRoot(cwd) {
-  const r = spawnSync('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', windowsHide: true });
+  const r = gitSync(['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', windowsHide: true });
   const common = r.status === 0 ? r.stdout.trim() : '';
   return common && path.basename(common) === '.git' ? path.dirname(common) : path.resolve(cwd);
 }
@@ -102,9 +127,7 @@ export function projectKey(cwd) {
 export function lockedSuiteRun({ root, cwd, who, key = '', full = true, onWait = null }, fn) {
   const project = projectKey(cwd);
   let tree = '';
-  const idx = path.join(os.tmpdir(), `orch-suite-tree-${project}-${process.pid}.idx`);
-  try { tree = worktreeTree(cwd, idx) || ''; } catch { tree = ''; }
-  try { fs.rmSync(idx, { force: true }); } catch { /* temp */ }
+  try { tree = contentFingerprint(cwd) || ''; } catch { tree = ''; }
   let maxFull = 1;
   try { maxFull = readTuningValues(root).suiteMax; } catch { /* default */ }
   const prev = process.env.ORCH_SUITE_LOCK_HELD;

@@ -56,6 +56,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { describeFailures, failureLines } from './test-failures.mjs';
 import { declaredCommand, readCleanChecks, recordCleanCheck, cleanCheckNeeded, commandText, summarize } from './clean-copy-check.mjs';
+import { gitSync } from './git-run.mjs';
 
 export const DEFAULT_IDLE_MIN = 30;
 export const MAX_IDLE_MIN = 24 * 60;
@@ -594,7 +595,7 @@ function applyResult(deps, st, a, res, act) {
 // Real effects (server side)
 // ---------------------------------------------------------------------------
 function git(dir, args) {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const r = gitSync(['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return { ok: r.status === 0, out: (r.stdout || '').trim() };
 }
 export const gitHead = (dir) => git(dir, ['rev-parse', 'HEAD']).out || null;

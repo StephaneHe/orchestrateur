@@ -33,9 +33,10 @@ import { spawnSync } from 'node:child_process';
 import { countTestCases } from './item-tests.mjs';
 import { attachedCase } from './item-review.mjs';
 import { parseTestOutput } from './test-failures.mjs';
+import { gitSync } from './git-run.mjs';
 
 function git(cwd, args, opts = {}) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
+  const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
   return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
 }
 const posix = (f) => String(f).replace(/\\/g, '/');
@@ -81,7 +82,7 @@ export function restoreFromSnapshot(cwd, files, snap) {
   for (const f of files) {
     const abs = path.join(cwd, f);
     if (!snap.has(f)) { try { fs.rmSync(abs, { force: true }); } catch { failed.push(f); } continue; }
-    const r = spawnSync('git', ['-C', cwd, 'cat-file', 'blob', snap.get(f)], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    const r = gitSync(['-C', cwd, 'cat-file', 'blob', snap.get(f)], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     if (r.status !== 0) { failed.push(f); continue; }
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, r.stdout);

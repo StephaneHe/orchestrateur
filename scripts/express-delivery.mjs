@@ -44,6 +44,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as RT from './regression-targets.mjs';
+import { gitSync } from './git-run.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -79,7 +80,7 @@ const CHECK_RE = /\bcheck\(\s*(?:'([\w-]+)'|"([\w-]+)"|([A-Z]\w*))\s*,\s*['"`]([
 const GLOBAL_RE = /(?:globalThis|window)\.([A-Z]\w+)\s*=/g;
 
 const git = (repo, args) => {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const r = gitSync(['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   return { ok: r.status === 0, out: (r.stdout || '').trim() };
 };
 

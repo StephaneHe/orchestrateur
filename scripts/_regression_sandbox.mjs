@@ -23,6 +23,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitSync } from './git-run.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(__dirname, '..');
@@ -62,7 +63,7 @@ export function extractCode(source, dst) {
   fs.mkdirSync(dst, { recursive: true });
   if (source.ref) {
     const tar = path.join(path.dirname(dst), `${path.basename(dst)}.tar`);
-    const a = spawnSync('git', ['-C', REPO, 'archive', '--format=tar', '-o', tar, source.ref], { encoding: 'utf8' });
+    const a = gitSync(['-C', REPO, 'archive', '--format=tar', '-o', tar, source.ref], { encoding: 'utf8' });
     if (a.status !== 0) throw new Error(`git archive ${source.ref} : ${a.stderr}`);
     // bsdtar de Windows : le tar GNU de Git Bash lit « I: » comme un hôte distant.
     const winTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
@@ -103,7 +104,7 @@ export function snapshotRepo(dir) {
   const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   const g = (...args) => {
-    const r = spawnSync('git', ['-C', dir, '-c', 'user.name=regression', '-c', 'user.email=regression@localhost',
+    const r = gitSync(['-C', dir, '-c', 'user.name=regression', '-c', 'user.email=regression@localhost',
       '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=NUL', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8', env, windowsHide: true });
     if (r.status !== 0) throw new Error(`git ${args[0]} (${dir}) : ${r.stderr}`);
     return r.stdout.trim();
