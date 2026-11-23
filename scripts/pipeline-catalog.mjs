@@ -37,6 +37,7 @@ import { DOC_OPERATIONS, DOC_ALREADY } from './document-check.mjs';
 import { EXPLOIT_ARTEFACT, EXPLOIT_ROLE, EXPLOIT_SECTIONS } from './exploitation.mjs';
 import { CRITIQUE_ROLE, SECOND_ROLE, CORRECT_ROLE, CORRECT_SECTIONS, CRITIQUE_JSON } from './design.mjs';
 import * as Interface from './interface.mjs';
+import * as Trad from './translation.mjs';
 
 const DOC_GLOBS = ['**/*.md', 'docs/**', '**/*.txt', '**/*.rst', '**/*.adoc'];
 
@@ -459,6 +460,31 @@ S.interface = {
     // Used by the Development only (per-item delivery): the screens get their own commit, by the program.
     { id: 'integrer-ecrans', title: 'I8 Commit des écrans (par le programme)', chain: ['interface.integrer'], group: 'interface', artefact: 'integration-ecrans.json', kind: 'code', handler: 'interface-integrer' },
     { id: 'livrer', title: 'I8 Livrer', chain: ['interface.livrer', 'dev.livrer.git', 'dev.livrer'], group: 'code', artefact: 'livraison.md', kind: 'deliver', crit: 'livrer', devRole: 'livrer', ifChanged: true },
+  ],
+};
+
+// ── Traduction (0.193.0, scripts/translation.mjs) ──────────────────────────
+// User request (2026-11-22): « Il faut absoluement et urgement faire un pipeline
+// adapté à une traduction de texte ». Content work in ONE model turn, checked by
+// the code; an independent review whose list is the work of a bounded number of
+// correction rounds (« Corriger » enters only through the review's loop, or when
+// the delivery's checks fail); the program rebuilds, checks and commits.
+// Offered only with the switch `traduction`.
+const TRAD_PLAN = ['traduire', 'relire', 'livrer'];
+S.traduction = {
+  needs: { git: true, clean: true },
+  final: 'livrer',
+  modes: { complet: TRAD_PLAN, leger: TRAD_PLAN },
+  steps: [
+    { id: 'traduire', title: '1 Traduire, aligner, tenir le glossaire', chain: ['traduction.traduire'], group: 'traduction', artefact: Trad.TRAD_ARTEFACT, kind: 'action',
+      role: Trad.TRAD_ROLE, checks: { traduction: 'travail', sections: Trad.TRAD_SECTIONS, artefactIsWork: true } },
+    { id: 'relire', title: '2 Relecture indépendante', chain: ['traduction.relire'], group: 'traduction-2', artefact: Trad.REVIEW_ARTEFACT, kind: 'judge',
+      role: Trad.REVIEW_ROLE, checks: { json: { corrections: 'array' } },
+      jsonExample: '{"verdict": "ok|corrections", "corrections": ["books/x/translation/reviewed_segments.json, segment 12 : « avant » → « après » (raison)"]}',
+      loop: { field: 'corrections', back: ['corriger', 'relire'], budget: 'traduction' } },
+    { id: 'corriger', title: '3 Corriger (tours bornés)', chain: ['traduction.corriger', 'traduction.traduire'], group: 'traduction', artefact: Trad.CORRECT_ARTEFACT, kind: 'action',
+      role: Trad.CORRECT_ROLE, checks: { traduction: 'correction', sections: Trad.CORRECT_SECTIONS, artefactIsWork: true } },
+    { id: 'livrer', title: '4 Régénérer, vérifier et livrer (par le programme)', chain: ['traduction.livrer'], group: 'traduction', artefact: 'rapport.md', kind: 'code', handler: 'traduction-livrer' },
   ],
 };
 

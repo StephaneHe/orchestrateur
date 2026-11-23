@@ -81,6 +81,7 @@ import * as Design from './design.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
 import * as Montage from './video-montage.mjs';
 import * as Interface from './interface.mjs';
+import * as Trad from './translation.mjs';
 import * as Sci from './sci-sources.mjs';
 import { withProjectEnv, venvOf } from './project-env.mjs';
 
@@ -178,8 +179,8 @@ export function readEnforcement(root) {
 /** In service: listed in enforcement.pipelines, or the Exploitation lane (offered only with its switch, 0.141.0). */
 export function pipelineServed(enf, pipeline) {
   // Design (0.146.0): likewise, wherever its switch lets the classifier choose it.
-  // Interface (0.180.0): likewise (switch `interface`).
-  return enf.pipelines.includes(pipeline) || pipeline === Exploit.EXPLOIT_PIPELINE || pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE;
+  // Interface (0.180.0): likewise (switch `interface`). Traduction (0.193.0): likewise (switch `traduction`).
+  return enf.pipelines.includes(pipeline) || pipeline === Exploit.EXPLOIT_PIPELINE || pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE || pipeline === Trad.TRAD_PIPELINE;
 }
 export function isEnforced(enf, project) {
   return enf.projects.includes(project) || enf.projects.includes('*');
@@ -2194,6 +2195,75 @@ const CODE_STEPS = {
    * nothing changed → no commit. rapport.md (the result) = the turn's report,
    * the proofs the code found in the turn, the way back and the delivery.
    */
+  /**
+   * Traduction (0.193.0): the program rebuilds the deliverables, runs the
+   * project's checks and delivery tests ONCE, then commits (patch version, the
+   * turn's CHANGELOG text). A failure is the work of one more correction round
+   * while the review budget allows (« Corriger » then « Livrer » again), then a
+   * pause. rapport.md is the result.
+   */
+  async 'traduction-livrer'({ ctx, state, run, artDir, writeEvent }) {
+    const main = readArtefact(ctx, Trad.TRAD_ARTEFACT) || '';
+    const tcfg = Trad.translationConfig(ctx.cfg);
+    const target = Trad.parseTarget(main, tcfg);
+    if (!target.ok) return { ok: false, why: target.why };
+    const done = [];
+    const envCtx = { ...ctx, testEnv: { ...(ctx.testEnv || process.env), ...tcfg.env } };
+    const max = state.budgets?.review || (process.env.ORCH_PIPE_REVIEW_ROUNDS !== undefined && Number.isFinite(Number(process.env.ORCH_PIPE_REVIEW_ROUNDS)) ? Number(process.env.ORCH_PIPE_REVIEW_ROUNDS) : LIMITS.reviewRounds);
+    const failed = (why) => {
+      if ((state.reviewRounds || 0) < max) {
+        state.reviewRounds = (state.reviewRounds || 0) + 1;
+        fs.writeFileSync(path.join(artDir, Trad.TODO_FILE), `${JSON.stringify({ source: 'livraison', round: state.reviewRounds, points: [why] }, null, 2)}\n`);
+        state.plan.splice(state.index + 1, 0, 'corriger', 'livrer');
+        writeEvent({ type: 'system', subtype: 'pipeline_loop', pipeline: { run, from: 'livrer', to: 'corriger', round: state.reviewRounds },
+          text: `Livrer : contrôle de la livraison en échec → retour à « Corriger » (tour ${state.reviewRounds}/${max}) — ${String(why).slice(0, 300)}` });
+        return { ok: true };
+      }
+      return { pause: { limit: 'review', notice: `⏸ ${state.project} : la traduction ne passe pas les contrôles de la livraison`,
+        what: `après ${state.reviewRounds || 0} tour(s) de correction (maximum ${max}), la livraison échoue encore : ${String(why).slice(0, 1500)}. Rien n’est commité ; le travail reste dans le projet.`,
+        input: { why: String(why).slice(0, 2000), extra: { stage: 'livraison' } } } };
+    };
+    if (tcfg.build.length) {
+      const b = runTranslationCommands(envCtx, tcfg.build, target.value, 'régénération des livrables');
+      if (!b.ok) return failed(b.why);
+      done.push(`livrables régénérés : ${tcfg.build.map(c => `\`${Trad.fillCommand(c.command, target.value)}\``).join(', ')}`);
+    }
+    if (tcfg.checks.length) {
+      const c = runTranslationCommands(envCtx, tcfg.checks, target.value, 'contrôle du projet');
+      if (!c.ok) return failed(c.why);
+      done.push(`contrôles du projet verts : ${tcfg.checks.map(x => `\`${Trad.fillCommand(x.command, target.value)}\``).join(', ')}`);
+    }
+    const tests = tcfg.deliveryTests ? Trad.fillCommand(tcfg.deliveryTests, target.value) : ctx.cfg.testCommand || null;
+    if (tests) {
+      const t = runTestCommand(envCtx, ctx.cwd, tests);
+      if (!t.ok) return failed(`tests de la livraison « ${tests} » en échec (code ${t.code}${t.timedOut ? ', délai dépassé' : ''}) :\n${String(t.out || '').slice(-1500)}`);
+      done.push(`tests de la livraison verts (une seule fois) : \`${tests}\``);
+    }
+    const dirty = git(ctx.cwd, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3))).map(l => l.slice(3).replace(/^"|"$/g, ''));
+    let line = 'Aucun fichier du dépôt modifié : ni version ni commit.';
+    if (dirty.length) {
+      const d = deliverRelease(ctx.cwd, { ...ctx.cfg, requirements: null }, { bump: 'patch', changelog: Trad.changelogOf(main) || '### Changed\n\n- traduction', requirement: '', summary: Trad.reportOf(main) }, { lane: ctx.lane, run, only: null, treeCheck: finalTreeCheck(ctx) });
+      if (!d.ok) {
+        return { pause: { limit: 'operation', notice: `⏸ ${state.project} : commit de la traduction impossible`,
+          what: `les contrôles et les tests sont verts, mais le commit a échoué : ${d.why}. Les fichiers restent dans le projet, non commités.`, input: { why: d.why, extra: { stage: 'livraison', operation: 'commit' } } } };
+      }
+      state.tradDelivery = { version: d.version || null, from: d.from || null, commit: d.commit || null };
+      line = d.noCommit ? 'Rien de nouveau à commiter.' : `Commit ${String(d.commit || '').slice(0, 12)} fait par le programme (aucun model)${d.version ? ` : version ${d.from} → ${d.version} (patch)` : ''}, entrée du CHANGELOG ; ${dirty.length} fichier(s). Pas de push.`;
+      writeEvent({ type: 'system', subtype: 'pipeline_traduction_delivered', pipeline: { run, step: 'livrer' }, version: d.version || null, commit: d.commit || null, files: dirty, text: `livraison de la traduction par le programme : ${line}` });
+    }
+    let review = null;
+    try { review = JSON.parse(readArtefact(ctx, Trad.REVIEW_ARTEFACT) || 'null'); } catch { /* none */ }
+    const md = ['## Compte rendu', '', Trad.reportOf(main) || '—', '',
+      '## Cible', '', `\`${target.value}\``, '',
+      '## Vérifications faites par l’orchestrateur', '',
+      '- texte des fichiers modifiés : UTF-8 valide, sans caractère de remplacement ni accent abîmé, JSON valide, paires alignées complètes, glossaire déclaré appliqué',
+      `- relecture indépendante : ${review ? (Array.isArray(review.corrections) && review.corrections.length ? `${review.corrections.length} point(s) restant(s) acceptés` : 'aucune correction restante') : '—'} ; tours de correction : ${state.reviewRounds || 0}`,
+      ...done.map(x => `- ${x}`), '',
+      '## Livraison', '', line, ''];
+    fs.writeFileSync(path.join(artDir, 'rapport.md'), md.join('\n'));
+    return { ok: true };
+  },
+
   async 'exploitation-livrer'({ ctx, state, run, writeEvent }) {
     const p = Exploit.parseExploitation(readArtefact(ctx, Exploit.EXPLOIT_ARTEFACT) || '');
     const inGit = isGitWorkTree(ctx.cwd);
@@ -2973,11 +3043,72 @@ function checkExploitation(ctx, step, before, after) {
   return { ok: true, changed, proofs: p.proofs };
 }
 
+/**
+ * The project's declared commands of the Traduction pipeline (checks, build),
+ * run by the program with `{cible}` filled. → {ok} | {ok:false, why}
+ */
+function runTranslationCommands(ctx, list, target, label) {
+  const tcfg = Trad.translationConfig(ctx.cfg);
+  const env = { ...(ctx.testEnv || process.env), ...tcfg.env };
+  for (const c of list) {
+    const cmd = Trad.fillCommand(c.command, target);
+    const r = runCommand(ctx.cwd, cmd, env, testTimeoutMs(ctx.cfg));
+    if (!r.ok) return { ok: false, why: `${label} « ${cmd} » en échec (code ${r.code}${r.timedOut ? ', délai dépassé' : ''}) :\n${String(r.out || '').slice(-1500)}`, out: r.out };
+    const fails = Trad.outputFailures(r.out, c.failures);
+    if (fails.length) return { ok: false, why: `${label} « ${cmd} » : ${fails.length} échec(s) — ${fails.slice(0, 6).join(' ; ')}` };
+  }
+  return { ok: true };
+}
+
+/**
+ * The Traduction pipeline (0.193.0): a content step checked by the CODE —
+ * content files only, integrity of every changed text file (problems it
+ * introduced), complete alignment, the declared glossary applied, the target,
+ * the project's own checks. HORS_TRADUCTION (code needed) ends the run.
+ * → {ok, changed, horsTraduction?} | {ok:false, why}
+ */
+function checkTraduction(ctx, step, before, after) {
+  const changed = changedFiles(before, after).filter(f => !isLocalOnly(f));
+  const fail = (why) => ({ ok: false, why, changed });
+  const art = readArtefact(ctx, step.artefact);
+  if (art == null || art.trim().length < 20) return fail(`artefact ${step.artefact} absent ou vide`);
+  const out = Trad.outOfScope(art);
+  if (out) return { ok: true, changed, horsTraduction: out };
+  const tcfg = Trad.translationConfig(ctx.cfg);
+  const forbidden = Trad.forbiddenFiles(changed, ctx.cfg, tcfg);
+  if (forbidden.length) return fail(`le pipeline Traduction ne modifie que le contenu : fichier(s) de code, de test ou hors du contenu déclaré modifié(s) — ${forbidden.slice(0, 6).join(', ')}. Annulé ; refais le travail sans les toucher, ou écris « ${Trad.OUT_OF_SCOPE_MARK}: <pourquoi> » si le code doit changer.`);
+  const miss = missingSections(art, step.checks.sections || []);
+  if (miss.length) return fail(`${step.artefact} : sections manquantes « ${miss.map(s => `## ${s}`).join(' », « ')} »`);
+  const main = readArtefact(ctx, Trad.TRAD_ARTEFACT) || art;
+  const target = Trad.parseTarget(main, tcfg);
+  if (!target.ok) return fail(target.why);
+  if (tcfg.target.exists && !fs.existsSync(path.join(ctx.cwd, Trad.fillCommand(tcfg.target.exists, target.value)))) {
+    return fail(`cible « ${target.value} » : ${Trad.fillCommand(tcfg.target.exists, target.value)} n’existe pas dans le projet`);
+  }
+  if (step.checks.traduction === 'travail' && !changed.length) return fail('aucun fichier du projet n’a changé : le travail de traduction doit être fait dans les fichiers de contenu (l’artefact ne suffit pas)');
+  if (step.checks.traduction === 'travail' && changed.length && !Trad.changelogOf(art)) return fail('section « ## CHANGELOG » attendue (### Changed…, sans la ligne de version) — le programme écrit la version et fait le commit');
+  const glossary = Trad.parseGlossary(main);
+  const blob = (h) => { if (!h) return null; const r = spawnSync('git', ['-C', ctx.cwd, 'cat-file', 'blob', h], { windowsHide: true, maxBuffer: 256 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
+  const problems = [];
+  for (const f of changed.filter(Trad.isTextFile)) {
+    const p = path.join(ctx.cwd, f);
+    if (!fs.existsSync(p)) continue;
+    let now;
+    try { now = fs.readFileSync(p); } catch { continue; }
+    for (const x of Trad.newFileProblems(f, blob(before.get(f)), now, glossary)) problems.push(`${f} : ${x}`);
+  }
+  if (problems.length) return fail(`contrôles du texte par le code : ${problems.slice(0, 8).join(' ; ')}${problems.length > 8 ? ` (et ${problems.length - 8} de plus)` : ''}`);
+  const chk = runTranslationCommands(ctx, tcfg.checks, target.value, 'contrôle du projet');
+  if (!chk.ok) return fail(chk.why);
+  return { ok: true, changed, target: target.value, glossary: glossary.length };
+}
+
 /** Critères génériques d'une étape du catalogue. */
 function checkCatalogCriteria(ctx, step, before, after) {
   ctx.lastCheck = null;
   ctx.docResult = null;
   if (step.checks?.exploitation) return checkExploitation(ctx, step, before, after);
+  if (step.checks?.traduction) return checkTraduction(ctx, step, before, after);
   const { cwd } = ctx;
   const c = step.checks || {};
   const changed = changedFiles(before, after);
@@ -3697,6 +3828,10 @@ export async function runPipeline(o) {
   if (!state && pipeline === Interface.INTERFACE_PIPELINE && !startTuning.interface) {
     return refuse(64, 'le pipeline « Interface » est coupé pour ce projet (interrupteur « interface » : node scripts/pipeline-enforce.mjs tuning interface on [<projet>])');
   }
+  // The Traduction pipeline likewise (0.193.0, switch `traduction`).
+  if (!state && pipeline === Trad.TRAD_PIPELINE && !startTuning.traduction) {
+    return refuse(64, 'le pipeline « Traduction » est coupé pour ce projet (interrupteur « traduction » : node scripts/pipeline-enforce.mjs tuning traduction on [<projet>])');
+  }
   if (state && o.noEscalate) state.noEscalate = true;
   if (!state) {
     state = {
@@ -3952,7 +4087,8 @@ export async function runPipeline(o) {
   if (pipeline === 'discussion' && stepDefs.repondre?.checks?.researchMark) stepDefs.rechercher = DISCUSSION_RESEARCH;
   // Design (0.146.0): « Corriger » enters the plan only through a critique's loop.
   // Interface (0.180.0): « Réaliser », « Décider » and « Corriger » likewise enter the plan through the code.
-  if (pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE) for (const s of catalogSteps(pipeline)) stepDefs[s.id] ||= s;
+  // Traduction (0.193.0): « Corriger » likewise (the review's loop, or a failed delivery check).
+  if (pipeline === Design.DESIGN_PIPELINE || pipeline === Interface.INTERFACE_PIPELINE || pipeline === Trad.TRAD_PIPELINE) for (const s of catalogSteps(pipeline)) stepDefs[s.id] ||= s;
   const catalog = catalogOf(pipeline);
   // Variante d'étape (média, 0.55.0) : sa case passe en tête de la chaîne, et le
   // type de fichier attendu peut en dépendre. Depuis 0.66.0 elle est choisie par
@@ -5446,6 +5582,13 @@ export async function runPipeline(o) {
     }
     // Exploitation (0.141.0): handed over to the Development, or paused for the user's authorization.
     if (last.crit?.bascule) return basculeToDev(step, last);
+    // Traduction (0.193.0): the request needs code — nothing of this run is kept, the split is said.
+    if (last.crit?.horsTraduction) {
+      const undone = (last.crit.changed || []).length;
+      if (undone && last.before && last.after) restoreFiles(cwd, last.before, last.after, null);
+      writeEvent({ type: 'system', subtype: 'pipeline_traduction_out_of_scope', pipeline: { run, step: step.id }, why: last.crit.horsTraduction, undone, text: `↪ hors traduction : ${last.crit.horsTraduction}` });
+      return finish({ code: 0, result: `${Trad.outOfScopeResult(projectName, last.crit.horsTraduction, undone)}${step.id !== 'traduire' ? '\n- le travail des étapes précédentes de cette exécution reste dans le projet, non commité.' : ''}` });
+    }
     // Files of THIS run only: the delivery must not carry another run's work left in the same copy.
     if (step.checks?.exploitation && last.crit?.changed) { state.exploitChanged = last.crit.changed; saveState(); }
     if (last.crit?.authorize?.length) {
@@ -5528,7 +5671,10 @@ export async function runPipeline(o) {
       const designLoop = step.loop.budget === 'design';
       const max = state.budgets?.review || (designLoop ? ctx.designMax || Design.ROUNDS.default : limits.reviewRounds);
       state.lastDefects = { ...(state.lastDefects || {}), global: left.map(x => (typeof x === 'string' ? x : x.issue || JSON.stringify(x))) };
-      if (!designLoop) await reportDefects(step, left, 'restant');
+      // Traduction (0.193.0): the review's list is the next correction round's work, like the Design's.
+      const tradLoop = step.loop.budget === 'traduction';
+      if (!designLoop && !tradLoop) await reportDefects(step, left, 'restant');
+      if (tradLoop) fs.writeFileSync(path.join(artDir, Trad.TODO_FILE), `${JSON.stringify({ source: 'relecture', round: (state.reviewRounds || 0) + 1, points: left }, null, 2)}\n`);
       if ((state.acceptReview || []).includes('global')) {
         // « accepter » after the pause: the user takes the remaining points as they are.
         acceptDefects('global', step);

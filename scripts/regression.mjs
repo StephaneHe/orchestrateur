@@ -2079,7 +2079,7 @@ async function apiChecks(sb) {
     const r = await post('/api/project/omega/park', { parked: true });
     assert(r.status === 404, `route /park encore servie (HTTP ${r.status})`);
   });
-  await check(S, 'model-routing', 'Models par tâche : 20 pipelines (boucles, retours, renvois, étapes faites par le programme), une case par étape et variante, migration de l\'ancien format, capacités média, outils locaux, choix validé, enregistré hors config.json, relu, historisé', async () => {
+  await check(S, 'model-routing', 'Models par tâche : 21 pipelines (boucles, retours, renvois, étapes faites par le programme), une case par étape et variante, migration de l\'ancien format, capacités média, outils locaux, choix validé, enregistré hors config.json, relu, historisé', async () => {
     const routingPath = path.join(sb.root, 'model-routing.json');
     // Ancien format (0.39.0) posé avant la première lecture : il doit être migré.
     fs.writeFileSync(routingPath, JSON.stringify({ version: 1, assignments: {
@@ -2096,7 +2096,8 @@ async function apiChecks(sb) {
     // knowledge graph phase 1 (0.131.0) adds « kg » after them; the Exploitation lane (0.141.0) comes before « kg ».
     // The Design pipeline (0.146.0) comes after Exploitation, before « kg ».
     // The Interface pipeline (0.180.0) comes after the generics, before Exploitation.
-    assert(ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio', `pipelines : ${ids}`);
+    // The Traduction pipeline (0.193.0) comes after Design, before « kg ».
+    assert(ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,traduction,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio', `pipelines : ${ids}`);
     const steps = (p) => p.flow.flatMap(n => (n.kind === 'loop' ? n.steps : [n]));
     for (const p of v.pipelines) {
       assert(p.purpose && p.when, `${p.id} : bandeau incomplet`);

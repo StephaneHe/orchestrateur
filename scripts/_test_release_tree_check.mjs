@@ -223,7 +223,9 @@ section('5. Arbre final rouge : livraison refusée, aucun commit, travail gardé
 section('6. Câblage du moteur (livraison par le model comprise)');
 {
   const engine = read(ROOT, 'scripts', 'pipeline-engine.mjs');
-  ok((engine.match(/treeCheck: finalTreeCheck\(ctx\)/g) || []).length === 2, 'Livrer par le programme et Exploitation passent le contrôle de l’arbre final');
+  const deliveries = engine.split('\n').filter(l => /deliverRelease\(/.test(l) && !/^\s*(import|\/\/)/.test(l));
+  ok((engine.match(/treeCheck: finalTreeCheck\(ctx\)/g) || []).length === 3, 'Livrer par le programme, Exploitation et Traduction (0.193.0) passent le contrôle de l’arbre final');
+  ok(deliveries.length === 3 && engine.split(/deliverRelease\(/).slice(1).every(s => /treeCheck: finalTreeCheck\(ctx\)/.test(s.slice(0, 600))), 'chaque livraison par le programme du moteur passe ce contrôle', deliveries);
   ok(/missingVersionLink\(txt, version\)/.test(engine), 'critère de Livrer : un model qui oublie la ligne est refusé');
   ok(/changelogLinkHint\(ctx\)/.test(engine), 'consigne de Livrer : la ligne est demandée au model');
 }

@@ -919,7 +919,8 @@
         "scripts/pipeline-speed.mjs",
         "scripts/pipeline-speed-bench.mjs",
         "tests/speed-bench-cases.json",
-        "scripts/suite-lock.mjs"
+        "scripts/suite-lock.mjs",
+        "scripts/translation.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -990,7 +991,8 @@
         "_test_pipeline_corpus.mjs",
         "_test_pipeline_speed.mjs",
         "_test_suite_lock.mjs",
-        "_test_suite_lock_pid_reuse.mjs"
+        "_test_suite_lock_pid_reuse.mjs",
+        "_test_traduction.mjs"
       ],
       "uses": [
         {
@@ -1077,7 +1079,8 @@
             "_test_tool_steps.mjs",
             "_test_typed_operations.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_traduction.mjs"
           ]
         },
         {
@@ -1151,7 +1154,8 @@
             "_test_suite_cache.mjs",
             "_test_tests_per_item.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_traduction.mjs"
           ]
         },
         {
@@ -1224,7 +1228,8 @@
             "_test_suite_cache.mjs",
             "_test_tests_per_item.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_traduction.mjs"
           ]
         },
         {
@@ -1295,7 +1300,8 @@
             "_test_tests_per_item.mjs",
             "_test_tool_steps.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_traduction.mjs"
           ]
         },
         {
@@ -1318,7 +1324,8 @@
             "_test_run_callback.mjs",
             "_test_smart_pause.mjs",
             "_test_typed_operations.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_traduction.mjs"
           ]
         }
       ],

@@ -11,6 +11,25 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.193.0] - 2026-11-23
+
+User request (2026-11-22): « Il faut absoluement et urgement faire un pipeline adapté à une traduction de texte. Ce n'est pas possible de perdre autant de temps. Fais le au plus vite ». Reworking the text of a 2 500-word tale (source in modernised spelling, aligned translation, lexicon, double review, EPUB and PDF rebuilt) had gone through the complete Development in TDD: 9 items, each Red → Green → Refactor → Review with 3 to 7 min of book rebuilds, more than 2 h for one book.
+
+### Added
+
+- (server) Pipeline « Traduction » (`scripts/translation.mjs`, catalogue, tab « Traduction » of the Models page with three cases: `traduction.traduire`, `traduction.relire`, `traduction.corriger`): CONTENT work, no TDD cycle. One model turn does all the work (establish or correct the source text, translate, align, glossary or lexicon, notes); the CODE checks it: only content files changed (never a code, test or script file; `contentGlobs` when declared), every changed text file intact (valid UTF-8, no U+FFFD, no double-encoded accents such as « Ã© », valid JSON / JSONL), no aligned pair with one side empty, the glossary the turn declares (« ## Glossaire », « source → cible ») applied to every changed pair, the target (« ## Cible ») valid and existing, the project's declared fast checks green (a JSON `failures` field read when the command always exits 0). Problems already there before the turn are never blamed on it. A refused attempt is undone and redone.
+- (server) An independent review (separate session, its own case) lists only what must still change; the list is the work of ONE correction round, bounded by the review budget (2 by default), then a process pause (decided by the chef when `chefPauses` is on). Review points are work, not defects reported to the chef at each round.
+- (server) Delivery by the program (`traduction-livrer`): rebuild the declared deliverables (`traduction.build`), the project's checks again, the delivery tests ONCE (`traduction.deliveryTests`, else the project's test command), then a patch version, the turn's CHANGELOG text and one commit (hooks run, never a push). A failed build or check is the work of one more correction round within the same budget.
+- (server) `HORS_TRADUCTION: <why>` from the model (code needed): the run ends, its changes undone, with how to split the work (code by the Development, content by /traduction).
+- (server) Project declaration `.orchestrateur/pipeline.json` → `traduction {target {pattern, exists}, checks, build, deliveryTests, contentGlobs, env}`, `{cible}` replaced by the validated target; without it, sensible defaults (any non-code file, no project checks, the project's test command once).
+- (server) Switch `traduction` (`pipeline-enforce.mjs tuning traduction on [<projet>]`, off by default, frozen in run.json): offered to the classifier with a rule of MEANING (content work on texts and their translation → traduction, never dev nor redaction; changing the code that builds them → dev), prefixes `/traduction`, `/traduire`, `--pipeline traduction`; in service on every project in service, like Exploitation. Off = exactly as before (`/traduction` still means Rédaction, `--pipeline traduction` refused 64).
+- (tests) `scripts/_test_traduction.mjs`: pure checks, Models page, switch and classification, a tale-like run (a refused attempt, one review, one correction, delivery), a failed build → one correction round, a code file refused and HORS_TRADUCTION, the correction budget exhausted → pause. Fake claude: `FAKE_PIPE_JSON[step].rounds` (the n-th call plays the n-th spec).
+
+### Fixed
+
+- (dashboard) Queue of a musician (pane): a live repaint (snapshot, event) rewrote the rows and the row that had the keyboard focus lost it, so Enter or Space did nothing (seen as the `queue-item-detail` browser check failing under load). The focus now goes back to the same entry after each repaint; the check forces a repaint before Enter. The browser check `attach` now waits for the server to accept its send (the strip and the bubble are optimistic): under load its upload finished during `send-failed-keeps-all`, whose 503 then restored the other check's attachment and pipeline.
+- (tests) Models page on mobile (`models-mobile`, `models-reco-mobile`) accept the 21 pipeline tabs; `_test_prompt_suggestions.mjs` names the 3 `traduction.*` cases (no suggestion yet, 34 cases without one); `_test_release_tree_check.mjs` requires the final-tree check on every program delivery of the engine (Livrer, Exploitation, Traduction).
+
 ## [0.192.2] - 2026-11-22
 
 Incident (2026-11-22): during Claude's weekly limit (« You've hit your weekly limit · resets 8pm (Asia/Jerusalem) · out of usage credits »), three pipeline runs set their items aside « refusé par les vérifications automatiques » or paused on a step « refusée 2 fois », then asked process questions; the last one reached the user as « Cause non établie par le code : You've hit your weekly limit… ». User's answer: « tu ne me donnes pas les infos suivantes pour te répondre. soit tu corriges le processus et tu me donnes à partir de maintenant plus d'info, soit tu y réponds seul ».
@@ -9273,6 +9292,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.193.0]: ./
 [0.192.2]: ./
 [0.192.1]: ./
 [0.192.0]: ./

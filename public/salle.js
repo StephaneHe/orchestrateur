@@ -1226,12 +1226,15 @@
           <button class="dq-rm" data-queue-rm="${esc(e.id)}">Retirer</button>
         </div>`;
     }).join("");
+    // A live repaint must not steal the keyboard focus from a row: it goes back to the same entry.
+    const focused = box.contains(document.activeElement) && document.activeElement.matches(".dq-item") ? document.activeElement.dataset.queueOpen : null;
     box.innerHTML =
       `<div class="dq-title">⏸ En file derrière son tour (${list.length})</div>` +
       heldBannerHtml(snapRow(diveQueue.name)) +
       (diveQueue.error ? `<div class="dq-err">file illisible : ${esc(diveQueue.error)}</div>` : "") +
       (diveQueue.orderMsg ? `<div class="dq-order-msg${diveQueue.orderBad ? " is-error" : ""}" role="status">${esc(diveQueue.orderMsg)}</div>` : "") +
       rows;
+    if (focused) box.querySelector(`.dq-item[data-queue-open="${CSS.escape(focused)}"]`)?.focus();
     if (queueDetail.id) paintQueueDetail();
   }
 

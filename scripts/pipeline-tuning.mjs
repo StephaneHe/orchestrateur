@@ -39,6 +39,8 @@ export const TUNING_LEVERS = {
   // 0.146.0 (design.mjs), « ok » to a dedicated pipeline after « l'ui de [projet] est vraiment moche ».
   design: 'pipeline « Design » : captures réelles des écrans (mobile et bureau), critique par un model qui voit les images, corrections de l’affichage en boucle bornée, second avis indépendant, tests du projet verts (proposé au classement, préfixe /design, --pipeline design)',
   // 0.180.0 (interface.mjs), « ok go » of 2026-11-14: a pipeline written once, used alone and by the Development.
+  // 0.193.0 (translation.mjs), « Il faut absoluement et urgement faire un pipeline adapté à une traduction de texte ».
+  traduction: 'pipeline « Traduction » : travail de contenu (texte source, traduction, alignement, glossaire) en un tour de model sans TDD, contrôlé par le code (contenu seulement, intégrité du texte, alignement complet, glossaire, contrôles du projet), relecture indépendante, corrections bornées, puis régénération, tests une seule fois et commit par le programme (proposé au classement, préfixe /traduction, --pipeline traduction)',
   interface: 'pipeline « Interface » : captures avant, maquette de tous les écrans validée par l’utilisateur (ou, à l’échéance de la règle de réponse automatique, par le model, décision tracée), réalisation par parcours, revue visuelle sur captures avant de livrer ; seul (préfixe /interface, --pipeline interface) et dans le Développement quand une fonctionnalité touche l’interface (--interface, classement)',
   // 0.143.0, « vitesse » phase (pipeline-speed.mjs), user's « ok » of 2026-10-23.
   limits: 'limites d’une exécution réglables à chaud (tests par exécution, durée de travail ; défaut 25 tests, 150 min ; pipeline-enforce.mjs tuning-values)',

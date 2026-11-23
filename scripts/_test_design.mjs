@@ -94,7 +94,7 @@ ok(D.familyOf('claude-opus-5-5') === 'anthropic' && D.familyOf('gpt-6-astra') ==
 
 section('2. Page Models, plan, interrupteur, classement, préfixe');
 const pdef = PIPELINES.find(p => p.id === 'design');
-ok(pdef && PIPELINES.map(p => p.id).slice(-3).join() === 'exploitation,design,kg', 'page Models : onglet Design, après Exploitation');
+ok(pdef && PIPELINES.map(p => p.id).join().includes('exploitation,design,'), 'page Models : onglet Design, après Exploitation');
 const dslots = slotsOf().filter(s => s.pipeline === 'design');
 ok(['design.critiquer', 'design.corriger', 'design.second-avis'].every(id => dslots.some(s => s.id === id && s.need.llm === 'vision')), 'cases design.critiquer, design.corriger, design.second-avis : vision exigée', dslots);
 ok(!dslots.some(s => /capturer|verifier/.test(s.id)) && JUDGE_STEPS.has('design.critiquer') && JUDGE_STEPS.has('design.second-avis'), 'capturer et vérifier : par le programme (sans case) ; critique et second avis : jugement');

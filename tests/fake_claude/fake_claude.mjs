@@ -782,6 +782,15 @@ function catalogStep(text, step, artefact, bad, w, once) {
   // (FAKE_PIPE_JSON[step].artefact, else a short report) — action steps of the generics.
   let spec0 = {};
   try { spec0 = JSON.parse(process.env.FAKE_PIPE_JSON || '{}')[step] || {}; } catch { /* ignored */ }
+  // Traduction (0.193.0): FAKE_PIPE_JSON[step].rounds = [spec, spec…] — the n-th call
+  // of this step plays the n-th spec (the last one repeats): a refused attempt then a
+  // good one, a review with corrections then an empty one.
+  if (Array.isArray(spec0.rounds)) {
+    const f = path.join(path.dirname(artefact), `.fake-rounds-${step}.count`);
+    let c = 0; try { c = Number(fs.readFileSync(f, 'utf8')) || 0; } catch { /* first call */ }
+    fs.writeFileSync(f, String(c + 1));
+    spec0 = spec0.rounds[Math.min(c, spec0.rounds.length - 1)] || {};
+  }
   const designKind = (/^DESIGN=(\S+)/m.exec(text) || [])[1];
   if (designKind) return designStep(text, designKind, step, artefact, w);
   const interfaceKind = (/^INTERFACE=(\S+)/m.exec(text) || [])[1];
@@ -829,7 +838,7 @@ function catalogStep(text, step, artefact, bad, w, once) {
     const enums = Object.fromEntries(line('ATTENDU_ENUM').split(';').filter(Boolean).map(p => { const [k, v] = p.split(':'); return [k, v.split('|')]; }));
     for (const k of jsonKeys) j[k] = enums[k] ? enums[k][0] : k === 'final' ? 'Texte final relu : tout est clair.' : k === 'raison' ? 'raison simulée' : k === 'sens' ? 'sens global simulé' : [];
     // FAKE_PIPE_JSON='{"<step>": {…}}' : réponse imposée pour une étape (Routage).
-    try { Object.assign(j, JSON.parse(process.env.FAKE_PIPE_JSON || '{}')[step] || {}); } catch { /* ignoré */ }
+    Object.assign(j, spec0);
     if (jsonKeys.includes('remaining') && Number(process.env.FAKE_PIPE_REMAINING || 0) > 0) {
       const f = path.join(path.dirname(artefact), '.fake-remaining.count');
       let c = 0; try { c = Number(fs.readFileSync(f, 'utf8')) || 0; } catch {}

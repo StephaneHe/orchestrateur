@@ -635,6 +635,33 @@ export const PIPELINES = [
     ],
   },
 
+  // ── 18 b. Traduction (0.193.0, interrupteur `traduction`) ────────────────
+  // User request (2026-11-22): « Il faut absoluement et urgement faire un pipeline
+  // adapté à une traduction de texte ». Content work, no TDD; the code checks.
+  {
+    id: 'traduction', label: 'Traduction', icon: '🌐',
+    purpose: 'Le travail de CONTENU d’un texte et de sa traduction, sans TDD : un tour fait tout le travail, le programme le contrôle (contenu seulement, texte intègre, alignement complet, glossaire, contrôles du projet), une relecture indépendante, des corrections en nombre borné, puis le programme régénère les livrables, lance les tests une seule fois et commite.',
+    when: 'Établir ou corriger un texte source (orthographe, accents), traduire, aligner phrase à phrase, tenir un glossaire ou un lexique, relire une traduction, régénérer les livres (EPUB, PDF) construits sur ces textes. Changer le code qui les construit ou les vérifie : Développement.',
+    advice: ['Conseil : la relecture par une autre famille de model que la traduction (Claude ↔ GPT) — elle ne voit pas les mêmes fautes.'],
+    flow: [
+      { id: 'traduire', n: '1', title: 'Traduire, aligner, tenir le glossaire', what: 'Un seul tour fait tout le travail de contenu demandé : texte source, traduction, alignement, glossaire ou lexique, notes. Le programme vérifie ensuite : seuls des fichiers de contenu ont changé (jamais le code ni les tests) ; texte en UTF-8 sans caractère de remplacement ni accent abîmé, JSON valide ; aucune paire alignée avec un côté vide ; le glossaire déclaré est appliqué ; les contrôles déclarés par le projet passent. Un essai refusé est annulé puis refait. Si du code doit changer, le tour le dit (HORS_TRADUCTION) et le travail se découpe.',
+        example: '« Cendrillon : refaire la source en orthographe modernisée, traduction alignée, lexique » → un tour, puis contrôles du texte et validate-source du projet.',
+        advice: 'Conseil : un model fort en langues et en longs textes (ex. claude-opus-5-5).' },
+      { kind: 'loop', id: 'boucle-relecture', n: '2', title: 'Relecture indépendante → corriger, en nombre borné',
+        what: 'Une autre session relit tout le travail contre la demande et liste ce qui doit encore changer ; tant que la liste n’est pas vide, une correction puis une nouvelle relecture, au plus 2 tours, puis une pause tranchée par le chef. Un échec des contrôles de la livraison relance aussi une correction (même limite).',
+        back: { from: 'corriger', to: 'relire', label: 'relire de nouveau tant que la relecture liste des corrections' },
+        steps: [
+          { id: 'relire', n: '2a', title: 'Relecture indépendante', what: 'Lecture seule : source conforme à la demande, traduction juste et naturelle pour le public visé, alignement fidèle, glossaire et lexique cohérents. Seulement ce qui doit encore changer, point par point.',
+            example: '« segment 12 : “si tu estois venue” → “si tu étais venue” (orthographe modernisée demandée) ».',
+            advice: 'Conseil : une autre famille de model que l’étape 1 (ex. gpt-6-astra).' },
+          { id: 'corriger', n: '2b', title: 'Corriger', what: 'Applique chaque point de la relecture (ou de l’échec des contrôles de la livraison), avec les mêmes contrôles par le programme que l’étape 1. Vide : le model de l’étape 1.',
+            example: 'Trois segments corrigés, le glossaire complété ; validate-source vert.' },
+        ] },
+      { id: 'livrer', n: '3', title: 'Régénérer, vérifier et livrer (par le programme)', code: true, what: 'Le programme régénère les livrables déclarés (traduction.build), relance les contrôles du projet, puis les tests de la livraison UNE seule fois (traduction.deliveryTests, sinon la commande de test du projet) ; tout est vert : version patch, CHANGELOG (texte du tour) et un commit, jamais de push.',
+        example: 'build-all du livre, validate-source, tests de contenu en 15 s → 2.13.0 → 2.13.1, un commit.' },
+    ],
+  },
+
   // ── 19. Mémoire (graphe de connaissances, phase 1, 0.131.0) ───────────────
   // Not a pipeline a request is routed to (excluded from classification like
   // the Routage): the two model cases of the knowledge index (KG-SYNTHESE §3.4).

@@ -4173,6 +4173,38 @@ relecture qui ne voit pas le rendu).
   suffit) ; les choix de la pause y sont des boutons, comme toute pause.
 - Recette : `_test_interface.mjs`.
 
+## Pipeline « Traduction » : contenu sans TDD, contrôlé par le code (0.193.0)
+
+Demande utilisateur (2026-11-22) : « Il faut absoluement et urgement faire un pipeline adapté à une
+traduction de texte. Ce n'est pas possible de perdre autant de temps. Fais le au plus vite » (un conte de
+2 500 mots repris en Développement complet : 9 items TDD, plus de 2 h).
+
+- Pipeline `traduction` (`scripts/translation.mjs`, catalogue, onglet « Traduction » de la page Models) :
+  Traduire (case `traduction.traduire`, UN tour fait tout le travail de contenu) → Relire (case
+  `traduction.relire`, autre session, lecture seule, `corrections` = ce qui doit encore changer) → tant
+  que la liste n'est pas vide : Corriger (`traduction.corriger`, vide = model de Traduire) → Relire, au
+  plus le budget de relecture (2), puis pause de processus → Livrer (programme). « Corriger » n'entre au
+  plan que par la boucle ou par un échec de la livraison (`a-corriger.json` = liste de travail ; jamais
+  un `pipeline_defect` par tour).
+- **Critères par le code** (`checkTraduction`) : contenu seulement (`forbiddenFiles` : code, tests,
+  scripts ; `contentGlobs` si déclarés), texte intègre (UTF-8, pas de U+FFFD, pas d'accent doublement
+  encodé, JSON / JSONL valides), aucune paire alignée à moitié vide (`[src, cible]` ou
+  `{source, target}`), glossaire déclaré par le tour (« ## Glossaire », « source → cible|alt ») appliqué,
+  cible (« ## Cible ») valide et existante, contrôles déclarés du projet verts (champ JSON `failures` lu).
+  Seuls les problèmes AJOUTÉS par le tour comptent. `HORS_TRADUCTION: …` (code nécessaire) : exécution
+  close, changements annulés, découpage dit.
+- **Livrer** (`traduction-livrer`) : `build`, contrôles, tests de la livraison UNE fois
+  (`deliveryTests`, sinon `testCommand`), puis `deliverRelease` (patch, CHANGELOG du tour, un commit,
+  jamais de push) ; échec = un tour de correction dans le même budget.
+- Déclaration : `.orchestrateur/pipeline.json` → `traduction {target {pattern, exists}, checks, build,
+  deliveryTests, contentGlobs, env}`, `{cible}` remplacé par la cible validée.
+- **Interrupteur** `traduction` (`pipeline-tuning.mjs`, coupé par défaut, figé dans `run.json.tuning`) :
+  classement par le sens (`TRADUCTION_RULE`), préfixes `/traduction`, `/traduire`, `--pipeline
+  traduction` ; en service sur tout projet en service (`pipelineServed`). Coupé = 0.192.x exact
+  (`/traduction` = Rédaction). Mise en service par le chef : `node scripts/pipeline-enforce.mjs tuning
+  traduction on [<projet>]`, relu à chaque dispatch, sans redémarrage.
+- Faux claude : `FAKE_PIPE_JSON[étape].rounds`. Recette : `_test_traduction.mjs`.
+
 ## Leviers « vitesse » du Développement complet (0.143.0)
 
 Accord de l'utilisateur (2026-10-23) : « ok », sur la proposition du chef
