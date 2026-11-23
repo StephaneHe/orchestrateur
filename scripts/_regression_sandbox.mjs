@@ -365,7 +365,10 @@ export function serverEnv(root, port) {
   return env;
 }
 
-export async function waitUp(port, timeoutMs = 45_000) {
+// 120 s (2026-11-22): the test server boots in ~20 s on an idle machine (synchronous
+// debug-log appends are slow on this disk); under the load of the suites 45 s was
+// exceeded with nothing wrong (KO « l'instance de test ne répond pas », empty server.out).
+export async function waitUp(port, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {

@@ -135,7 +135,10 @@ export function sweepRetries({ root, logsDir = path.join(root, 'logs'), now = Da
       if (!ids.has(r.run)) return r;
       const tries = (r.tries || 0) + 1;
       const next = r.cause === 'auth' ? null : RETRY_MIN[Math.min(tries, RETRY_MIN.length) - 1];
-      return { ...r, tries, relaunchedAt: new Date(now).toISOString(), retryAt: tries <= RETRY_MIN.length && next ? new Date(now + next * 60_000).toISOString() : null,
+      // A usage limit always comes back by itself: retried every 30 min with no end
+      // (never a question; 2026-11-22). Other causes stop after RETRY_MIN.
+      const keep = r.cause === 'limit' || tries <= RETRY_MIN.length;
+      return { ...r, tries, relaunchedAt: new Date(now).toISOString(), retryAt: keep && next ? new Date(now + next * 60_000).toISOString() : null,
         ...(r.cause === 'auth' ? { credentialsMtime: mtimeOf(credentialsFile(env)) } : {}) };
     });
     write(logsDir, runs);
@@ -150,6 +153,23 @@ export function sweepRetries({ root, logsDir = path.join(root, 'logs'), now = Da
     } catch { /* the relaunched turn traces itself */ }
   }
   return { launched, dropped: picked.stale };
+}
+
+/**
+ * The message of a run held on a usage limit (2026-11-22): what happened, when
+ * it resumes, that nothing is asked — never a question, never a menu. Pure.
+ */
+export function limitHoldText({ project, run, step = null, model = null, detail = null, until = null, retryAt = null, progress = null }) {
+  const at = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : d.toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }); };
+  const resume = retryAt ? at(retryAt) : null;
+  const who = !model || /^(?:claude|opus|sonnet|haiku|fable)/i.test(model) ? 'de Claude' : 'du fournisseur';
+  return [
+    `⏸ **${project} — en pause : la limite d’utilisation ${who} est atteinte${model ? ` (${model})` : ''}.** Aucune décision n’est attendue.`, '',
+    `**Ce qui s’est passé** : le fournisseur refuse les appels jusqu’à la réinitialisation de la limite${until ? ` (${at(until)})` : ''}${step ? `, pendant l’étape « ${step} »` : ''}${detail ? ` — « ${String(detail).replace(/\s+/g, ' ').slice(0, 220)} »` : ''}. Ce n’est ni un refus des vérifications ni un échec du travail : aucun essai n’est compté, aucun item n’est mis de côté, et aucun autre model n’est utilisé (règle « model explicite = aucun repli »).`, '',
+    ...(progress ? [`**Où en est le travail** : ${progress}`, ''] : []),
+    `**Reprise** : automatique${resume ? ` le ${resume}` : ''}${until ? ', juste après la réinitialisation' : ', puis toutes les 30 minutes tant que la limite dure'} (ou dès que le quota est rétabli), là où le travail s’est arrêté. Pour reprendre plus tôt : répondez « continuer ».`,
+    `ℹ Détail : node scripts/infra-retry.mjs show ${run}`,
+  ].join('\n');
 }
 
 /** The user-facing message of a held run (template of the synthesis §3.7). */

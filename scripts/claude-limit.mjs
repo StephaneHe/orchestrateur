@@ -46,8 +46,12 @@ export const PROBE_PROMPT = '[LIMIT_PROBE] Reply with the single word OK.';
 /** Phrases that mean "the Claude session/usage budget is exhausted".
  *  Kept narrow on purpose: a false positive routes a healthy turn away. */
 export const LIMIT_PATTERNS = Object.freeze([
-  /you'?ve\s+hit\s+your\s+(?:session|usage)\s+limit/i,
-  /you\s+have\s+hit\s+your\s+(?:session|usage)\s+limit/i,
+  // Any window of the account: session, usage, weekly, « Opus weekly », 5-hour…
+  // (2026-11-22: « You've hit your weekly limit · resets 8pm » was not recognised).
+  /you'?ve\s+hit\s+your\s+(?:[\w-]+\s+){0,2}limit/i,
+  /you\s+have\s+hit\s+your\s+(?:[\w-]+\s+){0,2}limit/i,
+  /out\s+of\s+usage\s+credits/i,
+  /\busage_limit_reached\b/i,
   /(?:session|usage)\s+limit\s+reached/i,
   /\d+\s*-?\s*hour\s+limit\s+reached/i,
   /claude\s+(?:ai\s+)?usage\s+limit\s+reached/i,
@@ -62,6 +66,39 @@ export function detectClaudeLimit(text) {
   if (typeof text !== 'string' || !text) return false;
   if (LIMIT_NEGATIVE_PATTERN.test(text)) return false;
   return LIMIT_PATTERNS.some(re => re.test(text));
+}
+
+/** A structured reset beyond this is not trusted (a weekly window is at most 7 days away). */
+export const STRUCTURED_RESET_MAX_MS = 8 * 24 * 60 * 60_000;
+
+/**
+ * The limit stated by the CLI's own STRUCTURED events (2026-11-22), or null:
+ *   - `rate_limit_event` with `rate_limit_info.status: "rejected"` and its
+ *     `resetsAt` (epoch seconds) — the exact reset instant, whatever the window
+ *     (five_hour, seven_day…) and whatever the wording of the message;
+ *   - an error `result` with `api_error: "usage_limit_reached"` (or a 429
+ *     `rate_limit_error`), or an assistant message with `error: "rate_limit"`.
+ * Returns {until: ISO|null, window: string|null, evidence}. Pure.
+ */
+export function limitFromEvents(events, now = Date.now()) {
+  let until = null, window = null, hit = false, evidence = '';
+  for (const e of events || []) {
+    if (!e || typeof e !== 'object') continue;
+    const info = e.type === 'rate_limit_event' ? e.rate_limit_info : null;
+    if (info && info.status === 'rejected') {
+      hit = true;
+      window = info.rateLimitType || window;
+      const ms = Number(info.resetsAt) * 1000;
+      if (Number.isFinite(ms) && ms > now && ms - now <= STRUCTURED_RESET_MAX_MS) until = new Date(ms).toISOString();
+      evidence = evidence || `rate_limit_event rejected (${info.rateLimitType || '?'})`;
+    } else if (e.type === 'result' && e.is_error && (e.api_error === 'usage_limit_reached' || (Number(e.api_error_status) === 429 && e.api_error_type === 'rate_limit_error'))) {
+      hit = true; evidence = String(e.result || e.api_error).slice(0, 300);
+    } else if (e.type === 'assistant' && e.error === 'rate_limit') {
+      hit = true;
+      evidence = evidence || (e.message?.content || []).filter(b => b?.type === 'text').map(b => b.text).join(' ').slice(0, 300);
+    }
+  }
+  return hit ? { until, window, evidence } : null;
 }
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };

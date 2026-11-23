@@ -62,6 +62,9 @@ export function isPhantomResult(ev) {
  */
 export function awaitedWake({ expected, conductor, name, newState, awaitingChef = false, ev = null }) {
   if (!expected || expected !== conductor || name === conductor) return null;
+  // A run held on a usage limit (2026-11-22) asks nothing and resumes by itself:
+  // no wake now, the relaunched run (same callback) reports after the reset.
+  if (ev?.type === 'result' && ev.limit_hold) return null;
   if (newState === 'error') return { outcome: 'failed', awaitingChef: false };
   if (newState === 'unread') return { outcome: awaitingChef ? 'ask_chef' : 'done', awaitingChef: !!awaitingChef, ...(ev?.pipeline_paused ? { pipelinePause: true } : {}) };
   if (newState === 'input' && ev?.type === 'result' && ev.pipeline_paused) return { outcome: 'ask_chef', awaitingChef: true, pipelinePause: true };

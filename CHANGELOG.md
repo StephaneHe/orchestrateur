@@ -11,6 +11,22 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.192.2] - 2026-11-22
+
+Incident (2026-11-22): during Claude's weekly limit (« You've hit your weekly limit · resets 8pm (Asia/Jerusalem) · out of usage credits »), three pipeline runs set their items aside « refusé par les vérifications automatiques » or paused on a step « refusée 2 fois », then asked process questions; the last one reached the user as « Cause non établie par le code : You've hit your weekly limit… ». User's answer: « tu ne me donnes pas les infos suivantes pour te répondre. soit tu corriges le processus et tu me donnes à partir de maintenant plus d'info, soit tu y réponds seul ».
+
+### Fixed
+
+- (server) A usage limit is recognised whatever its wording and window: the CLI's structured signals are read first (`rate_limit_event` with `status: rejected` and its exact `resetsAt`, error result `api_error: usage_limit_reached` / 429 `rate_limit_error`, assistant `error: rate_limit`; `limitFromEvents` of `scripts/claude-limit.mjs`), then the text (« you've hit your … limit » for any window — weekly, session, Opus weekly…, « out of usage credits », and other providers' exhausted quotas). Applies to the fleet limit marker and failover of `dispatch.mjs` (with an explicit model: refused with the reset time, never a fallback) and to the engine's infrastructure check (`infraFailure` of `model-backoff.mjs`, step logs read by `readBranchLog`). Only a failed turn qualifies: a good answer that quotes these words never does.
+- (server) A run hit by a usage limit is never refused nor failed: no attempt counted, no item set aside, no defect. It pauses « infra » (limit hold) with the reset time and asks NOTHING — no `NEEDS_USER_INPUT`, no `NEEDS_CHEF_INPUT`, no notification, the awaiting chef is not woken (`limit_hold` on the result, `awaitedWake`); the run says what happened and when it resumes (`limitHoldText`). It is relaunched by itself after the reset (or as soon as the quota is back); a limit with no known reset time is retried every 30 min with no end (`scripts/infra-retry.mjs`). « continuer » still resumes it earlier.
+- (server) A process question that reaches the user carries what is needed to decide: after the answers and the recommendation, the real cause in plain words (an unknown cause names the step and quotes its last message), then the effect of EACH answer and why the recommended one (`menuQuestion`, `diagnosePause` of `scripts/pause-diagnosis.mjs`). The exact message of the incident is now diagnosed as a usage limit.
+
+- (tests) The isolated test instance is given 120 s to start (was 45 s): it boots in ~20 s on an idle machine (synchronous debug-log appends are slow on this disk), and under the load of the suites the HTTP stage failed with « l’instance de test ne répond pas » and an empty server.out, nothing being wrong (`waitUp` of `scripts/_regression_sandbox.mjs`).
+
+### Added
+
+- (server) `scripts/_test_limit_never_refusal.mjs`: production events replayed (fake claude `FAKE_CLAUDE_INFRA_FILE` cause `weekly`, `skip`), a complete Development run hit in the middle of its items then relaunched after the reset and finished, endless retries of a limit, the question line.
+
 ## [0.192.1] - 2026-11-21
 
 Incident: the full non-regression run during the user's inactivity was red on commit f85a058 (`suite:_test_suite_lock.mjs`, « suiteMax = 2 : deux projets tournent ensemble »).
@@ -9257,6 +9273,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.192.2]: ./
 [0.192.1]: ./
 [0.192.0]: ./
 [0.191.1]: ./

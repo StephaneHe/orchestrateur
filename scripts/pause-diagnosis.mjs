@@ -38,7 +38,7 @@ import { gateOptions as interfaceGateOptions, GATE_LIMIT as INTERFACE_GATE } fro
 // Detection patterns (machine messages)
 // ---------------------------------------------------------------------------
 const AUTH_RE = /Failed to authenticate|OAuth (?:session|token)[^\n]{0,60}(?:expired|invalid|revoked|could not be refreshed)|authentication_error|invalid (?:x-)?api[ -]?key|please run \/login|not logged in/i;
-const LIMIT_RE = /you'?ve hit your (?:session|usage) limit|(?:session|usage) limit reached|\d+-hour limit reached|usage limit|limite de session|limite d.utilisation|rate[ _-]?limit|\b429\b|quota/i;
+const LIMIT_RE = /you'?ve hit your (?:[\w-]+ ){0,2}limit|out of usage credits|usage_limit_reached|(?:session|usage) limit reached|\d+-hour limit reached|usage limit|limite de session|limite d.utilisation|rate[ _-]?limit|\b429\b|quota/i;
 const REFUSAL_RE = /can['’]t help with (?:this|that)|usage policy|\baup\b/i;
 const PERMANENT_MODEL_RE = /not[ _-]?found|invalid[ _-]?model|unknown[ _-]?model|unrecognized[ _-]?model|no such model|model_not_found|does not exist|n['’]existe pas/i;
 const TRANSIENT_RE = /sans result|\b5\d\d\b|overload|unavailable|indisponible|timed? ?out|délai dépassé|ECONN\w*|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network|réseau/i;
@@ -438,7 +438,8 @@ export function diagnosePause(input = {}) {
   // 6. Missing file named by the reason.
   if ((m = ENOENT_RE.exec(why))) { const f = m[1] || m[2] || m[3]; return out('missing_file', `Le fichier \`${f}\` est introuvable.`, { file: f }); }
 
-  return withRepeat(out('unknown', `Cause non établie par le code : ${clean(motif || input.limit || 'aucun motif enregistré', 240)}.`), input);
+  // Plain words (2026-11-22): which step stopped, and the exact last message, quoted.
+  return withRepeat(out('unknown', `Cause non établie automatiquement : l’étape « ${step} » s’est arrêtée sur un message que l’orchestrateur ne sait pas interpréter — « ${clean(motif || input.limit || 'aucun motif enregistré', 240)} ».`), input);
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -825,11 +826,18 @@ export function excludeAnswered(menu, answered = [], { fallback = null } = {}) {
   return { options, recommend, excluded: gone };
 }
 
-/** The question line: answers and recommendation FIRST (the dashboard cuts at 160 characters). */
+/**
+ * The question line: answers and recommendation FIRST, then the real cause, then
+ * what EACH answer does and why the recommended one (2026-11-22, user: « tu ne me
+ * donnes pas les infos suivantes pour te répondre »). The line is read on its own
+ * (card, registry, phone): it must be enough to decide.
+ */
 export function menuQuestion(project, d, menu) {
   const ks = menu.options.map(o => `« ${o.key} »`);
   const list = ks.length > 1 ? `${ks.slice(0, -1).join(', ')} ou ${ks.at(-1)}` : ks[0];
-  return `${project} en pause — répondez ${list} (je recommande « ${menu.recommend.key} ») : ${clean(d.cause, 400)}`;
+  const effects = menu.options.map(o => `« ${o.key} » : ${clean(o.does, 240).replace(/[.;\s]+$/, '')}`).join(' ; ');
+  const why = clean(menu.recommend.why, 240).replace(/[.\s]+$/, '');
+  return `${project} en pause — répondez ${list} (je recommande « ${menu.recommend.key} ») : ${clean(d.cause, 400)} Effet de chaque réponse — ${effects}.${why ? ` Pourquoi « ${menu.recommend.key} » : ${why}.` : ''}`;
 }
 
 /** Markdown block of the pause message (cause, choices, recommendation). */

@@ -263,6 +263,22 @@ async function run() {
   if (process.env.FAKE_CLAUDE_INFRA_FILE && (/^PIPELINE_STEP=/m.test(userText) || process.env.FAKE_CLAUDE_INFRA_ANY === '1')) {
     const f = process.env.FAKE_CLAUDE_INFRA_FILE;
     let spec = null; try { spec = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+    // "skip": n step prompts served normally first (the limit strikes mid-run).
+    if (spec?.left > 0 && spec.skip > 0) { fs.writeFileSync(f, JSON.stringify({ ...spec, skip: spec.skip - 1 })); spec = null; }
+    // "weekly" (2026-11-22): the exact event sequence of the CLI out of its weekly
+    // window — rate_limit_event rejected (resetsAt), synthetic assistant with
+    // error rate_limit, error result api_error usage_limit_reached.
+    if (spec?.left > 0 && spec.cause === 'weekly') {
+      fs.writeFileSync(f, JSON.stringify({ ...spec, left: spec.left - 1 }));
+      const resetsAt = Number(spec.resetsAt) || Math.floor(Date.now() / 1000) + 7200;
+      const text = "You've hit your weekly limit · resets 8pm (Asia/Jerusalem) · out of usage credits";
+      emit({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), tools: ['Read'], model: servedModel });
+      emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'seven_day', overageStatus: 'rejected', overageDisabledReason: 'out_of_credits', isUsingOverage: false }, session_id: sessionId });
+      emit({ type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }] }, error: 'rate_limit', session_id: sessionId });
+      emit({ type: 'result', subtype: 'success', is_error: true, num_turns: 1, duration_ms: 573, duration_api_ms: 0, stop_reason: 'stop_sequence', terminal_reason: 'api_error',
+        api_error_status: 429, api_error_type: 'rate_limit_error', api_error: 'usage_limit_reached', result: text, session_id: sessionId, total_cost_usd: 0 });
+      process.exit(1);
+    }
     if (spec?.left > 0) {
       fs.writeFileSync(f, JSON.stringify({ ...spec, left: spec.left - 1 }));
       emit({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), tools: ['Read'], model: servedModel });

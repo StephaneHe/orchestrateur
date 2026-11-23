@@ -68,7 +68,9 @@ export function readBranchLog(file) {
   const result = [...lines].reverse().find(e => e.type === 'result') || null;
   const refused = lines.find(e => e.type === 'system' && e.subtype === 'fallback_refused') || null;
   const lastText = [...lines].reverse().map(e => (e.type === 'assistant' ? (e.message?.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n') : '')).find(Boolean) || '';
-  return { init, served, result, refused, lastText, events: lines.length };
+  // Structured limit signals of the CLI (read by model-backoff.mjs infraFailure, 2026-11-22).
+  const limitEvents = lines.filter(e => e.type === 'rate_limit_event' || (e.type === 'assistant' && e.error === 'rate_limit'));
+  return { init, served, result, refused, lastText, limitEvents, events: lines.length };
 }
 
 export function branchStatus(exitCode, log) {

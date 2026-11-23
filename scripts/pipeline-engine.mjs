@@ -47,7 +47,7 @@ import { readPending, addPending, releaseReady, launchTask, detectReprise, logOf
 import { stepSessionGroup } from './context-policy.mjs';
 export { readPending };
 import { backoffConfig, isLaunchFailure, dispatchRefusal, infraFailure, tierAfter, delayFor, waitBackoff, runDirOf } from './model-backoff.mjs';
-import { holdForRetry, retryText, CAUSE_TEXT } from './infra-retry.mjs';
+import { holdForRetry, retryText, limitHoldText, CAUSE_TEXT } from './infra-retry.mjs';
 import { runModelTest } from './model-test.mjs';
 import { PIPELINES } from './model-pipelines.mjs';
 import { checkMediaFiles, listedFiles, wordErrorRate } from './media-check.mjs';
@@ -4088,7 +4088,7 @@ export async function runPipeline(o) {
   const elapsed = () => (Number(state.activeMs) || 0) + (Date.now() - sessionStart);
   const totals = { costUsd: 0, apiMs: 0, turns: 0 };
 
-  const finish = async ({ code, result, isError = false, paused = false, question = null, limit = null, notice = null, chef = false }) => {
+  const finish = async ({ code, result, isError = false, paused = false, question = null, limit = null, notice = null, chef = false, hold = false }) => {
     clearInterval(progress);
     // A failed run delivers nothing more: unreviewed provisional commits go back to the work tree.
     if (isError) unfoldBatch(cwd, state);
@@ -4096,6 +4096,9 @@ export async function runPipeline(o) {
     state.endedAt = new Date().toISOString();
     state.activeMs = elapsed();
     if (question) state.question = question;
+    // A limit hold asks nothing: no question left from an earlier pause either.
+    if (hold) delete state.question;
+    state.limitHold = hold ? { at: new Date().toISOString(), until: state.infra?.until || null, retryAt: state.infra?.retryAt || null } : undefined;
     state.pausedLimit = paused ? limit : null;
     // 0.185.3: the HEAD this pause leaves — a resume or a close checks it first.
     state.pausedHead = paused && isGit ? (headOf(cwd) || null) : null;
@@ -4132,7 +4135,7 @@ export async function runPipeline(o) {
     }
     // A process pause (0.133.0) asks the CHEF: the server relays this line to it
     // and its answer back ([CHEF_ANSWER]); the user is not asked.
-    const text = paused ? `${result}\n\n${chef ? 'NEEDS_CHEF_INPUT' : 'NEEDS_USER_INPUT'}: ${question}` : result;
+    const text = paused && !hold ? `${result}\n\n${chef ? 'NEEDS_CHEF_INPUT' : 'NEEDS_USER_INPUT'}: ${question}` : result;
     // Routage : la réponse du chef doit apparaître dans son fil comme un message
     // (le fil lit les messages assistant), même sans reformulation de langue.
     if (paused || (catalogOf(pipeline)?.assistantFinal && !resultLang)) writeEvent({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text }] } });
@@ -4141,12 +4144,13 @@ export async function runPipeline(o) {
     writeEvent({ type: 'result', subtype: isError ? 'error_pipeline' : 'success', is_error: isError,
       num_turns: Math.max(1, totals.turns), duration_ms: elapsed(), duration_api_ms: Math.max(1, totals.apiMs),
       stop_reason: 'end_turn', pipeline: { run, pipeline, status: state.status, ...(limit ? { limit } : {}) },
-      ...(paused ? { pipeline_paused: true } : {}), ...(paused && chef ? { chef_pause: true } : {}), ...(resultLang ? { lang: resultLang } : {}), result: text });
+      ...(paused ? { pipeline_paused: true } : {}), ...(paused && chef ? { chef_pause: true } : {}), ...(hold ? { limit_hold: true } : {}), ...(resultLang ? { lang: resultLang } : {}), result: text });
     try { fs.unlinkSync(pidPath); } catch {}
     // Une pause part au chef avec TOUTE l'explication (ce qui s'est passé, où en
     // est le travail, les choix et la recommandation), pas seulement la question.
     const pausedText = paused ? [notice, result, question].filter(Boolean).join('\n\n') : null;
-    if (callbackTo) {
+    // A limit hold wakes nobody: the relaunched run reports itself after the reset.
+    if (hold) { /* nothing sent */ } else if (callbackTo) {
       await postNotify(root, callbackTo, `[PIPELINE — ${projectName} — ${run}] ${paused ? pausedText : isError ? `✕ ${result.slice(0, 1500)}` : result.slice(0, 8000)}`, paused && chef ? 'pipeline-chef-pause' : paused && limit ? 'pipeline-limit' : 'pipeline');
     } else if (paused && limit) {
       await postNotify(root, 'chef', `[PIPELINE — ${projectName} — ${run}] ${pausedText}`, chef ? 'pipeline-chef-pause' : 'pipeline-limit');
@@ -4409,6 +4413,14 @@ export async function runPipeline(o) {
     state.infra = { cause: infra.cause, step: step.id, slot: info.slot, model: info.model, at: held.at, until: infra.until || null, retryAt: held.retryAt, detail: infra.detail || null };
     const notice = `⏸ En attente de relance — ${projectName} : ${CAUSE_TEXT[infra.cause]} (étape « ${plainStep(step.id)} »)`;
     writeEvent({ type: 'system', subtype: 'pipeline_infra_hold', pipeline: { run, step: step.id, slot: info.slot }, infra: state.infra, text: notice });
+    // A usage limit (2026-11-22, user: « soit tu corriges le processus …, soit tu y
+    // réponds seul »): never a question to the chef nor the user — the run waits for
+    // the reset and the registry relaunches it by itself (limitHoldText).
+    if (infra.cause === 'limit') {
+      saveState();
+      return finish({ code: 2, paused: true, limit: 'infra', hold: true, notice: `⏸ ${projectName} : limite d’utilisation atteinte — reprise automatique`,
+        result: limitHoldText({ project: projectName, run, step: plainStep(step.id), model: info.model, detail: infra.detail, until: infra.until || null, retryAt: held.retryAt, progress: progressText() }) });
+    }
     const kind = INFRA_KIND[infra.cause] || 'provider_transient';
     const detail = plainWhy(infra.detail);
     const proof = kind === 'refusal' ? { kind: 'refusal', text: detail || CAUSE_TEXT.refusal } : null;

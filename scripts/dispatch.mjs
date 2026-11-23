@@ -132,7 +132,7 @@ import { armTurnRefresh } from './test-catalog.mjs';
 import { listSwarms } from './swarm.mjs';
 import { attachedFileNote } from './attach-note.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
-import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit } from './claude-limit.mjs';
+import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFromEvents } from './claude-limit.mjs';
 
 // Scientific database keys (0.187.0): out of this process's env from the start,
 // so no child (model turn, one-shot call, tests) can inherit them; our modules
@@ -3450,6 +3450,14 @@ function runClaude() {
     limitEvidence = text.replace(/\s+/g, ' ').trim().slice(0, 300);
     limitResetAt  = parseResetTime(text);
   }
+  /** The CLI's structured limit signal (rate_limit_event rejected, api_error
+   *  usage_limit_reached): exact reset instant, whatever the wording (2026-11-22). */
+  function noteStructuredLimit(ev) {
+    const l = limitFromEvents([ev]);
+    if (!l) return;
+    if (l.until) limitResetAt = new Date(l.until);
+    if (!limitDetected) { limitDetected = true; limitEvidence = String(l.evidence || 'limite d’utilisation').replace(/\s+/g, ' ').trim().slice(0, 300); }
+  }
 
   const lineQueue = [];
   let drainerScheduled = false;
@@ -3491,6 +3499,7 @@ function runClaude() {
           killTree(child, { now: modelMismatch.where === 'system/init' });
         }
       }
+      if (ev.type === 'rate_limit_event' || ev.type === 'result' || ev.type === 'assistant') noteStructuredLimit(ev);
       if (ev.type === 'result') {
         resultAtMs = Date.now();
         if (ev.is_error || (typeof ev.subtype === 'string' && ev.subtype.startsWith('error'))) {

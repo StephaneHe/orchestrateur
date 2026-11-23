@@ -31,6 +31,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { limitFromEvents } from './claude-limit.mjs';
 
 export const BACKOFF = Object.freeze({ perTier: 2, stepMs: 10_000, maxTiers: 6 });
 export const CONTROL_FILE = 'backoff-control.json';
@@ -72,7 +73,9 @@ export function isLaunchFailure({ code, log }) {
 // Infrastructure failures (Routage v3 phase 0 a, 2026-10-19): not the work's
 // fault, never a step criterion. Patterns taken from production step logs.
 const AUTH_RE = /Failed to authenticate|OAuth (?:session|token)[^\n]{0,60}(?:expired|invalid|revoked|could not be refreshed)|authentication_error|invalid (?:x-)?api[ -]?key|please run \/login|not logged in/i;
-const LIMIT_RE = /you'?ve hit your (?:session|usage) limit|(?:session|usage) limit reached|\d+-hour limit reached|claude (?:ai )?usage limit reached|limite de session/i;
+// Any provider's usage limit or exhausted quota (2026-11-22: « You've hit your
+// weekly limit · resets 8pm · out of usage credits » was taken for a refusal).
+const LIMIT_RE = /you'?ve hit your (?:[\w-]+ ){0,2}limit|you have hit your (?:[\w-]+ ){0,2}limit|(?:session|usage|weekly) limit reached|\d+-hour limit reached|claude (?:ai )?usage limit reached|out of usage credits|usage_limit_reached|insufficient[_ ]quota|exceeded your (?:current )?quota|quota exceeded|insufficient credits|limite de session|limite d.utilisation/i;
 const REFUSAL_RE = /can['’]t help with (?:this|that)[^\n]{0,80}start a new session/i;
 
 /**
@@ -94,9 +97,11 @@ export function infraFailure({ code, log, stderr = '' }) {
   const pick = (re) => { const m = re.exec(text); if (!m) return null; const line = text.slice(text.lastIndexOf('\n', m.index) + 1).split('\n')[0]; return line.trim().slice(0, 300); };
   let d;
   if ((d = pick(AUTH_RE))) return { cause: 'auth', detail: d };
-  const until = ref?.limited_until || res?.limited_until || null;
-  if (until) return { cause: 'limit', until, detail: String(ref?.evidence || ref?.reason || res?.result || '').slice(0, 300) };
+  const structured = limitFromEvents([...(log?.limitEvents || []), res].filter(Boolean));
+  const until = ref?.limited_until || res?.limited_until || structured?.until || null;
+  if (until) return { cause: 'limit', until, detail: String(ref?.evidence || ref?.reason || res?.result || structured?.evidence || '').split('\n')[0].slice(0, 300) };
   if ((d = pick(LIMIT_RE))) return { cause: 'limit', until: null, detail: d };
+  if (structured) return { cause: 'limit', until: null, detail: String(res?.result || structured.evidence || '').split('\n')[0].slice(0, 300) };
   if (res?.stop_reason === 'refusal' || (d = pick(REFUSAL_RE))) return { cause: 'refusal', detail: d || String(res?.result || '').split('\n')[0].slice(0, 300) };
   return null;
 }

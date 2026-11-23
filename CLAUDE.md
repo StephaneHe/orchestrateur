@@ -3168,6 +3168,18 @@ Refonte du Routage, phase 0 a (`docs/ROUTAGE-SYNTHESE.md` §3.7).
   nécessaire pour ce dernier). CLI `list | show <run> | sweep [--dry-run]`.
 - Hors champ : un tour ordinaire (hors pipeline) garde son comportement.
 - Faux claude : `FAKE_CLAUDE_INFRA_FILE`. Recette : `_test_infra_retry.mjs`.
+- **Limite d'usage = attente silencieuse** (0.192.2, incident de la limite
+  hebdomadaire du 2026-11-22, « soit tu corriges le processus et tu me donnes à
+  partir de maintenant plus d'info, soit tu y réponds seul ») : reconnue d'abord
+  par les signaux structurés du CLI (`limitFromEvents` de `claude-limit.mjs` :
+  `rate_limit_event` rejeté et son `resetsAt`, `api_error: usage_limit_reached`),
+  puis par le texte, toute fenêtre et tout fournisseur. Jamais un refus ni un échec
+  d'item : pause `infra` SANS question (`limit_hold` sur le result, aucun
+  `NEEDS_*`, aucune notification, le chef qui attend n'est pas réveillé :
+  `awaitedWake`), message `limitHoldText` (heure de reprise) ; relance après la
+  réinitialisation, ou toutes les 30 min sans fin si l'heure est inconnue.
+  **Une question de pause dit la cause en clair et l'effet de chaque réponse**
+  (`menuQuestion`). Recette : `_test_limit_never_refusal.mjs`.
 
 ## Refonte des pipelines, phase 0 : gains rapides et interrupteurs (0.120.0)
 
