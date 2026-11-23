@@ -15,8 +15,10 @@
 //      holder of logs/server.lock, node processes whose command line names
 //      <root>server.js, the process listening on PORT (7777) — a server that
 //      is still starting does not listen yet and was missed before.
-//   2. taskkill /T /F each one, then CHECK they are dead. One survivor ⇒
-//      exit 2 without launching anything.
+//   2. Stop each one, then CHECK they are dead. One survivor ⇒ exit 2 without
+//      launching anything. 0.199.0: the server ALONE (taskkill /F, no /T) and
+//      its helpers; its turns (dispatch.mjs, spawned detached) keep running and
+//      the new server takes them back (scripts/turn-survival.mjs).
 //   3. Poll until the port is free (TCP TIME_WAIT can hold ~30s).
 //   4. Launch `node <root>server.js` (absolute path: identifiable later)
 //      detached via `cmd start /B` (see launchHidden).
@@ -36,7 +38,7 @@ import './no-window.cjs'; // no console window for child processes
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { instancesOfRoot as rootInstances, readServerLock, stopTrees, pidAlive } from './server-instance.mjs';
+import { instancesOfRoot as rootInstances, readServerLock, stopServers, pidAlive } from './server-instance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -173,7 +175,7 @@ async function main() {
   }
   if (!NO_KILL) {
     if (instances.length) {
-      const { survivors } = await stopTrees(instances.map(i => i.pid), { log, timeoutMs: 30_000 });
+      const { survivors } = await stopServers(instances.map(i => i.pid), { log, timeoutMs: 30_000 });
       if (survivors.length) {
         err(`still alive after taskkill: ${survivors.join(', ')} — NOT launching another server (never two at once)`);
         process.exit(2);

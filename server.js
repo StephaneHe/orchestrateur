@@ -63,6 +63,8 @@ import { detectOverride } from './src/message_router.mjs';
 // Shared fleet state/silence/stall derivation — same module the CLI supervisor
 // (scripts/fleet-status.mjs) uses, so the live desk view (/api/pupitre) can
 // never diverge from `node scripts/fleet-status.mjs`.
+import { readPumpCursor, writePumpCursor, replayStart, processedOffset, effectfulLine, ticketResultInLog, SURVIVAL_CAPABILITY } from './scripts/turn-survival.mjs';
+import { drainSpool, listSpool, NOTIFY_ID_RE } from './scripts/notify-spool.mjs';
 import { scanProject as scanFleetMember, isPhantomResult, awaitedWake, isQuestionResolved, isAcknowledged, isConductorStop, stopInfo, createJournal } from './scripts/fleet-status-core.mjs';
 import { readRuns as readRegressionRuns, progressText as regressionProgressText, reportPath as regressionReportPath } from './scripts/regression-live.mjs';
 import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scripts/lanes.mjs';
@@ -962,8 +964,11 @@ function spawnDirectDispatch(name, prompt, attachmentPaths = [], videoPaths = []
     },
     stdio: ['pipe', 'ignore', 'ignore'],
     windowsHide: true,
-    detached: false,
+    // 0.199.0: detached = outside the job object libuv gives every attached
+    // child (killed when this process exits): the turn outlives a restart.
+    detached: true,
   });
+  child.unref();
   child.on('error', (err) => console.error(`[queue-dispatch] ${name} spawn error: ${err.message}`));
   // Patch 1.4: idempotent lifecycle end logging — both exit and close fire,
   // either order. We don't strictly need the close here (no resources to
@@ -1457,6 +1462,17 @@ function loadPoolFromDisk() {
     if (s && dispatchPidAlive(s.name)) {
       // Le tour a survécu au redémarrage du serveur : on le réadopte tel quel.
       s.ticket = t; s.assignedAt = t.assignedAt || Date.now();
+      continue;
+    }
+    // 0.199.0: the turn outlived the previous server and ENDED while it was
+    // down — its result is in the slot's log. Closed, never launched again.
+    const ended = s ? ticketResultInLog(path.join(LOGS_DIR, `${s.name}.jsonl`), t.id) : null;
+    if (ended) {
+      t.state = ended.is_error ? 'FAILED' : 'DONE';
+      t.endedAt = Date.parse(ended.timestamp || '') || Date.now();
+      if (t.class === 'point') wake.inFlight = false;
+      poolJournalWrite('done_while_down', t, { synthetic: !!ended.synthetic });
+      console.log(`[pool] ticket ${t.id} : tour terminé pendant l'arrêt du serveur — clos (${t.state}), pas relancé`);
       continue;
     }
     poolRequeueLost(t, 'restart');
@@ -2854,7 +2870,9 @@ function restartInfo() {
 app.get('/api/version', (req, res) => {
   // pid (0.130.0): the postcondition of the chef's typed action `restart` is
   // « another process answers » (scripts/typed-operations.mjs).
-  res.json({ ...restartInfo(), pid: process.pid });
+  // 0.199.0: this server spawns its turns detached — a restart keeps them alive
+  // and the next server takes them back, so prod-jump-restart need not wait for idle.
+  res.json({ ...restartInfo(), pid: process.pid, [SURVIVAL_CAPABILITY]: true });
 });
 
 // 0.183.0: version of the APK published on /downloads (read inside the APK,
@@ -5462,27 +5480,9 @@ function fleetEnsureProject(name) {
         // deadlock" suspicion into hard data — we expect at least one
         // attempted ⊄ allowed mismatch per "agent figé" symptom.
         auditToolUse(name, line);
-
-        // v6: NEEDS_CHEF_INPUT auto-relay. Parse the line once for both
-        // directions (musician→chef, chef→musician). Cost amortises since
-        // we already inspect the line for audit; one JSON.parse per line.
-        if (line.length < 1_000_000) {
-          let parsedEv = null;
-          if (line.includes('NEEDS_CHEF_INPUT:') || (name === conductorName() && line.includes('"type":"result"'))) {
-            try { parsedEv = JSON.parse(line); } catch {}
-          }
-          // Un result fantôme porte le texte du tour PRÉCÉDENT : le relayer
-          // renverrait une réponse du chef déjà transmise (sa clé de dédupe
-          // `sid:0` est neuve) ou redemanderait une décision déjà prise.
-          if (parsedEv && !isPhantomResult(parsedEv)) {
-            if (name !== conductorName()) {
-              const q = extractNeedsChefInput(parsedEv);
-              if (q) maybeDispatchChefQuestion(name, q);
-            } else {
-              maybeRelayChefAnswer(parsedEv);
-            }
-          }
-        }
+        // 0.199.0: the NEEDS_CHEF_INPUT relays (both directions) are done by the
+        // background pump, which reads every line exactly once and resumes at its
+        // saved position after a restart (startBackgroundNotifyWatchers).
       }
     }
   };
@@ -5895,6 +5895,8 @@ app.post('/api/projects/:name/sessions/new', express.json({ limit: '2mb' }), (re
     stdio: ['pipe', 'ignore', 'ignore'],
     env,
     shell: false,
+    windowsHide: true,
+    detached: true,     // 0.199.0: the turn outlives a restart of the server
   });
   child.stdin.end(prompt, 'utf8');
   child.unref(); // don't block the server process on the child's lifetime
@@ -6068,13 +6070,17 @@ function autoNotifyConductor(musicianName, opts = {}) {
 // gestionnaire d'erreurs global renvoyait en 500. D'où le « premier envoi
 // échoue, la version courte passe » chez presque tous les musiciens.
 const NOTIFY_MAX_BODY = '512kb';
-app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => {
-  const { project, text, source, about } = req.body ?? {};
-  if (typeof project !== 'string' || !project) return res.status(400).json({ error: 'missing project' });
-  if (typeof text    !== 'string' || !text.trim()) return res.status(400).json({ error: 'missing text' });
+/**
+ * Writes a notification into a project's log (POST /api/notify, and the spool
+ * of messages posted while the server was down, 0.199.0). → { ok } or
+ * { ok: false, status, error }.
+ */
+function deliverNotify({ project, text, source, about, notifyId } = {}) {
+  if (typeof project !== 'string' || !project) return { ok: false, status: 400, error: 'missing project' };
+  if (typeof text    !== 'string' || !text.trim()) return { ok: false, status: 400, error: 'missing text' };
 
   const proj = config.projects.find(p => p.name === project);
-  if (!proj) return res.status(404).json({ error: `unknown project "${project}"` });
+  if (!proj) return { ok: false, status: 404, error: `unknown project "${project}"` };
 
   const logPath = path.join(LOGS_DIR, `${project}.jsonl`);
   const ev = {
@@ -6089,17 +6095,36 @@ app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => 
   // filter of the chef thread). Kept only when it names a project of the fleet.
   const aboutName = typeof about === 'string' && config.projects.find(p => p.name === about.trim())?.name;
   if (aboutName) ev.about = aboutName;
+  // 0.199.0: the sender's id — a spooled copy of a message already written is dropped.
+  if (typeof notifyId === 'string' && NOTIFY_ID_RE.test(notifyId)) ev.notifyId = notifyId;
   try {
     fs.appendFileSync(logPath, '\n' + JSON.stringify(ev) + '\n');
   } catch (err) {
-    return res.status(500).json({ error: `could not write log: ${err.message}` });
+    return { ok: false, status: 500, error: `could not write log: ${err.message}` };
   }
 
   if (notifyHasCaller(source)) fireDesktopNotification(ev.source, text.trim());
   observeEntry({ entry: 'notify', project, text, caller: notifyHasCaller(source) ? ev.source : undefined });
+  return { ok: true };
+}
 
+app.post('/api/notify', express.json({ limit: NOTIFY_MAX_BODY }), (req, res) => {
+  const r = deliverNotify(req.body ?? {});
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
   res.json({ ok: true });
 });
+
+// 0.199.0 — messages posted while the server was down (scripts/notify-spool.mjs):
+// delivered at boot, then every 30 s, in their order, never twice.
+function sweepNotifySpool(why) {
+  if (!listSpool(LOGS_DIR).length) return;
+  try {
+    const r = drainSpool(LOGS_DIR, { deliver: deliverNotify, logPathOf: (p) => path.join(LOGS_DIR, `${p}.jsonl`), log: (m) => { console.log(m); debugLog(m); } });
+    if (r.delivered || r.duplicates || r.rejected) debugLog(`[notify-spool] ${why} : ${r.delivered} livré(s), ${r.duplicates} doublon(s) écarté(s), ${r.rejected} refusé(s), ${r.kept} en attente`);
+  } catch (e) { debugLog(`[notify-spool] ${why} : ${e.message}`); }
+}
+setTimeout(() => sweepNotifySpool('démarrage'), 1500).unref?.();
+setInterval(() => sweepNotifySpool('balayage'), Number(process.env.ORCH_NOTIFY_SPOOL_SWEEP_MS) || 30_000).unref?.();
 
 // ---------- Direct dispatch (conductor → musician) -------------------------
 //
@@ -6674,8 +6699,9 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
     },
     stdio: ['pipe', 'ignore', 'ignore'],
     windowsHide: true,
-    detached: false,
+    detached: true,     // 0.199.0: the turn outlives a restart of the server
   });
+  child.unref();
   const spawnMs = Date.now() - spawnStartTs;
   debugLog(`dispatch trace=${traceId} spawned pid=${child.pid} spawn_ms=${spawnMs}`);
   traceWrite({
@@ -7231,11 +7257,34 @@ app.ws('/ws/pty', (ws, req) => {
 function startBackgroundNotifyWatchers() {
   const bgActive = new Map(); // name → { state: { offset, partial }, watcher }
 
+  // 0.199.0 — the pump cursor (scripts/turn-survival.mjs). Turns outlive the
+  // server; what they wrote while it was down is read ONCE at boot, from the
+  // last position this pump processed, with every effect (card to the chef,
+  // wake, queue drain, relays). Saved at once after a line with effects (no
+  // double), otherwise within a second.
+  const savedCursor = readPumpCursor(LOGS_DIR);
+  const cursorOffsets = { ...(savedCursor?.projects || {}) };
+  let cursorTimer = null;
+  const saveCursor = () => {
+    clearTimeout(cursorTimer); cursorTimer = null;
+    for (const [n, a] of bgActive) cursorOffsets[n] = processedOffset(a.fileState.offset, a.fileState.partial);
+    try { writePumpCursor(LOGS_DIR, cursorOffsets); } catch (e) { debugLog(`[reprise] position des journaux non enregistrée : ${e.message}`); }
+  };
+  const saveCursorSoon = () => { if (!cursorTimer) { cursorTimer = setTimeout(saveCursor, 1000); cursorTimer.unref?.(); } };
+  const startOf = (name) => {
+    let size = 0;
+    try { size = fs.statSync(path.join(LOGS_DIR, `${name}.jsonl`)).size; } catch {}
+    return replayStart({ size, saved: savedCursor?.projects?.[name], savedAt: savedCursor?.savedAt });
+  };
+  const starts = new Map(config.projects.map(p => [p.name, startOf(p.name)]));
+
   function attachNotifyWatcher(name) {
     if (bgActive.has(name)) return;
     const logPath = path.join(LOGS_DIR, `${name}.jsonl`);
-    let initialOffset = 0;
-    try { initialOffset = fs.statSync(logPath).size; } catch {}
+    const start = starts.get(name) || startOf(name);
+    starts.delete(name);
+    const initialOffset = start.offset;
+    if (start.replay) { const m = `[reprise] ${name} : ${start.why}`; console.log(m); debugLog(m); }
     const fileState = { offset: initialOffset, partial: '' };
 
     // Read at most this many bytes per tick. A single append can be hundreds of
@@ -7259,10 +7308,21 @@ function startBackgroundNotifyWatchers() {
       const moreToDrain = stat.size > fileState.offset;
       const lines = fileState.partial.split('\n');
       fileState.partial = lines.pop() ?? '';
+      let effects = false;
       for (const line of lines) {
         if (!line) continue;
+        if (effectfulLine(line)) effects = true;
         try {
           const ev = JSON.parse(line);
+          // v6: NEEDS_CHEF_INPUT auto-relay, both directions (moved here from the
+          // SSE pump in 0.199.0: read once, resumed after a restart). A phantom
+          // result carries the PREVIOUS turn's text: never relayed.
+          if (line.length < 1_000_000 && (line.includes('NEEDS_CHEF_INPUT:') || (name === conductorName() && ev.type === 'result')) && !isPhantomResult(ev)) {
+            try {
+              if (name !== conductorName()) { const q = extractNeedsChefInput(ev); if (q) maybeDispatchChefQuestion(name, q); }
+              else maybeRelayChefAnswer(ev);
+            } catch (e) { debugLog(`[relais] ${name} : ${e.message}`); }
+          }
           const { prevState, newState, lastLine, awaitingChef, expectCallback, wakeGen, phantom, resolved, afterStop } =
             reduceMusician(name, ev);
           if (resolved) {
@@ -7395,6 +7455,7 @@ function startBackgroundNotifyWatchers() {
           }
         } catch { /* malformed line — skip */ }
       }
+      if (effects) saveCursor(); else if (lines.length) saveCursorSoon();
       // A big append was only partially read this tick — keep draining without
       // blocking the loop, so no result/notification is missed.
       if (moreToDrain) setImmediate(pump);
@@ -7404,14 +7465,19 @@ function startBackgroundNotifyWatchers() {
     watcher.on('add', pump);
     watcher.on('change', pump);
     bgActive.set(name, { fileState, watcher });
+    // What was written while the server was down: read now (the watcher only
+    // reports changes from here on).
+    if (start.replay) setImmediate(pump);
   }
 
   // Warm-up: reconstruct state from recent log tail so prevState is accurate
   // even for musicians who were live just before the server restarted.
+  // 0.199.0: the tail ends where the pump starts (the saved position), so the
+  // lines written during the downtime are replayed by the pump, not absorbed here.
   for (const p of config.projects) {
     const logPath = path.join(LOGS_DIR, `${p.name}.jsonl`);
     try {
-      const size = fs.statSync(logPath).size;
+      const size = starts.get(p.name)?.offset ?? fs.statSync(logPath).size;
       const readSize = Math.min(size, 32 * 1024); // last 32 KB
       const buf = Buffer.alloc(readSize);
       const fd = fs.openSync(logPath, 'r');

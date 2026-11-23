@@ -20,6 +20,11 @@
 //   2. <prod>/scripts/restart-orchestrateur.mjs.
 //   3. GET /api/version until it answers; the served version must be the
 //      tag's package.json version.
+// 0.199.0: when the SERVED server declares `turnsSurviveRestart` (/api/version:
+// it spawned its turns detached, and restart-orchestrateur.mjs stops the server
+// alone), step 1 is skipped — the restart happens at once, the turns keep
+// running and the new server takes them back (scripts/turn-survival.mjs). An
+// older served server (turns attached to it) keeps the idle wait.
 // Every step goes to --log (one readable line per step). Never runs a test,
 // never a non-regression (user rule 0.125.0).
 //
@@ -33,6 +38,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
@@ -122,22 +128,34 @@ export function fleetCheck({ prod, statusScript, conductor }) {
   } catch (e) { return { idle: false, busy: [], error: `sortie de fleet-status illisible : ${e.message}` }; }
 }
 
-async function servedVersion(url, token) {
-  try {
-    const r = await fetch(url, { headers: token ? { 'X-Orchestrator-Token': token } : {}, signal: AbortSignal.timeout(3000) });
-    if (!r.ok) return null;
-    return (await r.json())?.version || null;
-  } catch { return null; }
+// node:http without keep-alive (agent: false): a pooled fetch socket still open at
+// process.exit() aborts node on Windows (UV_HANDLE_CLOSING assertion).
+function versionInfo(url, token) {
+  return new Promise((resolve) => {
+    let u; try { u = new URL(url); } catch { return resolve(null); }
+    const req = http.get({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, agent: false, headers: token ? { 'X-Orchestrator-Token': token } : {} }, (res) => {
+      let b = ''; res.setEncoding('utf8'); res.on('data', (c) => { b += c; });
+      res.on('end', () => { if (res.statusCode !== 200) return resolve(null); try { resolve(JSON.parse(b)); } catch { resolve(null); } });
+    });
+    req.on('error', () => resolve(null));
+    req.setTimeout(3000, () => { req.destroy(); resolve(null); });
+  });
 }
+async function servedVersion(url, token) { return (await versionInfo(url, token))?.version || null; }
 
 /**
  * The whole wait-then-restart. Every effect is injected so the tests never
  * touch the real production: check() → {idle, busy, error?}, restart() →
  * {ok, out}, version() → string|null, log(line).
  */
-export async function waitIdleThenRestart({ expect, check, restart, version, log, superseded = () => null, alert = null, restartCommand = null, alertAfterMs = ALERT_AFTER_MS, alertEveryMs = ALERT_EVERY_MS, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
+export async function waitIdleThenRestart({ expect, check, restart, version, log, survives = async () => false, superseded = () => null, alert = null, restartCommand = null, alertAfterMs = ALERT_AFTER_MS, alertEveryMs = ALERT_EVERY_MS, intervalMs = INTERVAL_MS, checks = IDLE_CHECKS, maxMs = MAX_WAIT_MS, versionWaitMs = VERSION_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now() }) {
   const start = now();
   let streak = 0, n = 0, nextAlert = start + alertAfterMs, alerts = 0;
+  let keeps = false;
+  try { keeps = !!(await survives()); } catch { keeps = false; }
+  if (keeps) {
+    log('le serveur en service garde les tours en vie à travers un redémarrage (turnsSurviveRestart) : redémarrage sans attendre l’inactivité ; les tours en cours continuent et sont repris par le nouveau serveur');
+  } else {
   log(`attente de l’inactivité : ${checks} contrôles d’affilée sans tour vivant (hors chef) LIVE, THINK ou STALLED, toutes les ${Math.round(intervalMs / 1000)} s, ${Math.round(maxMs / 3600_000)} h au plus ; un tour au processus mort est ignoré ; alerte au chef après ${Math.round(alertAfterMs / 60_000)} min`);
   for (;;) {
     // 0.191.0: a newer jump (or a rollback) makes this wait pointless at once,
@@ -162,6 +180,7 @@ export async function waitIdleThenRestart({ expect, check, restart, version, log
       return { code: 2, checks: n, alerts };
     }
     await sleep(intervalMs);
+  }
   }
   // 0.182.0: releases jump by themselves; a newer jump (or a rollback) made
   // while this one waited owns the restart: never restart for a stale tag.
@@ -204,6 +223,7 @@ async function main() {
       return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim().slice(-800) || `code ${r.status}` };
     },
     version: url === 'none' ? null : () => servedVersion(url, token),
+    survives: url === 'none' ? async () => false : async () => (await versionInfo(url, token))?.turnsSurviveRestart === true,
     superseded: () => {
       const rev = (ref) => (gitSync(['-C', prod, 'rev-parse', ref], { encoding: 'utf8', windowsHide: true }).stdout || '').trim();
       const head = rev('HEAD'), mine = rev(`${tag}^{commit}`);

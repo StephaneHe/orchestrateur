@@ -14,7 +14,6 @@
 // ============================================================================
 
 import fs   from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -79,28 +78,14 @@ catch { die('could not read .token — is the orchestrateur server running?'); }
 
 // ---------- POST /api/notify ------------------------------------------------
 
-function post(payloadText) {
-  const body = Buffer.from(JSON.stringify({ project: projectName, text: payloadText, source: sourceProject, ...(aboutProject ? { about: aboutProject } : {}) }), 'utf8');
-  return new Promise((resolve) => {
-    const req = http.request({
-      hostname: '127.0.0.1',
-      port: 7777,
-      path: '/api/notify',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'X-Orchestrator-Token': token,
-        'Content-Length': body.length,
-      },
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', (c) => { data += c; });
-      res.on('end', () => resolve({ status: res.statusCode, data, bytes: body.length }));
-    });
-    req.on('error', (err) => resolve({ status: 0, data: err.message, bytes: body.length }));
-    req.end(body);
-  });
+// 0.199.0: a refused connection or no answer (server restarting) spools the
+// message; the server delivers it when it is back, never twice
+// (scripts/notify-spool.mjs). An HTTP refusal is still the server's answer.
+const { postNotifyOrSpool } = await import('./notify-spool.mjs');
+async function post(payloadText) {
+  const r = await postNotifyOrSpool({ root: ROOT, token, port: 7777, timeoutMs: 15_000,
+    payload: { project: projectName, text: payloadText, source: sourceProject, ...(aboutProject ? { about: aboutProject } : {}) } });
+  return r.spooled ? { status: 'spooled', data: r.why, file: r.file, bytes: 0 } : { status: r.status, data: r.data ?? r.why ?? '', bytes: r.bytes || 0 };
 }
 
 /** Coupe aux paragraphes (puis aux lignes) en morceaux d'au plus `max` octets. */
@@ -138,9 +123,10 @@ if ((r.status === 413 || r.status === 500) && r.bytes > 1900) {
     if (r.status !== 200 && r.status !== 202) break;
   }
 }
-if (r.status === 200 || r.status === 202) {
+if (r.status === 200 || r.status === 202 || r.status === 'spooled') {
   if (filePath && !keepFile) { try { fs.rmSync(path.resolve(filePath), { force: true }); } catch { /* best effort */ } }
-  console.log(`[notify] callback delivered to ${projectName}${sourceProject ? ` (from ${sourceProject})` : ''}`);
+  if (r.status === 'spooled') console.log(`[notify] serveur indisponible (${r.data}) — message mis en attente (${r.file}) : livré à ${projectName} dès que le serveur répond, sans doublon`);
+  else console.log(`[notify] callback delivered to ${projectName}${sourceProject ? ` (from ${sourceProject})` : ''}`);
 } else if (r.status === 0) {
   console.error(`[notify] request failed: ${r.data} — is the server running on port 7777?`);
   process.exit(1);

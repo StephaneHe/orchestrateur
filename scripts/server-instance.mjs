@@ -143,6 +143,62 @@ export function instancesOfRoot(root, port, { exclude = [process.pid] } = {}) {
 
 export const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
+/** A process that belongs to a turn: dispatch.mjs (musician, chef, step, lane, branch). Everything under it belongs to it too. */
+export function isTurnProcess(cmd) {
+  return /[\\/]scripts[\\/]dispatch\.mjs\b|(^|[\s"'])dispatch\.mjs\b/i.test(String(cmd || ''));
+}
+
+/**
+ * What a restart stops (pure). serverPids: the server.js processes of the root;
+ * procs: [{pid, ppid, cmd}] of the machine (null = unreadable). →
+ * { servers: pids killed alone (no /T), helpers: direct children killed with
+ * their tree (/T), spared: turn processes left running }.
+ * A turn is never in `helpers`: its own tree holds the musician's claude.
+ */
+export function stopPlan({ serverPids, procs }) {
+  const servers = [...new Set(serverPids)];
+  if (!Array.isArray(procs)) return { servers, helpers: [], spared: [] };
+  const set = new Set(servers);
+  const helpers = [], spared = [];
+  for (const p of procs) {
+    if (!set.has(p.ppid) || set.has(p.pid)) continue;
+    if (isTurnProcess(p.cmd)) spared.push(p.pid); else helpers.push(p.pid);
+  }
+  return { servers, helpers, spared };
+}
+
+/** Every process of the machine: [{ pid, ppid, cmd }], or null when they cannot be listed. */
+export function listProcesses() {
+  if (process.platform !== 'win32') return null;
+  const ps = "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; ppid = $_.ParentProcessId; cmd = $_.CommandLine } } | ConvertTo-Json -Compress";
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return null;
+  const txt = String(r.stdout || '').replace(/[\u0000-\u001f]/g, ' ').trim();
+  if (!txt) return [];
+  try { const v = JSON.parse(txt); return (Array.isArray(v) ? v : [v]).map(p => ({ pid: Number(p.pid), ppid: Number(p.ppid), cmd: String(p.cmd || '') })); } catch { return null; }
+}
+
+/**
+ * 0.199.0 — stops server processes WITHOUT their turns (stopPlan above;
+ * scripts/turn-survival.mjs): each server alone (taskkill /F, no /T), its helper children with
+ * their tree, never a dispatch.mjs (its claude lives under it). Waits until
+ * every server is gone. → { killed, survivors, helpers, spared }.
+ */
+export async function stopServers(pids, { procs = listProcesses(), timeoutMs = 30_000, killOne = (pid, tree) => spawnSync('taskkill', ['/PID', String(pid), ...(tree ? ['/T'] : []), '/F'], { stdio: 'ignore', windowsHide: true }), alive = pidAlive, log = () => {} } = {}) {
+  const plan = stopPlan({ serverPids: pids, procs });
+  if (procs === null) log('liste des processus illisible : seuls les serveurs sont arrêtés (sans /T), leurs aides non surveillées');
+  for (const pid of plan.servers) { log(`taskkill /PID ${pid} /F (serveur seul : ses tours continuent)`); killOne(pid, false); }
+  for (const pid of plan.helpers) { log(`taskkill /PID ${pid} /T /F (aide du serveur)`); killOne(pid, true); }
+  if (plan.spared.length) log(`tours épargnés (dispatch.mjs, ils continuent et seront repris au redémarrage) : ${plan.spared.join(', ')}`);
+  const deadline = Date.now() + timeoutMs;
+  let left = plan.servers.filter(alive);
+  while (left.length && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 500));
+    left = left.filter(alive);
+  }
+  return { killed: plan.servers.filter(p => !left.includes(p)), survivors: left, helpers: plan.helpers, spared: plan.spared };
+}
+
 /** taskkill /T /F on each pid, then waits until every one is gone. → { killed, survivors }. */
 export async function stopTrees(pids, { timeoutMs = 30_000, kill = (pid) => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }), alive = pidAlive, log = () => {} } = {}) {
   for (const pid of pids) { log(`taskkill /PID ${pid} /T /F`); kill(pid); }

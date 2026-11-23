@@ -11,6 +11,23 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.199.0] - 2026-11-23
+
+User request (2026-11-23): « il faut une manière plus souple de relancer le serveur orchestrateur. Devoir attendre que tous les musiciens soient à l'arrêt est une contrainte trop grosse. Il faut que toute file lancée puisse continuer même en cas d'arrêt du serveur orchestrateur, et que lorsque le serveur redémarre, les fils sont récupérés. » First step: turns survive a stop or restart of the server, and the next server takes them back. Causes found: server.js spawned dispatch.mjs attached (libuv puts every attached child of a node process in a job object that kills it when node exits), `restart-orchestrateur.mjs` killed the whole process tree (`taskkill /T`), and the next server read every log from its end, so a turn that ended meanwhile was absorbed silently (no card, no wake, no queue drain, no relay).
+
+### Added
+- (server) `scripts/turn-survival.mjs`: the pump cursor `logs/pump-cursor.json` (last line processed in each musician's log, saved at once after a line with effects — result, question to the chef, chef ticket, lane end — otherwise within a second). At boot the background pump starts there: what was written while the server was down is read ONCE, with every effect (card to the chef, wake of the chef that awaited it, queue drain, NEEDS_CHEF_INPUT relays both ways). Older than 7 days, more than 64 MB, or a shorter log: from the end, as before, said in the console.
+- (server) `scripts/notify-spool.mjs`: a message posted to `/api/notify` while the server is down (refused connection or no answer) is written to `logs/notify-spool/` and delivered by the server at boot and every 30 s (`ORCH_NOTIFY_SPOOL_SWEEP_MS`), in order. Every message carries a `notifyId` written on its event: a spooled copy of a message already in the log is dropped (never twice); a message the server refuses (unknown project) is set aside in `rejected/` with its reason. Used by `notify.mjs` (the musicians' callback: « mis en attente », exit 0), `dispatch.mjs`, the pipeline engine, `dual-run.mjs` and `swarm.mjs`.
+- (server) `/api/version` serves `turnsSurviveRestart: true`. `prod-jump-restart.mjs` (manual jump and automatic release) restarts AT ONCE when the served server declares it, without the idle wait: the turns keep running and the new server takes them back. An older served server (turns attached to it) keeps the idle wait — so the first jump to this version still waits once.
+- (server) Suite `_test_turn_survival.mjs`: pure rules, spool, no-wait jump, wiring, and end to end on a private instance of the real `server.js` with the real `restart-orchestrateur.mjs`: the server is stopped during a turn, the turn ends while it is down, a callback sent meanwhile is spooled, the new server takes the turn back (card to the chef, queued task launched, callback delivered), and one more restart processes nothing twice.
+
+### Changed
+- (server) server.js spawns every dispatch.mjs (queue drain, chef pool, direct dispatch, new session) detached.
+- (server) `restart-orchestrateur.mjs` stops each server.js ALONE (`taskkill /F`, no `/T`) and its helper children with their tree, never a dispatch.mjs (`stopServers`, `stopPlan` of `server-instance.mjs`); the turns spared are listed in its output. The rule of 0.195.0 holds: every old server of the root is stopped and checked dead before one is started.
+- (server) The NEEDS_CHEF_INPUT relays (musician → chef, chef → musician) are read by the background pump (every line once, resumed at its saved position) instead of the dashboard stream, which restarts from the end.
+- (server) A chef pool ticket whose turn ended while the server was down is closed (`done_while_down` in the pool journal), never launched again.
+- (server) Known limits: the interactive central terminal (`/ws/pty`, no client opens it today) still dies with the server; a turn launched by the server is no longer in its process tree (`kill-stalled.mjs` and the interrupt stop it by its own pid, as before).
+
 ## [0.198.0] - 2026-11-23
 
 User request (2026-11-23): « Il semblerait que les discussions avec un musicien ne permettent pas d'enchainer sur des actions / tâches quand il faut. Il faudra y remédier. » At a project, a Discussion ended on a plan and two questions; the user answered « oui et oui », then « go pour la correction ». Each reply was classified alone, without the answer it replied to, so each became a new Discussion, which modifies nothing: the plan was never carried out (three runs in a row).
@@ -9407,6 +9424,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.199.0]: ./
 [0.198.0]: ./
 [0.197.0]: ./
 [0.196.0]: ./

@@ -2019,16 +2019,10 @@ function pausedReplyKind(text) {
 
 /** Posts a message to the chef through the server (never blocks the turn more than 4 s). */
 function notifyConductor(text, source, to = CONDUCTOR, about = projectName) {
-  return new Promise((resolve) => {
-    let token = ''; try { token = fs.readFileSync(path.join(ROOT, '.token'), 'utf8').trim(); } catch {}
-    const body = Buffer.from(JSON.stringify({ project: to, source, text, ...(about ? { about } : {}) }));
-    const req = http.request({ hostname: '127.0.0.1', port: Number(process.env.ORCH_PORT) || 7777, path: '/api/notify', method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Orchestrator-Token': token } },
-    (rs) => { rs.resume(); rs.on('end', resolve); });
-    req.on('error', resolve);
-    req.setTimeout(4000, () => { try { req.destroy(); } catch {} resolve(); });
-    req.end(body);
-  });
+  // 0.199.0: the server may be restarting while this turn runs — the message is
+  // then spooled and delivered when it is back (scripts/notify-spool.mjs).
+  return import('./notify-spool.mjs').then(({ postNotifyOrSpool }) => postNotifyOrSpool({ root: ROOT, payload: { project: to, source, text, ...(about ? { about } : {}) } }))
+    .then(() => undefined, () => undefined);
 }
 
 /** Dernière exécution EN PAUSE de ce projet (logs/runs/<run>/run.json), ou null. */

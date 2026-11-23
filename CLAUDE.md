@@ -5159,6 +5159,40 @@ relus toutes les 30 s), puis jusqu'à 8 `node server.js` lancés ensemble par le
   serveurs lents, rejeu de l'incident), `_test_headless_browser_guard.mjs` (vrai Edge),
   `_test_watchdog_frozen.mjs`, `_test_watchdog_heartbeat.mjs`.
 
+## Les tours survivent à un redémarrage du serveur (0.199.0)
+
+Demande utilisateur (2026-11-23) : « il faut une manière plus souple de relancer le serveur
+orchestrateur. Devoir attendre que tous les musiciens soient à l'arrêt est une contrainte trop
+grosse. Il faut que toute file lancée puisse continuer même en cas d'arrêt du serveur
+orchestrateur, et que lorsque le serveur redémarre, les fils sont récupérés. » Première étape :
+survie des tours et reprise.
+
+- **Lancés détachés** : server.js lance chaque dispatch.mjs avec `detached: true` (libuv met tout
+  fils attaché d'un processus node dans un job qui le tue quand node sort). **Tout nouveau
+  lancement d'un tour par le serveur est détaché.** Le moteur de pipeline tourne dans dispatch.mjs :
+  une exécution survit avec son tour.
+- **Relance** (`restart-orchestrateur.mjs`, `stopServers` / `stopPlan` de `server-instance.mjs`) :
+  chaque server.js de la racine SEUL (`taskkill /F`, sans `/T`), ses aides avec leur arbre, jamais
+  un dispatch.mjs (« tours épargnés » dans la sortie) ; mort des serveurs vérifiée comme en 0.195.0.
+- **Reprise** (`scripts/turn-survival.mjs`) : position de lecture de chaque journal
+  `logs/pump-cursor.json` (enregistrée aussitôt après une ligne à effets) ; au démarrage, la lecture
+  de fond repart de là et relit UNE fois ce qui a été écrit pendant l'arrêt, avec tous les effets
+  (carte au chef, réveil, file, relais `NEEDS_CHEF_INPUT` dans les deux sens — lus par elle, plus par
+  le flux du tableau de bord). Plus de 7 jours, plus de 64 Mo ou journal raccourci : depuis la fin.
+  Ticket du pool du chef dont le tour a fini pendant l'arrêt : clos, jamais relancé.
+- **Messages pendant l'arrêt** (`scripts/notify-spool.mjs`) : `/api/notify` injoignable ⇒
+  `logs/notify-spool/`, livré au démarrage puis toutes les 30 s ; `notifyId` : jamais deux fois ;
+  refusé ⇒ `rejected/` avec la raison. **Tout envoi à `/api/notify` depuis un tour passe par
+  `postNotifyOrSpool`.**
+- **Mise en prod** : `/api/version` → `turnsSurviveRestart: true` ; `prod-jump-restart.mjs`
+  redémarre alors sans attendre l'inactivité. Serveur servi plus ancien : attente comme avant (le
+  premier bond vers cette version attend donc encore une fois).
+- Limites : le terminal central (`/ws/pty`) meurt avec le serveur ; un tour lancé par le serveur
+  n'est plus dans son arbre (kill-stalled et l'interruption le visent par son pid).
+- Redémarrage nécessaire (lancements détachés, reprise, livraison de l'attente) ; `notify.mjs`,
+  `dispatch.mjs`, le moteur et le script de relance sont actifs tout de suite.
+- Recette : `_test_turn_survival.mjs` (vrai redémarrage pendant un tour, instance privée).
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

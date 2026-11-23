@@ -38,7 +38,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic, withExclusiveLock } from './atomic-file.mjs';
@@ -196,17 +195,10 @@ export function summaryText(st) {
 }
 
 function postNotify(root, project, text, source) {
-  return new Promise((resolve) => {
-    let token = '';
-    try { token = fs.readFileSync(path.join(root, '.token'), 'utf8').trim(); } catch {}
-    const body = Buffer.from(JSON.stringify({ project, text, source }));
-    const req = http.request({ hostname: '127.0.0.1', port: Number(process.env.ORCH_PORT) || 7777, path: '/api/notify', method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Orchestrator-Token': token } },
-    (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
-    req.on('error', () => resolve(null));
-    req.setTimeout(4000, () => { try { req.destroy(); } catch {} resolve(null); });
-    req.end(body);
-  });
+  // 0.199.0: the server may be restarting while this turn runs — the message is
+  // then spooled and delivered when it is back (scripts/notify-spool.mjs).
+  return import('./notify-spool.mjs').then(({ postNotifyOrSpool }) => postNotifyOrSpool({ root, payload: { project, text, source: source } }))
+    .then(r => (r.delivered ? r.status : null), () => null);
 }
 
 /**
