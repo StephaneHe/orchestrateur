@@ -445,6 +445,8 @@ export function collectLogWaits({ logsDir, projects, conductor = 'chef', busy = 
       const paused = run && run.state.status === 'paused' ? run : null;
       // 0.133.0: a process pause belongs to the chef (process-pause.mjs), never to the automatic answer.
       if (paused?.state.chefPause?.status === 'pending') continue;
+      // 0.202.0: a pause the code already settled is being resumed.
+      if (paused?.state.autoDecision?.status === 'pending') continue;
       waits.push({
         key: `log:${p.name}:${lane}:${new Date(since).toISOString()}`,
         kind: paused ? 'pause' : 'question', project: p.name, lane, isChef, since,

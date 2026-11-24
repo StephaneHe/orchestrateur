@@ -53,6 +53,10 @@ export const TUNING_LEVERS = {
   testFileCache: 'un fichier de test ciblé vert dont ni le texte, ni les imports directs, ni les fichiers modifiés qui l’ont choisi n’ont changé depuis n’est pas relancé (24 h) ; la complète a posteriori reste la garantie',
   testPool: 'fichiers de test ciblés lancés en parallèle, en lots équilibrés (testPool.workers de .orchestrateur/pipeline.json, 1 à 8), sous le même verrou de suite',
   suiteBudget: 'commande de tests plus longue que testPool.suiteMaxMin du projet (défaut 10 min) : dite au journal et signalée au chef, une fois par étape (jamais arrêtée par ce budget)',
+  // 0.202.0, same decision, lot 3 « Moins de pauses » (process-pause.mjs codeDecision, test-scope.mjs, pause-timeout.mjs).
+  codePauses: 'pauses de processus connues tranchées par le programme (prolonger quand la fin est proche, découper quand c’est trop gros, livraison confiée au model après un échec sans test nommé), tracées et rapportées au chef ; reprise aussitôt',
+  testsAsked: 'une étape peut modifier un test que la demande nomme, ou un fichier rangé sous tests/ qui ne déclare aucun test (utilitaire) ; les autres tests restent protégés',
+  pauseTimeout: 'pause sans réponse après pauseTimeoutMin (défaut 30 min) : choix recommandé appliqué, avec un point de retour git quand c’est possible (jamais une décision de l’utilisateur : autorisation, suppression, abandon, model, réparation)',
   // 0.178.0 (swarm.mjs), « introduire la notion d'essaim d'agents » (2026-11-13).
   swarm: 'essaim : plusieurs tâches d’une même demande pour un même musicien forment un groupe suivi (état de chaque tâche, un seul compte rendu final au chef) ; chaque tâche garde son pipeline, ses models et ses prompts (swarm.mjs launch, étape Découper du Routage)',
 };
@@ -125,9 +129,9 @@ export function describeTuning(raw) {
 // re-read at each dispatch and frozen in run.json.tuningValues when a run
 // starts. They only apply while their lever is on (limits, groupReview, redGreen).
 // ---------------------------------------------------------------------------
-export const VALUE_DEFAULTS = { items: 25, runMin: 150, reviewBatch: 3, redGreenMaxTests: 2, suiteMax: 1 };
-export const VALUE_BOUNDS = { items: [1, 60], runMin: [10, 600], reviewBatch: [2, 3], redGreenMaxTests: [1, 2], suiteMax: [1, 8] };
-export const VALUE_LABELS = { items: 'tests (items) par exécution', runMin: 'minutes de travail par exécution', reviewBatch: 'items par relecture groupée', redGreenMaxTests: 'tests annoncés au plus pour test + code en un appel', suiteMax: 'suites complètes simultanées sur la machine (suite-lock.mjs)' };
+export const VALUE_DEFAULTS = { items: 25, runMin: 150, reviewBatch: 3, redGreenMaxTests: 2, suiteMax: 1, pauseTimeoutMin: 30 };
+export const VALUE_BOUNDS = { items: [1, 60], runMin: [10, 600], reviewBatch: [2, 3], redGreenMaxTests: [1, 2], suiteMax: [1, 8], pauseTimeoutMin: [5, 1440] };
+export const VALUE_LABELS = { items: 'tests (items) par exécution', runMin: 'minutes de travail par exécution', reviewBatch: 'items par relecture groupée', redGreenMaxTests: 'tests annoncés au plus pour test + code en un appel', suiteMax: 'suites complètes simultanées sur la machine (suite-lock.mjs)', pauseTimeoutMin: 'minutes sans réponse avant que le choix recommandé d’une pause soit appliqué (levier pauseTimeout)' };
 
 /** Only known keys, integers within their bounds; anything else dropped. */
 export function cleanValues(v) {
@@ -153,7 +157,7 @@ export function runTuningValues(state, root, { resumed = false } = {}) {
 }
 /** Parses `--items 25 --run-min 150 --review-batch 3 --red-green-max 2`; throws a French message. */
 export function parseValueArgs(argv) {
-  const flags = { '--items': 'items', '--run-min': 'runMin', '--review-batch': 'reviewBatch', '--red-green-max': 'redGreenMaxTests', '--suite-max': 'suiteMax' };
+  const flags = { '--items': 'items', '--run-min': 'runMin', '--review-batch': 'reviewBatch', '--red-green-max': 'redGreenMaxTests', '--suite-max': 'suiteMax', '--pause-timeout-min': 'pauseTimeoutMin' };
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const k = flags[argv[i]];

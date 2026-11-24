@@ -185,6 +185,8 @@ export function pauseAlerts({ runsDir, since, conductor, now = Date.now() }) {
     const at = ts(d.at) || st.mtimeMs;
     if (at < sinceT) continue;
     if (s.chefPause?.status === 'pending' || s.chefPause?.status === 'to-user') continue;
+    // 0.202.0: settled by the code, being resumed (the chef already got its report).
+    if (s.autoDecision?.status === 'pending') continue;
     if (conductor && s.callback === conductor) continue;
     const limit = s.pausedLimit || d.limit || null;
     const fam = pauseFamily({ limit, kind: d.kind, pipeline: s.pipeline, lane: s.lane?.k || 0 });

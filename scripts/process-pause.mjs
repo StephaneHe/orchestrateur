@@ -138,3 +138,54 @@ export function parseChefDecision(text, chefPause) {
 export function decisionText({ key, reason }) {
   return `⚖ tranché par le chef : « ${key} » — ${reason}`;
 }
+
+// ---------------------------------------------------------------------------
+// 0.202.0 — known process pauses settled by the CODE (lever `codePauses`).
+// User decision (2026-11-24), verbatim: « je retiens tout sauf le changement de
+// modèle » (lot 3 « Moins de pauses »): extend when the end is near, split when
+// the work is too big, hand the delivery to the model after a first failure
+// that names no test. Only these three rules; anything else keeps its route
+// (chef or user). Once per pause signature, CODE_DECISIONS_MAX per run.
+// ---------------------------------------------------------------------------
+
+/** Open items at most for « la fin est proche ». */
+export const NEAR_END_LEFT = 3;
+/** Code decisions at most per run (beyond: the chef or the user, as before). */
+export const CODE_DECISIONS_MAX = 3;
+/** Delivery failures the program cannot fix itself when no failing test is named. */
+export const DELIVERY_FAILURE_KINDS = Object.freeze(['code_delivery', 'version_stale', 'delivery_gate', 'no_failure', 'suite_timeout']);
+
+/**
+ * The decision the code takes on a pause, or null (pure).
+ * input: { limit, d (diagnosis), menu, pipeline, history: [{sig, key, by}], sig,
+ *   left (open items, or null when unknown), deliverStep, codeDelivery,
+ *   modelDelivered, deliverOption (the « confier au model » option, injected
+ *   when the menu lacks it) }
+ * → { key, reason, option } | null
+ */
+export function codeDecision({ limit, d, menu, pipeline = null, history = [], sig, left = null, deliverStep = false, codeDelivery = false, modelDelivered = false, deliverOption = null }) {
+  if (!d || pipeline === 'routage' || !PROCESS_LIMITS.includes(limit)) return null;
+  const byCode = (history || []).filter(h => h.by === 'code');
+  if (byCode.length >= CODE_DECISIONS_MAX || byCode.some(h => h.sig === sig)) return null;
+  const opt = (key) => (menu?.options || []).find(o => o.key === key) || null;
+  if (opt('prolonger') && (d.kind === 'too_big' || (Number.isInteger(left) && left >= 0 && left <= NEAR_END_LEFT))) {
+    const n = d.kind === 'too_big' ? (d.left || []).length : left;
+    return { key: 'prolonger', option: opt('prolonger'), reason: d.kind === 'too_big'
+      ? `la liste ne dépasse la limite que de peu (${n} tests) : la fin est proche, la prolonger coûte moins que la découper`
+      : `la fin est proche : ${n} point(s) restant(s) — la limite est prolongée pour cette exécution seulement` };
+  }
+  if (d.kind === 'too_big' && opt('découper')) {
+    return { key: 'découper', option: opt('découper'), reason: `trop gros pour une exécution (${(d.left || []).length} tests prévus) : découpé, le reste devient des demandes séparées nommées` };
+  }
+  const named = !!(d.failure || (d.failures || []).length);
+  if (deliverStep && codeDelivery && !modelDelivered && DELIVERY_FAILURE_KINDS.includes(d.kind) && !named) {
+    const o = opt('confier au model') || deliverOption;
+    if (o) return { key: 'confier au model', option: o, reason: 'la livraison faite par le programme a échoué sans nommer de test en échec : la refaire à l’identique échouerait encore, elle est confiée au model sous la même vérification' };
+  }
+  return null;
+}
+
+/** The information line of a pause settled by the code. */
+export function codeDecisionText({ key, reason }) {
+  return `⚙ tranché par le programme : « ${key} » — ${reason}`;
+}

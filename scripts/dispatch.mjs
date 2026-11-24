@@ -256,6 +256,9 @@ const testLabel      = (takeFlagValue('--test') || process.env.ORCH_TEST_LABEL |
 const pipelineArg       = takeFlagValue('--pipeline');
 let pipelineResumeArg = takeFlagValue('--pipeline-resume');   // also set by a chef's answer to a process pause (0.133.0)
 const pipelineStepArg   = takeFlagValue('--pipeline-step');
+// --decided-by code|timeout (0.202.0): a pause answer launched by the code (process
+// pause settled by process-pause.mjs) or by the pause timeout (pause-timeout.mjs) — a label of the answer, traced.
+const decidedByArg = (() => { const v = takeFlagValue('--decided-by'); return ['code', 'timeout'].includes(v) ? v : null; })();
 const pipelineSession   = takeFlagValue('--pipeline-session');
 const horsPipelineArg   = takeFlagValue('--hors-pipeline');
 // --chef-handoff <run>#<n,…> (0.88.0): a chef turn the Routage handed back to
@@ -1984,7 +1987,7 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
         ? `\n\n[Note de l'orchestrateur : cette demande relève du pipeline « ${classification.notInService} », pas encore en service sur ce projet. ` +
           'Elle est traitée en Discussion : ne modifie rien ; si elle demande une action, termine ta réponse en disant à l’utilisateur de la relancer avec /dev.]'
         : ''),
-      promptForLog: prompt, pipeline: pipe, resumeRun, classification, mode, kind, acceptDefects, deleteDoubts, pauseOption, chefDecision, noEscalate: NO_ESCALATE,
+      promptForLog: prompt, pipeline: pipe, resumeRun, classification, mode, kind, acceptDefects, deleteDoubts, pauseOption, chefDecision, decidedBy: decidedByArg, noEscalate: NO_ESCALATE,
       interface: INTERFACE_FLAG || classification?.interface === true,
       ...(pipeNotes.length ? { modeNote: pipeNotes.join(' ; ') } : {}),
       callbackProject, chefCallback: CHEF_RESUME_CALLBACK, sourceProject, obsId, testLabel,

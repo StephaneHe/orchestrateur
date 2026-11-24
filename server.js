@@ -1216,6 +1216,22 @@ async function sweepInfraRetries() {
 sweepInfraRetries = loopMon.wrap('sweepInfraRetries', sweepInfraRetries);
 setInterval(sweepInfraRetries, 60_000).unref();
 
+// 0.202.0 (lever pauseTimeout, lot 3 « Moins de pauses »): a pause left
+// unanswered past its delay gets its recommended choice applied, with a git
+// return point (scripts/pause-timeout.mjs). Paused runs come from the
+// incremental run index: no re-read of finished runs.
+async function sweepPauseTimeouts() {
+  try {
+    const [pt, ri] = await Promise.all([import('./scripts/pause-timeout.mjs'), import('./scripts/run-index.mjs')]);
+    const entries = loopMon.tracked('sweepPauseTimeouts/index', () => ri.pausedRunEntries(path.join(LOGS_DIR, 'runs'))).filter(e => e.state?.tuning?.pauseTimeout === true);
+    if (!entries.length) return;
+    const r = await pt.sweepPauseTimeouts({ root: __dirname, logsDir: LOGS_DIR, entries: entries.map(e => ({ run: e.run, state: e.state })) });
+    for (const a of r.applied) { const m = `[pause-timeout] ${a.run} (${a.project}) : « ${a.key} » appliqué${a.launched ? '' : ` — reprise impossible : ${a.why}`}`; console.log(m); debugLog(m); }
+  } catch (e) { debugLog(`[pause-timeout] balayage : ${e.message}`); }
+}
+sweepPauseTimeouts = loopMon.wrap('sweepPauseTimeouts', sweepPauseTimeouts);
+setInterval(sweepPauseTimeouts, Number(process.env.ORCH_PAUSE_TIMEOUT_SWEEP_MS) || 60_000).unref();
+
 // ---------- Claude limit marker: never trusted blindly (0.177.0) ------------
 // User report (2026-11-12): the chef's queue stayed frozen behind
 // logs/claude-limited.until after the user had reset the quota. While the

@@ -11,6 +11,20 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.202.0] - 2026-11-24
+
+User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (pauses waiting for an answer: 192 min on one project, 320 min on another; 25 % of steps redone). Lot 3, « fewer pauses ». Three levers of `pipeline-tuning.mjs`, off by default and frozen per run like every lever; off = 0.201.0 exactly.
+
+### Added
+- (server) Lever `codePauses` (`codeDecision` of `scripts/process-pause.mjs`): known process pauses are settled by the code — « prolonger » when the end is near (at most 3 open items, or a list just over the limit), « découper » when the list is too big, « confier au model » after a first failure of the program's delivery that names no failing test. Once per pause signature, 3 per run at most; never the chef's Routage nor a user decision. The run pauses silently (`auto_decision` on the result, no question), `system/pipeline_code_decision` is written, the chef gets a report (`pipeline-code-decision`), then a detached `dispatch.mjs <p> "<choice> <run>" --pipeline-resume <run> --decided-by code` resumes it with the option's effect (it waits for the turn lock). The answer is remembered `by: code` (anti-loop) and traced `pipeline_auto_decision_applied`. A resume that cannot be launched is said to the chef, and the pause timeout catches it later.
+- (server) Lever `testsAsked` (`scripts/test-scope.mjs`): a test file the request names (its path, or its unique file name) and a file under a test directory that declares no test case (a helper) leave the protected set of the run; the step is told which ones (`pipeline_tests_editable`). Every other existing test stays protected.
+- (server) Lever `pauseTimeout` (`scripts/pause-timeout.mjs`): a paused run left unanswered for `pauseTimeoutMin` (default 30 min, 5 to 1440, `pipeline-enforce.mjs tuning-values --pause-timeout-min N`) gets its recommended choice applied: annotated git tag `pause-timeout/<run>-<n>` first (uncommitted tracked work included), `system/pipeline_pause_timeout`, report to the chef, resume `--decided-by timeout --queue-if-busy`; once per pause (`logs/pause-timeout.json`). Never: authorization, operation, deletion doubts, montage and mockup points, infrastructure holds, the chef's Routage, or a recommended choice that abandons, accepts defects, deletes, authorizes, repairs the environment, tests or changes a model. Server sweep every 60 s through the run index; CLI `node scripts/pause-timeout.mjs list | sweep [--dry-run]`.
+- (server) `dispatch.mjs --decided-by code|timeout`: label of a pause answer launched by the code or the timeout.
+
+### Changed
+- (server) The automatic answer and the chef's alerts skip a pause whose code decision is being applied.
+- Turn on: `node scripts/pipeline-enforce.mjs tuning <codePauses|testsAsked|pauseTimeout> on [<project>]` (read at each dispatch, no restart; the timeout sweep needs a server restart).
+
 ## [0.201.0] - 2026-11-24
 
 User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (psyAI: 4 772 min wall time for 242 min of model, step « vert » 17 min on average). Lot 2, « less test time ». Three levers of `pipeline-tuning.mjs`, off by default and frozen per run like every lever; off = 0.200.0 exactly.
@@ -9448,6 +9462,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.202.0]: ./
+[0.201.0]: ./
 [0.200.0]: ./
 [0.199.0]: ./
 [0.198.0]: ./

@@ -70,7 +70,9 @@ import * as Ops from './typed-operations.mjs';
 import * as Files from './files-check.mjs';
 import * as Doc from './document-check.mjs';
 import { diagnosePause, diagnoseWithModel, smartMenu, fixMenu, menuQuestion, menuBlock, matchOptionKey, readTestOutput, excludeAnswered } from './pause-diagnosis.mjs';
-import { routePause, pauseSignature, decisionText } from './process-pause.mjs';
+import { routePause, pauseSignature, decisionText, codeDecision, codeDecisionText } from './process-pause.mjs';
+import { editableTests, editableTestsLine } from './test-scope.mjs';
+import { launchPauseAnswer, decidedByWord } from './pause-timeout.mjs';
 import { releasePlan, parseDeliveryText, deliverRelease, deliverCommit, staleVersionHints, staleText, versionMentions, realVersionFiles, isVersionDocument } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { hasVersionLinks, missingVersionLink } from './changelog-links.mjs';
@@ -973,6 +975,8 @@ export function stepPrompt(ctx, step, extra) {
   L.push('');
   const resumeBlock = resumeMessagesBlock(ctx.resumeMessages);
   if (resumeBlock) { L.push(resumeBlock); L.push(''); }
+  // 0.202.0 (lever testsAsked): tests the request names, and helpers under tests/, may be modified.
+  if (ctx.editableTests?.length) { L.push(editableTestsLine(ctx.editableTests)); L.push(''); }
   const T =cfg.testCommand ? `« ${cfg.testCommand} »` : 'la suite de tests du projet';
   if (!step.devRole && (step.checks || step.role)) {
     catalogStepPrompt(L, ctx, step, art, T);
@@ -4113,11 +4117,17 @@ async function runPipelineInner(o) {
     state.diagnosis = { ...state.diagnosis, answered: [...(state.diagnosis.answered || []), o.chefDecision?.key || o.pauseOption] };
   }
   let chefDecided = null;
+  // A pause routed to nobody (levers off) still gets its answer traced when the timeout applied it.
+  if (resumed && !state.lastPause && o.decidedBy === 'timeout') state.lastPause = { n: Number(state.pauseCount) || 0, limit: state.pausedLimit || null, sig: null, to: 'user' };
   if (resumed && state.lastPause) {
     const key = o.chefDecision?.key || o.pauseOption || (o.acceptDefects ? 'accepter' : o.deleteDoubts ? 'tout supprimer' : 'continuer');
-    const by = o.chefDecision ? 'chef' : 'utilisateur';
+    // 0.202.0: a resume launched by the code (codePauses) or by the pause timeout says so.
+    const by = o.chefDecision ? 'chef' : ['code', 'timeout'].includes(o.decidedBy) ? o.decidedBy : 'utilisateur';
     state.pauseAnswers = [...(state.pauseAnswers || []), { n: state.lastPause.n, limit: state.lastPause.limit, sig: state.lastPause.sig, key, by, at: new Date().toISOString() }].slice(-200);
-    if (state.chefPause?.status === 'pending') state.chefPause = { ...state.chefPause, status: by === 'chef' ? 'decided' : 'answered-by-user', key, answeredAt: new Date().toISOString() };
+    if (state.chefPause?.status === 'pending') state.chefPause = { ...state.chefPause, status: by === 'chef' ? 'decided' : by === 'utilisateur' ? 'answered-by-user' : `decided-by-${by}`, key, answeredAt: new Date().toISOString() };
+    if (state.autoDecision?.status === 'pending') state.autoDecision = { ...state.autoDecision, status: by === state.autoDecision.by && key === state.autoDecision.key ? 'applied' : 'superseded', appliedAt: new Date().toISOString(), appliedBy: by };
+    if (by === 'code' || by === 'timeout') writeEvent({ type: 'system', subtype: 'pipeline_auto_decision_applied', pipeline: { run }, n: state.lastPause.n, key, by,
+      text: `${decidedByWord(by)} : choix « ${key} » appliqué à la pause n° ${state.lastPause.n}, l’exécution reprend` });
     if (o.chefDecision) chefDecided = { n: state.lastPause.n, limit: state.lastPause.limit, key, reason: o.chefDecision.reason };
     state.lastPause = null;
   }
@@ -4395,7 +4405,7 @@ async function runPipelineInner(o) {
   const elapsed = () => (Number(state.activeMs) || 0) + (Date.now() - sessionStart);
   const totals = { costUsd: 0, apiMs: 0, turns: 0 };
 
-  const finish = async ({ code, result, isError = false, paused = false, question = null, limit = null, notice = null, chef = false, hold = false }) => {
+  const finish = async ({ code, result, isError = false, paused = false, question = null, limit = null, notice = null, chef = false, hold = false, auto = false }) => {
     clearInterval(progress);
     // A failed run delivers nothing more: unreviewed provisional commits go back to the work tree.
     if (isError) unfoldBatch(cwd, state);
@@ -4404,7 +4414,7 @@ async function runPipelineInner(o) {
     state.activeMs = elapsed();
     if (question) state.question = question;
     // A limit hold asks nothing: no question left from an earlier pause either.
-    if (hold) delete state.question;
+    if (hold || auto) delete state.question;
     state.limitHold = hold ? { at: new Date().toISOString(), until: state.infra?.until || null, retryAt: state.infra?.retryAt || null } : undefined;
     state.pausedLimit = paused ? limit : null;
     // 0.185.3: the HEAD this pause leaves — a resume or a close checks it first.
@@ -4442,7 +4452,7 @@ async function runPipelineInner(o) {
     }
     // A process pause (0.133.0) asks the CHEF: the server relays this line to it
     // and its answer back ([CHEF_ANSWER]); the user is not asked.
-    const text = paused && !hold ? `${result}\n\n${chef ? 'NEEDS_CHEF_INPUT' : 'NEEDS_USER_INPUT'}: ${question}` : result;
+    const text = paused && !hold && !auto ? `${result}\n\n${chef ? 'NEEDS_CHEF_INPUT' : 'NEEDS_USER_INPUT'}: ${question}` : result;
     // Routage : la réponse du chef doit apparaître dans son fil comme un message
     // (le fil lit les messages assistant), même sans reformulation de langue.
     if (paused || (catalogOf(pipeline)?.assistantFinal && !resultLang)) writeEvent({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text }] } });
@@ -4451,13 +4461,14 @@ async function runPipelineInner(o) {
     writeEvent({ type: 'result', subtype: isError ? 'error_pipeline' : 'success', is_error: isError,
       num_turns: Math.max(1, totals.turns), duration_ms: elapsed(), duration_api_ms: Math.max(1, totals.apiMs),
       stop_reason: 'end_turn', pipeline: { run, pipeline, status: state.status, ...(limit ? { limit } : {}) },
-      ...(paused ? { pipeline_paused: true } : {}), ...(paused && chef ? { chef_pause: true } : {}), ...(hold ? { limit_hold: true } : {}), ...(resultLang ? { lang: resultLang } : {}), result: text });
+      ...(paused ? { pipeline_paused: true } : {}), ...(paused && chef ? { chef_pause: true } : {}), ...(hold ? { limit_hold: true } : {}), ...(auto ? { auto_decision: true } : {}), ...(resultLang ? { lang: resultLang } : {}), result: text });
     try { fs.unlinkSync(pidPath); } catch {}
     // Une pause part au chef avec TOUTE l'explication (ce qui s'est passé, où en
     // est le travail, les choix et la recommandation), pas seulement la question.
     const pausedText = paused ? [notice, result, question].filter(Boolean).join('\n\n') : null;
     // A limit hold wakes nobody: the relaunched run reports itself after the reset.
-    if (hold) { /* nothing sent */ } else if (callbackTo) {
+    // 0.202.0: a pause settled by the code reports itself (settleByCode), once.
+    if (hold || auto) { /* nothing sent */ } else if (callbackTo) {
       await postNotify(root, callbackTo, `[PIPELINE — ${projectName} — ${run}] ${paused ? pausedText : isError ? `✕ ${result.slice(0, 1500)}` : result.slice(0, 8000)}`, paused && chef ? 'pipeline-chef-pause' : paused && limit ? 'pipeline-limit' : 'pipeline');
     } else if (paused && limit) {
       await postNotify(root, 'chef', `[PIPELINE — ${projectName} — ${run}] ${pausedText}`, chef ? 'pipeline-chef-pause' : 'pipeline-limit');
@@ -4544,6 +4555,13 @@ async function runPipelineInner(o) {
   };
   const pauseWith = async ({ limit, input = {}, what, body = null, notice, menuCtx = {}, tail = '' }) => {
     const { d, menu } = await diagnose({ limit, ...input }, menuCtx);
+    // 0.202.0 (lever codePauses, frozen per run): a known process pause is
+    // settled by the code (process-pause.mjs codeDecision): traced, reported to
+    // the chef, and the run resumed with that choice by a detached dispatch.
+    if (ctx.tuning?.codePauses) {
+      const settled = await settleByCode({ limit, input, d, menu, what, body, tail });
+      if (settled !== null) return settled;
+    }
     // 0.133.0 (lever chefPauses, frozen per run): a PROCESS pause is settled by
     // the chef, never asked to the user (process-pause.mjs; in doubt: the user).
     if (ctx.tuning?.chefPauses) {
@@ -4571,6 +4589,49 @@ async function runPipelineInner(o) {
       }
     }
     return finish({ code: 2, paused: true, limit, question: menuQuestion(projectName, d, menu), result: `${pauseText({ what, diag: d, menu, body })}${tail}`, notice });
+  };
+  // The code's decision on a pause (null: nothing decided, the pause takes its usual route).
+  const settleByCode = async ({ limit, input, d, menu, what, body, tail }) => {
+    const sid = input.step?.id || null;
+    const sig = pauseSignature({ limit, kind: d.kind, step: sid, item: (input.item || state.item)?.n ?? null, aside: state.aside, asideConflict: state.asideConflict });
+    const deliverStep = !!sid && (sid === 'livrer' || stepDefs[sid]?.crit === 'livrer' || stepDefs[sid]?.kind === 'deliver');
+    let left = null;
+    try { const its = parseItems(readArtefact(ctx, 'tests.md') || ''); if (its.length) left = its.filter(i => !i.done).length; } catch { /* no list */ }
+    const deliverOption = input.codeDelivery && !state.modelDeliver
+      ? smartMenu({ ...d, kind: 'code_delivery' }, { step: sid ? { id: sid, label: plainStep(sid) } : null }).options.find(x => x.key === 'confier au model') || null : null;
+    const cd = codeDecision({ limit, d, menu, pipeline, history: state.pauseAnswers || [], sig, left, deliverStep, codeDelivery: !!input.codeDelivery,
+      modelDelivered: !!state.modelDeliver, deliverOption });
+    if (!cd) return null;
+    const n = state.pauseCount = (Number(state.pauseCount) || 0) + 1;
+    state.lastPause = { n, limit, sig, to: 'code', why: cd.reason };
+    // An injected option (« confier au model » absent from the menu) must be found by the resume.
+    if (!(state.diagnosis?.options || []).some(x => x.key === cd.key)) state.diagnosis = { ...(state.diagnosis || {}), options: [...(state.diagnosis?.options || []), cd.option] };
+    state.autoDecision = { status: 'pending', by: 'code', n, key: cd.key, reason: cd.reason, limit, kind: d.kind, at: new Date().toISOString() };
+    const line = codeDecisionText(cd);
+    writeEvent({ type: 'system', subtype: 'pipeline_code_decision', pipeline: { run, step: sid }, n, limit, kind: d.kind, key: cd.key, reason: cd.reason, text: line });
+    const report = [
+      `⚙ **${projectName} — pause de processus tranchée par le programme**, aucune décision attendue (décision de l’utilisateur du 2026-11-24, lot « Moins de pauses »).`, '',
+      `**Cause** : ${d.cause}`, '',
+      ...(body ? [body] : [`**Ce qui s'est passé** : ${what}`, '', `**Où en est le travail** : ${progressText()}`]), '',
+      `**Choix appliqué** : « ${cd.key} » — ${cd.reason}.`,
+      `**Autres choix possibles** : ${menu.options.filter(x => x.key !== cd.key).map(x => `« ${x.key} »`).join(', ') || 'aucun'} — pour en imposer un autre : répondre « <choix> ${run} » après la reprise, à la prochaine pause.`,
+      '', 'L’exécution reprend aussitôt, avec ce choix.',
+    ].join('\n');
+    const code = await finish({ code: 2, paused: true, auto: true, limit, result: `${report}${tail}` });
+    // Launched once the paused state is saved (the resume reads it); it waits for this turn's lock.
+    const launched = launchPauseAnswer({ root, project: projectName, run, key: cd.key, by: 'code', queue: false,
+      callback: callbackTo || state.callback || null, source: sourceProject || state.source || null, testLabel: o.testLabel || null });
+    if (launched.ok) {
+      state.autoDecision = { ...state.autoDecision, pid: launched.pid || null };
+      saveState();
+      await postNotify(root, callbackTo || 'chef', `[PIPELINE — ${projectName} — ${run}] ${report}`, 'pipeline-code-decision');
+    } else {
+      // Never left silent: the pause-timeout sweep applies the recommended choice later, and the chef is told now.
+      writeEvent({ type: 'system', subtype: 'pipeline_code_decision_failed', pipeline: { run }, key: cd.key, why: launched.why,
+        text: `⚙ reprise automatique « ${cd.key} » impossible à lancer (${launched.why}) — pour reprendre : « ${cd.key} ${run} »` });
+      await postNotify(root, callbackTo || 'chef', `[PIPELINE — ${projectName} — ${run}] ⚙ pause tranchée par le programme (« ${cd.key} »), mais la reprise n’a pas pu être lancée (${launched.why}). Pour reprendre : dispatch.mjs ${projectName} "${cd.key} ${run}" --pipeline-resume ${run}`, 'pipeline-code-decision');
+    }
+    return code;
   };
 
   /**
@@ -5072,7 +5133,21 @@ async function runPipelineInner(o) {
     }
   }
   // Empreinte des tests protégés : à la reprise, celle de l'état actuel.
-  const testsNow = () => new Map([...snapshot(cwd)].filter(([f]) => isTestFile(f, cfg.testGlobs)));
+  // 0.202.0 (lever testsAsked, frozen per run): a test the request names, or a
+  // helper under tests/ that declares no test, is left out of the protected set.
+  if (ctx.tuning?.testsAsked && (cfg.testGlobs || []).length && !ctx.editableTests) {
+    try {
+      const tf = projectFiles().filter(f => isTestFile(f, cfg.testGlobs));
+      ctx.editableTests = editableTests({ request: state.request || prompt, testFiles: tf, readText: (f) => fs.readFileSync(path.join(cwd, f), 'utf8') });
+    } catch { ctx.editableTests = []; }
+    if (ctx.editableTests.length && !state.editableTestsTraced) {
+      state.editableTestsTraced = true;
+      writeEvent({ type: 'system', subtype: 'pipeline_tests_editable', pipeline: { run }, files: ctx.editableTests,
+        text: `tests modifiables dans cette exécution : ${ctx.editableTests.map(e => e.file).slice(0, 8).join(', ')}${ctx.editableTests.length > 8 ? ` (+${ctx.editableTests.length - 8})` : ''}` });
+    }
+  }
+  const editableSet = new Set((ctx.editableTests || []).map(e => e.file));
+  const testsNow = () => new Map([...snapshot(cwd)].filter(([f]) => isTestFile(f, cfg.testGlobs) && !editableSet.has(f)));
   if (pipeline === 'dev' || (catalog && (cfg.testGlobs || []).length)) ctx.testPrint = testsNow();
   if (state.reviewItems) ctx.reviewItems = state.reviewItems;
 

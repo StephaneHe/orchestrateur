@@ -3914,6 +3914,40 @@ tu sais comment est organisé le process mieux que moi ».
   redémarrage pour le journal servi).
 - Recette : `_test_chef_process_pauses.mjs` (rejeu des 4 pauses réelles).
 
+## Moins de pauses : décisions du programme, tests demandés, délai sans réponse (0.202.0)
+
+Décision utilisateur (2026-11-24) : « je retiens tout sauf le changement de modèle. a moins preuve
+du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » (lot 3 de l'étude
+du chef sur la lenteur). Trois leviers de `pipeline-tuning.mjs`, **coupés par défaut, figés dans
+`run.json.tuning`** ; coupé = 0.201.0 exact. Mise en service : `node scripts/pipeline-enforce.mjs
+tuning <levier> on [<projet>]`.
+
+- `codePauses` (`codeDecision` de `process-pause.mjs`, appelé par `settleByCode` dans `pauseWith`,
+  AVANT le relais au chef) : « prolonger » (au plus `NEAR_END_LEFT` = 3 points restants, ou liste
+  juste au-dessus de la limite), « découper » (liste trop grosse), « confier au model » (livraison du
+  programme ratée sans test en échec nommé). Une fois par signature de pause, `CODE_DECISIONS_MAX`
+  (3) par exécution ; jamais le Routage ni une pause de décision utilisateur. Pause silencieuse
+  (`finish({auto})` : result `auto_decision`, aucune question, `state.autoDecision` pending),
+  `system/pipeline_code_decision`, compte rendu au chef (`pipeline-code-decision`), puis reprise
+  détachée `dispatch.mjs <p> "<choix> <run>" --pipeline-resume <run> --decided-by code` (lancée
+  APRÈS l'écriture de la pause ; elle attend le verrou de tour). **Ne pas ajouter de règle sans
+  décision de l'utilisateur.**
+- `testsAsked` (`scripts/test-scope.mjs`) : un test que la demande nomme (chemin, ou nom de fichier
+  unique) et un fichier sous un dossier de tests qui ne déclare aucun test (`countTestCases` = 0)
+  sortent de l'empreinte protégée de l'exécution (`testsNow`), annoncés à l'étape et au journal
+  (`pipeline_tests_editable`). Jamais par mots-clés.
+- `pauseTimeout` (`scripts/pause-timeout.mjs`, balayage du serveur 60 s par `run-index.mjs`) : pause
+  sans réponse depuis `pauseTimeoutMin` (défaut 30, `tuning-values --pause-timeout-min N`, figé) ⇒
+  tag `pause-timeout/<run>-<n>` (travail non commité compris), trace `pipeline_pause_timeout`,
+  compte rendu au chef, reprise `--decided-by timeout --queue-if-busy`, une fois par pause
+  (`logs/pause-timeout.json`, ce module seul). Exclus : `USER_ONLY_LIMITS` (autorisation, opération,
+  doutes, points de montage et de maquette, attentes d'infrastructure), Routage, choix recommandé
+  d'effet abandon / accept / deleteDoubts / test / model et `FORBIDDEN_KEYS` (réparer, réparé,
+  validations…). Une décision du programme jamais reprise (10 min) est rattrapée par lui.
+- La réponse automatique et les alertes du chef ignorent une pause dont la décision du programme est
+  en cours. Redémarrage nécessaire pour le balayage du délai seulement.
+- Recette : `_test_fewer_pauses.mjs`.
+
 ## Relais des réponses du chef : chaque pause, rien d'autre (0.137.0)
 
 Signalement (2026-10-22) : « psyProfile ne semble pas avancer » (2ᵉ et 3ᵉ
