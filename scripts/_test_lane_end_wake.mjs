@@ -192,12 +192,76 @@ section('5. Clé stable, commande sûre');
 section('6. Câblage');
 {
   const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  ok(/import \{ laneEndWakeItem \} from '\.\/scripts\/lane-end-wake\.mjs'/.test(srv), 'server.js importe lane-end-wake.mjs');
+  ok(/import \{ laneEndWakeItem, mainTurnLostWakeItem \} from '\.\/scripts\/lane-end-wake\.mjs'/.test(srv), 'server.js importe lane-end-wake.mjs');
   ok(/laneEndWakeItem\(ev,[^\n]*\n[\s\S]{0,300}scheduleConductorWake\(item\)/.test(srv), 'la lecture des journaux transforme le marqueur en réveil du chef');
   const d = fs.readFileSync(path.join(ROOT, 'scripts', 'dispatch.mjs'), 'utf8');
   ok(/lanesMod\.laneEndMarker\(/.test(d) && /lanesMod\.interruptedMarker\(/.test(d), 'dispatch.mjs écrit ses marqueurs par lanes.mjs (fin et interruption)');
   const l = fs.readFileSync(path.join(ROOT, 'scripts', 'lanes.mjs'), 'utf8');
   ok((l.match(/interruptedMarker\(k, rec/g) || []).length >= 2, 'clôture automatique et `lanes.mjs recover` passent par interruptedMarker');
+}
+
+// ---------------------------------------------------------------------------
+section('7. Tour de la copie principale (couloir 0) mort sans result : le chef est réveillé');
+{
+  // healOrphanedLogs() (server.js) appends this exact synthetic result to the log of a dead main turn.
+  const lost = { type: 'result', subtype: 'error_interrupted', is_error: true, synthetic: true, result: 'turn interrupted (orchestrator restarted or child crashed)' };
+  const mod = await import('./lane-end-wake.mjs');
+  const fn = mod.mainTurnLostWakeItem;
+  ok(typeof fn === 'function', 'lane-end-wake.mjs exporte mainTurnLostWakeItem');
+  const it = typeof fn === 'function' ? fn(lost, { project: 'projA', root: ROOT, turn: 'T1' }) : null;
+  ok(it && it.outcome === 'failed' && it.source === 'projA' && /interrompu|interrupted|perdu/i.test(it.report || ''), 'résultat synthétique d’un tour principal : réveil ✕ du chef avec la cause');
+  ok(it && /dispatch\.mjs" projA/.test(it.report || ''), 'le réveil donne la commande de reprise');
+  const again = typeof fn === 'function' ? fn(lost, { project: 'projA', root: ROOT, turn: 'T1' }) : null;
+  ok(it && again && it.key === again.key, 'clé stable : un même tour relu ne réveille pas deux fois');
+  ok(typeof fn === 'function' && fn({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }, { project: 'projA', root: ROOT }) === null, 'un tour réussi ne réveille pas');
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  ok(/mainTurnLostWakeItem\(ev,[^\n]*\n[\s\S]{0,300}scheduleConductorWake\(item\)/.test(srv), 'server.js (lecture des journaux) transforme le résultat synthétique en réveil du chef');
+  // Stable identity: the event's own timestamp, not where the pump's read block ended.
+  const a = fn({ ...lost, at: '2026-11-24T10:00:00.000Z' }, { project: 'projA', root: ROOT, turn: '100' });
+  const b = fn({ ...lost, at: '2026-11-24T10:00:00.000Z' }, { project: 'projA', root: ROOT, turn: '999' });
+  const c = fn({ ...lost, at: '2026-11-24T11:00:00.000Z' }, { project: 'projA', root: ROOT, turn: '100' });
+  ok(a.key === b.key && a.key !== c.key, 'clé = horodatage de l’événement : relu dans un autre bloc, même clé ; autre tour, autre clé');
+  ok(/at: new Date\(\)\.toISOString\(\)/.test(srv) && /closeDeadMainTurn\(\{ logsDir/.test(srv), 'le démarrage horodate le résultat synthétique et un balayage périodique ferme un tour mort en cours de service');
+
+  // Behaviour of the periodic closing (orphan-turn.mjs) on real files.
+  const { closeDeadMainTurn } = await import('./orphan-turn.mjs');
+  const { spawnSync: sp } = await import('node:child_process');
+  const dead = sp(process.execPath, ['-e', '0']); // a finished child: its pid is dead
+  const deadPid = String(dead.pid || 999999);
+  const L = path.join(T, 'orphan-logs');
+  fs.mkdirSync(path.join(L, 'lanes', 'projA'), { recursive: true });
+  const w = (name, evs, pid) => {
+    const f = path.join(L, `${name}.jsonl`);
+    fs.writeFileSync(f, evs.map(e => JSON.stringify(e)).join('\n') + '\n');
+    const old = new Date(Date.now() - 10 * 60_000); fs.utimesSync(f, old, old);
+    if (pid) fs.writeFileSync(path.join(L, `${name}.pid`), pid);
+    return f;
+  };
+  const open = [{ type: 'user_prompt', text: 'go' }, { type: 'system', subtype: 'init' }, { type: 'assistant', message: {} }];
+  const args = (project) => ({ logsDir: L, project, conductor: 'chef' });
+  const f1 = w('projA', open, deadPid);
+  const r1 = closeDeadMainTurn(args('projA'));
+  const lines1 = fs.readFileSync(f1, 'utf8').trim().split('\n').map(JSON.parse);
+  ok(r1.closed && lines1.at(-1).subtype === 'error_interrupted' && lines1.at(-1).at, 'tour du couloir 0 ouvert, .pid mort, journal muet : UN result synthétique horodaté');
+  const w1 = fn(lines1.at(-1), { project: 'projA', root: ROOT, turn: '1' });
+  ok(w1 && w1.key === fn(lines1.at(-1), { project: 'projA', root: ROOT, turn: '2' }).key, 'UN réveil, de clé stable à la relecture');
+  ok(!closeDeadMainTurn(args('projA')).closed && fs.readFileSync(f1, 'utf8').trim().split('\n').length === lines1.length, 'relu : aucun second result, donc aucun second réveil');
+  w('projB', open, String(process.pid));
+  ok(!closeDeadMainTurn(args('projB')).closed, 'pid vivant : rien n’est fermé');
+  w('projC', [...open, { type: 'result', subtype: 'success', num_turns: 3, duration_api_ms: 5 }], deadPid);
+  ok(!closeDeadMainTurn(args('projC')).closed, 'journal terminé sur un result : rien n’est fermé');
+  w('projA2', [...open, { type: 'system', subtype: 'lane_task', lane: 1, state: 'running' }, { type: 'result', subtype: 'success', num_turns: 2, duration_api_ms: 5 }, { type: 'system', subtype: 'lane_task', lane: 1, state: 'done' }], deadPid);
+  ok(!closeDeadMainTurn(args('projA2')).closed, 'marqueurs de couloir après un result : pas un tour perdu');
+  w('projD', open, deadPid);
+  fs.mkdirSync(path.join(L, 'lanes', 'projD'), { recursive: true });
+  fs.writeFileSync(path.join(L, 'lanes', 'projD', '1.pid'), String(process.pid));
+  ok(!closeDeadMainTurn(args('projD')).closed, 'couloir vivant : le projet travaille, rien n’est fermé');
+  w('chef', open, deadPid);
+  ok(!closeDeadMainTurn({ logsDir: L, project: 'chef', conductor: 'chef' }).closed, 'le chef (pool de slots, pid partagé) n’est jamais fermé');
+  w('projE', open, null);
+  ok(!closeDeadMainTurn(args('projE')).closed, 'sans .pid : jamais fermé en cours de service');
+  w('projF', open, deadPid); fs.utimesSync(path.join(L, 'projF.jsonl'), new Date(), new Date());
+  ok(!closeDeadMainTurn(args('projF')).closed, 'journal écrit il y a moins de 2 min : rien n’est fermé');
 }
 
 try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
