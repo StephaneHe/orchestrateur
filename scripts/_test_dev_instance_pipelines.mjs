@@ -103,12 +103,14 @@ section('1. Délai de la commande de test : testTimeoutMin du projet');
   // every runCommand of both bodies must pass the project's delay.
   const body = (name) => (src.split(`\nfunction ${name}(`)[1] || '').split(/\n(?:export )?(?:async )?function /)[0];
   // 0.158.0 (suite-lock.mjs): the test command runs through runTestCommand, whose one runCommand passes the delay.
-  const suiteRuns = [body('runSuite'), body('runMainSuite'), body('runTestCommand')].flatMap(b => b.match(/runCommand\([^\n]*\)/g) || []);
+  // 0.201.0: runTestCommand checks the suite budget and delegates the locked run to lockedTestCommand.
+  const testRun = body('runTestCommand') + body('lockedTestCommand');
+  const suiteRuns = [body('runSuite'), body('runMainSuite'), testRun].flatMap(b => b.match(/runCommand\([^\n]*\)/g) || []);
   ok(calls.length + viaSuite >= 8 && calls.every(c => /testTimeoutMs\(/.test(c))
     && suiteRuns.length >= 1 && suiteRuns.every(c => /testTimeoutMs\((ctx\.)?cfg\)/.test(c))
     && /runTestCommand\(ctx, cwd, cfg\.testCommand\)/.test(body('runMainSuite') || body('runSuite'))
     // 0.185.2: the project's delay may be multiplied by the run's « allonger le délai » factor.
-    && /runCommand\(cwd, command, \{ \.\.\.ctx\.testEnv[^\n]*testTimeoutMs\(ctx\.cfg\)(?: \* timeoutFactor\(ctx\.testTimeoutFactor\))?, ctx\.testTick\)/.test(body('runTestCommand')),
+    && /runCommand\(cwd, command, \{ \.\.\.ctx\.testEnv[^\n]*testTimeoutMs\(ctx\.cfg\)(?: \* timeoutFactor\(ctx\.testTimeoutFactor\))?, ctx\.testTick\)/.test(testRun),
     `chaque lancement de la commande de test ou de build passe le délai du projet (${calls.length} appels directs, ${viaSuite} par runSuite)`,
     calls.filter(c => !/testTimeoutMs\(/.test(c)).join('\n'));
 }

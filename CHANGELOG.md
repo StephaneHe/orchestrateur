@@ -11,6 +11,28 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.203.1] - 2026-11-24
+
+Idle-time full regression red on a48652b (six suites). Every failure reproduced alone
+except one; each came from a test that no longer looked where the shipped code now
+lives, never from the shipped behaviour. No test was weakened: each still checks the
+same property, at its new place.
+
+### Fixed
+- (server) `_test_watchdog_frozen.mjs`, `_test_watchdog_heartbeat.mjs`: the sandbox copy of the
+  watchdog now also gets `no-window.cjs` (imported by the watchdog and its modules since 0.196.0);
+  without it the watchdog crashed at load and never probed.
+- (server) `_test_pool_p0a.mjs`: the real `ticketResultInLog` (turn-survival.mjs, 0.199.0) is given
+  to the sandbox running server.js's pool block.
+- (server) `_test_review_decisions.mjs`: the « a notification always has a source » check reads
+  `deliverNotify` (where the route and the notify spool write since 0.199.0) and checks the route
+  calls it.
+- (server) `_test_dev_instance_pipelines.mjs`: the « the test command passes the project's delay »
+  check also reads `lockedTestCommand` (where runTestCommand delegates since 0.201.0).
+- (server) `_test_no_window.mjs`: under a `--ref` snapshot, the child gets the patch the process
+  inherited through NODE_OPTIONS (loaded first); the check now expects the active patch, not
+  always the snapshot's own file.
+
 ## [0.203.0] - 2026-11-24
 
 User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (orchestrateur-dev: 638 min of waiting loops in two days; runs stopped by the 5-hour Claude limit in the middle of their work). Lot 5, « fewer interruptions ». No model change. Both switches are off by default; off = exactly 0.202.0.
@@ -9477,6 +9499,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.203.1]: ./
 [0.203.0]: ./
 [0.202.0]: ./
 [0.201.0]: ./

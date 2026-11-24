@@ -124,7 +124,12 @@ ok('un enfant node reçoit le correctif par NODE_OPTIONS, même avec un env expl
   assert.equal(r.status, 0, r.stderr);
   const [loaded, opts] = r.stdout.trim().split('|');
   assert.equal(loaded, 'true');
-  assert.ok(opts.includes(NW.SELF), opts);
+  // The patch that is active here: ours, unless this process already got another
+  // copy's through NODE_OPTIONS (a --ref snapshot run by the main checkout) — that
+  // one loaded first, so it is the one handed to children.
+  const inherited = /--require "([^"]*\/no-window\.cjs)"/.exec(String(process.env.NODE_OPTIONS || ''))?.[1];
+  const active = inherited && fs.existsSync(inherited) ? inherited : NW.SELF;
+  assert.ok(opts.includes(`--require "${active}"`), opts);
 });
 
 console.log(`no-window : ${n} contrôles OK`);

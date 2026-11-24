@@ -38,8 +38,11 @@ section('1.B — notification sans source : étiquetée, jamais « utilisateur �
   ok(notifyHasCaller('chef') && ![undefined, '', '  ', 7].some(notifyHasCaller), 'notification de bureau seulement quand l’appelant se nomme');
 
   const SRV = read('server.js');
+  // 0.199.0: the route and the spool of messages posted while the server was
+  // down both write through deliverNotify — the source rule is checked there.
   const route = SRV.slice(SRV.indexOf("app.post('/api/notify'"), SRV.indexOf('// ---------- Direct dispatch'));
-  ok(/source: notifySource\(source\)/.test(route) && !/\.\.\.\(source/.test(route), 'la route écrit TOUJOURS une source (plus de user_prompt sans source)');
+  const writer = SRV.slice(SRV.indexOf('function deliverNotify('), SRV.indexOf("app.post('/api/notify'"));
+  ok(/deliverNotify\(req\.body/.test(route) && /source: notifySource\(source\)/.test(writer) && !/\.\.\.\(source/.test(writer + route),'la route écrit TOUJOURS une source (plus de user_prompt sans source)');
 
   // What the engine reads as "said by the user" (userSaid → conversation.json).
   const log = path.join(T, 'chef.jsonl');

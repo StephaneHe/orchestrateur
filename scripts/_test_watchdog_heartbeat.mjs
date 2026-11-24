@@ -58,7 +58,7 @@ async function scenario(label, crashLog) {
   if (!rewritten.includes(`PORT = ${port}`) || !rewritten.includes('INTERVAL_MS = 100')) check(`${label}: sandbox rewrite`, false);
   fs.writeFileSync(path.join(root, 'scripts', 'server-watchdog.mjs'), rewritten);
   // 0.195.0: the watchdog decides through server-instance.mjs (never two servers).
-  for (const m of ['server-instance.mjs', 'process-identity.mjs']) fs.copyFileSync(path.join(here, m), path.join(root, 'scripts', m));
+  for (const m of ['server-instance.mjs', 'process-identity.mjs', 'no-window.cjs']) fs.copyFileSync(path.join(here, m), path.join(root, 'scripts', m));
   const wd = spawn(process.execPath, [path.join(root, 'scripts', 'server-watchdog.mjs')], { cwd: root, stdio: 'ignore' });
   await new Promise(r => setTimeout(r, 2500));
   wd.kill();

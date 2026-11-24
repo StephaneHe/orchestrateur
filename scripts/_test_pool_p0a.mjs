@@ -23,6 +23,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import './no-window.cjs'; // no console window for child processes
+import { ticketResultInLog } from './turn-survival.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -57,6 +58,7 @@ function makeSandbox() {
 
   const deps = {
     fs, path, crypto,
+    ticketResultInLog,                 // real helper (0.199.0): a lost in-flight ticket is closed if its turn ended
     QUEUE_DIR, LOGS_DIR,
     get config() { return state.config; },
     conductorName: () => state.config.conductor || 'chef',
