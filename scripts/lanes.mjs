@@ -312,7 +312,34 @@ export function recoverLane({ logsDir, project, k, dir, dead = false, cause = nu
     + JSON.stringify({ orch_turn: t.turn || null, type: 'result', ...result, is_error: true, num_turns: 0, duration_ms: 0, result: text, timestamp: at }) + '\n');
   try { fs.unlinkSync(files.task); } catch {}
   try { fs.unlinkSync(files.pid); } catch {}
-  return { task: t.task, branch: t.branch, diff, text, pid: t.pid ?? null };
+  return { task: t.task, branch: t.branch, diff, text, pid: t.pid ?? null, title: t.title || '', integration: t.integration || null,
+    ...(Number(t.wakeGen) > 0 ? { wakeGen: Number(t.wakeGen) } : {}) };
+}
+
+/**
+ * The main-log marker of a lane task's end (dispatch.mjs finishLane), built from
+ * the lane of the turn and finishTask's result. 0.205.0: it carries the
+ * integration branch and the wake generation, read by lane-end-wake.mjs. Pure.
+ */
+export function laneEndMarker({ lane, r, end, run = null, question = null, wakeGen = 0 }) {
+  return { type: 'system', subtype: 'lane_task', lane: lane.k, task: r.task || lane.task, branch: r.branch || lane.branch, title: lane.title,
+    turnEnd: end, ...(lane.integration ? { integration: lane.integration } : {}), ...(Number(wakeGen) > 0 ? { wakeGen: Number(wakeGen) } : {}),
+    ...(lane.promptHash ? { promptHash: lane.promptHash } : {}), ...(run ? { run } : {}),
+    state: r.outcome === 'input' ? 'input' : r.outcome === 'paused' ? 'paused' : 'done', outcome: r.outcome,
+    ...(r.commit ? { commit: r.commit } : {}), ...(r.version ? { version: r.version } : {}), ...(r.reason ? { reason: r.reason } : {}),
+    ...(r.why ? { why: r.why } : {}), ...(r.diff ? { diff: r.diff } : {}), ...(r.files ? { files: r.files } : {}), ...(r.versionEdited ? { versionEdited: true } : {}),
+    ...(question != null ? { question } : {}) };
+}
+
+/**
+ * The main-log marker of a lane task closed as interrupted (dispatch, reap,
+ * recover). 0.205.0: it carries what the chef's wake needs (lane-end-wake.mjs):
+ * title, integration branch, archived diff, cause, wake generation. Pure.
+ */
+export function interruptedMarker(k, rec, extra = {}) {
+  return { type: 'system', subtype: 'lane_task', lane: k, task: rec.task, branch: rec.branch, state: 'interrupted',
+    ...(rec.title ? { title: rec.title } : {}), ...(rec.integration ? { integration: rec.integration } : {}),
+    ...(rec.diff ? { diff: rec.diff } : {}), ...(rec.wakeGen ? { wakeGen: rec.wakeGen } : {}), ...extra, text: rec.text };
 }
 
 /** Is the task's dispatch process still the one that started it? (pid reuse aware) */
@@ -361,8 +388,8 @@ export function reapDeadLanes({ root, logsDir, project, cause = 'processus du to
     try {
       const rec = recoverLane({ logsDir, project, k, dir: laneDir(root, project, k), dead: true, cause, stoppedBy });
       if (!rec) continue;
-      fs.appendFileSync(path.join(logsDir, `${project.name}.jsonl`), JSON.stringify({ orch_turn: t.turn || null, type: 'system', subtype: 'lane_task', lane: k, task: rec.task, branch: rec.branch,
-        state: 'interrupted', cause, ...(stoppedBy ? { stopped_by: stoppedBy } : { closedBy: 'orchestrateur' }), text: rec.text, timestamp: new Date().toISOString() }) + '\n');
+      fs.appendFileSync(path.join(logsDir, `${project.name}.jsonl`), JSON.stringify({ orch_turn: t.turn || null,
+        ...interruptedMarker(k, rec, { cause, ...(stoppedBy ? { stopped_by: stoppedBy } : { closedBy: 'orchestrateur' }) }), timestamp: new Date().toISOString() }) + '\n');
       out.push({ lane: k, ...rec });
     } finally { releaseLock(f.lock); }
   }
@@ -373,7 +400,7 @@ export function reapDeadLanes({ root, logsDir, project, cause = 'processus du to
  * Task start in lane k ≥ 1 (lane lock held): a dirty lane is archived and
  * reset, then the task branch is created from the integration tip.
  */
-export function startTask({ logsDir, project, k, dir, task, turn, title, promptHash = null }) {
+export function startTask({ logsDir, project, k, dir, task, turn, title, promptHash = null, wakeGen = 0 }) {
   const files = laneFiles(logsDir, project.name, k);
   const intBranch = currentBranch(project.path);
   if (!intBranch) throw new Error('copie principale sans branche (HEAD détachée)');
@@ -391,7 +418,9 @@ export function startTask({ logsDir, project, k, dir, task, turn, title, promptH
   provisionLane(project.path, dir);
   const t = { task, turn, branch, base, integration: intBranch, lane: k, state: 'running', pid: process.pid, title: String(title || '').slice(0, 140), startedAt: new Date().toISOString(),
     // Fingerprint of the task's request: its end marker keeps it across answers (P9).
-    ...(promptHash ? { promptHash } : {}) };
+    ...(promptHash ? { promptHash } : {}),
+    // 0.205.0: wake chain of the turn that launched the task (kept for its chef wake if cut).
+    ...(Number(wakeGen) > 0 ? { wakeGen: Number(wakeGen) } : {}) };
   writeJson(files.task, t);
   return { ...t, orphan };
 }
@@ -966,7 +995,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     try {
       const rec = recoverLane({ logsDir: LOGS, project, k, dir: laneDir(ROOT, project, k) });
       if (!rec) { console.log(`couloir ${k} : aucune tâche interrompue (aucune tâche, ou son processus vit) — rien fait`); process.exitCode = 2; }
-      else fs.appendFileSync(path.join(LOGS, `${project.name}.jsonl`), JSON.stringify({ type: 'system', subtype: 'lane_task', lane: k, task: rec.task, branch: rec.branch, state: 'interrupted', text: rec.text, timestamp: new Date().toISOString() }) + '\n');
+      else fs.appendFileSync(path.join(LOGS, `${project.name}.jsonl`), JSON.stringify({ ...interruptedMarker(k, rec), timestamp: new Date().toISOString() }) + '\n');
       if (rec) console.log(`couloir ${k} libéré : ${rec.text}`);
     } finally { releaseLock(f.lock); }
   } else if (cmd === 'prune') {

@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.205.0] - 2026-11-24
+
+User decision (2026-11-24), verbatim: « oui » — two batches of work had vanished without telling anyone: lane task t-20261123T220524-ba37b93a failed its release check and was only recorded in `unintegrated.json`; lane task t-20261124T001053-e9db98ec was cut by the 01:03 restart.
+
+### Added
+- (server) A lane task that ends WITHOUT integration wakes the chef (`scripts/lane-end-wake.mjs`, server pump): paused integration (release check, release commit, conflict, dirty main copy, failed turn…), turn cut or interrupted (process gone, restart), failed turn with no changes. The wake gives the cause, the kept branch and archived diff, and the resume command. A deliberate stop, an integrated task, a question or a successful turn with nothing to integrate never wakes. Stable key: a replayed marker never wakes twice.
+
+### Changed
+- (server) Lane end markers are built by `lanes.mjs` (`laneEndMarker`, `interruptedMarker`) and carry the title, integration branch, diff and wake generation (kept in the task file).
+
 ## [0.204.0] - 2026-11-24
 
 User decision (2026-11-24) on the chef's study of the slowness (638 min of sleep/Monitor waiting loops in orchestrateur-dev over two days): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » — lot 1, « Ne plus attendre en boucle ». Recovered from lane task t-20261123T220524-ba37b93a (never integrated: its release check failed on two browser checks, `models-dual` and `kg-tab-mobile`, that pass on dev and are untouched by this lot — load-related, under 3 browsers and a 30 min run).
@@ -9511,6 +9521,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.205.0]: ./
 [0.204.0]: ./
 [0.203.1]: ./
 [0.203.0]: ./
