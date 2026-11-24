@@ -33,6 +33,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { replayStart, processedOffset, stopPlan, isTurnProcess, ticketResultInLog, readPumpCursor, writePumpCursor, effectfulLine } from './turn-survival.mjs';
 import { postNotifyOrSpool, drainSpool, listSpool, alreadyDelivered } from './notify-spool.mjs';

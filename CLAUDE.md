@@ -3948,6 +3948,38 @@ tuning <levier> on [<projet>]`.
   en cours. Redémarrage nécessaire pour le balayage du délai seulement.
 - Recette : `_test_fewer_pauses.mjs`.
 
+## Moins d'interruptions : étalement face à la limite de 5 h, maintenance quotidienne (0.203.0)
+
+Même décision (2026-11-24), lot 5 : « je retiens tout sauf le changement de modèle ». Deux
+interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.0 exact.
+
+- **Étalement** (`scripts/usage-budget.mjs`, bloc `usageBudget`, `pipeline-enforce.mjs usage-budget
+  on|off [--max-heavy N] [--defer-at P] [--defer-low-at P]`, relu à chaque dispatch) : chaque tour Claude
+  note l'utilisation de la fenêtre de 5 h donnée par le CLI (`rate_limit_event`, `logs/claude-usage.json`) ;
+  une exécution lourde (tout pipeline sauf `LIGHT_PIPELINES`) s'inscrit dans `logs/heavy-turns/`. Avant une
+  nouvelle exécution (`budgetGate` de `dispatch.mjs`, dès que le pipeline est connu) : priorité selon qui
+  l'a lancée (`taskPriority` : utilisateur direct, réponse à une pause ou une question, chef = `urgent`,
+  jamais reportée ; `LOW_SOURCES` = fond ; sinon `normal`) ; tâche lourde normale reportée au-delà de
+  `maxHeavy` (3) tours lourds ou dès `deferAt` (85 %) de la fenêtre, tâche de fond dès `deferLowAt` (70 %).
+  Reportée = remise en tête de file, retenue `budget` (`queue-requeue.mjs`, jusqu'à `until`, 5 h au plus,
+  jamais relâchée par un result) ; seulement une tâche lancée par la file ou `--queue-if-busy`. Jamais par
+  mots-clés. **Une seule liste des voies légères et des sources de fond : `usage-budget.mjs`.**
+- **Maintenance** (`scripts/fleet-maintenance.mjs`, bloc `fleetMaintenance`, `pipeline-enforce.mjs
+  fleet-maintenance on|off [--loose-max N]`) : vérifiée toutes les heures par le serveur
+  (`ORCH_FLEET_MAINTENANCE_SWEEP_MS`), lancée détachée une fois par jour : `git gc` des dépôts de plus de
+  `looseMax` (2000) objets non regroupés (jamais pendant un tour du musicien ni quand git travaille :
+  « reporté ») ; navigateurs orphelins (`reapOrphanBrowsers`) ; processus qui nomment le dossier privé
+  `%TEMP%\orch-cmd-*` d'une commande de tests dont le lanceur est mort (`owner.json`, écrit par
+  `test-process.mjs`) ou, sans propriétaire, vieux de 6 h — rien d'autre n'est tué ; rapport au chef
+  (source `supervision`) seulement s'il y a quelque chose. Essai : `run --dry-run`.
+- **Survie des tours aux redémarrages** (`scripts/restart-survival-check.mjs`, lecture seule, `--root
+  <orchestrateur>`) : tours qui ont traversé un vrai redémarrage, finis et lus / en cours / muets ; inclus
+  dans le rapport quotidien. **Au 2026-11-24, aucun redémarrage servi par ≥ 0.199.0 n'a eu lieu pendant un
+  tour** : non prouvé en prod, le premier bond qui redémarre sans attendre le dira.
+- Redémarrage nécessaire (balayage de maintenance, retenue `budget` de la file) ; `dispatch.mjs` est actif
+  tout de suite (un serveur plus ancien refuse la retenue : la tâche tourne comme avant).
+- Recette : `_test_less_interruptions.mjs`.
+
 ## Relais des réponses du chef : chaque pause, rien d'autre (0.137.0)
 
 Signalement (2026-10-22) : « psyProfile ne semble pas avancer » (2ᵉ et 3ᵉ

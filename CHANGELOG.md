@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.203.0] - 2026-11-24
+
+User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (orchestrateur-dev: 638 min of waiting loops in two days; runs stopped by the 5-hour Claude limit in the middle of their work). Lot 5, « fewer interruptions ». No model change. Both switches are off by default; off = exactly 0.202.0.
+
+### Added
+- (server) `scripts/usage-budget.mjs`: heavy work spread over the Claude 5-hour window. Every Claude turn records the five-hour usage the CLI reports in its own `rate_limit_event` (`logs/claude-usage.json`); a heavy pipeline run registers itself in `logs/heavy-turns/` (pid + start time). Before a new run starts (as soon as its pipeline is known, before the classifier when the task names it), a task of the chef's Routage (`normal`) that is heavy waits in its queue while `maxHeavy` (default 3) heavy turns already run, and from `deferAt` (default 85 %) of the window until its reset; a background task launched by the programme (`low`: after-the-fact fix, express follow-up…) waits from `deferLowAt` (default 70 %). The user's own request, an answer to a pause or a question, and the chef's turns are never postponed. A postponed task goes back to the head of its queue (`heldBy` kind `budget`, until its end, bounded to 5 h), never refused or lost. Switch: `node scripts/pipeline-enforce.mjs usage-budget on|off [--max-heavy N] [--defer-at P] [--defer-low-at P]`; status: `node scripts/usage-budget.mjs status`.
+- (server) `scripts/fleet-maintenance.mjs`: daily preventive maintenance of the fleet, checked every hour by the server and run in a detached child (`run --if-due`): `git gc` of each repository whose loose objects (`git count-objects -v`) exceed `looseMax` (default 2000; postponed while a turn of its musician lives or git works there), headless browsers of dead test launchers closed, processes naming the private folder of a test command whose launcher is dead killed and the folder removed, then one report to the chef (source `supervision`) when something was done, postponed or failed. Journal `logs/fleet-maintenance.ndjson`. Switch: `node scripts/pipeline-enforce.mjs fleet-maintenance on|off [--loose-max N]`; trial: `node scripts/fleet-maintenance.mjs run --dry-run`.
+- (server) `scripts/restart-survival-check.mjs` (read only): for each real restart of the server (`server-crash.log`), the turns that crossed it, finished and read by the server, still running, or silent; exit 1 on an anomaly. Run on production logs on 2026-11-24: no restart served by 0.199.0 or later has happened while a turn was running yet (the 01:03 restart found the fleet idle), so the survival is not proven in production yet; the daily maintenance report now includes this check for the last 24 h.
+- (server) `tests/fake_claude`: `FAKE_CLAUDE_USAGE=<0..1>` emits the five-hour usage event.
+
+### Changed
+- (server) `scripts/test-process.mjs`: the private folder of a test command names its launcher (`owner.json`), so what a dead launcher left is recognised.
+- (server) `scripts/queue-requeue.mjs`: hold kind `budget` (released at its `until` only, never by a result).
+- Restart needed for the server's hourly maintenance sweep and for the queue to accept the `budget` hold (an older server refuses it: the task then runs as before).
+
 ## [0.202.0] - 2026-11-24
 
 User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (pauses waiting for an answer: 192 min on one project, 320 min on another; 25 % of steps redone). Lot 3, « fewer pauses ». Three levers of `pipeline-tuning.mjs`, off by default and frozen per run like every lever; off = 0.201.0 exactly.
@@ -9462,6 +9477,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.203.0]: ./
 [0.202.0]: ./
 [0.201.0]: ./
 [0.200.0]: ./

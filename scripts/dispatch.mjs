@@ -134,6 +134,7 @@ import { listSwarms } from './swarm.mjs';
 import { attachedFileNote } from './attach-note.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFromEvents } from './claude-limit.mjs';
+import { recordUsage } from './usage-budget.mjs';
 
 // Scientific database keys (0.187.0): out of this process's env from the start,
 // so no child (model turn, one-shot call, tests) can inherit them; our modules
@@ -1892,6 +1893,28 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
     const h = pausedRun ? RQ.startBlocker({ pausedRun, dirty: pipeEngine.uncommittedFiles(WORK_DIR) }) : null;
     if (h) await holdInQueue(h);
   }
+  // 0.203.0 (usage-budget.mjs, user decision of 2026-11-24, lot 5): a heavy
+  // non-urgent run waits in its queue while too many heavy turns run, and near
+  // the 5-hour Claude limit a non-urgent task is postponed instead of being
+  // stopped mid-work. Decided once, as soon as the pipeline is known (before the
+  // classifier when the task names it: no model call per retry). Switch off =
+  // nothing read, nothing written.
+  let budgetDone = false;
+  const budgetGate = async () => {
+    if (budgetDone || !pipe || resumeRun || projectName === CONDUCTOR) return;
+    budgetDone = true;
+    try {
+      const UB = await import('./usage-budget.mjs');
+      const settings = UB.readSettings(ROOT);
+      if (!settings.enabled) return;
+      const priority = UB.taskPriority({ source: sourceProject, pauseReply: queuedPauseReply(), chefAnswer: /^\s*\[CHEF_ANSWER\]/i.test(prompt) });
+      const heavy = UB.isHeavy(pipe);
+      const d = UB.budgetDecision({ settings, priority, heavy, usage: UB.readUsage(LOGS), heavyRunning: heavy ? UB.liveHeavy(LOGS, { exceptPid: process.pid }).length : 0 });
+      if (d.action === 'defer' && holdable) await holdInQueue(UB.budgetHold(d));
+      if (heavy) UB.registerHeavy(LOGS, { project: projectName, pipeline: pipe, priority });
+    } catch { /* never blocking */ }
+  };
+  await budgetGate();
   // Explicit --pipeline dev without its mode or nature: the model decides them.
   if (!resumeRun && (!pipe || (pipe === 'dev' && (!mode || !kind)))) {
     // Phase 5 (0.52.0), 0.66.0: classification by the MEANING, by the model of
@@ -1978,6 +2001,7 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
     const h = (await import('./queue-requeue.mjs')).startBlocker({ dirty: pipeEngine.uncommittedFiles(WORK_DIR), needsClean: true });
     if (h) await holdInQueue(h);
   }
+  await budgetGate();
   if (pipe || resumeRun) {
     const code = await pipeEngine.runPipeline({
       root: ROOT, logsDir: LOGS, project, projectName,
@@ -3527,6 +3551,8 @@ function runClaude() {
         }
       }
       if (ev.type === 'rate_limit_event' || ev.type === 'result' || ev.type === 'assistant') noteStructuredLimit(ev);
+      // 0.203.0: the five-hour usage the CLI reports, kept for usage-budget.mjs.
+      if (ev.type === 'rate_limit_event') recordUsage(LOGS, ev.rate_limit_info);
       if (ev.type === 'result') {
         resultAtMs = Date.now();
         if (ev.is_error || (typeof ev.subtype === 'string' && ev.subtype.startsWith('error'))) {

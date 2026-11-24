@@ -325,6 +325,7 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   onTick = null, tickMs = 30_000, pollMs = 300, sampleMs = SAMPLE_MS, graceMs = GRACE_MS, track = trackingOn(env) } = {}) {
   const t0 = Date.now();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-cmd-'));
+  noteOwner(dir);
   const file = path.join(dir, 'status.json');
   const spec = JSON.stringify({ cmd: shell ? command : (command === 'node' ? process.execPath : command), args: shell ? [] : args, shell, to: timeoutMs, file, grace: graceMs, keep, linger: 120_000 });
   const tmp = track && privateTmpOn(env) ? path.join(dir, 'tmp') : null;
@@ -365,6 +366,11 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   return { ok: res.code === 0 && !res.timedOut && !ruleRed(br.verdict), code: res.code, out: out.slice(-keep), ms: Date.now() - t0, timedOut: !!res.timedOut, heldOpen: !!res.heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict };
 }
 
+/** 0.203.0: who owns this private folder — the daily maintenance (fleet-maintenance.mjs) cleans what a dead launcher left. */
+function noteOwner(dir) {
+  try { fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: process.pid, since: new Date().toISOString() })); } catch { /* cleaned by age */ }
+}
+
 // ── Asynchronous launcher (regression suites, after-the-fact runner) ────────
 /**
  * Same contract, without blocking the event loop. `stdio`: an fd that receives
@@ -380,6 +386,7 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
     let c;
     const base = track && privateTmpOn(env) ? fs.mkdtempSync(path.join(os.tmpdir(), 'orch-cmd-')) : null;
     const tmp = base ? path.join(base, 'tmp') : null;
+    if (base) noteOwner(base);
     if (tmp) fs.mkdirSync(tmp);
     const pids = tmp && hookOn(env) ? path.join(base, 'pids.log') : null;
     const prep = prepareBrowsers(cwd, env, base);

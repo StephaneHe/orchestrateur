@@ -1357,6 +1357,25 @@ async function sweepDeadLanes() {
 }
 setInterval(sweepDeadLanes, Number(process.env.ORCH_LANE_REAP_SWEEP_MS) || 60_000).unref();
 
+// 0.203.0 — daily preventive maintenance of the fleet (scripts/fleet-maintenance.mjs:
+// git gc past a loose-object threshold, test processes left open, report to the
+// chef). Here only two small file reads; the work runs in a detached child, never
+// on the loop, and survives a restart of the server.
+let maintenanceChild = null;
+async function sweepFleetMaintenance() {
+  try {
+    if (maintenanceChild) return;
+    const FM = await import('./scripts/fleet-maintenance.mjs');
+    if (!FM.readSettings(__dirname).enabled || !FM.isDue(FM.readState(LOGS_DIR))) return;
+    maintenanceChild = spawn(process.execPath, [path.join(__dirname, 'scripts', 'fleet-maintenance.mjs'), 'run', '--if-due'], { cwd: __dirname, windowsHide: true, detached: true, stdio: 'ignore' });
+    maintenanceChild.on('error', e => { maintenanceChild = null; debugLog(`[maintenance] ${e.message}`); });
+    maintenanceChild.on('exit', code => { maintenanceChild = null; debugLog(`[maintenance] passage terminé (code ${code})`); });
+    maintenanceChild.unref();
+    debugLog('[maintenance] passage quotidien lancé');
+  } catch (e) { debugLog(`[maintenance] balayage : ${e.message}`); }
+}
+setInterval(sweepFleetMaintenance, Number(process.env.ORCH_FLEET_MAINTENANCE_SWEEP_MS) || 3600_000).unref();
+
 // ---------- File de direction (pool P0-A, 0.22.0) ---------------------------
 //
 // Jusqu'à 0.21.3, écrire au chef pendant qu'il travaillait TUAIT son tour

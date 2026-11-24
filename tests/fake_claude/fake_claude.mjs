@@ -301,6 +301,13 @@ async function run() {
     tools: ['Read', 'Edit', 'Write', 'Bash'],
     model: servedModel,
   });
+  // 0.203.0: FAKE_CLAUDE_USAGE=<0..1> — the five-hour usage the real CLI reports
+  // in its rate_limit_event (same shape as production, 2026-11-05).
+  if (process.env.FAKE_CLAUDE_USAGE) {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+    emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt, rateLimitType: 'five_hour', overageStatus: 'rejected', overageDisabledReason: 'out_of_credits', isUsingOverage: false,
+      unifiedWindows: { five_hour: { utilization: Number(process.env.FAKE_CLAUDE_USAGE), resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86400 } } }, session_id: sessionId });
+  }
   await sleep(LATENCY);
   // 0.67.0: FAKE_CLAUDE_STDERR=<text> — a stderr line WITHOUT its newline, as the
   // real CLI does (« No conversation found… »): it must never glue to a JSON line.

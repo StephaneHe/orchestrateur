@@ -33,7 +33,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const HELD_KINDS = Object.freeze(['paused-run', 'dirty', 'capacity']);
+// 'budget' (0.203.0, usage-budget.mjs): postponed to spread heavy work over the
+// Claude 5-hour window; waits until its `until`, never released by a result.
+export const HELD_KINDS = Object.freeze(['paused-run', 'dirty', 'capacity', 'budget']);
 const RUN_RE = /^p-\d{8}T\d{6}-[a-z0-9]{4,8}$/;
 // Retry of a hold that no run explains (tree dirty, every lane busy). Tests: ORCH_QUEUE_HELD_RETRY_MS.
 export const RETRY_MS = Object.freeze({ dirty: 10 * 60_000, capacity: 60_000 });
@@ -80,6 +82,13 @@ export function cleanHeldBy(h, now = new Date()) {
     if (typeof h.run !== 'string' || !RUN_RE.test(h.run)) return null;
     out.run = h.run;
   }
+  if (h.kind === 'budget') {
+    const until = Date.parse(h.until || '');
+    // Bounded: a postponement never waits more than one 5-hour window.
+    if (!Number.isFinite(until)) return null;
+    out.until = new Date(Math.min(until, now.getTime() + 5 * 60 * 60_000)).toISOString();
+    if (['limit', 'cap'].includes(h.reason)) out.reason = h.reason;
+  }
   if (Number.isInteger(h.files) && h.files >= 0) out.files = h.files;
   if (typeof h.since === 'string' && Number.isFinite(Date.parse(h.since))) out.since = h.since;
   return out;
@@ -98,6 +107,10 @@ export function heldBlocks(entry, { logsDir, now = Date.now(), reason = 'sweep',
   if (h.kind === 'paused-run') {
     const s = readJson(path.join(logsDir, 'runs', h.run, 'run.json'));
     return s?.status === 'paused' ? { blocked: true, why: h.why || `exécution ${h.run} en pause` } : { blocked: false, released: `exécution ${h.run} ${s?.status || 'introuvable'}` };
+  }
+  if (h.kind === 'budget') {
+    const until = Date.parse(h.until || '');
+    return Number.isFinite(until) && now < until ? { blocked: true, why: h.why || 'reportée (budget Claude)' } : { blocked: false, released: 'fin du report' };
   }
   if (reason === 'result') return { blocked: false, released: 'fin d’un tour du musicien' };
   const wait = retryMs ?? Number(process.env.ORCH_QUEUE_HELD_RETRY_MS) ?? 0;

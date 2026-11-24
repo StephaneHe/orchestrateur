@@ -33,6 +33,10 @@
 //                                                     non-régression a posteriori (0.142.0) : livraison et mise en prod
 //                                                     sur les tests de la tâche ; complète lancée par le programme
 //                                                     pendant l'inactivité de l'utilisateur (défaut 30 min)
+//   node scripts/pipeline-enforce.mjs usage-budget [on|off] [--max-heavy N] [--defer-at P] [--defer-low-at P]
+//                                                     étalement face à la limite de 5 h de Claude (0.203.0)
+//   node scripts/pipeline-enforce.mjs fleet-maintenance [on|off] [--loose-max N]
+//                                                     maintenance préventive quotidienne de la flotte (0.203.0)
 //   node scripts/pipeline-enforce.mjs chef-mode       mode du chef : off | routage (« v3 » : phase 4, bascule)
 //
 // Écrit model-routing.json → enforcement (temp + rename, historique), relu à
@@ -51,6 +55,8 @@ import { readTuning, applyTuningChange, describeTuning, readChefV3, writeChefV3,
 import { readAlertSettings, writeAlertSettings, describeSettings as describeAlerts } from './chef-alerts.mjs';
 import { readSettings as readIdleRegression, writeSettings as writeIdleRegression, describeSettings as describeIdleRegression } from './idle-regression.mjs';
 import { readKgSettings, writeKgSettings, writeKgSwitch, KG_SWITCHES, MODES as KG_MODES } from './kg.mjs';
+import { readSettings as readBudget, writeSettings as writeBudget, describeSettings as describeBudget } from './usage-budget.mjs';
+import { readSettings as readMaintenance, writeSettings as writeMaintenance, describeSettings as describeMaintenance } from './fleet-maintenance.mjs';
 
 
 const ROOT = process.env.DISPATCH_ROOT_FOR_TESTS ? path.resolve(process.env.DISPATCH_ROOT_FOR_TESTS) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -147,6 +153,26 @@ if (cmd === 'idle-regression') {
   try { console.log(describeIdleRegression(writeIdleRegression(ROOT, { enabled: target === 'on', idleMin: im !== -1 ? rest[im + 1] : null, project, by: `pipeline-enforce idle-regression ${target}${project ? ` ${project}` : ''}` }))); } catch (e) { console.error(e.message); process.exit(64); }
   process.exit(0);
 }
+// usage-budget (0.203.0): spread heavy work over the Claude 5-hour window (scripts/usage-budget.mjs).
+if (cmd === 'usage-budget') {
+  if (!target) { console.log(describeBudget(readBudget(ROOT))); process.exit(0); }
+  const rest = process.argv.slice(4);
+  const opt = (name) => { const i = rest.indexOf(name); return i === -1 ? null : (rest[i + 1] ?? ''); };
+  const known = new Set(['--max-heavy', '--defer-at', '--defer-low-at']);
+  const bad = rest.filter((a, i) => (i % 2 === 0 ? !known.has(a) : a == null));
+  if (!['on', 'off'].includes(target) || bad.length) { console.error('usage: node scripts/pipeline-enforce.mjs usage-budget [on|off] [--max-heavy N] [--defer-at P] [--defer-low-at P]'); process.exit(64); }
+  try { console.log(describeBudget(writeBudget(ROOT, { enabled: target === 'on', maxHeavy: opt('--max-heavy'), deferAt: opt('--defer-at'), deferLowAt: opt('--defer-low-at'), by: `pipeline-enforce usage-budget ${target}` }))); } catch (e) { console.error(e.message); process.exit(64); }
+  process.exit(0);
+}
+// fleet-maintenance (0.203.0): daily preventive maintenance of the fleet (scripts/fleet-maintenance.mjs).
+if (cmd === 'fleet-maintenance') {
+  if (!target) { console.log(describeMaintenance(readMaintenance(ROOT))); process.exit(0); }
+  const rest = process.argv.slice(4);
+  const i = rest.indexOf('--loose-max');
+  if (!['on', 'off'].includes(target) || (i !== -1 && !rest[i + 1])) { console.error('usage: node scripts/pipeline-enforce.mjs fleet-maintenance [on|off] [--loose-max N]'); process.exit(64); }
+  try { console.log(describeMaintenance(writeMaintenance(ROOT, { enabled: target === 'on', looseMax: i !== -1 ? rest[i + 1] : null, by: `pipeline-enforce fleet-maintenance ${target}` }))); } catch (e) { console.error(e.message); process.exit(64); }
+  process.exit(0);
+}
 // chef-mode (ROUTAGE-SYNTHESE §3.9): « off » = ordinary chef turns, « routage » = the Routage pipeline.
 // « v3 » is the switch-over of phase 4 (a user decision): refused here.
 if (cmd === 'chef-mode') {
@@ -176,4 +202,6 @@ show(writeEnforcement(ROOT, { projects, terminal, chef, pipelines: cur.pipelines
 if (cmd === 'off' && target === '--all' && readKgSettings(ROOT).mode !== 'off') writeKgSettings(ROOT, { mode: 'off', by: 'pipeline-enforce off --all' });
 if (cmd === 'off' && target === '--all' && readAlertSettings(ROOT).enabled) writeAlertSettings(ROOT, { enabled: false, by: 'pipeline-enforce off --all' });
 if (cmd === 'off' && target === '--all' && readIdleRegression(ROOT).enabled) writeIdleRegression(ROOT, { enabled: false, by: 'pipeline-enforce off --all' });
+if (cmd === 'off' && target === '--all' && readBudget(ROOT).enabled) writeBudget(ROOT, { enabled: false, by: 'pipeline-enforce off --all' });
+if (cmd === 'off' && target === '--all' && readMaintenance(ROOT).enabled) writeMaintenance(ROOT, { enabled: false, by: 'pipeline-enforce off --all' });
 if (cmd === 'off' && target === '--all' && readChefV3(ROOT).shadow) writeChefV3(ROOT, { shadow: false, by: 'pipeline-enforce off --all' });
