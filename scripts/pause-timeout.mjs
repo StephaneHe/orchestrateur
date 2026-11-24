@@ -45,7 +45,9 @@ export const DEFAULT_TIMEOUT_MIN = 30;
 /** A code decision whose resume has not happened after this long is treated as unanswered. */
 export const STALE_CODE_DECISION_MS = 10 * 60_000;
 /** Pauses only the user answers (irreversible, deletion, product points). */
-export const USER_ONLY_LIMITS = Object.freeze(['autoriser', 'operation', 'doutes', 'montage_plan', 'montage_relecture', 'interface_maquette', 'infra', 'launch']);
+export const USER_ONLY_LIMITS = Object.freeze(['autoriser', 'operation', 'doutes', 'montage_plan', 'montage_relecture', 'interface_maquette', 'infra', 'launch',
+  // Lot 4: a step that cannot succeed offers a direct task (outside any pipeline) — the user decides.
+  'structural']);
 /** Recommended choices never applied by the timeout: the user's decisions. */
 export const FORBIDDEN_KEYS = Object.freeze(['réparer', 'réparé', 'reconnecté', 'relancer après correction', 'autoriser', 'relancer l’opération', 'garder les doutes',
   'valider le plan', 'corriger le plan', 'valider le montage', 'corriger le montage', 'valider la maquette', 'corriger la maquette', 'décider à ma place']);

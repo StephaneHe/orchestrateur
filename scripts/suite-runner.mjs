@@ -95,6 +95,7 @@ export const SERIAL_SUITES = new Set([
   '_test_smart_pause.mjs',         // 115 s alone, 297 s under parallel load, three seconds from the cap (0.165.1)
   '_test_interface.mjs',           // 265 s alone, killed at 300 s with 4 suites in parallel (0.186.0); its own cap requires serial
   '_test_test_pool.mjs',           // two batches measured as concurrent, real node --test runs (0.201.0)
+  '_test_loop_guard.mjs',          // nine sequential real pipeline runs, levers off then on (lot 4)
   '_test_test_process.mjs',        // real leftover processes, timed ends (grace, timeouts) and a real pipeline run (0.194.0)
 ]);
 
@@ -122,6 +123,7 @@ export const SUITE_TIMEOUT_MS = Object.freeze({
   '_test_pipeline_gates.mjs': 1_200_000,
   '_test_tests_per_item.mjs': 600_000,
   '_test_aside_rework.mjs': 600_000,
+  '_test_loop_guard.mjs': 600_000,
   '_test_pipeline_speed.mjs': 1_200_000,
   '_test_item_delivery.mjs': 600_000,
   '_test_release_prebump.mjs': 600_000,

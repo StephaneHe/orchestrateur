@@ -4378,6 +4378,32 @@ dispatch, sans redémarrage.
   non-régression.
 - Recette : `_test_pipeline_speed.mjs` (série).
 
+## Moins de boucles : changer de méthode, étape impossible, aiguillage, « déjà couvert » (lot 4, 2026-11-24)
+
+Décision utilisateur (2026-11-24) : « je retiens tout sauf le changement de modèle. a moins preuve du
+contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » (étude du chef : 25 %
+d'étapes reprises chez psyAI ; 4 points sur 7, puis 4 sur 6, déjà couverts par le code). Règles pures
+`scripts/loop-guard.mjs` ; trois leviers de `pipeline-tuning.mjs`, coupés par défaut, **figés dans
+`run.json.tuning`** ; coupé = comportement d'avant exact.
+
+- `methodChange` : au **2ᵉ refus identique** d'une étape (`secondIdentical`, chiffres et empreintes à
+  part), l'essai suivant reçoit la consigne « changer d'approche » de la cause (menu de la pause, sinon
+  générique, `methodChangeText`) et un essai de plus s'il n'en restait pas (`pipeline_method_change`).
+  **Étape impossible** (`structuralBlock`) : mode mécanique dont l'étape de code a dû toucher un test
+  (dès le 1ᵉʳ refus), ou le même refus hors périmètre deux fois ⇒ pause `structural` aussitôt (cause
+  `structural`, pause de l'utilisateur) ; « tâche directe » (recommandée, effet `direct`) clôt
+  l'exécution et relance la même demande `--hors-pipeline` en file (`launchDetached`,
+  `pipeline_direct_task`). Jamais appliquée par le délai sans réponse (`USER_ONLY_LIMITS` de
+  `pause-timeout.mjs`).
+- `routeHints` : règles de SENS ajoutées au classement (entrée et tâche du Routage, `routeHintRules`),
+  seulement pour les pipelines proposés : contenu → traduction (sinon rédaction), petite opération →
+  exploitation / opérations, changement qui touche des tests → jamais `mecanique`.
+- `coveredScan` : la liste de tests marque « (déjà couvert: fichier:ligne|commit) » ; preuve vérifiée par
+  `coveredProof` (`pipeline_covered_claim`), consigne dans l'étape Rouge (ou Rouge-vert) de l'item dès son
+  premier essai ; preuve introuvable : dite, ignorée.
+- Mise en service : `node scripts/pipeline-enforce.mjs tuning <levier> on [<projet>]`, relu à chaque
+  dispatch, sans redémarrage. Recette : `_test_loop_guard.mjs` (série).
+
 ## Le rappel appartient à l'exécution (0.136.0)
 
 Demande (2026-10-22) : « peut-on le mettre dans le code à la place ou en plus

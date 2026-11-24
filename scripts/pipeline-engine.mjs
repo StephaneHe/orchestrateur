@@ -81,6 +81,7 @@ import * as Rework from './aside-rework.mjs';
 import { parseTestOutput, failureLines } from './test-failures.mjs';
 import * as CodePrinciples from './code-principles.mjs';
 import * as Exploit from './exploitation.mjs';
+import * as Loop from './loop-guard.mjs';
 import * as Design from './design.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
 import * as Montage from './video-montage.mjs';
@@ -981,6 +982,7 @@ export function stepPrompt(ctx, step, extra) {
   if (!step.devRole && (step.checks || step.role)) {
     catalogStepPrompt(L, ctx, step, art, T);
     if (extra?.retryWhy) L.push(`\n⚠ L'essai précédent de cette étape a été REFUSÉ par l'orchestrateur : ${extra.retryWhy}\nCorrige précisément ce point.`);
+    if (extra?.methodChange) L.push(`\n⚠ ${extra.methodChange}`);
     L.push(`\nRègles de l’étape : ne lance aucun dispatch (dispatch.mjs), ne pousse rien (git push interdit), ne commite pas${step.kind === 'deliver' ? ' sauf pour cette livraison' : ''}. Termine par un résumé court de ce que tu as fait.`);
     return L.join('\n');
   }
@@ -1015,6 +1017,7 @@ export function stepPrompt(ctx, step, extra) {
         L.push(`Écris ${art('tests.md')} : une case à cocher par comportement, au format exact « - [ ] (tests: N) <comportement observable> », où N est le nombre de tests automatisés prévus pour vérifier cette case, de 1 à ${cap}. Exemple : « - [ ] (tests: 1) « lentille » trouve les produits « Lentilles » ». Au plus ${ctx.limits?.items || LIMITS.items} cases (au-delà : la demande doit être découpée).`);
         L.push(`Une case = UN comportement atomique. Si un comportement demande plus de ${cap} tests (plusieurs variantes, plusieurs champs, plusieurs routes…), découpe-le en plusieurs cases : l’orchestrateur refuse toute case sans « (tests: N) » ou avec N > ${cap}.`);
       }
+      if (ctx.tuning?.coveredScan) L.push(Loop.coveredListLine());
       if (ctx.escalated) L.push('La demande a dépassé le périmètre du mode léger : un premier test existe déjà (voir rouge.md) et passe. Mets-le en tête, déjà coché « - [x] », puis les comportements RESTANTS à couvrir.');
       L.push('Ne modifie AUCUN fichier du projet. L’orchestrateur traitera ensuite les cases UNE PAR UNE (4a → 4b → 4c).');
       break;
@@ -1026,6 +1029,7 @@ export function stepPrompt(ctx, step, extra) {
     case 'rouge':
       if (ctx.item) L.push(`Item de la liste de tests à traiter MAINTENANT, et lui seul (tests.md) : « ${ctx.item.text} ».`);
       L.push(...Rework.testFixLines(ctx.testFix), ...Rework.redoLines(ctx.redoHint));
+      if (acceptsCovered(step)) L.push(...Loop.coveredHintLines(ctx.coveredClaim?.claim, ctx.coveredClaim?.proofs));
       L.push(`Ton rôle : étape 4a ROUGE du TDD. Écris UN test qui décrit le comportement attendu${ctx.kind === 'bugfix' && !ctx.item ? ' — ici : un test qui REPRODUIT le bug signalé' : ''}, et rien d'autre.`);
       L.push(`Tu ne modifies QUE des fichiers de test (motifs : ${(cfg.testGlobs || []).join(', ')}). Aucun code de production.`);
       L.push(`Après ton tour, l'orchestrateur lance ${T} : elle doit ÉCHOUER, à cause de ton test.`);
@@ -1036,6 +1040,7 @@ export function stepPrompt(ctx, step, extra) {
     case 'rouge-vert':
       if (ctx.item) L.push(`Item de la liste de tests à traiter MAINTENANT, et lui seul (tests.md) : « ${ctx.item.text} ». Ne traite pas les items suivants : ils auront leur propre test.`);
       L.push(...Rework.redoLines(ctx.redoHint));
+      L.push(...Loop.coveredHintLines(ctx.coveredClaim?.claim, ctx.coveredClaim?.proofs));
       L.push('Ton rôle : étapes 4a ROUGE puis 4b VERT du TDD, dans CE tour et dans cet ordre :');
       L.push(`1. écris d’abord le test (fichiers de test seulement, motifs : ${(cfg.testGlobs || []).join(', ')}) qui décrit le comportement attendu, et rien d’autre ; lance-le : il doit ÉCHOUER à cause de ce comportement manquant ;`);
       L.push('2. puis écris le code de production MINIMAL qui le fait passer, ainsi que tous les autres tests ; ne retouche plus le test pour le faire passer.');
@@ -1143,6 +1148,7 @@ export function stepPrompt(ctx, step, extra) {
     }
   }
   if (extra?.retryWhy) L.push(`\n⚠ L'essai précédent de cette étape a été REFUSÉ par l'orchestrateur : ${extra.retryWhy}\nCorrige précisément ce point.`);
+  if (extra?.methodChange) L.push(`\n⚠ ${extra.methodChange}`);
   L.push('\nRègles de l’étape : ne lance aucun dispatch (dispatch.mjs), ne pousse rien (git push interdit), ne commite pas sauf à l’étape Livrer. Termine par un résumé court de ce que tu as fait.');
   return L.join('\n');
 }
@@ -4640,6 +4646,45 @@ async function runPipelineInner(o) {
    * detached and queued behind this turn (its callback and source kept); this
    * run ends saying so. Outside git the Development cannot run: a question.
    */
+  // A new request of this project, dispatched detached and queued behind this turn (Exploitation
+  // → Development, direct task of lot 4). Tests record it instead (ORCH_BASCULE_RECORD).
+  const launchDetached = (argv, text) => {
+    if (process.env.ORCH_BASCULE_RECORD) {
+      try { fs.appendFileSync(process.env.ORCH_BASCULE_RECORD, `${JSON.stringify({ argv: argv.slice(1), text })}\n`); return { launched: true, pid: null }; } catch { return { launched: false, pid: null }; }
+    }
+    const env = { ...process.env };
+    for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'ORCH_TURN_ID', 'DISPATCH_SLOT', 'DISPATCH_TICKET']) delete env[k];
+    try {
+      const c = spawn(process.execPath, argv, { cwd: root, env, detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+      c.on('error', () => {}); c.stdin.on('error', () => {});
+      c.stdin.end(text); c.unref();
+      return { launched: !!c.pid, pid: c.pid || null };
+    } catch { return { launched: false, pid: null }; }
+  };
+  /** Lot 4 (lever methodChange): the step cannot succeed by construction — said at once, a direct task offered. */
+  const pauseForStructural = (step, block, r) => {
+    state.structural = { step: step.id, reason: block.reason, why: block.why, files: block.files, at: new Date().toISOString(), ...(ctx.item ? { item: ctx.item.n } : {}) };
+    saveState();
+    writeEvent({ type: 'system', subtype: 'pipeline_structural', pipeline: { run, step: step.id, key: r.rec.key, ...(ctx.item ? { item: ctx.item.n } : {}) }, reason: block.reason, files: block.files,
+      text: `⛔ « ${step.title} » ne peut pas réussir par construction : ${block.why} — pause aussitôt, tâche directe proposée` });
+    const notice = `⏸ ${projectName} : étape impossible dans ce pipeline — tâche directe proposée`;
+    writeEvent({ type: 'notification', subtype: 'pipeline_limit', pipeline: { run, step: step.id }, limit: 'structural', value: 1, why: String(block.why).slice(0, 2000), text: notice });
+    return pauseWith({ limit: 'structural', input: { step, why: r.rec.why, extra: block, ...(ctx.item ? { item: ctx.item } : {}) },
+      what: `l’étape « ${plainStep(step.id)} » a été refusée (${plainWhy(r.rec.why)}) et ne peut pas réussir telle qu’elle est définie : ${block.why}.`, notice });
+  };
+  /** « tâche directe » answered at that pause: the run is closed, the request relaunched outside any pipeline. */
+  const directHandoff = async () => {
+    const s = state.structural || {};
+    const why = s.why || String(state.diagnosis?.cause || 'tâche directe choisie à la pause');
+    const argv = Loop.directTaskArgs({ dispatchScript, project: projectName, reason: `tâche directe (pipeline ${pipeline} impossible : ${why})`, callback: callbackTo, source: sourceProject || state.source || null, testLabel: o.testLabel || null });
+    const { launched, pid } = launchDetached(argv, Loop.directTaskPrompt(state.request || prompt, why, run));
+    state.direct = { at: new Date().toISOString(), why, launched, pid };
+    saveState();
+    writeEvent({ type: 'system', subtype: 'pipeline_direct_task', pipeline: { run }, why, launched, pid,
+      text: `↪ tâche directe : ${why}${launched ? ' — même demande relancée hors pipeline, en file derrière ce tour' : ' — relance impossible'}` });
+    if (!launched) return finish({ code: 1, isError: true, result: `✕ ${projectName} — la tâche directe n’a pas pu être lancée (${why}). Relancez la demande avec --hors-pipeline.` });
+    return finish({ code: 0, result: `↪ ${projectName} — exécution close, demande relancée en tâche directe (hors pipeline, en file derrière ce tour${callbackTo ? `, compte rendu à ${callbackTo}` : ''}) : ${why}.\n\n- le travail des étapes déjà faites reste dans le projet, non commité ;\n- aucun nouvel essai de l’étape impossible.` });
+  };
   const basculeToDev = async (step, last) => {
     const b = last.crit.bascule;
     const inGit = isGitWorkTree(cwd);
@@ -4652,20 +4697,7 @@ async function runPipelineInner(o) {
     }
     const argv = Exploit.basculeArgs({ dispatchScript, project: projectName, callback: callbackTo, source: sourceProject || state.source || null, testLabel: o.testLabel || null });
     const text = Exploit.basculePrompt(state.request || prompt, b.why, run);
-    let launched = false, pid = null;
-    if (process.env.ORCH_BASCULE_RECORD) {
-      // Tests: the hand-over is recorded instead of launched (a real dispatch would run detached).
-      try { fs.appendFileSync(process.env.ORCH_BASCULE_RECORD, `${JSON.stringify({ argv: argv.slice(1), text })}\n`); launched = true; } catch { /* reported below */ }
-    } else {
-      const env = { ...process.env };
-      for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'ORCH_TURN_ID', 'DISPATCH_SLOT', 'DISPATCH_TICKET']) delete env[k];
-      try {
-        const c = spawn(process.execPath, argv, { cwd: root, env, detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-        c.on('error', () => {}); c.stdin.on('error', () => {});
-        c.stdin.end(text); c.unref();
-        pid = c.pid || null; launched = !!pid;
-      } catch { launched = false; }
-    }
+    const { launched, pid } = launchDetached(argv, text);
     state.bascule = { by: b.by, why: b.why, at: new Date().toISOString(), launched, pid, undone };
     saveState();
     writeEvent({ type: 'system', subtype: 'pipeline_exploitation_bascule', pipeline: { run, step: step.id }, by: b.by, why: b.why, launched, pid, undone,
@@ -5311,6 +5343,7 @@ async function runPipelineInner(o) {
     saveState();
     return true;
   };
+  if (pauseOption?.effect?.direct) return directHandoff();
   steps: while (state.index < state.plan.length) {
     const id = state.plan[state.index];
     if (elapsed() > (state.budgets?.duration || limits.runMs)) return pauseForLimit({ limit: 'duration', value: state.budgets?.duration || limits.runMs, step: stepDefs[id] });
@@ -5730,12 +5763,25 @@ async function runPipelineInner(o) {
     ctx.redoHint = ctx.item && ['rouge', 'vert'].includes(step.id) ? state.redoHints?.[groupOf(ctx.item)] || null : null;
     // 4a sent back by 4b (lever testWrong): fix the item's own test.
     ctx.testFix = step.id === 'rouge' && ctx.item && state.testFix?.item === ctx.item.n ? state.testFix : null;
+    // Lever coveredScan (lot 4): an item marked « déjà couvert » by the test list — its proof checked by the program.
+    ctx.coveredClaim = null;
+    const claim = ctx.tuning?.coveredScan && ctx.item && acceptsCovered(step) && !ctx.testFix ? Loop.coveredClaimOf(ctx.item.text) : null;
+    if (claim) {
+      const proofs = coveredProof(cwd, claim, cfg);
+      ctx.coveredClaim = { claim, proofs };
+      writeEvent({ type: 'system', subtype: 'pipeline_covered_claim', pipeline: { run, step: step.id, item: ctx.item.n }, claim, proofs, verified: proofs.length > 0,
+        text: proofs.length ? `item ${ctx.item.n} annoncé déjà couvert par la liste de tests — preuve vérifiée (${proofs.map(p => p.ref).join(', ')}) : l’étape le sait dès son premier essai`
+          : `item ${ctx.item.n} annoncé déjà couvert par la liste de tests, mais la preuve « ${claim.slice(0, 120)} » est introuvable : traité normalement` });
+    }
     let maxAttempts = step.id === 'vert' ? limits.greenAttempts : limits.criteriaAttempts;
     // An honest "already covered" claim refused on form (missing proof, test not
     // rewritten after a refused try) is not a failure: it does not consume the
     // retry budget — once per step, so the loop stays bounded (0.57.2).
     let graceLeft = 1;
     let attempt = 0, last = null, retryWhy = null;
+    // Lever methodChange (lot 4): the refusals of this loop, and the change of method once two are identical.
+    const loopWhys = [];
+    let methodChange = null, methodChanged = false;
     let launchFails = 0;   // consecutive launch failures of this step (0.60.0)
     let freshSession = false, freshTried = false;   // provider refusal: one try in a new session (phase 0 a)
     for (;;) {
@@ -5746,7 +5792,7 @@ async function runPipelineInner(o) {
       const hidden = (step.independent || []).filter(f => fs.existsSync(path.join(artDir, f)));
       for (const f of hidden) fs.renameSync(path.join(artDir, f), path.join(runDir, `hidden-${f}`));
       let r;
-      try { r = await runStep(step, attempt, { retryWhy, freshSession }); }
+      try { r = await runStep(step, attempt, { retryWhy, freshSession, methodChange }); }
       finally { for (const f of hidden) { try { fs.renameSync(path.join(runDir, `hidden-${f}`), path.join(artDir, f)); } catch {} } }
       record(r);
       // Infrastructure failure (phase 0 a): never a try of the step, never a defect.
@@ -5830,6 +5876,25 @@ async function runPipelineInner(o) {
           timedOut: !!r.crit.test.timedOut, heldOpen: !!r.crit.test.heldOpen, leftovers: (r.crit.test.leftovers || []).slice(0, 30),
           text: `⛔ tests non terminés sans échec (${r.crit.test.timedOut ? 'arrêtés à leur délai' : 'sortie gardée ouverte'})${r.crit.test.leftovers?.length ? ` — processus restés ouverts : ${leftoverText(r.crit.test.leftovers)}` : ''} : l’étape n’est pas rejouée telle quelle, pause avec le diagnostic` });
         return pauseForLimit({ limit: step.id === 'vert' ? 'green' : 'criteria', value: attempt, step, why: r.rec.why, lastOutput: r.crit?.test?.out, lastTest: r.crit?.test || null, codeDelivery: r.rec.codeDelivery || null });
+      }
+      // Lever methodChange (lot 4): a step that cannot succeed pauses at once with a direct
+      // task offered; two identical refusals → the next try changes its method.
+      if (ctx.tuning?.methodChange && !r.crit?.noRetry) {
+        loopWhys.push(String(r.rec.why || ''));
+        const limitOf = step.id === 'vert' ? 'green' : 'criteria';
+        const d = diagnosePause({ limit: limitOf, step: { id: step.id, label: plainStep(step.id) }, why: r.rec.why, attempts: loopWhys, testOutput: r.crit?.test?.out, test: r.crit?.test || null, item: ctx.item || null, changed: r.crit?.changed });
+        const block = Loop.structuralBlock({ stepId: step.id, kind: ctx.kind, d, whys: loopWhys });
+        if (block) return pauseForStructural(step, block, r);
+        if (!methodChanged && Loop.secondIdentical(loopWhys)) {
+          methodChanged = true;
+          methodChange = Loop.methodChangeText(d, smartMenu(d, { step: { id: step.id, label: plainStep(step.id) }, ...(step.crit ? {} : { coveredAllowed: acceptsCovered(step) }) }));
+          const extraTry = attempt >= maxAttempts;
+          if (extraTry) maxAttempts++;
+          state.methodChanges = [...(state.methodChanges || []), { at: new Date().toISOString(), step: step.id, item: ctx.item?.n ?? null, kind: d.kind, extraTry }].slice(-50);
+          writeEvent({ type: 'system', subtype: 'pipeline_method_change', pipeline: { run, step: step.id, key: r.rec.key, attempt, ...(ctx.item ? { item: ctx.item.n } : {}) }, kind: d.kind, extraTry, instruction: methodChange.slice(0, 1500),
+            text: `↻ « ${step.title} » refusée deux fois pour la même raison (${plainWhy(r.rec.why)}) : l’essai suivant change de méthode${extraTry ? ' (un essai de plus accordé)' : ''}` });
+          saveState();
+        }
       }
       // The program's own work refused (phase 0 b/3): a new try would repeat it identically.
       if (attempt >= maxAttempts || r.crit?.noRetry) {
