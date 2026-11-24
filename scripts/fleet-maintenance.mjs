@@ -24,6 +24,11 @@
 //     STALE_CMD_DIR_MS (no test command lives that long). Nothing else is killed;
 //   - the turns that crossed a real restart of the server in the last day
 //     (restart-survival-check.mjs, read only): reported, anomalies first;
+//   - 0.206.0, user decision « oui » (2026-11-24): the morning reconciliation of
+//     the tasks the chef handed out (`--callback chef`) against what was really
+//     delivered (task-reconcile.mjs): the tasks with neither a report nor a
+//     delivery for more than 12 h, in one short list. The pass runs once per
+//     local day, from MORNING_HOUR;
 //   - one report per run to the chef (source `supervision`), only when something
 //     was done, postponed or failed; journal logs/fleet-maintenance.ndjson.
 //
@@ -45,6 +50,7 @@ import { writeFileAtomic } from './atomic-file.mjs';
 import { holderAlive } from './process-identity.mjs';
 import { gitSync } from './git-run.mjs';
 import { checkSurvival, survivalText } from './restart-survival-check.mjs';
+import { reconcileTasks, reconcileText } from './task-reconcile.mjs';
 
 export const STATE_FILE = 'fleet-maintenance.json';
 export const JOURNAL_FILE = 'fleet-maintenance.ndjson';
@@ -56,6 +62,8 @@ export const DUE_AFTER_MS = 20 * 60 * 60_000;
 /** No test command lives this long (its limit is 120 min at most). */
 export const STALE_CMD_DIR_MS = 6 * 60 * 60_000;
 export const CMD_DIR_RE = /^orch-cmd-/;
+/** The daily pass runs in the morning (local time), from this hour. */
+export const MORNING_HOUR = 6;
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
@@ -85,7 +93,7 @@ export function writeSettings(root, { enabled, looseMax = null, by }) {
   return readSettings(root);
 }
 export function describeSettings(s) {
-  return `fleetMaintenance : ${s.enabled ? 'allumée' : 'coupée'} — une fois par jour : git gc des dépôts de plus de ${s.looseMax} objets non regroupés, nettoyage des processus de test restés ouverts, rapport au chef` +
+  return `fleetMaintenance : ${s.enabled ? 'allumée' : 'coupée'} — une fois par jour, le matin : git gc des dépôts de plus de ${s.looseMax} objets non regroupés, nettoyage des processus de test restés ouverts, rapprochement des tâches confiées par le chef avec ce qui a été livré, rapport au chef` +
     `${s.since ? ` — depuis ${s.since}${s.by ? ` (${s.by})` : ''}` : ''}`;
 }
 
@@ -93,9 +101,16 @@ export function describeSettings(s) {
 // State, due
 // ---------------------------------------------------------------------------
 export const readState = (logsDir) => readJson(path.join(logsDir, STATE_FILE)) || {};
-export function isDue(state, now = Date.now()) {
+/**
+ * Due once per local day, from MORNING_HOUR (0.206.0: « chaque matin », the
+ * reconciliation of the chef's tasks rides this pass): no run yet today and the
+ * local hour reached. DUE_AFTER_MS stays a floor between two runs.
+ */
+export function isDue(state, now = Date.now(), { morningHour = MORNING_HOUR } = {}) {
+  if (new Date(now).getHours() < morningHour) return false;
   const last = Date.parse(state?.lastRun?.at || '');
-  return !Number.isFinite(last) || now - last >= DUE_AFTER_MS;
+  if (!Number.isFinite(last)) return true;
+  return new Date(last).toDateString() !== new Date(now).toDateString() || now - last >= DUE_AFTER_MS;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +240,7 @@ export async function cleanTestLeftovers({ dryRun = false, tmp = os.tmpdir(), li
 // ---------------------------------------------------------------------------
 /** Something worth telling the chef? (pure) */
 export const worthReporting = (r) => r.repos.some(x => x.action !== 'ok') || r.tests.browsers.length > 0 || r.tests.processes.length > 0 ||
-  (r.survival?.boots || []).some(b => b.turns.length > 0);
+  (r.survival?.boots || []).some(b => b.turns.length > 0) || (r.followUp?.flagged?.length || 0) > 0;
 
 export function reportText(r) {
   const L = [`[MAINTENANCE FLOTTE] passage du ${r.at.slice(0, 16).replace('T', ' ')}${r.dryRun ? ' (essai, rien n’est fait)' : ''}`];
@@ -247,6 +262,9 @@ export function reportText(r) {
     L.push(`- survie des tours aux redémarrages du serveur (24 h) : ${r.survival.ok ? 'tous repris' : '⚠ ANOMALIE'}`);
     for (const line of survivalText({ boots: crossed }).split('\n')) L.push(`  ${line}`);
   }
+  // 0.206.0: the chef's tasks with neither a report nor a delivery.
+  const follow = reconcileText(r.followUp, { now: Date.parse(r.at) });
+  if (follow) L.push(follow);
   return L.join('\n');
 }
 
@@ -259,18 +277,19 @@ function takeLock(logsDir) {
   }
 }
 
-export async function runMaintenance({ root, ifDue = false, dryRun = false, notify = true, now = Date.now(), tmp = os.tmpdir() }) {
+export async function runMaintenance({ root, ifDue = false, dryRun = false, notify = true, now = Date.now(), tmp = os.tmpdir(), morningHour = MORNING_HOUR }) {
   const logsDir = path.join(root, 'logs');
   const settings = readSettings(root);
   if (ifDue && !settings.enabled) return { skipped: 'coupée' };
-  if (ifDue && !isDue(readState(logsDir), now)) return { skipped: 'déjà faite aujourd’hui' };
+  if (ifDue && !isDue(readState(logsDir), now, { morningHour })) return { skipped: new Date(now).getHours() < morningHour ? 'pas encore le matin' : 'déjà faite aujourd’hui' };
   if (!takeLock(logsDir)) return { skipped: 'un autre passage est en cours' };
   try {
     const config = readJson(path.join(root, 'config.json')) || { projects: [] };
     const r = { at: new Date(now).toISOString(), dryRun, looseMax: settings.looseMax,
       repos: maintainRepos({ config, logsDir, looseMax: settings.looseMax, dryRun, now }),
       tests: await cleanTestLeftovers({ dryRun, tmp }),
-      survival: (() => { try { return checkSurvival({ root, hours: 26, now }); } catch { return null; } })() };
+      survival: (() => { try { return checkSurvival({ root, hours: 26, now }); } catch { return null; } })(),
+      followUp: (() => { try { return reconcileTasks({ root, logsDir, config, now, dryRun }); } catch (e) { return { error: e.message, flagged: [] }; } })() };
     r.text = reportText(r);
     r.reported = false;
     if (!dryRun) {
@@ -283,7 +302,7 @@ export async function runMaintenance({ root, ifDue = false, dryRun = false, noti
       }
       const file = path.join(logsDir, STATE_FILE);
       writeFileAtomic(file, JSON.stringify({ lastRun: { at: r.at, reported: r.reported, repos: r.repos, tests: r.tests, survivalOk: r.survival?.ok ?? null } }, null, 2), `${file}.${process.pid}.tmp`);
-      try { fs.appendFileSync(path.join(logsDir, JOURNAL_FILE), JSON.stringify({ at: r.at, repos: r.repos, tests: r.tests, reported: r.reported }) + '\n'); } catch { /* never blocking */ }
+      try { fs.appendFileSync(path.join(logsDir, JOURNAL_FILE), JSON.stringify({ at: r.at, repos: r.repos, tests: r.tests, followUp: r.followUp?.flagged?.map(f => f.id) || [], reported: r.reported }) + '\n'); } catch { /* never blocking */ }
     }
     return r;
   } finally {

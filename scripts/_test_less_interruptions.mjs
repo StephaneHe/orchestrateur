@@ -231,17 +231,17 @@ try {
     const busy = FM.maintainRepos({ config: { projects: [{ name: 'Repo', path: repo }] }, logsDir: LOGS, looseMax: 100 });
     ok(busy[0]?.action === 'postponed-turn' && busy[0].before >= 150, 'tour vivant du musicien : gc reporté', JSON.stringify(busy));
     fs.rmSync(path.join(LOGS, 'Repo.pid'));
-    const m = await FM.runMaintenance({ root: R, ifDue: true, notify: false, tmp: TMP });
+    const m = await FM.runMaintenance({ root: R, ifDue: true, notify: false, tmp: TMP, morningHour: 0 });
     const g = m.repos?.[0];
     ok(g?.action === 'gc' && g.before >= 150 && g.after < 100, 'au-delà du seuil : git gc fait, objets regroupés', JSON.stringify(m.repos));
     ok(/\[MAINTENANCE FLOTTE\]/.test(m.text) && /git gc : Repo \(\d+ → \d+/.test(m.text) && FM.worthReporting(m), 'rapport au chef : ce qui a été fait', m.text);
     const st = FM.readState(LOGS);
     ok(st.lastRun?.at === m.at && fs.readFileSync(path.join(LOGS, FM.JOURNAL_FILE), 'utf8').trim().split('\n').length === 1, 'passage noté (état + journal)');
-    const again = await FM.runMaintenance({ root: R, ifDue: true, notify: false, tmp: TMP });
+    const again = await FM.runMaintenance({ root: R, ifDue: true, notify: false, tmp: TMP, morningHour: 0 });
     ok(again.skipped === 'déjà faite aujourd’hui', 'une seule fois par jour');
     fs.writeFileSync(path.join(R, 'model-routing.json'), JSON.stringify({ version: 2, assignments: {} }));
     fs.rmSync(path.join(LOGS, FM.STATE_FILE));
-    ok((await FM.runMaintenance({ root: R, ifDue: true, notify: false, tmp: TMP })).skipped === 'coupée', 'interrupteur coupé : rien ne tourne');
+    ok((await FM.runMaintenance({ root: R, ifDue: true, notify: false, tmp: TMP, morningHour: 0 })).skipped === 'coupée', 'interrupteur coupé : rien ne tourne');
     ok(!FM.worthReporting({ repos: [{ action: 'ok' }], tests: { browsers: [], processes: [], dirs: ['x'] }, survival: { boots: [] } }), 'rien de notable : aucun message au chef');
   }
 

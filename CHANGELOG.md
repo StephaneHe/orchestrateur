@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.206.0] - 2026-11-24
+
+User decision (2026-11-24), verbatim: « oui » — to the chef's proposal after two batches of work vanished without telling anyone (lane task t-20261123T220524-ba37b93a failed its release check and was only recorded in `unintegrated.json`; lane task t-20261124T001053-e9db98ec was cut by the 01:03 restart).
+
+### Added
+- (server) Morning reconciliation of the chef's tasks (`scripts/task-reconcile.mjs`, run by the daily fleet maintenance): every task launched with `--callback chef` (requests registry, archive included) between 12 h and 7 days ago with neither a report nor a delivery is listed in the maintenance report to the chef — project, extract of the request, last known state, branch and diff when there are some, commits of the project since the launch. Delivered = result read (success or failure), lane task integrated; reported = a message of the project to the chef written after the problem, each report counting for ONE task only (launch order). Not listed: tasks cancelled on purpose, waiting on a pause or a question, still running, stopped on purpose, already listed once. Read only; `node scripts/task-reconcile.mjs --dry-run` alone.
+
+### Changed
+- (server) The daily fleet maintenance runs once per local day from 06:00 (`MORNING_HOUR`), instead of every 20 h.
+
 ## [0.205.0] - 2026-11-24
 
 User decision (2026-11-24), verbatim: « oui » — two batches of work had vanished without telling anyone: lane task t-20261123T220524-ba37b93a failed its release check and was only recorded in `unintegrated.json`; lane task t-20261124T001053-e9db98ec was cut by the 01:03 restart.
@@ -9521,6 +9531,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.206.0]: ./
 [0.205.0]: ./
 [0.204.0]: ./
 [0.203.1]: ./

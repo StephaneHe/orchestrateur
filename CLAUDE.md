@@ -5321,6 +5321,28 @@ au contrôle de release, seulement inscrit dans `unintegrated.json` ; l'autre co
 - Redémarrage nécessaire (lecture des journaux du serveur) ; les marqueurs sont écrits tout de suite.
 - Recette : `_test_lane_end_wake.mjs`.
 
+## Rapprochement du matin : tâches du chef sans compte rendu ni livraison (0.206.0)
+
+Même décision (2026-11-24, « oui ») : filet de sécurité quotidien derrière le réveil de 0.205.0.
+
+- `scripts/task-reconcile.mjs` (lecture seule, aucun model), appelé par la maintenance quotidienne
+  (`fleet-maintenance.mjs`, désormais **une fois par jour local à partir de 6 h**, `MORNING_HOUR`) :
+  chaque tâche du registre des demandes (archive comprise) lancée avec `--callback chef` il y a 12 h à
+  7 jours (`DELAY_MS`, `LOOKBACK_MS`) est jugée sur les faits (`judgeTask`) :
+  - **livrée** : résultat du tour lu (réussite ou échec, « abandonner » compris ; relu dans les journaux,
+    le registre ne suit plus les tâches d'une demande close), ou tâche de couloir intégrée (marqueur avec
+    commit) — sauf si le couloir dit le contraire (`unintegrated.json`, marqueur interrompu ou en pause) ;
+  - **compte rendu** : message du projet dans le journal du chef APRÈS le problème (fin du couloir, sinon
+    lancement) ; un compte rendu n'étant lié à aucune tâche, **chacun ne vaut que pour UNE tâche**, dans
+    l'ordre des lancements (limite connue : il peut couvrir une autre tâche du même projet) ;
+  - écartées : annulée volontairement, en attente d'une pause ou d'une question, encore en cours (tour
+    vivant), arrêtée volontairement (`stopped_by`), déjà signalée (`logs/task-reconcile.json`).
+- Le reste va dans le rapport de la maintenance au chef (liste courte, 20 au plus) : projet, extrait,
+  dernier état connu, branche et diff s'il y en a, commits du projet depuis le lancement.
+- Seul : `node scripts/task-reconcile.mjs --dry-run [--json]`. Redémarrage inutile (la maintenance est
+  lancée détachée ; le serveur vérifie déjà `isDue` toutes les heures).
+- Recette : `_test_task_reconcile.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
