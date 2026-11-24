@@ -125,6 +125,7 @@ import { classifyEntry } from './scripts/pipeline-classify.mjs';
 import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts/pipeline-engine.mjs';
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
+import { laneEndWakeItem } from './scripts/lane-end-wake.mjs';
 import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './scripts/chat-tags.mjs';
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
 import { pipelineOptsFrom, pipelineArgs, withPipelinePrefix } from './scripts/pipeline-entry-opts.mjs';
@@ -7518,6 +7519,17 @@ function startBackgroundNotifyWatchers() {
           // queue is drained then too (its result is in the lane's own log, which
           // this pump does not read). Never under a Claude limit (same guard as B1).
           if (LaneCapacity.isLaneEnd(ev) && dispatchQueue.get(name)?.length && !readLimitedUntil()) drainQueue(name, 'lane-end');
+          // 0.205.0: a lane task that ends WITHOUT integration (paused integration,
+          // turn cut or failed) wakes the chef with its cause, branch, diff and resume
+          // command — the lane's result is in a log this pump never reads.
+          if (ev.type === 'system' && ev.subtype === 'lane_task' && name !== conductorName()) {
+            const item = laneEndWakeItem(ev, { project: name, root: __dirname, conductor: conductorName() });
+            if (item) {
+              const m = `[couloir-non-intégré] ${name} : ${item.summary} — réveil du chef`;
+              console.log(m); debugLog(m);
+              scheduleConductorWake(item);
+            }
+          }
           if (ev.type === 'result' && !ev.synthetic && !ev.model_unavailable &&
               (newState === 'unread' || newState === 'idle' || newState === 'error' || newState === 'input') &&
               (prevState === 'live' || prevState === 'think')) {

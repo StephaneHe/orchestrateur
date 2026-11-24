@@ -5300,6 +5300,27 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
 - Redémarrage nécessaire (route, bande servie) ; `verify-job.mjs` et la consigne sont actifs tout de suite.
 - Recettes : `_test_verify_jobs.mjs`, HTTP `verify-jobs`.
 
+## Tâche de couloir terminée sans intégration : le chef est réveillé (0.205.0)
+
+Décision utilisateur (2026-11-24) : « oui » (deux lots disparus sans prévenir personne : l'un en échec
+au contrôle de release, seulement inscrit dans `unintegrated.json` ; l'autre coupé par un redémarrage).
+
+- Le résultat d'un tour de couloir est dans le journal du couloir, que le serveur ne lit pas : seul le
+  marqueur `system/lane_task` du journal principal signale la fin. `scripts/lane-end-wake.mjs` (pur) en
+  fait un réveil du chef (`scheduleConductorWake`, lecture des journaux de `server.js`) quand la tâche
+  finit SANS intégration : intégration en pause (contrôle de release, commit de version, conflit, copie
+  principale modifiée, tour en échec…), tour coupé ou interrompu (processus disparu, redémarrage), tour
+  en échec sans modification. Réveil ✕ : cause, branche et diff conservés, commande de reprise
+  (`dispatch.mjs <projet> "Reprends la tâche …" --source chef --callback chef`). Toute tâche de couloir,
+  avec ou sans `--callback` ; jamais un arrêt volontaire (`stopped_by`), jamais une fin intégrée, une
+  question ou « rien à intégrer » après un tour réussi. Clé stable : un marqueur relu ne réveille pas
+  deux fois. La carte « [INTÉGRATION EN PAUSE] » reste.
+- **Tout marqueur de fin de couloir passe par `laneEndMarker` / `interruptedMarker` de `lanes.mjs`**
+  (titre, branche d'intégration, diff, chaîne de réveils `wakeGen` gardée dans la tâche).
+- Hors champ : un tour de la copie principale (couloir 0) mort sans `result`.
+- Redémarrage nécessaire (lecture des journaux du serveur) ; les marqueurs sont écrits tout de suite.
+- Recette : `_test_lane_end_wake.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

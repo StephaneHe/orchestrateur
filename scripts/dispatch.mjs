@@ -1625,11 +1625,12 @@ if (TURN_LOCK && LANES_MAX > 1) {
       }
     }
     const rec = lanesMod.recoverLane({ logsDir: LOGS, project, k, dir });
-    if (rec) laneMainLog({ type: 'system', subtype: 'lane_task', lane: k, task: rec.task, branch: rec.branch, state: 'interrupted', text: rec.text });
+    if (rec) laneMainLog(lanesMod.interruptedMarker(k, rec));
     const prev = lanesMod.readTask(files(k).task);
     const resumed = decision.mode === 'lane' && prev?.state === 'input';
     const t = resumed ? lanesMod.resumeTask({ logsDir: LOGS, project, k, turn: TURN_ID })
-      : lanesMod.startTask({ logsDir: LOGS, project, k, dir, task: TURN_ID, turn: TURN_ID, title, promptHash: LANE.promptHash });
+      : lanesMod.startTask({ logsDir: LOGS, project, k, dir, task: TURN_ID, turn: TURN_ID, title, promptHash: LANE.promptHash,
+        wakeGen: Number(process.env.DISPATCH_WAKE_GEN || 0) });
     // An answer continues the task: its end is the end of the ORIGINAL request.
     Object.assign(LANE, { dir, task: t.task, branch: t.branch, integration: t.integration, resumed, ...(resumed && t.promptHash ? { promptHash: t.promptHash } : {}) });
     try {
@@ -2516,12 +2517,8 @@ async function finishLane(code, opts = {}) {
   const end = opts.end || (asked ? 'input' : !res || res.is_error || code !== 0 ? 'error' : 'done');
   const laneLog = (ev) => { try { fs.appendFileSync(logPath, JSON.stringify({ orch_turn: TURN_ID, ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
   const r = lanesMod.finishTask({ logsDir: LOGS, project, k: LANE.k, dir: LANE.dir, turnEnd: end, title: LANE.title, log: laneLog, commitOnInput: !pipelinePaused });
-  const marker = { type: 'system', subtype: 'lane_task', lane: LANE.k, task: r.task || LANE.task, branch: r.branch || LANE.branch, title: LANE.title,
-    turnEnd: end, ...(LANE.promptHash ? { promptHash: LANE.promptHash } : {}), ...(res?.pipeline?.run ? { run: res.pipeline.run } : {}),
-    state: r.outcome === 'input' ? 'input' : r.outcome === 'paused' ? 'paused' : 'done', outcome: r.outcome,
-    ...(r.commit ? { commit: r.commit } : {}), ...(r.version ? { version: r.version } : {}), ...(r.reason ? { reason: r.reason } : {}),
-    ...(r.why ? { why: r.why } : {}), ...(r.diff ? { diff: r.diff } : {}), ...(r.files ? { files: r.files } : {}), ...(r.versionEdited ? { versionEdited: true } : {}),
-    ...(end === 'input' ? { question: text.slice(-600) } : {}) };
+  const marker = lanesMod.laneEndMarker({ lane: LANE, r, end, run: res?.pipeline?.run, question: end === 'input' ? text.slice(-600) : null,
+    wakeGen: Number(process.env.DISPATCH_WAKE_GEN) || 0 });
   if (r.outcome === 'paused') laneLog({ type: 'system', subtype: 'lane_integration_paused', lane: LANE.k, task: marker.task, branch: marker.branch, reason: r.reason, why: r.why, diff: r.diff || null });
   laneMainLog(marker);
   const say = r.outcome === 'integrated' ? `intégrée (${r.commit}${r.version ? `, v${r.version}` : ''})`
