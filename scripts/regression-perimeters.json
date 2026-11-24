@@ -629,6 +629,7 @@
         "scripts/fleet-maintenance.mjs",
         "scripts/restart-survival-check.mjs",
         "scripts/lane-end-wake.mjs",
+        "scripts/orphan-turn.mjs",
         "scripts/task-reconcile.mjs"
       ],
       "suites": [

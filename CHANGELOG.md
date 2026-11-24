@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.207.1] - 2026-11-24
+
+### Fixed
+- (server) A main-copy (lane 0) turn that dies without a `result` now wakes the chef, like the lane turns covered since 0.205.0. The detection lives in the new `scripts/orphan-turn.mjs` (`closeDeadMainTurn`, `lastTurnEventType`), used by the startup healing and by a periodic sweep (every 60 s, only for logs idle for at least 2 min).
+- (server) The periodic sweep never closes a live turn: the pid files of the main copy and of the lanes are checked first, so a lane task or one of the chef's concurrent slots (shared `chef.jsonl` / `chef.pid`) is not reported as lost.
+- (server) `verify-job.mjs launch` reads the project folder from `path` (the only field `config.json` has) instead of `cwd`. Already fixed before this release (commit 477222d, `scripts/verify-job.mjs:274`); this release adds the test that protects it.
+
+### Changed
+- (server) `lastTurnEventType` reads at most the last 256 KiB of a log; if those bytes hold only a partial line or ignored events the turn is not closed (false negative, never a false wake-up).
+
+### Known limits
+- The startup pass itself (`healOrphanedLogs`) has no dedicated test: it reuses `lastTurnEventType`, which is tested through `closeDeadMainTurn`.
+
 ## [0.207.0] - 2026-11-24
 
 User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (psyAI: 25 % of the steps taken again; 4 points out of 7, then 4 out of 6, already covered by the code yet sent through a red test). Lot 4, « fewer loops ». Three levers of `pipeline-tuning.mjs`, off by default and frozen per run like every lever; off = the previous behaviour exactly.
@@ -9546,6 +9559,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.207.1]: ./
 [0.207.0]: ./
 [0.206.0]: ./
 [0.205.0]: ./

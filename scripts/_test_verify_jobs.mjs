@@ -154,6 +154,14 @@ try {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   ok(html.includes('id="verify-band"') && html.includes('verify-queue.js'), 'bande présente dans la page');
   ok(/app\.get\('\/api\/verify-jobs'/.test(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8')), 'route GET /api/verify-jobs servie');
+
+  section('6. projet décrit avec « path » seul (config.json réel : aucun champ cwd)');
+  const root2 = path.join(TMP, 'orch-path');
+  fs.mkdirSync(path.join(root2, 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(root2, 'config.json'), JSON.stringify({ conductor: 'chef', projects: [{ name: 'chef', path: TMP }, { name: 'projA', path: proj }] }));
+  let pathOnly, thrown = null;
+  try { pathOnly = V.launchJob(root2, p, { start }); } catch (e) { thrown = e; }
+  ok(!thrown && pathOnly?.ok === true && path.resolve(pathOnly.job.cwd).toLowerCase() === path.resolve(proj).toLowerCase(), 'launch d’un projet qui n’a que « path » : accepté, dossier = path (jamais un plantage sur cwd)', thrown ? String(thrown.message) : JSON.stringify(pathOnly));
 } finally {
   try { git(proj, 'worktree', 'remove', '--force', path.join(TMP, 'laneA')); } catch { /* gone */ }
   fs.rmSync(TMP, { recursive: true, force: true });

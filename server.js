@@ -125,7 +125,8 @@ import { classifyEntry } from './scripts/pipeline-classify.mjs';
 import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts/pipeline-engine.mjs';
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
-import { laneEndWakeItem } from './scripts/lane-end-wake.mjs';
+import { laneEndWakeItem, mainTurnLostWakeItem } from './scripts/lane-end-wake.mjs';
+import { closeDeadMainTurn, lastTurnEventType } from './scripts/orphan-turn.mjs';
 import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './scripts/chat-tags.mjs';
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
 import { pipelineOptsFrom, pipelineArgs, withPipelinePrefix } from './scripts/pipeline-entry-opts.mjs';
@@ -1844,48 +1845,6 @@ function poolSnapshot(stateOf) {
 
 const ORPHAN_STALE_MS = 60_000;
 
-function lastNonPartialType(filePath) {
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    const stat = fs.fstatSync(fd);
-    const size = stat.size;
-    if (size === 0) return null;
-    const CHUNK = 64 * 1024;
-    let offset = Math.max(0, size - CHUNK);
-    let tail = '';
-    while (offset >= 0) {
-      const len = size - offset;
-      const buf = Buffer.alloc(Math.min(CHUNK, len));
-      fs.readSync(fd, buf, 0, buf.length, offset);
-      tail = buf.toString('utf8') + tail;
-      const lines = tail.split('\n').filter(s => s.trim());
-      // walk backwards looking for the last real TURN event, skipping partials
-      // and coordination lines. A callback/notification written after a
-      // completed turn is not a dangling turn — if we returned its type, heal
-      // would append a bogus synthetic result over a log that already ended
-      // cleanly on a real `result`.
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const line = lines[i];
-        // heuristic: avoid parsing huge stream_event deltas
-        if (line.includes('"type":"stream_event"')) continue;
-        try {
-          const ev = JSON.parse(line);
-          if (!ev || typeof ev.type !== 'string') continue;
-          if (ev.type === 'notification') continue;                 // coordination, not a turn
-          if (isPhantomResult(ev)) continue;                        // mid-turn replay, not a turn end
-          if (ev.type === 'user_prompt' && ev.source) continue;     // callback / @shortcut / notify
-          return ev.type;
-        } catch { /* partial line at the head; keep widening */ }
-      }
-      if (offset === 0) break;
-      offset = Math.max(0, offset - CHUNK);
-    }
-    return null;
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
 /** Is the PID in a `.pid` sidecar still a live process? Boot-time only —
  *  dispatchPidAlive() lives below and closes over consts not yet initialised
  *  when healOrphanedLogs() runs. */
@@ -1918,7 +1877,7 @@ function healOrphanedLogs() {
     if (hasPid && pidSidecarAlive(pidPath)) continue;
     if (!hasPid && age < ORPHAN_STALE_MS) continue;
     let lastType;
-    try { lastType = lastNonPartialType(logPath); } catch { continue; }
+    try { lastType = lastTurnEventType(logPath); } catch { continue; }
     if (!lastType || lastType === 'result') continue;
     const synthetic = {
       type: 'result',
@@ -1930,6 +1889,7 @@ function healOrphanedLogs() {
       num_turns: 0,
       result: 'turn interrupted (orchestrator restarted or child crashed)',
       synthetic: true,
+      at: new Date().toISOString(), // stable identity of this event for the chef wake key
     };
     fs.appendFileSync(logPath, JSON.stringify(synthetic) + '\n');
     healed++;
@@ -1938,6 +1898,20 @@ function healOrphanedLogs() {
   if (healed > 0) console.log(`[heal] appended synthetic result to ${healed} log(s)`);
 }
 healOrphanedLogs();
+// A lane-0 turn can also die while the server runs (turns survive restarts since 0.199.0):
+// close it the same way so the pump wakes the chef, not only at boot.
+// Stricter than the boot pass (scripts/orphan-turn.mjs): never the chef, never a live lane.
+{
+  const t = setInterval(() => {
+    for (const p of config.projects) {
+      try {
+        const r = closeDeadMainTurn({ logsDir: LOGS_DIR, project: p.name, conductor: conductorName() });
+        if (r.closed) { const m = `[heal] closed dead turn in ${p.name}.jsonl (last=${r.lastType})`; console.log(m); debugLog(m); }
+      } catch (e) { debugLog(`[heal] ${p.name} : ${e.message}`); }
+    }
+  }, 60_000);
+  t.unref?.();
+}
 
 // Keep memory in sync when sidecars change on disk (dispatch.mjs writes them
 // out-of-band in a separate process).
@@ -7522,6 +7496,15 @@ function startBackgroundNotifyWatchers() {
           // 0.205.0: a lane task that ends WITHOUT integration (paused integration,
           // turn cut or failed) wakes the chef with its cause, branch, diff and resume
           // command — the lane's result is in a log this pump never reads.
+          // Lane 0: the synthetic result of a turn that died without one (healOrphanedLogs).
+          if (ev.type === 'result' && ev.synthetic && ev.subtype === 'error_interrupted' && name !== conductorName()) {
+            const item = mainTurnLostWakeItem(ev, { project: name, root: __dirname, conductor: conductorName(), turn: ev.at || String(fileState.offset) });
+            if (item) {
+              const m = `[tour-perdu] ${name} : ${item.summary} — réveil du chef`;
+              console.log(m); debugLog(m);
+              scheduleConductorWake(item);
+            }
+          }
           if (ev.type === 'system' && ev.subtype === 'lane_task' && name !== conductorName()) {
             const item = laneEndWakeItem(ev, { project: name, root: __dirname, conductor: conductorName() });
             if (item) {

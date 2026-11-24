@@ -271,11 +271,14 @@ export function launchJob(root, opts, { env = process.env, now = Date.now(), sta
   const proj = (readConfig(root).projects || []).find(p => p.name === opts.project);
   if (!proj) return { ok: false, code: 64, error: `projet inconnu de config.json : « ${opts.project} »` };
   if (proj.name === (readConfig(root).conductor || 'chef')) return { ok: false, code: 64, error: 'le chef ne lance pas de vérification' };
-  const cwd = path.resolve(opts.cwd || proj.cwd);
+  // The real config.json describes projects with `path` only (`cwd` is a legacy alias).
+  const projDir = proj.path || proj.cwd;
+  if (!projDir) return { ok: false, code: 66, error: `projet sans dossier dans config.json : « ${proj.name} »` };
+  const cwd = path.resolve(opts.cwd || projDir);
   if (!fs.existsSync(cwd)) return { ok: false, code: 66, error: `dossier introuvable : ${cwd}` };
   const main = mainCheckout(cwd);
   // Only the project's own checkout or one of its lanes (validated paths only).
-  if (!samePath(main, proj.cwd) && !samePath(cwd, proj.cwd)) return { ok: false, code: 64, error: `${cwd} n’est ni la copie de ${proj.name} ni un de ses couloirs` };
+  if (!samePath(main, projDir) && !samePath(cwd, projDir)) return { ok: false, code: 64, error: `${cwd} n’est ni la copie de ${proj.name} ni un de ses couloirs` };
   const lane = !samePath(cwd, main);
   if (lane && opts.commit) return { ok: false, code: 64, error: 'copie de couloir : --commit refusé (la fin du tour intègre la branche ; commite toi-même, puis lance la vérification sans --commit)' };
   const fp = (fingerprint || defaultFingerprint)(cwd);

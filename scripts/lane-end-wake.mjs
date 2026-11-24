@@ -60,6 +60,34 @@ export function resumeCommand({ root, project, task, branch, integration, cause,
 }
 
 /**
+ * A turn of the main copy (lane 0) that died without a `result`: server.js
+ * closes its log with a synthetic `error_interrupted` result (healOrphanedLogs
+ * at boot, closeDeadMainTurn of orphan-turn.mjs periodically while the server
+ * runs), which the pump deliberately ignores. This turns it into a ✕ wake of the
+ * chef with the cause and the resume command. The key is `ev.at` (the event's own
+ * timestamp); `turn` is only the fallback for older logs without it.
+ */
+export function mainTurnLostWakeItem(ev, { project, root, conductor = 'chef', turn = '', now = Date.now() } = {}) {
+  if (!ev || ev.type !== 'result' || !ev.synthetic || ev.subtype !== 'error_interrupted' || !project) return null;
+  const cause = 'tour interrompu (serveur redémarré ou processus perdu) avant son résultat';
+  const ask = `Reprends ta dernière tâche : ton tour a été interrompu (${cause}). Vérifie l'état de ta copie (git status) puis termine le travail.`;
+  const dispatch = `${String(root || '.').replace(/\\/g, '/')}/scripts/dispatch.mjs`;
+  const lines = [
+    `Le tour de ${project} (copie principale) s'est terminé SANS résultat : ${cause}. Le travail en cours n'a pas été rendu.`,
+    `Reprise : node "${dispatch}" ${project} "${safeArg(ask)}" --source ${conductor} --callback ${conductor}`,
+  ];
+  return {
+    key: `main-lost:${project}:${ev.at || turn}`,
+    source: project,
+    outcome: 'failed',
+    summary: `tour interrompu — ${cause}`,
+    report: lines.join('\n'),
+    wakeGen: 0,
+    ts: now,
+  };
+}
+
+/**
  * The wake item for scheduleConductorWake, or null when the marker is not an
  * end without integration. `key` is stable per task and end, so a replayed
  * marker (restart, cursor) never wakes twice.
