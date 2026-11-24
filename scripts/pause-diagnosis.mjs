@@ -105,6 +105,7 @@ export const CAUSE_KINDS = Object.freeze({
   git_commit: 'git a refusé le commit',
   interrupted: 'l’exécution a été interrompue (processus arrêté)',
   repeated: 'la même erreur se répète d’un essai à l’autre',
+  structural: 'l’étape ne peut pas réussir par construction : le travail exige des fichiers qu’elle n’a pas le droit de toucher',
   authorization: 'une action irréversible attend l’autorisation explicite de l’utilisateur',
   operation_failed: 'une opération n’a pas produit l’effet vérifié (condition préalable ou postcondition fausse)',
   user_decision: 'un point d’arrêt où l’utilisateur décide (valider ou corriger)',
@@ -281,6 +282,8 @@ export function diagnosePause(input = {}) {
       { point: 'maquette', rounds: x.rounds || 0, max: x.max ?? null, atLimit: !!x.atLimit });
     }
     case 'doutes': return out('missing_info', `Avant toute suppression, ${input.extra?.doubts || 'des'} fichier(s) sont en doute : seule votre réponse dit s’il faut les supprimer.`);
+    // Lot 4 (loop-guard.mjs, lever methodChange): a step that cannot succeed by construction.
+    case 'structural': return out('structural', `L’étape « ${step} » ne peut pas réussir par construction : ${clean(input.extra?.why || motif, 400)}. La relancer échouerait encore ; une tâche directe (un tour ordinaire, hors pipeline) peut faire ce travail.`, { reason: input.extra?.reason || null, files: input.extra?.files || [] });
     case 'orphaned': return out('interrupted', `L’exécution s’est arrêtée sans finir : ${clean(why || 'son processus n’existe plus', 200)}.`);
     case 'items_blocked': return out('items_blocked', `${(input.aside || []).length} item(s) ont été mis de côté pour une raison précise (${(input.aside || []).map(a => `item ${a.group} : ${clean(a.reason || a.why, 80)}`).join(' ; ')}), les autres sont livrés.`, { aside: input.aside || [] });
     case 'aside_conflict': return out('aside_conflict', `Les modifications d’un item mis de côté ne s’appliquent plus sur le travail livré depuis : ${clean(motif, 200)}.`);
@@ -492,6 +495,7 @@ export const OPTION_KEYS = Object.freeze({
   'autoriser': 'resume', 'relancer l’opération': 'resume', 'allonger le délai': 'resume', 'chercher le blocage': 'resume', 'corriger la fermeture': 'resume',
   'valider le plan': 'resume', 'corriger le plan': 'resume', 'valider le montage': 'resume', 'corriger le montage': 'resume',
   'valider la maquette': 'resume', 'corriger la maquette': 'resume', 'décider à ma place': 'resume',
+  'tâche directe': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
   'abandonner': 'abandon', 'simplifier': 'abandon', 'livrer sans eux': 'abandon',
   'tester le model': 'test', 'changer le model': 'model',
@@ -784,6 +788,10 @@ export function smartMenu(d, ctx = {}) {
         ? 'si ce plan vous convient, le montage le suit à la lettre ; sinon, « corriger le plan » suivi de vos remarques.'
         : 'si cette vidéo vous convient, elle est livrée ; sinon, « corriger le montage » suivi de vos remarques.'];
       break;
+    case 'structural':
+      add('tâche directe', `je ferme cette exécution et je relance la même demande en tâche directe (un tour ordinaire, hors pipeline, en file derrière ce tour), qui a le droit de toucher ${(d.files || []).length ? (d.files || []).slice(0, 4).join(', ') : 'les fichiers nécessaires'} ; le travail déjà fait reste dans le projet, non commité.`, { direct: true });
+      rec = ['tâche directe', 'aucun nouvel essai de cette étape ne peut réussir : seul un tour qui a le droit de toucher ces fichiers peut faire ce travail.'];
+      break;
     case 'git_commit':
       add('refaire le commit', 'vous avez corrigé ce que git refuse (crochet, identité, verrou) : je refais le commit de l’item.');
       rec = ['refaire le commit', 'le travail est relu et prêt : seul le commit a échoué.'];
@@ -880,7 +888,7 @@ export function menuBlock(d, menu) {
  */
 export async function diagnoseWithModel(d, input, { choose, root, logsDir, project }) {
   if (d.kind !== 'unknown' || typeof choose !== 'function') return d;
-  const kinds = Object.entries(CAUSE_KINDS).filter(([k]) => !['unknown', 'repeated', 'user_decision'].includes(k));
+  const kinds = Object.entries(CAUSE_KINDS).filter(([k]) => !['unknown', 'repeated', 'user_decision', 'structural'].includes(k));
   const facts = [
     `Pause « ${input.limit || '?'} » à l’étape « ${input.step?.label || input.step?.id || '?'} ».`,
     `Motif enregistré : ${clean(input.why, 1500)}`,

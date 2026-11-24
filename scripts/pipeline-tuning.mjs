@@ -57,6 +57,10 @@ export const TUNING_LEVERS = {
   codePauses: 'pauses de processus connues tranchées par le programme (prolonger quand la fin est proche, découper quand c’est trop gros, livraison confiée au model après un échec sans test nommé), tracées et rapportées au chef ; reprise aussitôt',
   testsAsked: 'une étape peut modifier un test que la demande nomme, ou un fichier rangé sous tests/ qui ne déclare aucun test (utilitaire) ; les autres tests restent protégés',
   pauseTimeout: 'pause sans réponse après pauseTimeoutMin (défaut 30 min) : choix recommandé appliqué, avec un point de retour git quand c’est possible (jamais une décision de l’utilisateur : autorisation, suppression, abandon, model, réparation)',
+  // Lot 4 (loop-guard.mjs), same user decision of 2026-11-24: fewer loops.
+  methodChange: 'dès le 2ᵉ refus identique, l’essai suivant d’une étape change de méthode (un essai de plus au besoin) ; une étape qui ne peut pas réussir par construction (test à modifier en mode mécanique, même fichier hors périmètre deux fois) met en pause aussitôt et propose une tâche directe',
+  routeHints: 'aiguillage du classement : le contenu va à la Traduction (ou la Rédaction), les petites opérations aux voies légères, un changement qui touche des tests n’est jamais « mécanique »',
+  coveredScan: 'la liste de tests marque les comportements déjà assurés par le code « (déjà couvert: fichier:ligne) » ; preuve vérifiée par le programme, l’étape Rouge de l’item le sait dès son premier essai',
   // 0.178.0 (swarm.mjs), « introduire la notion d'essaim d'agents » (2026-11-13).
   swarm: 'essaim : plusieurs tâches d’une même demande pour un même musicien forment un groupe suivi (état de chaque tâche, un seul compte rendu final au chef) ; chaque tâche garde son pipeline, ses models et ses prompts (swarm.mjs launch, étape Découper du Routage)',
 };

@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.207.0] - 2026-11-24
+
+User decision (2026-11-24): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail », on the chef's study of slow runs (psyAI: 25 % of the steps taken again; 4 points out of 7, then 4 out of 6, already covered by the code yet sent through a red test). Lot 4, « fewer loops ». Three levers of `pipeline-tuning.mjs`, off by default and frozen per run like every lever; off = the previous behaviour exactly.
+
+### Added
+- (server) `scripts/loop-guard.mjs` (pure rules), lever `methodChange`: at the SECOND identical refusal of a step (numbers and hashes aside), the next try is told to change its method (the « changer d’approche » instruction of the pause menu for that cause, else a generic one) and gets one more try when it had none left (`pipeline_method_change`, `run.json.methodChanges`).
+- (server) Same lever: a step that cannot succeed by construction pauses at once (`pipeline_structural`, pause `structural`): a mechanical edit whose code step had to touch tests (first refusal), or the same out-of-scope refusal twice. New cause `structural` (`pause-diagnosis.mjs`) and menu word « tâche directe » (recommended): the run is closed and the same request relaunched as an ordinary turn outside any pipeline (`--hors-pipeline`, queued, callback kept; `pipeline_direct_task`). This pause is the user's, not a process pause, and the unanswered-pause timeout (0.202.0) never answers it (`USER_ONLY_LIMITS`).
+- (server) Lever `routeHints`: the classifier (entry and Routage task) is told which lane may do the work — text content → traduction (else redaction), a small one-off operation → exploitation / operations, a change that must touch tests → nature `bugfix` or `comportement`, never `mecanique`. Rules of meaning for the model, only for the pipelines it is offered; never keywords.
+- (server) Lever `coveredScan`: the test list is asked to mark a behaviour already ensured by the code « (déjà couvert: <fichier:ligne|commit>) »; the program checks the proof (`coveredProof`, `pipeline_covered_claim`) and the Red step of that item is told so from its first try (faithful test, DEJA_COUVERT, no production code); an unfound proof is said and ignored.
+- (server) Suite `_test_loop_guard.mjs` (serial): pure rules, the pause and its word, the classifier prompts, and the real engine with the levers off then on.
+- Turn on: `node scripts/pipeline-enforce.mjs tuning <methodChange|routeHints|coveredScan> on [<project>]` (read at each dispatch, no restart).
+
+### Changed
+- (server) The engine's detached relaunch of a request (Exploitation → Development, direct task) goes through one helper (`launchDetached`).
+
 ## [0.206.0] - 2026-11-24
 
 User decision (2026-11-24), verbatim: « oui » — to the chef's proposal after two batches of work vanished without telling anyone (lane task t-20261123T220524-ba37b93a failed its release check and was only recorded in `unintegrated.json`; lane task t-20261124T001053-e9db98ec was cut by the 01:03 restart).
@@ -9531,6 +9546,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.207.0]: ./
 [0.206.0]: ./
 [0.205.0]: ./
 [0.204.0]: ./

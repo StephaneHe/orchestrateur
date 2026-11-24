@@ -29,6 +29,7 @@ import { readTuning, tuningFor } from './pipeline-tuning.mjs';
 import { OPERATION_IDS } from './typed-operations.mjs';
 import { directCallPrompt } from './slot-prompts.mjs';
 import { followUpRule } from './discussion-followup.mjs';
+import { routeHintRules } from './loop-guard.mjs';
 
 export const CLASSIFIER_SLOT = 'routage.classifier';
 export const CLASSIFY_FILE = 'pipeline-classify.ndjson';
@@ -113,6 +114,11 @@ export function traductionFor(root, project) {
   try { return !!tuningFor(readTuning(root), project || '').traduction; } catch { return false; }
 }
 
+/** Is the switch `routeHints` on for this project (lot 4, re-read at each call)? */
+export function routeHintsFor(root, project) {
+  try { return !!tuningFor(readTuning(root), project || '').routeHints; } catch { return false; }
+}
+
 /** Is the switch `interface` on for this project (0.180.0, re-read at each call)? */
 export function interfaceFor(root, project) {
   try { return !!tuningFor(readTuning(root), project || '').interface; } catch { return false; }
@@ -140,7 +146,7 @@ const KINDS = { comportement: 'simple', simple: 'simple', bugfix: 'bugfix', meca
  * `context` (0.198.0): the Discussion answer this message replies to (discussion-followup.mjs);
  * the model then also says whether the reply decides the action prepared there ("suite").
  */
-export function classificationPrompt(text, fixed = {}, choices = CHOICES, context = null) {
+export function classificationPrompt(text, fixed = {}, choices = CHOICES, context = null, { routeHints = false } = {}) {
   const list = choices.map(p => `- ${p.id}: ${p.label} — ${p.when || p.purpose || ''}`).join('\n');
   const imposed = [fixed.pipeline && `pipeline "${fixed.pipeline}"`, fixed.mode && `mode "${fixed.mode}"`].filter(Boolean);
   return '[CLASSIFY] You route requests sent to a software project agent, by their MEANING. Pick the ONE pipeline that fits the request below.\n' +
@@ -149,6 +155,7 @@ export function classificationPrompt(text, fixed = {}, choices = CHOICES, contex
     'Rules: a question, a remark or a reflection that does not ask for a change → discussion. If nothing fits clearly → discussion (user rule: unclassifiable = Discussion). ' +
     meetingRule(choices) +
     genericRule(choices) +
+    (routeHints ? routeHintRules(choices.map(p => p.id)) : '') +
     'For dev: mode "complet" for a new feature or behaviour, "leger" for a small fix or a mechanical edit; if unsure between the two → "leger". ' +
     'For dev, also the nature: "bugfix" (a defect to reproduce then fix), "mecanique" (a mechanical edit that changes no behaviour: rename, replace, reformat), or "comportement" (a behaviour to add or change). ' +
     'Other pipelines: mode "complet" unless the request is clearly small.\n' +
@@ -327,7 +334,7 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
   }
   const fixedForModel = { ...(want.pipeline ? { pipeline: want.pipeline } : {}), ...(want.mode ? { mode: want.mode } : {}) };
   const choices = classifierChoices(root, { generic, exploitation, design, interface: ui, traduction });
-  const r = await askClassifier({ root, prompt: classificationPrompt(text, fixedForModel, choices, context), parse: (t) => parseClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
+  const r = await askClassifier({ root, prompt: classificationPrompt(text, fixedForModel, choices, context, { routeHints: routeHintsFor(root, project) }), parse: (t) => parseClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
   const about = context ? { followUpOf: context.run } : {};
   if (!r.ok) {
     record(logsDir, { project, entry, provider: r.provider || null, model: r.model || null, ok: false, why: r.why, fixed: fixedForModel, ...about, ...traced(r) });
@@ -353,7 +360,7 @@ export async function classifyEntry({ root, logsDir, text, project = null, entry
  * with "question" (ambiguous: ask the user, never guess) or "lacune" (an action
  * no pipeline covers — a gap about THIS task only).
  */
-export function routingTaskPrompt(task, fixed = {}, choices = CHOICES) {
+export function routingTaskPrompt(task, fixed = {}, choices = CHOICES, { routeHints = false } = {}) {
   const list = choices.map(p => `- ${p.id}: ${p.label} — ${p.when || p.purpose || ''}`).join('\n');
   const imposed = [fixed.pipeline && `pipeline "${fixed.pipeline}"`, fixed.mode && `mode "${fixed.mode}"`].filter(Boolean);
   return '[CLASSIFY] ROUTING TASK. A message to the conductor was already understood and split into unit tasks; you route ONE of them, by its MEANING. ' +
@@ -363,6 +370,7 @@ export function routingTaskPrompt(task, fixed = {}, choices = CHOICES) {
     'Rules: a question, a remark or a reflection that does not ask for a change → discussion. ' +
     meetingRule(choices) +
     genericRule(choices) +
+    (routeHints ? routeHintRules(choices.map(p => p.id)) : '') +
     'For dev: mode "complet" for a new feature or behaviour, "leger" for a small fix or a mechanical edit; if unsure between the two → "leger"; ' +
     'and the nature: "bugfix", "mecanique" (no behaviour change) or "comportement". Other pipelines: mode "complet" unless the task is clearly small.\n' +
     'If the task is ambiguous (you cannot tell what is wanted, or which of two pipelines), do NOT guess: set "question" to the question to ask the user. ' +
@@ -404,7 +412,7 @@ export async function classifyTask({ root, logsDir, task, fixed = {}, oneShot = 
   if (want.pipeline === 'dev' && want.mode && want.kind) return { pipeline: 'dev', mode: want.mode, kind: want.kind, classifier: 'explicite', raison: 'choix explicite → dev' };
   const fixedForModel = { ...(want.pipeline ? { pipeline: want.pipeline } : {}), ...(want.mode ? { mode: want.mode } : {}) };
   const choices = classifierChoices(root, { generic: genericFor(root, task.projet), exploitation: exploitationFor(root, task.projet), design: designFor(root, task.projet), interface: interfaceFor(root, task.projet), traduction: traductionFor(root, task.projet) });
-  const r = await askClassifier({ root, prompt: routingTaskPrompt(task, fixedForModel, choices), parse: (t) => parseTaskClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
+  const r = await askClassifier({ root, prompt: routingTaskPrompt(task, fixedForModel, choices, { routeHints: routeHintsFor(root, task.projet) }), parse: (t) => parseTaskClassification(t, fixedForModel, choices), oneShot, keys, fetchImpl, timeoutMs, env });
   record(logsDir, { project: task.projet || null, entry: 'routage-tache', provider: r.provider || null, model: r.model || null, ok: r.ok, ...(r.ok ? { model_result: r.value } : { why: r.why }), fixed: fixedForModel, ...traced(r) });
   if (!r.ok) return { failed: true, why: r.why, model: r.model || null };
   return { ...r.value, classifier: `model:${r.model}`, model: r.model };
