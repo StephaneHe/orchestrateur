@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.204.0] - 2026-11-24
+
+User decision (2026-11-24) on the chef's study of the slowness (638 min of sleep/Monitor waiting loops in orchestrateur-dev over two days): « je retiens tout sauf le changement de modèle. a moins preuve du contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » — lot 1, « Ne plus attendre en boucle ». Recovered from lane task t-20261123T220524-ba37b93a (never integrated: its release check failed on two browser checks, `models-dual` and `kg-tab-mobile`, that pass on dev and are untouched by this lot — load-related, under 3 browsers and a 30 min run).
+
+### Added
+- (server) Long verifications run detached (`scripts/verify-job.mjs`, user decision 2026-11-24, lot 1 « Ne plus attendre en boucle »): `verify-job.mjs launch <project> [--commit "msg"] [--wake musician|chef|none] [--callback p] -- <command>` records the job, starts the runner outside the turn (Win32_Process Create) and returns at once, so the musician's turn ends instead of looping on sleep/Monitor. The runner waits for the project's suite lock (one heavy verification at a time), runs the command through `test-process.mjs`, then wakes the musician (new turn, same session, queued if busy, with the launching turn's callback) or the chef with the outcome, the commit and the output's tail.
+- (server) A green verification launched with `--commit` commits by itself (`git add -A` + `git commit`, hooks run), without a living turn; never when the content changed during the run, never in a lane copy.
+- (server) Visible queue of heavy verifications: `GET /api/verify-jobs` (running, waiting with position and expected start / end from the median of the previous runs of the same command, results of the last 30 min) and the dashboard band `#verify-band` (`public/verify-queue.js`).
+
+### Changed
+- (server) The end-of-turn rule given to musicians forbids waiting loops and tells them to launch long verifications with `verify-job.mjs`, then end their turn.
+
 ## [0.203.1] - 2026-11-24
 
 Idle-time full regression red on a48652b (six suites). Every failure reproduced alone
@@ -9499,6 +9511,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.204.0]: ./
 [0.203.1]: ./
 [0.203.0]: ./
 [0.202.0]: ./

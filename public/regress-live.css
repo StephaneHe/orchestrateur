@@ -17,3 +17,7 @@
 @keyframes rg-pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .rc-chip-regress[data-regress="running"] { animation: none; } }
 @media (max-width: 720px) { .rg-row { min-height: 44px; } .rg-report { padding: 10px 4px; } }
+
+/* 2026-11-24 — file des vérifications détachées (verify-queue.js), mêmes lignes que la bande des non-régressions */
+.vq-row[data-verify="ko"], .vq-row[data-verify="timeout"], .vq-row[data-verify="error"] { color: var(--err, #e5534b); }
+.vq-row[data-verify="ok"] { color: var(--ok, #57ab5a); }

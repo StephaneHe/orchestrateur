@@ -979,7 +979,8 @@
         "scripts/process-identity.mjs",
         "scripts/headless-browser.mjs",
         "scripts/browser-guard.mjs",
-        "scripts/browser-rule.mjs"
+        "scripts/browser-rule.mjs",
+        "scripts/verify-job.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -1062,7 +1063,8 @@
         "_test_run_index.mjs",
         "_test_headless_browser_guard.mjs",
         "_test_browser_rule.mjs",
-        "_test_no_window.mjs"
+        "_test_no_window.mjs",
+        "_test_verify_jobs.mjs"
       ],
       "uses": [
         {
@@ -1078,7 +1080,8 @@
             "_test_resume_clears_question.mjs",
             "_test_reunion_pipeline.mjs",
             "_test_slot_prompts.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_verify_jobs.mjs"
           ]
         },
         {
@@ -1161,7 +1164,8 @@
             "_test_traduction.mjs",
             "_test_typed_operations.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_verify_jobs.mjs"
           ]
         },
         {
@@ -1242,7 +1246,8 @@
             "_test_tests_per_item.mjs",
             "_test_traduction.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_verify_jobs.mjs"
           ]
         },
         {
@@ -1325,7 +1330,8 @@
             "_test_tests_per_item.mjs",
             "_test_traduction.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_verify_jobs.mjs"
           ]
         },
         {
@@ -1405,7 +1411,8 @@
             "_test_tool_steps.mjs",
             "_test_traduction.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_verify_jobs.mjs"
           ]
         },
         {
@@ -1430,7 +1437,8 @@
             "_test_run_index.mjs",
             "_test_smart_pause.mjs",
             "_test_typed_operations.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_verify_jobs.mjs"
           ]
         }
       ],

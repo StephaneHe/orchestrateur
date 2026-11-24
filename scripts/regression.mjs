@@ -812,6 +812,33 @@ async function apiChecks(sb) {
       assert(JSON.parse(fs.readFileSync(file, 'utf8')).closedAt === undefined, 'la lecture a modifié le registre');
     } finally { fs.rmSync(file, { force: true }); }
   });
+  await check(S, 'verify-jobs', 'Vérifications détachées (2026-11-24) : GET /api/verify-jobs donne la file (en cours, en attente avec position et heure prévue, récentes) ; filtre par projet ; projet inconnu 404 ; lecture seule', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'scripts', 'verify-job.mjs'))) NA('vérifications détachées absentes de cet état du code');
+    const d0 = await json('/api/verify-jobs');
+    assert(Array.isArray(d0.active) && Array.isArray(d0.recent), `forme : ${JSON.stringify(d0)}`);
+    // Fixture only: in real life scripts/verify-job.mjs alone writes these files.
+    const dir = path.join(sb.root, 'logs', 'verify-jobs');
+    fs.mkdirSync(dir, { recursive: true });
+    const now = Date.now(), iso = (ms) => new Date(ms).toISOString();
+    const jobs = [
+      { id: 'v-20261124T000001-aaaaaa', project: 'alpha', command: 'npm test', state: 'done', outcome: 'ok', durationMs: 600_000, createdAt: iso(now - 3600_000), endedAt: iso(now - 60_000) },
+      { id: 'v-20261124T000002-bbbbbb', project: 'alpha', command: 'npm test', state: 'running', runnerPid: process.pid, createdAt: iso(now - 120_000), startedAt: iso(now - 120_000) },
+      { id: 'v-20261124T000003-cccccc', project: 'alpha', command: 'npm test', state: 'waiting', runnerPid: process.pid, createdAt: iso(now - 60_000) },
+    ];
+    for (const j of jobs) fs.writeFileSync(path.join(dir, `${j.id}.json`), JSON.stringify(j));
+    try {
+      const d = await json('/api/verify-jobs?project=alpha');
+      const run = d.active.find(j => j.state === 'running'), wait = d.active.find(j => j.state === 'waiting');
+      assert(run && wait && wait.position === 1 && wait.expectedStartAt === run.expectedEndAt && Date.parse(wait.expectedEndAt) - Date.parse(wait.expectedStartAt) === 600_000, `file : ${JSON.stringify(d.active)}`);
+      assert(d.recent.some(j => j.id === jobs[0].id), 'résultat récent absent');
+      const other = await json('/api/verify-jobs?project=beta');
+      assert(!other.active.length, 'filtre par projet ignoré');
+      const u = await fetch(sb.url + '/api/verify-jobs?project=__inconnu__', { headers: H });
+      assert(u.status === 404, `projet inconnu → ${u.status}`);
+      const w = await fetch(sb.url + '/api/verify-jobs', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: '{}' });
+      assert(w.status === 404, `POST /api/verify-jobs → ${w.status} (lecture seule)`);
+    } finally { for (const j of jobs) fs.rmSync(path.join(dir, `${j.id}.json`), { force: true }); }
+  });
   await check(S, 'question', 'Question acquittée sans relancer (200 puis 409), événement dans le log', async () => {
     const a = await post('/api/question/mu/resolve', { note: 'recette', by: 'regression' });
     assert(a.status === 200, `1er acquittement ${a.status}`);

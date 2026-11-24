@@ -1,0 +1,429 @@
+#!/usr/bin/env node
+// ============================================================================
+// scripts/verify-job.mjs — long verifications run detached: the turn ends, the
+// result wakes the musician (or the chef), a green delivery commits itself
+// ============================================================================
+//
+// User decision (2026-11-24), on the chef's study of the slowness (638 min of
+// sleep/Monitor loops in orchestrateur-dev over two days): « je retiens tout
+// sauf le changement de modèle » — lot 1, « Ne plus attendre en boucle ».
+//
+//   node scripts/verify-job.mjs launch <project> [--cwd <dir>] [--label "…"]
+//        [--commit "<message>"] [--wake musician|chef|none] [--callback <p>]
+//        [--full] [--timeout-min N] -- <command…>
+//     Records the job (logs/verify-jobs/<id>.json, this module is its only
+//     writer), starts the runner DETACHED (Win32_Process Create, outside the
+//     turn's tree) and returns at once: the turn can end.
+//   node scripts/verify-job.mjs run <id>      (the detached runner; never by hand)
+//   node scripts/verify-job.mjs list [--json] | show <id>
+//
+// The runner waits for the project's suite lock (scripts/suite-lock.mjs: ONE
+// heavy verification at a time per project; --full also takes a machine-wide
+// slot), runs the command through scripts/test-process.mjs (nothing survives
+// it), then:
+//   - green + --commit, content unchanged since the launch (content
+//     fingerprint), main checkout (never a lane: its turn's end integrates
+//     the branch) ⇒ `git add -A` + `git commit` (hooks run, never --no-verify);
+//   - wakes: the musician (a new turn, same session, queued if busy, with the
+//     callback of the launching turn), or the chef (/api/notify, spooled when
+//     the server is down), or nobody.
+// The queue (`queueView`) gives each job its position and an expected start /
+// end computed from the durations of the previous runs of the same command.
+// Served by GET /api/verify-jobs, shown in the dashboard's #verify-band.
+// ============================================================================
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
+import { gitSync } from './git-run.mjs';
+import { writeFileAtomic } from './atomic-file.mjs';
+import { contentFingerprint, lockedSuiteRun } from './suite-lock.mjs';
+import { runTestCommandSync } from './test-process.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ORCH_ROOT = path.resolve(HERE, '..');
+
+export const JOB_ID_RE = /^v-\d{8}T\d{6}-[0-9a-f]{6}$/;
+export const WAKES = ['musician', 'chef', 'none'];
+export const ACTIVE = ['queued', 'waiting', 'running'];
+export const DEFAULT_TIMEOUT_MIN = 60;
+export const MAX_TIMEOUT_MIN = 240;
+export const KEEP_DONE = 40;              // finished jobs kept on disk
+export const RECENT_MS = 30 * 60_000;     // finished jobs still shown by queueView
+export const ESTIMATE_SAMPLES = 5;
+
+export const jobsDir = (root) => path.join(root, 'logs', 'verify-jobs');
+export const jobFile = (root, id) => path.join(jobsDir(root), `${id}.json`);
+export const jobLog = (root, id) => path.join(jobsDir(root), `${id}.log`);
+
+export function newJobId(now = Date.now()) {
+  const iso = new Date(now).toISOString().replace(/[-:]/g, '').slice(0, 15);
+  return `v-${iso}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+/** Same project + same command = comparable durations. */
+export const commandKey = (job) => `${job.project}\0${String(job.command || '').replace(/\s+/g, ' ').trim()}`;
+
+// ---------------------------------------------------------------------------
+// Pure rules
+// ---------------------------------------------------------------------------
+
+/** `launch` argv → {project, cwd?, label, commit, wake, callback, full, timeoutMin, command} or {error}. */
+export function parseLaunchArgs(argv) {
+  const a = [...argv];
+  const dash = a.indexOf('--');
+  if (dash === -1) return { error: 'commande absente : mettez-la après « -- »' };
+  const command = a.slice(dash + 1).join(' ').trim();
+  const opts = a.slice(0, dash);
+  if (!command) return { error: 'commande vide après « -- »' };
+  const out = { project: null, cwd: null, label: '', commit: null, wake: 'musician', callback: null, full: false, timeoutMin: DEFAULT_TIMEOUT_MIN, command };
+  const VALUED = { '--cwd': 'cwd', '--label': 'label', '--commit': 'commit', '--wake': 'wake', '--callback': 'callback', '--timeout-min': 'timeoutMin' };
+  for (let i = 0; i < opts.length; i++) {
+    const o = opts[i];
+    if (o === '--full') { out.full = true; continue; }
+    if (VALUED[o]) {
+      if (i + 1 >= opts.length) return { error: `${o} exige une valeur` };
+      out[VALUED[o]] = opts[++i];
+      continue;
+    }
+    if (o.startsWith('--')) return { error: `option inconnue ${o}` };
+    if (out.project) return { error: `argument en trop « ${o} »` };
+    out.project = o;
+  }
+  if (!out.project) return { error: 'projet absent' };
+  if (!WAKES.includes(out.wake)) return { error: `--wake ${WAKES.join('|')} (reçu « ${out.wake} »)` };
+  const t = Number(out.timeoutMin);
+  if (!Number.isFinite(t) || t < 1 || t > MAX_TIMEOUT_MIN) return { error: `--timeout-min de 1 à ${MAX_TIMEOUT_MIN} (reçu « ${out.timeoutMin} »)` };
+  if (out.commit != null && !String(out.commit).trim()) return { error: '--commit exige un message' };
+  return { ...out, timeoutMin: t, label: String(out.label || '').trim().slice(0, 120) };
+}
+
+/** Median duration (ms) of the last finished runs of the same command, or null. */
+export function estimateMs(jobs, job, samples = ESTIMATE_SAMPLES) {
+  const key = commandKey(job);
+  const ms = jobs
+    .filter(j => j.state === 'done' && j.id !== job.id && commandKey(j) === key && Number(j.durationMs) > 0 && j.outcome !== 'error')
+    .sort((x, y) => String(y.endedAt).localeCompare(String(x.endedAt)))
+    .slice(0, samples).map(j => Number(j.durationMs)).sort((x, y) => x - y);
+  if (!ms.length) return null;
+  const mid = Math.floor(ms.length / 2);
+  return ms.length % 2 ? ms[mid] : Math.round((ms[mid - 1] + ms[mid]) / 2);
+}
+
+/**
+ * The visible queue. Per project (one heavy verification at a time): the
+ * running job, then the waiting ones in arrival order, each with an expected
+ * start and end chained from the estimates (null once one is unknown).
+ * → { active: [...], recent: [...] }
+ */
+export function queueView(jobs, now = Date.now()) {
+  const byProject = new Map();
+  for (const j of jobs.filter(x => ACTIVE.includes(x.state))) {
+    if (!byProject.has(j.project)) byProject.set(j.project, []);
+    byProject.get(j.project).push(j);
+  }
+  const active = [];
+  for (const [, list] of byProject) {
+    const ordered = [...list].sort((x, y) => (x.state === 'running' ? 0 : 1) - (y.state === 'running' ? 0 : 1)
+      || String(x.createdAt).localeCompare(String(y.createdAt)));
+    let cursor = now;
+    ordered.forEach((j, i) => {
+      const est = estimateMs(jobs, j);
+      let start = null, end = null;
+      if (j.state === 'running') {
+        start = Date.parse(j.startedAt) || now;
+        end = est != null ? Math.max(now, start + est) : null;
+      } else if (cursor != null) {
+        start = cursor;
+        end = est != null ? start + est : null;
+      }
+      cursor = end;
+      active.push({ ...j, position: i, estimateMs: est,
+        expectedStartAt: start != null ? new Date(start).toISOString() : null,
+        expectedEndAt: end != null ? new Date(end).toISOString() : null });
+    });
+  }
+  const recent = jobs.filter(j => j.state === 'done' && now - (Date.parse(j.endedAt) || 0) < RECENT_MS)
+    .sort((x, y) => String(y.endedAt).localeCompare(String(x.endedAt)));
+  return { active, recent };
+}
+
+/** Commit after the verification? → {commit, why}. */
+export function decideCommit(job, { ok, fpBefore, fpAfter }) {
+  if (!job.commit) return { commit: false, why: 'aucun commit demandé' };
+  if (!ok) return { commit: false, why: 'vérification rouge : rien n’est commité' };
+  if (job.lane) return { commit: false, why: 'copie de couloir : la fin de son tour intègre la branche, le commit reste au musicien' };
+  if (!fpBefore || !fpAfter) return { commit: false, why: 'contenu illisible (git) : rien n’est commité' };
+  if (fpBefore !== fpAfter) return { commit: false, why: 'contenu modifié pendant la vérification : résultat périmé, rien n’est commité' };
+  return { commit: true, why: 'vérification verte sur le contenu lancé' };
+}
+
+const OUTCOME_TEXT = { ok: 'VERTE', ko: 'ROUGE', timeout: 'ARRÊTÉE À SON DÉLAI', error: 'EN ERREUR' };
+
+/** The wake message (French: read by the musician / the chef and shown to the user). */
+export function wakeText(job) {
+  const lines = [`[VÉRIFICATION TERMINÉE ${job.id}] ${job.label || job.command} — ${OUTCOME_TEXT[job.outcome] || job.outcome}` +
+    `${job.durationMs ? ` en ${Math.max(1, Math.round(job.durationMs / 60_000))} min` : ''} (code ${job.code ?? '—'}).`];
+  lines.push(`Commande : ${job.command}`);
+  lines.push(`Dossier : ${job.cwd}`);
+  if (job.commitResult) lines.push(job.commitResult.ok ? `Commit fait par l’orchestrateur : ${job.commitResult.sha} « ${job.commit} ».`
+    : `Commit NON fait : ${job.commitResult.why}`);
+  if (job.tail) lines.push('', 'Fin de la sortie :', '```', job.tail, '```');
+  lines.push('', `Sortie complète : ${job.logFile}`);
+  lines.push(job.outcome === 'ok'
+    ? (job.commit ? 'Reprends la suite de ta tâche (ne relance pas cette vérification).' : 'Reprends la suite de ta tâche : la vérification est verte, ne la relance pas.')
+    : 'Corrige la cause, puis relance la vérification avec verify-job.mjs (jamais une boucle d’attente).');
+  return lines.join('\n');
+}
+
+/** argv of the musician's wake turn (dispatch.mjs). */
+export function wakeArgs(job, { dispatchPath, enforced = false }) {
+  const args = [dispatchPath, job.project, wakeText(job), '--source', 'verification', '--resume-session', '--queue-if-busy'];
+  if (job.callback) args.push('--callback', job.callback);
+  // A project in service only runs ordinary turns « hors pipeline »: the launching turn was one.
+  if (enforced) args.push('--hors-pipeline', `réveil après la vérification ${job.id}`);
+  return args;
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export function readJob(root, id) {
+  if (!JOB_ID_RE.test(id)) return null;
+  try { return JSON.parse(fs.readFileSync(jobFile(root, id), 'utf8')); } catch { return null; }
+}
+export function writeJob(root, job) {
+  fs.mkdirSync(jobsDir(root), { recursive: true });
+  writeFileAtomic(jobFile(root, job.id), JSON.stringify(job, null, 2));
+  return job;
+}
+const pidAlive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/** Every job; an active one whose runner died (after it started) is shown `interrupted` (nothing written). */
+export function readJobs(root, { alive = pidAlive, now = Date.now() } = {}) {
+  let names = [];
+  try { names = fs.readdirSync(jobsDir(root)).filter(f => /^v-.*\.json$/.test(f)); } catch { return []; }
+  const out = [];
+  for (const f of names) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(jobsDir(root), f), 'utf8')); } catch { continue; }
+    // A runner not yet started (launch just written) is given 2 min.
+    const started = j.runnerPid || now - (Date.parse(j.createdAt) || 0) > 120_000;
+    if (ACTIVE.includes(j.state) && started && !alive(j.runnerPid)) j = { ...j, state: 'done', outcome: 'error', interrupted: true, why: 'processus de vérification arrêté sans bilan' };
+    out.push(j);
+  }
+  return out.sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)));
+}
+
+/** Removes the oldest finished jobs beyond KEEP_DONE (their .log with them). */
+export function prune(root, keep = KEEP_DONE) {
+  const done = readJobs(root, { alive: () => true }).filter(j => j.state === 'done')
+    .sort((x, y) => String(y.endedAt).localeCompare(String(x.endedAt)));
+  for (const j of done.slice(keep)) {
+    for (const f of [jobFile(root, j.id), jobLog(root, j.id)]) { try { fs.rmSync(f, { force: true }); } catch { /* gone */ } }
+  }
+}
+
+function readConfig(root) {
+  try { return JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')); } catch { return { projects: [] }; }
+}
+function enforcedProject(root, project) {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(root, 'model-routing.json'), 'utf8'));
+    return (r.enforcement?.projects || []).includes(project);
+  } catch { return false; }
+}
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+function mainCheckout(cwd) {
+  const r = gitSync(['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
+  const common = r.status === 0 ? String(r.stdout).trim() : '';
+  return common && path.basename(common) === '.git' ? path.dirname(common) : path.resolve(cwd);
+}
+
+// ---------------------------------------------------------------------------
+// launch
+// ---------------------------------------------------------------------------
+
+/** Starts `node verify-job.mjs run <id>` outside the turn's process tree. */
+export function startRunner(root, id, { env = process.env } = {}) {
+  const script = path.join(HERE, 'verify-job.mjs');
+  if (env.ORCH_VERIFY_JOB_LAUNCH_LOG) { // tests: record instead of a real detached process
+    fs.appendFileSync(env.ORCH_VERIFY_JOB_LAUNCH_LOG, JSON.stringify({ root, id }) + '\n');
+    return { ok: true, out: 'test' };
+  }
+  const q = (s) => `"${String(s).replace(/"/g, '')}"`;
+  const cmd = [q(process.execPath), q(script), 'run', q(id), '--root', q(root)].join(' ');
+  if (process.platform !== 'win32') {
+    const c = spawn(process.execPath, [script, 'run', id, '--root', root], { detached: true, stdio: 'ignore' });
+    c.unref();
+    return { ok: true, out: String(c.pid) };
+  }
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', wmiCreateScript(cmd)], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  return { ok: r.status === 0 && String(r.stdout).trim() === '0', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+}
+
+/** → {ok, job} | {ok:false, code, error}. */
+export function launchJob(root, opts, { env = process.env, now = Date.now(), start = startRunner, fingerprint } = {}) {
+  const proj = (readConfig(root).projects || []).find(p => p.name === opts.project);
+  if (!proj) return { ok: false, code: 64, error: `projet inconnu de config.json : « ${opts.project} »` };
+  if (proj.name === (readConfig(root).conductor || 'chef')) return { ok: false, code: 64, error: 'le chef ne lance pas de vérification' };
+  const cwd = path.resolve(opts.cwd || proj.cwd);
+  if (!fs.existsSync(cwd)) return { ok: false, code: 66, error: `dossier introuvable : ${cwd}` };
+  const main = mainCheckout(cwd);
+  // Only the project's own checkout or one of its lanes (validated paths only).
+  if (!samePath(main, proj.cwd) && !samePath(cwd, proj.cwd)) return { ok: false, code: 64, error: `${cwd} n’est ni la copie de ${proj.name} ni un de ses couloirs` };
+  const lane = !samePath(cwd, main);
+  if (lane && opts.commit) return { ok: false, code: 64, error: 'copie de couloir : --commit refusé (la fin du tour intègre la branche ; commite toi-même, puis lance la vérification sans --commit)' };
+  const fp = (fingerprint || defaultFingerprint)(cwd);
+  const id = newJobId(now);
+  const job = writeJob(root, {
+    id, project: proj.name, cwd, lane, label: opts.label || '', command: opts.command, commit: opts.commit || null,
+    wake: opts.wake, callback: opts.callback || null, full: !!opts.full, timeoutMin: opts.timeoutMin,
+    launcher: { turn: env.ORCH_TURN_ID || null, project: env.ORCH_TURN_PROJECT || null },
+    fingerprint: fp || null, state: 'queued', createdAt: new Date(now).toISOString(), logFile: jobLog(root, id),
+  });
+  const s = start(root, id, { env });
+  if (!s.ok) {
+    writeJob(root, { ...job, state: 'done', outcome: 'error', why: `lancement détaché impossible : ${s.out}`, endedAt: new Date().toISOString() });
+    return { ok: false, code: 70, error: `lancement détaché impossible : ${s.out}` };
+  }
+  return { ok: true, job };
+}
+
+function defaultFingerprint(cwd) {
+  try { return contentFingerprint(cwd); } catch { return null; }
+}
+
+// ---------------------------------------------------------------------------
+// run (the detached runner)
+// ---------------------------------------------------------------------------
+
+/**
+ * Runs job `id` to its end. Injectable for the tests: lock (fn) => result,
+ * runCommand (opts) => {ok, code, out, ms, timedOut}, fingerprint (cwd),
+ * commit (job) => {ok, sha?, why?}, wake (job) => {ok, how}.
+ */
+export async function runJob(root, id, deps = {}) {
+  let job = readJob(root, id);
+  if (!job) return { ok: false, error: `vérification inconnue : ${id}` };
+  if (job.state !== 'queued') return { ok: false, error: `vérification ${id} déjà ${job.state}` };
+  const save = (patch) => { job = writeJob(root, { ...job, ...patch }); return job; };
+  save({ state: 'waiting', runnerPid: process.pid });
+  const lock = deps.lock || ((fn) => lockedSuiteRun({ root, cwd: job.cwd, who: `verify-job ${job.id} (${job.project})`, key: `verify-job:${job.id}`, full: job.full,
+    onWait: (text) => { try { save({ waitingFor: text }); } catch { /* display only */ } } }, fn));
+  const runCommand = deps.runCommand || runTestCommandSync;
+  const fingerprint = deps.fingerprint || defaultFingerprint;
+  let r;
+  try {
+    r = lock(({ heldKey } = {}) => {
+      save({ state: 'running', startedAt: new Date().toISOString(), waitingFor: null });
+      const env = { ...process.env, ...(heldKey ? { ORCH_SUITE_LOCK_HELD: heldKey } : {}), ORCH_REGRESS_LAUNCHER: `verify-job ${job.project}` };
+      const res = runCommand({ cwd: job.cwd, command: job.command, shell: true, env, timeoutMs: job.timeoutMin * 60_000, keep: 200_000 });
+      return { ok: !!res.ok, code: res.code ?? null, ms: res.ms || 0, timedOut: !!res.timedOut, out: String(res.out || '') };
+    });
+  } catch (e) {
+    r = { ok: false, code: null, ms: 0, timedOut: false, out: `erreur du lanceur : ${e.message}`, error: true };
+  }
+  try { fs.writeFileSync(jobLog(root, job.id), r.out); } catch { /* the tail stays in the job */ }
+  const outcome = r.error ? 'error' : r.ok ? 'ok' : r.timedOut ? 'timeout' : 'ko';
+  const tail = r.out.split(/\r?\n/).filter(l => l.trim()).slice(-25).join('\n').slice(-3000);
+  save({ outcome, code: r.code, durationMs: r.ms, tail });
+  const d = decideCommit(job, { ok: outcome === 'ok', fpBefore: job.fingerprint, fpAfter: job.commit ? fingerprint(job.cwd) : null });
+  if (job.commit) {
+    const c = d.commit ? (deps.commit || commitWork)(job) : { ok: false, why: d.why };
+    save({ commitResult: c });
+  }
+  save({ state: 'done', endedAt: new Date().toISOString() });
+  let w = { ok: true, how: 'aucun réveil demandé' };
+  if (job.wake !== 'none') {
+    try { w = await (deps.wake || wakeUp)(root, job); } catch (e) { w = { ok: false, how: e.message }; }
+  }
+  save({ woke: w });
+  try { prune(root); } catch { /* housekeeping */ }
+  return { ok: true, job };
+}
+
+/** `git add -A` + `git commit` (hooks run). → {ok, sha?, why?}. */
+export function commitWork(job) {
+  const add = gitSync(['-C', job.cwd, 'add', '-A'], { encoding: 'utf8' });
+  if (add.status !== 0) return { ok: false, why: `git add : ${String(add.stderr || add.stdout).trim().slice(0, 500)}` };
+  const st = gitSync(['-C', job.cwd, 'diff', '--cached', '--quiet'], { encoding: 'utf8' });
+  if (st.status === 0) return { ok: false, why: 'rien à commiter (tout est déjà commité)' };
+  const c = gitSync(['-C', job.cwd, 'commit', '-m', job.commit], { encoding: 'utf8' });
+  if (c.status !== 0) return { ok: false, why: `commit refusé : ${String(c.stderr || c.stdout).trim().split(/\r?\n/).slice(-12).join(' | ').slice(0, 1500)}` };
+  const h = gitSync(['-C', job.cwd, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });
+  return { ok: true, sha: String(h.stdout).trim() };
+}
+
+async function wakeUp(root, job) {
+  if (job.wake === 'chef') {
+    const { postNotifyOrSpool } = await import('./notify-spool.mjs');
+    const conductor = readConfig(root).conductor || 'chef';
+    const r = await postNotifyOrSpool({ root, payload: { project: conductor, text: wakeText(job), source: job.project, about: job.project } });
+    return { ok: !!(r.delivered || r.spooled), how: r.delivered ? 'chef prévenu' : r.spooled ? 'message au chef mis en attente (serveur indisponible)' : `chef non prévenu : HTTP ${r.status}` };
+  }
+  const args = wakeArgs(job, { dispatchPath: path.join(root, 'scripts', 'dispatch.mjs'), enforced: enforcedProject(root, job.project) });
+  const env = { ...process.env };
+  for (const k of ['ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD', 'ANTHROPIC_API_KEY']) delete env[k];
+  // Detached: the musician's turn outlives this runner.
+  const c = spawn(process.execPath, args, { cwd: root, env, detached: true, stdio: 'ignore' });
+  c.on('error', () => {});
+  c.unref();
+  return { ok: true, how: `musicien réveillé (dispatch, pid ${c.pid})` };
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+function when(iso) { const t = Date.parse(iso || ''); return t ? new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—'; }
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const cmd = argv.shift();
+  let root = process.env.ORCH_VERIFY_ROOT || ORCH_ROOT;
+  // --root: given to the detached runner (never part of a launched command, which follows « -- »).
+  const ri = argv.indexOf('--root'), dd = argv.indexOf('--');
+  if (ri !== -1 && (dd === -1 || ri < dd) && argv[ri + 1]) { root = path.resolve(argv[ri + 1]); argv.splice(ri, 2); }
+  if (cmd === 'launch') {
+    const o = parseLaunchArgs(argv);
+    if (o.error) { console.error(`[verify-job] ${o.error}`); process.exit(64); }
+    const r = launchJob(root, o);
+    if (!r.ok) { console.error(`[verify-job] ${r.error}`); process.exit(r.code); }
+    const who = o.wake === 'musician' ? `${o.project} (nouveau tour, même session)` : o.wake === 'chef' ? 'le chef' : 'personne';
+    console.log(`[verify-job] ${r.job.id} lancée, détachée${r.job.lane ? ' (couloir)' : ''} : ${o.command}`);
+    console.log(`[verify-job] à la fin : ${o.commit ? `commit « ${o.commit} » si verte et contenu inchangé, puis ` : ''}réveil de ${who}.`);
+    console.log('[verify-job] TERMINE TON TOUR MAINTENANT : n’attends pas (ni sleep, ni Monitor, ni boucle).');
+    return;
+  }
+  if (cmd === 'run') {
+    const r = await runJob(root, argv[0]);
+    if (!r.ok) { console.error(`[verify-job] ${r.error}`); process.exit(65); }
+    return;
+  }
+  if (cmd === 'list') {
+    const v = queueView(readJobs(root));
+    if (argv.includes('--json')) { console.log(JSON.stringify(v, null, 2)); return; }
+    if (!v.active.length && !v.recent.length) { console.log('Aucune vérification en cours ni récente.'); return; }
+    for (const j of v.active) console.log(`${j.id}  ${j.project}  ${j.state === 'running' ? 'EN COURS' : `EN ATTENTE (n° ${j.position})`}  début ${when(j.state === 'running' ? j.startedAt : j.expectedStartAt)}  fin prévue ${when(j.expectedEndAt)}  ${j.label || j.command}`);
+    for (const j of v.recent) console.log(`${j.id}  ${j.project}  ${OUTCOME_TEXT[j.outcome] || j.outcome}  ${when(j.endedAt)}  ${j.label || j.command}`);
+    return;
+  }
+  if (cmd === 'show') {
+    const j = readJob(root, argv[0]);
+    if (!j) { console.error(`[verify-job] inconnue : ${argv[0]}`); process.exit(2); }
+    console.log(JSON.stringify(j, null, 2));
+    return;
+  }
+  console.error('usage: node scripts/verify-job.mjs launch <projet> [--cwd d] [--label t] [--commit "msg"] [--wake musician|chef|none] [--callback p] [--full] [--timeout-min N] -- <commande…> | list [--json] | show <id>');
+  process.exit(64);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error(`[verify-job] ${e.stack || e.message}`); process.exit(70); });
+}
+
