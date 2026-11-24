@@ -2219,7 +2219,15 @@ function backgroundRule(notifyTo) {
     `avant-plan et tu attends son résultat dans ce tour ; soit, s'il est trop long, tu le lances réellement ` +
     `DÉTACHÉ (PowerShell : Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments ` +
     `@{CommandLine='cmd /c <ta commande> > <log> 2>&1 & node "${notifyPath}" ${notifyTo} "<projet> : <tâche> terminée, voir <log>" --source ${projectName}'}) ` +
-    `pour qu'il prévienne lui-même « ${notifyTo} » à la fin — et tu le dis explicitement dans ta réponse.`;
+    `pour qu'il prévienne lui-même « ${notifyTo} » à la fin — et tu le dis explicitement dans ta réponse.` +
+    // 2026-11-24 (« Ne plus attendre en boucle »): a long verification never keeps a turn alive.
+    `\nVÉRIFICATION LONGUE (tests, non-régression ciblée, build) : jamais de boucle d'attente (sleep, Monitor, sondage). ` +
+    `Lance-la DÉTACHÉE : node "${path.join(ROOT, 'scripts', 'verify-job.mjs')}" launch ${projectName} [--label "<quoi>"] ` +
+    `[--commit "<message de commit>"] [--callback ${notifyTo}] -- <commande> (--callback si tu dois rendre compte à « ${notifyTo} »), ` +
+    `puis TERMINE ton tour aussitôt. ` +
+    `Une seule vérification lourde à la fois par projet (les suivantes attendent leur tour, visibles dans le tableau de bord). ` +
+    `À la fin, l'orchestrateur commite (si --commit, vérification verte et contenu inchangé) et te réveille avec le résultat ` +
+    `(--wake chef pour réveiller le chef à ta place). Dans une copie de couloir, commite toi-même avant et lance sans --commit.`;
 }
 
 // ---------- règle des exigences utilisateur (0.36.0) ------------------------

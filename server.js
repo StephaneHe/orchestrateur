@@ -66,6 +66,7 @@ import { detectOverride } from './src/message_router.mjs';
 import { readPumpCursor, writePumpCursor, replayStart, processedOffset, effectfulLine, ticketResultInLog, SURVIVAL_CAPABILITY } from './scripts/turn-survival.mjs';
 import { drainSpool, listSpool, NOTIFY_ID_RE } from './scripts/notify-spool.mjs';
 import { scanProject as scanFleetMember, isPhantomResult, awaitedWake, isQuestionResolved, isAcknowledged, isConductorStop, stopInfo, createJournal } from './scripts/fleet-status-core.mjs';
+import { readJobs as readVerifyJobs, queueView as verifyQueueView } from './scripts/verify-job.mjs';
 import { readRuns as readRegressionRuns, progressText as regressionProgressText, reportPath as regressionReportPath } from './scripts/regression-live.mjs';
 import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scripts/lanes.mjs';
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
@@ -4562,6 +4563,17 @@ function regressionBadge(name) {
     return last && Date.now() - Date.parse(last.endedAt || 0) < REGRESSION_RECENT_MS ? last : null;
   } catch { return null; }
 }
+// Detached verifications (scripts/verify-job.mjs, 2026-11-24 « Ne plus attendre en boucle »):
+// the queue of heavy verifications — running, waiting (position, expected start / end), recent.
+// Read-only; ?project= filters.
+app.get('/api/verify-jobs', (req, res) => {
+  const want = String(req.query.project || '');
+  if (want && !config.projects.find(p => p.name === want)) return res.status(404).json({ error: `unknown project "${want}"` });
+  const v = verifyQueueView(readVerifyJobs(__dirname));
+  const keep = (j) => !want || j.project === want;
+  const slim = ({ tail, fingerprint, ...j }) => ({ ...j, ...(j.state === 'done' ? { tail } : {}) });
+  res.json({ now: Date.now(), active: v.active.filter(keep).map(slim), recent: v.recent.filter(keep).map(slim) });
+});
 app.get('/api/regressions', (req, res) => {
   const projects = [];
   for (const p of config.projects) {

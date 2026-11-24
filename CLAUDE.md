@@ -5298,6 +5298,34 @@ survie des tours et reprise.
   `dispatch.mjs`, le moteur et le script de relance sont actifs tout de suite.
 - Recette : `_test_turn_survival.mjs` (vrai redémarrage pendant un tour, instance privée).
 
+## Vérifications longues détachées : pas de boucle d'attente (0.204.0)
+
+Décision utilisateur (2026-11-24) : « je retiens tout sauf le changement de modèle. a moins preuve du
+contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » (étude de la lenteur :
+638 min de boucles sleep/Monitor en deux jours chez orchestrateur-dev). Lot 1 « Ne plus attendre en boucle ».
+
+- `scripts/verify-job.mjs`, **seul écrivain** de `logs/verify-jobs/<v-…>.json` (et `.log`) : `launch
+  <projet> [--label] [--commit "msg"] [--wake musician|chef|none] [--callback p] [--full] [--timeout-min N]
+  -- <commande>` inscrit la tâche, lance le lanceur détaché (`Win32_Process Create`) et rend la main : le
+  tour se termine. Projet de config.json seulement, sa copie ou un de ses couloirs ; jamais le chef.
+- Lanceur (`run <id>`, jamais à la main) : verrou de suite du projet (une vérification lourde à la fois ;
+  `--full` prend aussi un créneau global), commande par `test-process.mjs`, puis :
+  - verte + `--commit`, contenu inchangé depuis le lancement (`contentFingerprint`), copie principale ⇒
+    `git add -A` + `git commit` (hooks, jamais `--no-verify`) ; **jamais dans un couloir** (la fin du tour
+    intègre la branche : `--commit` y est refusé, 64) ;
+  - réveil : le musicien (`dispatch.mjs --source verification --resume-session --queue-if-busy`, rappel du
+    tour lanceur, `--hors-pipeline` seulement si le projet est en service), ou le chef (`/api/notify`, mis
+    en attente si le serveur est arrêté), ou personne.
+- File visible : `queueView` (par projet : en cours, puis en attente par arrivée ; début / fin prévus
+  enchaînés depuis la médiane des 5 dernières durées de la même commande, sinon « inconnue ») ; `GET
+  /api/verify-jobs[?project=]` (lecture seule), bande `#verify-band` (`public/verify-queue.js`),
+  `verify-job.mjs list`. Lanceur mort sans bilan : affiché interrompu. 40 tâches finies gardées.
+- **Consigne des musiciens** (`backgroundRule` de `dispatch.mjs`) : jamais de boucle d'attente ; une
+  vérification longue passe par `verify-job.mjs`, puis fin du tour.
+- L'app Android ne montre pas encore la file (le réveil, lui, y arrive comme un tour).
+- Redémarrage nécessaire (route, bande servie) ; `verify-job.mjs` et la consigne sont actifs tout de suite.
+- Recettes : `_test_verify_jobs.mjs`, HTTP `verify-jobs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+// ============================================================================
+// scripts/_test_verify_jobs.mjs — long verifications run detached: the turn
+// ends, the result wakes the musician (or the chef), a green delivery commits
+// itself, the queue of heavy verifications is visible (2026-11-24)
+// ============================================================================
+// User decision (2026-11-24, verbatim): « je retiens tout sauf le changement de
+// modèle. a moins preuve du contraire je ne crois pas que d'autres modèles
+// fassent du aussi bon travail » — lot 1 « Ne plus attendre en boucle ».
+//
+// Protected (permanent requirement test):
+//   1. launch: argv parsing (command after « -- », closed --wake list, bounded
+//      timeout); only a project of config.json, only its checkout or one of
+//      its lanes; --commit refused in a lane; the job is recorded `queued` and
+//      the runner started detached (recorded launch);
+//   2. the runner (real scripts/verify-job.mjs run, real test-process.mjs): a
+//      green verification with --commit commits by itself (hooks run), a red
+//      one commits nothing, content changed during the run commits nothing;
+//      the wake is called with the result in every case (none = not called);
+//   3. the wake turn: same session (--resume-session), queued if busy, the
+//      launching turn's callback, « hors pipeline » only on a project in
+//      service; the text gives the outcome, the commit and the output's tail;
+//   4. the visible queue: one heavy verification at a time per project, the
+//      waiting ones get a position and an expected start / end chained from the
+//      median duration of the previous runs; a dead runner shows « interrupted »;
+//   5. the end-of-turn rule given to musicians forbids waiting loops and names
+//      verify-job.mjs; the dashboard band reads /api/verify-jobs.
+//
+//   node scripts/_test_verify_jobs.mjs
+// ============================================================================
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
+import { fileURLToPath } from 'node:url';
+import * as V from './verify-job.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+let failed = 0, passed = 0;
+const ok = (cond, label) => { if (cond) { passed++; console.log(`  ✓ ${label}`); } else { failed++; console.log(`  ✗ ${label}`); } };
+const section = (t) => console.log(`\n── ${t}`);
+const git = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' });
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-jobs-'));
+process.env.ORCH_SUITE_LOCK_DIR = path.join(TMP, 'locks');
+const root = path.join(TMP, 'orch');
+const proj = path.join(TMP, 'projA');
+fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
+fs.mkdirSync(proj, { recursive: true });
+git(proj, 'init', '-q', '-b', 'main');
+git(proj, 'config', 'user.email', 'test@example.invalid');
+git(proj, 'config', 'user.name', 'test');
+fs.writeFileSync(path.join(proj, 'a.txt'), 'un\n');
+git(proj, 'add', '-A'); git(proj, 'commit', '-q', '-m', 'init');
+fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ conductor: 'chef', projects: [{ name: 'chef', cwd: TMP }, { name: 'projA', cwd: proj }] }));
+
+try {
+  section('1. lancement');
+  const p = V.parseLaunchArgs(['projA', '--label', 'ciblée', '--commit', 'feat: x', '--callback', 'chef', '--', 'npm', 'run', 'verif', '--', '--targeted']);
+  ok(!p.error && p.project === 'projA' && p.command === 'npm run verif -- --targeted' && p.commit === 'feat: x' && p.wake === 'musician' && p.callback === 'chef', 'argv lu : projet, commande après « -- », commit, rappel, réveil du musicien par défaut');
+  ok(/« -- »/.test(V.parseLaunchArgs(['projA', 'npm', 'test']).error || ''), 'commande sans « -- » refusée');
+  ok(V.parseLaunchArgs(['projA', '--wake', 'tout', '--', 'x']).error, '--wake hors de la liste fermée refusé');
+  ok(V.parseLaunchArgs(['projA', '--timeout-min', '999', '--', 'x']).error, 'délai au-delà du plafond refusé');
+
+  const launched = [];
+  const start = (r, id) => { launched.push(id); return { ok: true, out: 'test' }; };
+  ok(V.launchJob(root, { ...p, project: 'inconnu' }, { start }).code === 64, 'projet inconnu de config.json : 64');
+  ok(V.launchJob(root, { ...p, project: 'chef' }, { start }).code === 64, 'le chef ne lance pas de vérification');
+  ok(V.launchJob(root, { ...p, cwd: TMP }, { start }).code === 64, 'dossier qui n’est ni la copie ni un couloir du projet : 64');
+  const lane = path.join(TMP, 'laneA');
+  git(proj, 'worktree', 'add', '-q', '-b', 'lane/1/x', lane);
+  const inLane = V.launchJob(root, { ...p, cwd: lane }, { start });
+  ok(inLane.code === 64 && /couloir/.test(inLane.error), '--commit refusé dans une copie de couloir');
+  const laneNoCommit = V.launchJob(root, { ...p, cwd: lane, commit: null }, { start, env: {} });
+  ok(laneNoCommit.ok && laneNoCommit.job.lane === true, 'couloir sans --commit : accepté, marqué couloir');
+  const l = V.launchJob(root, p, { start, env: { ORCH_TURN_PROJECT: 'projA', ORCH_TURN_ID: 'T1' } });
+  ok(l.ok && l.job.state === 'queued' && launched.includes(l.job.id) && V.JOB_ID_RE.test(l.job.id), 'tâche inscrite « en file » et lanceur détaché démarré');
+  ok(l.job.launcher.project === 'projA' && l.job.launcher.turn === 'T1' && /^fp:/.test(l.job.fingerprint || ''), 'tour lanceur et empreinte du contenu notés');
+  const rec = path.join(TMP, 'launch.log');
+  V.startRunner(root, 'v-20261124T000000-abcdef', { env: { ORCH_VERIFY_JOB_LAUNCH_LOG: rec } });
+  ok(fs.readFileSync(rec, 'utf8').includes('v-20261124T000000-abcdef'), 'doublure de lancement (tests) : rien de réel');
+  const src = fs.readFileSync(path.join(HERE, 'verify-job.mjs'), 'utf8');
+  ok(/wmiCreateScript\(cmd\)/.test(src.split('export function startRunner')[1] || ''), 'lanceur réel : Win32_Process Create (hors de l’arbre du tour, fenêtre cachée)');
+
+  section('2. le lanceur détaché (vrai verify-job.mjs run, vrai test-process.mjs)');
+  // Green + --commit, real CLI runner, wake none.
+  fs.writeFileSync(path.join(proj, 'b.txt'), 'travail\n');
+  const g = V.launchJob(root, { ...p, wake: 'none', command: 'node -e "process.exit(0)"' }, { start });
+  const run = spawnSync(process.execPath, [path.join(HERE, 'verify-job.mjs'), 'run', g.job.id, '--root', root], { encoding: 'utf8', env: { ...process.env } });
+  const gj = V.readJob(root, g.job.id);
+  ok(run.status === 0 && gj.state === 'done' && gj.outcome === 'ok', 'verte : tâche terminée, résultat noté');
+  ok(gj.commitResult?.ok && git(proj, 'log', '-1', '--format=%s').stdout.trim() === 'feat: x' && git(proj, 'status', '--porcelain').stdout.trim() === '', 'verte + --commit : commit fait par l’orchestrateur, sans tour vivant');
+  ok(fs.existsSync(V.jobLog(root, g.job.id)), 'sortie complète gardée');
+
+  const woke = [];
+  const wake = async (r, job) => { woke.push(job); return { ok: true, how: 'test' }; };
+  // Red: nothing committed.
+  fs.writeFileSync(path.join(proj, 'c.txt'), 'rouge\n');
+  const r1 = V.launchJob(root, { ...p, command: 'node -e "console.log(\'échec attendu\');process.exit(3)"' }, { start });
+  await V.runJob(root, r1.job.id, { lock: (fn) => fn({}), wake });
+  const rj = V.readJob(root, r1.job.id);
+  ok(rj.outcome === 'ko' && rj.code === 3 && rj.commitResult?.ok === false && git(proj, 'status', '--porcelain').stdout.includes('c.txt'), 'rouge : rien de commité, le travail reste');
+  ok(woke.length === 1 && woke[0].outcome === 'ko' && /échec attendu/.test(woke[0].tail), 'rouge : réveil avec le résultat et la fin de la sortie');
+  // Content changed during the run: stale, nothing committed.
+  const r2 = V.launchJob(root, { ...p, command: 'node -e "require(\'fs\').writeFileSync(\'d.txt\',\'x\')"' }, { start });
+  await V.runJob(root, r2.job.id, { lock: (fn) => fn({}), wake });
+  const sj = V.readJob(root, r2.job.id);
+  ok(sj.outcome === 'ok' && sj.commitResult?.ok === false && /modifié pendant/.test(sj.commitResult.why), 'contenu modifié pendant la vérification : rien de commité (résultat périmé)');
+  ok(woke.length === 2, 'réveil aussi quand rien n’est commité');
+  ok((await V.runJob(root, r2.job.id, { lock: (fn) => fn({}), wake })).ok === false, 'une tâche déjà faite ne se relance pas');
+
+  section('3. le tour de réveil');
+  const text = V.wakeText({ ...gj, logFile: 'x.log' });
+  ok(/VÉRIFICATION TERMINÉE/.test(text) && /VERTE/.test(text) && /Commit fait par l’orchestrateur/.test(text) && /ne relance pas/.test(text), 'texte : résultat, commit, consigne de reprise');
+  const a1 = V.wakeArgs({ ...gj, callback: 'chef' }, { dispatchPath: 'dispatch.mjs', enforced: false });
+  ok(a1.includes('--resume-session') && a1.includes('--queue-if-busy') && a1.join(' ').includes('--callback chef') && a1.includes('--source') && !a1.includes('--hors-pipeline'), 'même session, en file si occupé, rappel du tour lanceur ; hors service : pas de « hors pipeline »');
+  ok(V.wakeArgs(gj, { dispatchPath: 'd', enforced: true }).includes('--hors-pipeline'), 'projet en service : tour « hors pipeline » tracé (comme le tour lanceur)');
+  ok(V.decideCommit({ commit: 'm', lane: true }, { ok: true, fpBefore: 'a', fpAfter: 'a' }).commit === false, 'jamais de commit dans un couloir');
+
+  section('4. la file visible');
+  const now = Date.parse('2026-11-24T10:00:00Z'), iso = (ms) => new Date(ms).toISOString();
+  const hist = [10, 20, 30].map((m, i) => ({ id: `h${i}`, project: 'projA', command: 'npm test', state: 'done', outcome: 'ok', durationMs: m * 60_000, endedAt: iso(now - (i + 1) * 3600_000) }));
+  const jobs = [...hist,
+    { id: 'w2', project: 'projA', command: 'npm test', state: 'waiting', createdAt: iso(now - 60_000) },
+    { id: 'run', project: 'projA', command: 'npm test', state: 'running', createdAt: iso(now - 600_000), startedAt: iso(now - 300_000) },
+    { id: 'w1', project: 'projA', command: 'npm test', state: 'queued', createdAt: iso(now - 120_000) },
+    { id: 'o', project: 'projB', command: 'pytest', state: 'waiting', createdAt: iso(now - 30_000) }];
+  ok(V.estimateMs(jobs, { project: 'projA', command: 'npm  test' }) === 20 * 60_000, 'estimation = médiane des dernières durées de la même commande');
+  const q = V.queueView(jobs, now);
+  const by = Object.fromEntries(q.active.map(j => [j.id, j]));
+  ok(by.run.position === 0 && by.w1.position === 1 && by.w2.position === 2, 'par projet : en cours, puis en attente par ordre d’arrivée');
+  ok(by.run.expectedEndAt === iso(now + 15 * 60_000) && by.w1.expectedStartAt === by.run.expectedEndAt && by.w2.expectedStartAt === by.w1.expectedEndAt && by.w2.expectedEndAt === iso(now + 55 * 60_000), 'heures prévues enchaînées');
+  ok(by.o.position === 0 && by.o.expectedStartAt === iso(now) && by.o.expectedEndAt === null, 'autre projet : sa propre file ; durée inconnue = fin inconnue');
+  ok(q.recent.length === 0, 'résultats de plus de 30 min : hors de la bande');
+  fs.writeFileSync(V.jobFile(root, 'v-20261124T000009-dead00'), JSON.stringify({ id: 'v-20261124T000009-dead00', project: 'projA', state: 'running', runnerPid: 999999, createdAt: iso(Date.now()) }));
+  const dead = V.readJobs(root, { alive: () => false }).find(j => j.id === 'v-20261124T000009-dead00');
+  ok(dead.state === 'done' && dead.interrupted && dead.outcome === 'error', 'lanceur mort sans bilan : affiché interrompu');
+
+  section('5. consigne des musiciens et bande du tableau de bord');
+  const D = fs.readFileSync(path.join(HERE, 'dispatch.mjs'), 'utf8');
+  const s0 = D.indexOf('function backgroundRule('), s1 = D.indexOf('\n}\n', s0) + 2;
+  // eslint-disable-next-line no-new-func
+  const rule = new Function('path', 'ROOT', 'projectName', `${D.slice(s0, s1)}\nreturn backgroundRule;`)(path, ROOT, 'vuBox')('chef');
+  ok(/jamais de boucle d'attente \(sleep, Monitor/.test(rule) && /verify-job\.mjs" launch vuBox/.test(rule) && /TERMINE ton tour/.test(rule) && /--commit/.test(rule), 'règle de fin de tour : pas de boucle, verify-job.mjs, fin du tour, commit automatique');
+  const ctx = { globalThis: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public', 'verify-queue.js'), 'utf8'), ctx);
+  const VQ = ctx.globalThis.VerifyQueue;
+  ok(/en attente \(n° 1\) · début prévu/.test(VQ.rowText(by.w1)) && /fin prévue/.test(VQ.rowText(by.run)), 'bande : en cours, en attente avec position et heure prévue');
+  ok(/data-verify="running"/.test(VQ.rowsHtml({ active: [by.run], recent: [] })), 'bande : une ligne par vérification');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  ok(html.includes('id="verify-band"') && html.includes('verify-queue.js'), 'bande présente dans la page');
+  ok(/app\.get\('\/api\/verify-jobs'/.test(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8')), 'route GET /api/verify-jobs servie');
+} finally {
+  try { git(proj, 'worktree', 'remove', '--force', path.join(TMP, 'laneA')); } catch { /* gone */ }
+  fs.rmSync(TMP, { recursive: true, force: true });
+}
+
+console.log(`\n${passed} OK, ${failed} KO`);
+process.exit(failed ? 1 : 0);
