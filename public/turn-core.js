@@ -631,6 +631,9 @@
   // server writes (`supervision`, `wake`) or, for older log lines, by the fixed
   // protocol prefixes the server itself writes — never a guess on free text.
   const SUPERVISION_SOURCE = "supervision";
+  // One line the server writes when a musician stops on a usage limit or an
+  // unavailable model (scripts/limit-signal.mjs), and when it resumes.
+  const LIMIT_PAUSE_SOURCE = "limit-pause";
   // The chef starts its reply with this marker when the user must read it.
   const FOR_USER_MARK = "[POUR_UTILISATEUR]";
   const MACHINE_MARKERS = [
@@ -641,15 +644,19 @@
   ];
   // Kinds whose chef reply is folded with them unless it carries news for the user.
   const FOLDED_REPLY_KINDS = new Set(["alerte", "pause", "supervision"]);
-  const SUPERVISION_LABELS = { alerte: "alerte", question: "question d’un musicien", reveil: "réveil", pause: "réponse à une pause", supervision: "supervision" };
+  // Kinds written for information only: no chef turn ever answers them.
+  const INFO_KINDS = new Set(["limite"]);
+  const opensChefTurn = (kind) => !INFO_KINDS.has(kind);
+  const SUPERVISION_LABELS = { alerte: "alerte", question: "question d’un musicien", reveil: "réveil", pause: "réponse à une pause", limite: "pause pour limite", supervision: "supervision" };
 
   /** The supervision kind and a one-line summary of a chef `user_prompt`, or
    *  null when the user typed it. */
   function machinePrompt(ev) {
     if (!ev || ev.type !== "user_prompt") return null;
     const source = typeof ev.source === "string" ? ev.source : "";
-    if (source && source !== SUPERVISION_SOURCE && source !== "wake") return null;
     const text = String(ev.text || "").trim().replace(/^\[REPRISE\]\s*/, "");
+    if (source === LIMIT_PAUSE_SOURCE) return { kind: "limite", label: SUPERVISION_LABELS.limite, summary: oneLine(text, 300) || "" };
+    if (source && source !== SUPERVISION_SOURCE && source !== "wake") return null;
     let kind = null, from = null;
     for (const [re, k] of MACHINE_MARKERS) {
       const m = re.exec(text);
@@ -695,5 +702,6 @@
     isResultError, isTurnStart, stateAtTurnStart, stopInfo, stopWord, stopText, testInfo, reconcileBusy, snapshotState, questionOpen, questionOf, questionExcerpt, answerPrefix,
     summarizePrompt, summarizeResult, cleanPrompt, createJournal, FULL_MAX,
     machinePrompt, chefReplyShown, stripForUserMark, SUPERVISION_SOURCE, FOR_USER_MARK,
+    opensChefTurn, LIMIT_PAUSE_SOURCE,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

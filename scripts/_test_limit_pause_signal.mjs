@@ -317,3 +317,54 @@ ${again.out.slice(-900)}`);
     try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
   }
 });
+
+test('on a test instance, a limit pause is one supervision line of the chef thread and wakes nobody', async () => {
+  // A private instance of the real server.js (own port, fixtures, fake claude).
+  const { startSandbox } = await import('./_regression_sandbox.mjs');
+  const sb = await startSandbox({ worktree: true }, 'limit-line');
+  try {
+    const logs = path.join(sb.root, 'logs');
+    const read = (name) => { try { return fs.readFileSync(path.join(logs, name), 'utf8'); } catch { return ''; } };
+    const events = (text) => text.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+    const append = (name, ...lines) => fs.appendFileSync(path.join(logs, `${name}.jsonl`), '\n' + lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+    const thread = async () => (await fetch(`${sb.url}/api/conductor-chat?n=200`, { headers: { 'X-Orchestrator-Token': sb.token } })).json();
+    const run = 'p-20261124T130404-aaaaaa';
+    const timestamp = () => new Date().toISOString();
+
+    // An alert turn of the chef is open when the musician stops on the limit.
+    const before = read('chef.jsonl').length;
+    append('chef', { orch_turn: 't-limit-line', type: 'user_prompt', source: 'supervision', text: '[ALERTE n=1]\n\n1. LIMIT-LINE-ALERT', timestamp: timestamp() });
+    const until = new Date(Date.now() + 3 * 3600_000).toISOString();
+    append('alpha', { type: 'system', subtype: 'pipeline_infra_hold', pipeline: { run, step: 'vert' }, infra: { cause: 'limit', step: 'vert', until }, timestamp: timestamp() });
+
+    const written = () => events(read('chef.jsonl').slice(before)).filter(e => e.type === 'user_prompt' && String(e.text).includes(run));
+    const deadline = Date.now() + 30_000;
+    while (!written().length && Date.now() < deadline) await sleep(200);
+    assert.equal(written().length, 1, 'precondition: the server wrote the signal in the chef thread');
+    append('chef',
+      { orch_turn: 't-limit-line', type: 'assistant', message: { content: [{ type: 'text', text: 'LIMIT-LINE-REPLY nothing to do.' }] } },
+      { orch_turn: 't-limit-line', type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 });
+    await sleep(3000); // time for a wake or a dispatch to show up, if any
+
+    const msgs = await thread();
+    const lines = msgs.filter(m => String(m.text).includes(run));
+    assert.equal(lines.length, 1, JSON.stringify(lines));
+    const [line] = lines;
+    assert.equal(line.machine?.kind, 'limite', `a supervision line, not a message: ${JSON.stringify(line)}`);
+    assert.equal(line.source, undefined, 'never shown as a message or a musician callback');
+    assert.ok(!line.machine.summary.includes('\n') && line.machine.summary.includes('alpha') && line.machine.summary.includes(run)
+      && line.machine.summary.includes(hour(Date.parse(until))), `one line, whole: ${line.machine.summary}`);
+    assert.equal(written()[0].source, 'limit-pause', 'its dedicated source');
+
+    // The line opens no chef turn: the reply still belongs to the alert before it.
+    const alert = msgs.find(m => String(m.text).includes('LIMIT-LINE-ALERT'));
+    assert.match(String(alert?.machine?.reply), /LIMIT-LINE-REPLY/, 'the alert keeps its own reply');
+
+    const after = events(read('chef.jsonl').slice(before));
+    assert.ok(!after.some(e => e.type === 'system' && e.subtype === 'init'), 'no chef turn was started');
+    assert.ok(!read('chef.pool-log.ndjson').includes(run) && !read(path.join('queue', 'chef.json')).includes(run), 'no chef ticket for a decision');
+  } finally {
+    await sb.stop();
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+});

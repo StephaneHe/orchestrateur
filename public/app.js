@@ -1315,7 +1315,8 @@ const App = {
         // the chef's reply inside when the server folded it there.
         if (m.machine && e.role === "user") {
           flush(e.ts);
-          if (!m.machine.reply) { inTurn = true; currentTaking = sinceChefTurn; sinceChefTurn = []; }
+          const awaitsReply = !m.machine.reply && window.TurnCore?.opensChefTurn?.(m.machine.kind) !== false;
+          if (awaitsReply) { inTurn = true; currentTaking = sinceChefTurn; sinceChefTurn = []; }
           built.push(this._supervisionEntry(m.machine, e.text, e.ts, e.projects));
           continue;
         }
@@ -2785,7 +2786,7 @@ const App = {
         const entry = this._supervisionEntry(machine, String(raw.text || "").trim(), Date.parse(raw.timestamp) || Date.now());
         this.chat.push(entry);
         if (this.chat.length > CHAT_MAX) this.chat.splice(0, this.chat.length - CHAT_MAX);
-        this._openSupervision = entry;
+        if (window.TurnCore.opensChefTurn(machine.kind)) this._openSupervision = entry;
         this.renderChat();
         return;
       }

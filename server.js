@@ -5180,7 +5180,9 @@ app.get('/api/conductor-chat', (req, res) => {
       const machine = globalThis.TurnCore.machinePrompt(ev);
       if (machine) {
         entry.machine = { kind: machine.kind, label: machine.label, summary: machine.summary };
-        openSupervision = { entry, turn: ev.orch_turn || null };
+        // An information line (limit pause) opens no turn: a reply already
+        // awaited stays with the message that did.
+        if (globalThis.TurnCore.opensChefTurn(machine.kind)) openSupervision = { entry, turn: ev.orch_turn || null };
       } else if (ev.source) entry.source = ev.source;
       else openSupervision = null;
       // 0.22.0 — le ticket qui a produit ce tour. C'est ce qui permet à un
@@ -7286,7 +7288,7 @@ function signalLimit(name, ev) {
   limitSignalStates = { ...limitSignalStates, [name]: state };
   try { writeFileAtomic(LIMIT_SIGNALS_FILE, JSON.stringify(limitSignalStates, null, 2)); } catch (e) { debugLog(`[limite] état non écrit : ${e.message}`); }
   for (const s of signals) {
-    const r = deliverNotify({ project: conductorName(), text: s.text, source: 'limit-pause', about: name });
+    const r = deliverNotify({ project: conductorName(), text: s.text, source: globalThis.TurnCore.LIMIT_PAUSE_SOURCE, about: name });
     debugLog(`[limite] ${s.text}${r.ok ? '' : ` — non signalé : ${r.error}`}`);
   }
 }

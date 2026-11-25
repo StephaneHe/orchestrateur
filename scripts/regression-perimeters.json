@@ -766,7 +766,8 @@
             "_test_lane_queue_drain.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_order.mjs",
-            "_test_test_catalog.mjs"
+            "_test_test_catalog.mjs",
+            "_test_limit_pause_signal.mjs"
           ]
         },
         {
