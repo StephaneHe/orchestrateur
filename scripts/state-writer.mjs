@@ -14,6 +14,9 @@
 //   - publication = temporary file in the same directory, then rename, through fs.promises; a
 //     rename refused by a Windows reader (EPERM / EBUSY / EACCES) is retried on a timer;
 //   - `close()` resolves once every submitted value is published, through that same queue;
+//   - a file another process also writes is submitted with `{ lock, reconcile }`: its publication
+//     holds that lock file (the other writer takes the same one) and writes
+//     `reconcile(diskText, text)`, so what was added on disk meanwhile is not lost;
 //   - per file: one write in flight at most, and write starts at least `minIntervalMs` apart.
 //     The due time is set by the previous start, so a continuous flow cannot push it back;
 //   - a disk failure never throws: the old file stays, the value stays to be saved and is tried
@@ -26,9 +29,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RENAME_RETRY_CODES } from './atomic-file.mjs';
 
+const LOCK_STALE_MS = 30_000; // same takeover age as withExclusiveLock (atomic-file.mjs)
+
 /**
  * @param {object} [o]
- * @param {object} [o.fsImpl]              fs.promises-like (mkdir, writeFile, rename, rm)
+ * @param {object} [o.fsImpl]              fs.promises-like (mkdir, writeFile, rename, rm; readFile and stat too for a locked file)
  * @param {number} [o.minIntervalMs=1000]  minimum time between two write starts of one file
  * @param {number} [o.renameRetryMs=10000] how long a refused rename is retried
  * @param {number} [o.lateAfterMs]         a publication this long after the value started waiting
@@ -66,11 +71,43 @@ export function createStateWriter({
     }
   }
 
+  // Asynchronous counterpart of withExclusiveLock: waits on a timer, never holds the loop.
+  async function withFileLock(lock, fn) {
+    const end = performance.now() + renameRetryMs;
+    for (;;) {
+      try { await fsImpl.writeFile(lock, String(process.pid), { flag: 'wx' }); break; }
+      catch (err) {
+        if (err.code !== 'EEXIST' && !RENAME_RETRY_CODES.has(err.code)) throw err;
+        const age = await fsImpl.stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
+        if (age > LOCK_STALE_MS) await fsImpl.rm(lock, { force: true });
+        else if (performance.now() >= end) throw err;
+        await delay(20);
+      }
+    }
+    try { return await fn(); }
+    finally { await fsImpl.rm(lock, { force: true }).catch(() => { /* taken over once stale */ }); }
+  }
+
+  const diskText = (file) => fsImpl.readFile(file, 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+
+  // Temporary file then rename; a guarded file is first reconciled with the disk, under its lock.
+  async function publish(file, tmp, text, guard) {
+    const put = async (content) => {
+      await fsImpl.writeFile(tmp, content);
+      await renameWithRetry(tmp, file);
+    };
+    if (!guard) return put(text);
+    return withFileLock(guard.lock, async () => put(guard.reconcile(await diskText(file), text)));
+  }
+
   const entryFor = (file) => {
     const key = path.resolve(file);
     if (!files.has(key)) {
       files.set(key, {
-        file: key, text: undefined, dirty: false, writing: false, timer: null, lastStart: -Infinity,
+        file: key, text: undefined, guard: null, dirty: false, writing: false, timer: null, lastStart: -Infinity,
         waitingSince: null, // oldest value not yet picked up by a write
         writingSince: null, // same, for the value the write in flight carries
       });
@@ -90,7 +127,7 @@ export function createStateWriter({
   }
 
   async function write(e) {
-    const text = e.text;
+    const { text, guard } = e;
     const tmp = `${e.file}.${process.pid}.${++seq}.tmp`;
     e.writing = true;
     e.dirty = false;
@@ -99,8 +136,7 @@ export function createStateWriter({
     e.lastStart = performance.now();
     try {
       await fsImpl.mkdir(path.dirname(e.file), { recursive: true });
-      await fsImpl.writeFile(tmp, text);
-      await renameWithRetry(tmp, e.file);
+      await publish(e.file, tmp, text, guard);
       counts.writes++;
       if (performance.now() - e.writingSince > lateAfterMs) counts.late++;
     } catch (err) {
@@ -117,16 +153,17 @@ export function createStateWriter({
     }
   }
 
-  const setText = (file, text) => {
+  const setText = (file, text, guard = null) => {
     const e = entryFor(file);
     e.text = text;
+    e.guard = guard;
     e.dirty = true;
     e.waitingSince ??= performance.now();
     schedule(e);
   };
 
   return Object.freeze({
-    set(file, value) { setText(file, JSON.stringify(value)); },
+    set(file, value, guard) { setText(file, JSON.stringify(value), guard); },
     setText,
     pendingText(file) {
       const e = files.get(path.resolve(file));

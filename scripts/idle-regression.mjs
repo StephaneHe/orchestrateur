@@ -54,7 +54,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
-import { writeFileAtomic } from './atomic-file.mjs';
+import { withExclusiveLock, writeFileAtomic } from './atomic-file.mjs';
 import { describeFailures, failureLines } from './test-failures.mjs';
 import { declaredCommand, readCleanChecks, recordCleanCheck, cleanCheckNeeded, commandText, summarize } from './clean-copy-check.mjs';
 import { gitSync } from './git-run.mjs';
@@ -216,14 +216,39 @@ export const stateFile = (logsDir) => path.join(logsDir, 'idle-regression.json')
 export const journalFile = (logsDir) => path.join(logsDir, 'idle-regression.ndjson');
 export const stepsDir = (logsDir) => path.join(logsDir, 'idle-regression');
 
+// The state has two writers: the server's sweep (published later, off the loop) and the CLI
+// `fix --now`. Both publish under this lock.
+const stateLock = (logsDir) => `${stateFile(logsDir)}.lock`;
+const USER_FIX_BY = 'utilisateur (--now)';
+const normalizeState = (j) => ({ projects: j?.projects && typeof j.projects === 'object' ? j.projects : {}, active: j?.active || null });
+
+/**
+ * `st` plus the fix requests the CLI wrote on `disk` meanwhile, only for the very same red result
+ * (never moved to another commit or failure). Pure: returns a new state.
+ */
+function keepUserFix(disk, st) {
+  const merged = Object.entries(st.projects).map(([name, p]) => {
+    const d = disk.projects[name];
+    const asked = p.red && !p.red.fix && d?.red?.fix?.by === USER_FIX_BY && d.red.commit === p.red.commit && d.red.at === p.red.at;
+    return [name, asked ? { ...p, red: { ...p.red, fix: d.red.fix }, lastFix: d.lastFix } : p];
+  });
+  return { ...st, projects: Object.fromEntries(merged) };
+}
+
 export function readState(logsDir, writer = null) {
   // Not yet published by the server's writer (state-writer.mjs): that value, else the disk.
   const pending = writer?.pendingText(stateFile(logsDir));
-  const j = (pending === undefined ? readJson(stateFile(logsDir)) : JSON.parse(pending)) || {};
-  return { projects: j.projects && typeof j.projects === 'object' ? j.projects : {}, active: j.active || null };
+  const disk = normalizeState(readJson(stateFile(logsDir)));
+  return pending === undefined ? disk : keepUserFix(disk, normalizeState(JSON.parse(pending)));
+}
+/** `reconcile` of the state writer: the text to publish, given what the disk holds now. */
+function reconcileWithDisk(diskText, text) {
+  let disk = null;
+  try { disk = JSON.parse(diskText); } catch { /* unreadable: nothing to keep */ }
+  return disk ? JSON.stringify(keepUserFix(normalizeState(disk), JSON.parse(text))) : text;
 }
 function saveState(logsDir, st, writer = null) {
-  if (writer) { writer.set(stateFile(logsDir), st); return; }
+  if (writer) { writer.set(stateFile(logsDir), st, { lock: stateLock(logsDir), reconcile: reconcileWithDisk }); return; }
   fs.mkdirSync(logsDir, { recursive: true });
   writeFileAtomic(stateFile(logsDir), JSON.stringify(st, null, 2) + '\n', `${stateFile(logsDir)}.${process.pid}.tmp`);
 }
@@ -391,12 +416,15 @@ export function sweep(deps) {
   const { logsDir, now = Date.now(), log = () => {} } = deps;
   const settings = deps.settings();
   let st = readState(logsDir, deps.writer);
+  const before = JSON.stringify(st);
+  // A sweep that changed nothing writes nothing.
+  const save = () => { if (JSON.stringify(st) !== before) saveState(logsDir, st, deps.writer); };
   const out = { actions: [] };
   const act = (ev) => { out.actions.push(ev); journal(logsDir, now, ev); log(`[idle-regression] ${ev.event} ${ev.project || ''} ${ev.why || ev.commit || ''}`.trim()); };
 
   // Switched off: stop what runs, touch nothing else.
   if (!settings.enabled) {
-    if (st.active) { stopActive(deps, st, 'règle coupée', act); saveState(logsDir, st, deps.writer); }
+    if (st.active) { stopActive(deps, st, 'règle coupée', act); save(); }
     return { ...out, off: true };
   }
   const last = Math.max(Number(deps.lastActivityAt?.()) || 0, Number(deps.bootAt) || 0);
@@ -419,9 +447,9 @@ export function sweep(deps) {
       stopActive(deps, st, 'activité de l’utilisateur reprise', act);
     } else if (deps.busy(a.project)) {
       stopActive(deps, st, 'un musicien est en cours sur le projet', act);
-    } else { saveState(logsDir, st, deps.writer); return { ...out, running: a }; }
+    } else { save(); return { ...out, running: a }; }
   }
-  if (!idle) { saveState(logsDir, st, deps.writer); return { ...out, waiting: `utilisateur actif il y a ${Math.round(idleMs / 60_000)} min (seuil ${settings.idleMin} min)` }; }
+  if (!idle) { save(); return { ...out, waiting: `utilisateur actif il y a ${Math.round(idleMs / 60_000)} min (seuil ${settings.idleMin} min)` }; }
 
   // 2. Next work, one step at a time for the whole fleet: fix, bisect, full.
   // The project itself must be quiet for idleMin too (end of its last turn,
@@ -446,7 +474,7 @@ export function sweep(deps) {
         if (chk && chk.red === false) {
           r.fix = { at: isoNow(now), by: 'inactivité', skipped: `déjà corrigé dans ${short(head)} (le test en échec est vert sur HEAD)` };
           act({ event: 'fix-skipped', project: t.name, commit: r.commit, why: r.fix.skipped });
-          saveState(logsDir, st, deps.writer); return out;
+          save(); return out;
         }
       }
       // A culprit that CREATES the failing test is more likely an unstable, environment-bound test
@@ -466,11 +494,11 @@ export function sweep(deps) {
       r.fix = { at: isoNow(now), by: 'inactivité' };
       p.lastFix = { at: r.fix.at, commit: r.commit, sig: failureSignature(r), auto: true };
       act({ event: 'fix-dispatched', project: t.name, commit: r.commit });
-      saveState(logsDir, st, deps.writer); return out;
+      save(); return out;
     }
     if (r && !r.searchDone && r.bisect?.next) {
       startStep(deps, st, t, { kind: 'bisect', commit: r.bisect.next, ko: r.ko }, act);
-      saveState(logsDir, st, deps.writer); return out;
+      save(); return out;
     }
   }
   for (const t of targets) {
@@ -484,12 +512,12 @@ export function sweep(deps) {
     // is itself that check, recorded by applyResult).
     if (t.plan.declared && t.test && cleanCheckNeeded(readCleanChecks(logsDir).projects[t.name], t.test.testCommand, head)) {
       startStep(deps, st, t, { kind: 'clean-check', commit: head }, act);
-      saveState(logsDir, st, deps.writer); return out;
+      save(); return out;
     }
     startStep(deps, st, t, { kind: 'full', commit: head }, act);
-    saveState(logsDir, st, deps.writer); return out;
+    save(); return out;
   }
-  saveState(logsDir, st, deps.writer);
+  save();
   return { ...out, nothing: true };
 }
 
@@ -649,15 +677,21 @@ export function statusLines(logsDir, settings) {
 
 /** `fix <project> --now`: the user asked for the fix now, whatever the activity. */
 export function markFixRequested(logsDir, name, { now = Date.now() } = {}) {
-  const st = readState(logsDir);
-  const p = st.projects[name];
-  if (!p?.red) return { ok: false, why: `aucune non-régression a posteriori rouge pour ${name}` };
-  if (p.red.fix) return { ok: false, why: `correction déjà lancée le ${p.red.fix.at}` };
-  p.red.fix = { at: isoNow(now), by: 'utilisateur (--now)' };
-  p.lastFix = { at: p.red.fix.at, commit: p.red.commit, sig: failureSignature(p.red), auto: false };
-  saveState(logsDir, st);
-  journal(logsDir, now, { event: 'fix-dispatched', project: name, commit: p.red.commit, by: 'utilisateur' });
-  return { ok: true, text: fixText(name, p.red), red: p.red };
+  fs.mkdirSync(logsDir, { recursive: true });
+  const marked = withExclusiveLock(stateLock(logsDir), () => {
+    const st = readState(logsDir);
+    const p = st.projects[name];
+    if (!p?.red) return { ok: false, why: `aucune non-régression a posteriori rouge pour ${name}` };
+    if (p.red.fix) return { ok: false, why: `correction déjà lancée le ${p.red.fix.at}` };
+    const fix = { at: isoNow(now), by: USER_FIX_BY };
+    const red = { ...p.red, fix };
+    const lastFix = { at: fix.at, commit: red.commit, sig: failureSignature(red), auto: false };
+    saveState(logsDir, { ...st, projects: { ...st.projects, [name]: { ...p, red, lastFix } } });
+    return { ok: true, red };
+  });
+  if (!marked.ok) return marked;
+  journal(logsDir, now, { event: 'fix-dispatched', project: name, commit: marked.red.commit, by: 'utilisateur' });
+  return { ok: true, text: fixText(name, marked.red), red: marked.red };
 }
 
 async function cli() {

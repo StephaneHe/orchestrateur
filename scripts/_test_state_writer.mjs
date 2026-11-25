@@ -23,7 +23,11 @@
 //   6. (item 5) the pump cursor published by the writer never goes back, except for a log declared
 //      truncated, and stays readable by the boot replay; server.js hands its one writer to the
 //      cursor, the activity, the presented proposals, the idle regression state and the read marks
-//      (source check).
+//      (source check);
+//   7. (item 6) through the writer, presence stays continuous from one signal to the next, the
+//      last gesture is kept and two close presentations add up; an idle-regression sweep that
+//      changes nothing writes nothing, and a CLI fix request that lands before the publication
+//      (or during it) is not overwritten.
 //
 //   node scripts/_test_state_writer.mjs
 // ============================================================================
@@ -34,6 +38,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLoopMonitor } from './loop-lag.mjs';
 
@@ -430,4 +436,103 @@ test('server.js hands its one state writer to the cursor, activity, presented, i
   const at = src.indexOf('function readMarker(');
   assert.ok(at >= 0, 'readMarker not found in server.js');
   assert.match(src.slice(at).split('\n}')[0], uses, 'a pending read mark is not seen by readMarker');
+});
+
+const loadAutoAnswer = () => import(pathToFileURL(path.join(ROOT, 'scripts', 'auto-answer.mjs')).href);
+const loadIdle = () => import(pathToFileURL(path.join(ROOT, 'scripts', 'idle-regression.mjs')).href);
+
+test('through the writer, presence stays continuous, the last gesture is kept and close presentations add up', async (t) => {
+  const { createStateWriter } = await load();
+  const { recordActivity, readActivity, recordPresented, readPresented } = await loadAutoAnswer();
+  const logs = tempDir(t);
+  const { published, fsImpl } = recordingFs();
+  const writer = createStateWriter({ fsImpl });
+  const t0 = Date.parse('2026-11-25T08:00:00Z');
+  const opts = { idleMs: 15 * 60_000, writer };
+
+  recordActivity(logs, { kind: 'message', source: 'navigateur' }, t0, opts);
+  recordActivity(logs, { kind: 'présence', source: 'navigateur' }, t0 + 60_000, opts);
+  recordActivity(logs, { kind: 'présence', source: 'application' }, t0 + 120_000, opts);
+  assert.equal(recordPresented(logs, ['gap:a'], t0, writer), 1);
+  assert.equal(recordPresented(logs, ['gap:a', 'gap:b'], t0 + 500, writer), 1, 'the unpublished first presentation was forgotten');
+  assert.equal(published.length, 0, 'the state was written on the caller, not through the writer');
+
+  const expected = { at: t0 + 120_000, presentSince: t0, lastGestureAt: t0, lastGestureKind: 'message' };
+  const seen = (a) => ({ at: a.at, presentSince: a.presentSince, lastGestureAt: a.lastGestureAt, lastGestureKind: a.lastGestureKind });
+  assert.deepEqual(seen(readActivity(logs, writer)), expected);
+  assert.deepEqual(readPresented(logs, writer), { 'gap:a': t0, 'gap:b': t0 + 500 });
+
+  await writer.close();
+  assert.deepEqual(seen(readActivity(logs)), expected, 'the published activity lost the presence period or the gesture');
+  assert.deepEqual(readPresented(logs), { 'gap:a': t0, 'gap:b': t0 + 500 });
+});
+
+test('an unchanged idle sweep writes nothing, and a CLI fix request is not overwritten by a later publication', async (t) => {
+  const { createStateWriter } = await load();
+  const IR = await loadIdle();
+  const now = Date.parse('2026-11-25T08:00:00Z');
+  const red = (commit) => ({ commit, at: '2026-11-25T07:00:00.000Z', searchDone: true, ko: ['suite:x'] });
+  const initialState = () => ({
+    projects: { alpha: { lastGreen: null, red: red('c'.repeat(40)), interrupted: 0 } },
+    active: { project: 'alpha', pid: 999999, kind: 'full', commit: 'd'.repeat(40), resultFile: 'absent.json', startedAt: new Date(now).toISOString() },
+  });
+  const seed = (state) => {
+    const logs = tempDir(t);
+    fs.writeFileSync(IR.stateFile(logs), JSON.stringify(state, null, 2) + '\n');
+    return logs;
+  };
+  // The user is active: the only possible change is the dead step in progress.
+  const sweep = (logs, writer) => IR.sweep({
+    logsDir: logs, now, bootAt: 0, writer,
+    settings: () => ({ enabled: true, idleMin: 30 }), lastActivityAt: () => now,
+    alive: () => false, kill: () => {}, busy: () => false, targets: () => [],
+  });
+  const onDisk = (logs) => IR.readState(logs);
+  const assertBothKept = (state, label) => {
+    assert.equal(state.active, null, `${label}: the sweep's change was lost`);
+    assert.equal(state.projects.alpha.interrupted, 1, `${label}: the sweep's change was lost`);
+    assert.equal(state.projects.alpha.red.fix?.by, 'utilisateur (--now)', `${label}: the CLI fix request was overwritten`);
+    assert.equal(state.projects.alpha.lastFix?.auto, false, `${label}: the CLI lastFix was overwritten`);
+  };
+
+  // 1. Nothing changes: nothing is handed to the writer, nothing is written.
+  {
+    const logs = seed({ ...initialState(), active: null });
+    const { published, fsImpl } = recordingFs();
+    const writer = createStateWriter({ fsImpl, minIntervalMs: 50 });
+    sweep(logs, writer);
+    sweep(logs, writer);
+    assert.equal(writer.pendingText(IR.stateFile(logs)), undefined, 'an unchanged sweep submitted a write');
+    await writer.close();
+    assert.equal(published.length, 0, 'an unchanged sweep published the state');
+  }
+
+  // 2. The CLI asks for a fix after the sweep, before the writer published anything.
+  {
+    const logs = seed(initialState());
+    const writer = createStateWriter({ minIntervalMs: 50 });
+    sweep(logs, writer);
+    assert.equal(IR.markFixRequested(logs, 'alpha', { now }).ok, true);
+    assertBothKept(IR.readState(logs, writer), 'server view before publication');
+    await writer.close();
+    assertBothKept(onDisk(logs), 'published state');
+  }
+
+  // 3. The CLI (another process) asks while the publication is in flight (slow rename).
+  {
+    const logs = seed(initialState());
+    const renames = { started: 0 }; // counter of the test
+    const slowFs = { ...fsp, async rename(from, to) { renames.started++; await sleep(1500); return fsp.rename(from, to); } };
+    const writer = createStateWriter({ fsImpl: slowFs, minIntervalMs: 50 });
+    sweep(logs, writer);
+    assert.ok(await until(() => renames.started === 1, 2000), 'the publication never started');
+    const script = `import { markFixRequested } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'scripts', 'idle-regression.mjs')).href)};
+      process.exit(markFixRequested(${JSON.stringify(logs)}, 'alpha', { now: ${now} }).ok ? 0 : 2);`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] });
+    const code = await new Promise((resolve) => child.on('close', resolve));
+    assert.equal(code, 0, 'the CLI fix request failed');
+    await writer.close();
+    assertBothKept(onDisk(logs), 'CLI during the publication');
+    assert.deepEqual(fs.readdirSync(logs).filter((f) => /\.(tmp|lock)$/.test(f)), [], 'temporary or lock files left behind');
+  }
 });
