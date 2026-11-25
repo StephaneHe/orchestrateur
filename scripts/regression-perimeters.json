@@ -702,6 +702,7 @@
             "_test_claude_limit_lift.mjs",
             "_test_clean_copy_check.mjs",
             "_test_examine_after_chef.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_model_backoff.mjs",
             "_test_question_full.mjs",
             "_test_queue_held.mjs",

@@ -11,6 +11,29 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.210.0] - 2026-11-25
+
+User decision, 2026-11-24 (« ok » to: « Signaler toute pause pour limite, au chef et à toi, en une ligne, avec l'heure de reprise »): a session limit stopped two musicians for 80 minutes and neither the chef nor the user was told, because no decision was expected.
+
+**A server restart is needed.**
+
+### Added
+- (server) A musician that stops on a usage limit or an unavailable model is said in the chef thread in one line: project, run (or ordinary turn), step, lane and expected resume time; a second line says when the work resumes (`scripts/limit-signal.mjs`, delivered by `server.js` from the musicians' main journals). The line is a folded supervision entry (source `limit-pause`): it opens no chef turn and wakes nobody for a decision.
+- (server) One signal per limit and per project: a re-read journal or another run under the same limit adds nothing, also after a server restart. A pause on an unavailable model is only closed by its own run or by a success of that model.
+- (server) Lane runs and lane tasks without a pipeline copy a short `system/limit_note` into the musician's main journal, only around a limit pause.
+- (server) A limit whose end time is unknown is said « heure de reprise inconnue »: the fallback delay of the limit marker is never announced as a time, in the signal or in the turn's own message.
+
+### Fixed
+- (server) A lane pipeline turn paused on a limit was treated as a failure: it sent « [INTÉGRATION EN PAUSE] … NON INTÉGRÉE » to the chef, committed the work as `wip(lane)` and freed the lane. The lane is now kept for the relaunch, the work stays uncommitted, and the turn sends nothing to the chef itself.
+- (server) A reloaded chef thread keeps the musician reports held during a user turn below the chef reply, with or without a limit line in between.
+
+### Notes
+- Two of these behaviours were already provided by the code written earlier in the same run; their tests document them: the signal and resume for a lane task without a pipeline, and the state that survives a server restart (a limit already said is not said again, its resume is said once).
+
+### Known limitations
+- (android) The app does not know the `limit-pause` source yet: it shows the line as a musician report (`docs/ANDROID-PARITY.md`, line 79).
+- (server) The activity journal shows the marker of a lane kept after a limit as a question, with no text.
+
 ## [0.209.1] - 2026-11-25
 
 Chef, 2026-11-25 (delivery of p-20261125T014128-3d1c29): the program delivery appended the requirement line, then ran the final-tree check BEFORE regenerating `docs/TESTS.md`; the « list up to date » check failed and the delivery stopped with « code 1, no test named ». This failed many deliveries over two days and cost whole re-runs.
@@ -9629,6 +9652,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.210.0]: ./
 [0.209.1]: ./
 [0.209.0]: ./
 [0.208.1]: ./
