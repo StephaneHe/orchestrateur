@@ -13,7 +13,11 @@
 //      file) start at least one interval apart, the last value wins, and the continuous flow does
 //      not push the save back;
 //   2. a submitted value is readable at once in memory, and mutating the object after
-//      submission changes neither what is read nor what is written.
+//      submission changes neither what is read nor what is written;
+//   3. (item 2) a slow or refused rename never lets an older version end up last, and close
+//      publishes the latest value;
+//   4. (item 3) a disk failure leaves the old file intact and readable, raises nothing, keeps the
+//      state to be saved and publishes it when the disk is back; failures and delays are counted.
 //
 //   node scripts/_test_state_writer.mjs
 // ============================================================================
@@ -178,4 +182,114 @@ test('close waits for the queue and publishes the latest value (A, B, then A aga
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 'A' });
   assert.deepEqual(fs.readdirSync(dir), ['state.json'], 'temporary files left behind');
   await writer.close(); // an idle writer closes at once
+});
+
+/**
+ * fs.promises with a switchable breakdown: while `broken.stage` names an operation (mkdir,
+ * writeFile, rename), that operation fails with `broken.code`; a failing writeFile first leaves
+ * half of the data behind, like a full disk.
+ */
+const breakableFs = () => {
+  const base = recordingFs();
+  const broken = { stage: null, code: 'EIO', hits: 0 }; // switch and counter of the test
+  const failIf = (stage) => {
+    if (broken.stage !== stage) return;
+    broken.hits++;
+    throw Object.assign(new Error(`${broken.code}: scripted ${stage} failure`), { code: broken.code });
+  };
+  return {
+    published: base.published,
+    broken,
+    fsImpl: {
+      ...base.fsImpl,
+      async mkdir(dir, opts) { failIf('mkdir'); return fsp.mkdir(dir, opts); },
+      async writeFile(file, data) {
+        if (broken.stage === 'writeFile') await fsp.writeFile(file, String(data).slice(0, 3));
+        failIf('writeFile');
+        return fsp.writeFile(file, data);
+      },
+      async rename(from, to) { failIf('rename'); return base.fsImpl.rename(from, to); },
+    },
+  };
+};
+
+/** Collects what would have crashed the server while the test runs. */
+const recordCrashes = (t) => {
+  const crashes = []; // append-only record of the test
+  const onCrash = (err) => crashes.push(String(err?.message || err));
+  process.on('unhandledRejection', onCrash);
+  process.on('uncaughtException', onCrash);
+  t.after(() => {
+    process.off('unhandledRejection', onCrash);
+    process.off('uncaughtException', onCrash);
+  });
+  return crashes;
+};
+
+test('a disk failure keeps the old file, raises nothing and publishes the state when the disk is back', async (t) => {
+  const { createStateWriter } = await load();
+  const crashes = recordCrashes(t);
+  const outages = [
+    { stage: 'mkdir', code: 'EIO' },
+    { stage: 'writeFile', code: 'ENOSPC' },
+    { stage: 'rename', code: 'EIO' },
+    { stage: 'rename', code: 'EPERM' }, // refused for longer than the retry budget
+  ];
+  for (const outage of outages) {
+    const label = `${outage.stage} ${outage.code}`;
+    const dir = tempDir(t);
+    const file = path.join(dir, 'state.json');
+    fs.writeFileSync(file, JSON.stringify({ v: 'old' }));
+    const { broken, fsImpl } = breakableFs();
+    const writer = createStateWriter({ fsImpl, minIntervalMs: 50, renameRetryMs: 60 });
+
+    Object.assign(broken, outage);
+    writer.set(file, { v: 'new' });
+    let closed = false; // flag of the test
+    const closing = writer.close().then(() => { closed = true; });
+    assert.ok(await until(() => broken.hits >= 2, 2500), `${label}: the failed write was not tried again (${broken.hits} hit(s))`);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 'old' }, `${label}: the old file was damaged`);
+    assert.deepEqual(writer.get(file), { v: 'new' }, `${label}: the unsaved state was forgotten`);
+    assert.equal(closed, false, `${label}: close resolved although nothing was published`);
+
+    broken.stage = null; // the disk is back
+    await Promise.race([closing, sleep(2500)]);
+    assert.equal(closed, true, `${label}: the state was never published once the disk was back`);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 'new' }, label);
+    assert.deepEqual(fs.readdirSync(dir), ['state.json'], `${label}: temporary files left behind`);
+  }
+  await sleep(50);
+  assert.deepEqual(crashes, [], 'a disk failure escaped as an exception or an unhandled rejection');
+});
+
+test('failures, rename retries and late publications are counted in the statistics', async (t) => {
+  const { createStateWriter } = await load();
+  const file = path.join(tempDir(t), 'state.json');
+  const { broken, fsImpl } = breakableFs();
+  const writer = createStateWriter({ fsImpl, minIntervalMs: 50, renameRetryMs: 60, lateAfterMs: 500 });
+  const counters = ({ writes, failures, renameRetries, late, pending }) => ({ writes, failures, renameRetries, late, pending });
+
+  writer.set(file, { v: 1 });
+  await writer.close();
+  assert.deepEqual(counters(writer.stats()), { writes: 1, failures: 0, renameRetries: 0, late: 0, pending: 0 });
+  assert.equal(writer.stats().lastError, null);
+
+  Object.assign(broken, { stage: 'rename', code: 'EBUSY' });
+  writer.set(file, { v: 2 });
+  assert.ok(await until(() => writer.stats().failures >= 2, 2500), `failures not counted: ${JSON.stringify(writer.stats())}`);
+  await sleep(600);
+  const during = writer.stats();
+  assert.equal(during.writes, 1, 'a failed write was counted as published');
+  assert.ok(during.renameRetries >= 1, 'refused renames were not counted');
+  assert.equal(during.pending, 1, 'the unsaved state is not reported');
+  assert.ok(during.oldestPendingMs >= 600, `age of the unsaved state: ${during.oldestPendingMs}`);
+  assert.match(during.lastError, /EBUSY/);
+
+  broken.stage = null;
+  await writer.close();
+  const after = writer.stats();
+  assert.equal(after.writes, 2);
+  assert.equal(after.late, 1, 'a publication that waited out an outage was not counted as late');
+  assert.equal(after.pending, 0);
+  assert.equal(after.oldestPendingMs, 0);
 });

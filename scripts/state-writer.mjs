@@ -12,7 +12,10 @@
 //     rename refused by a Windows reader (EPERM / EBUSY / EACCES) is retried on a timer;
 //   - `close()` resolves once every submitted value is published, through that same queue;
 //   - per file: one write in flight at most, and write starts at least `minIntervalMs` apart.
-//     The due time is set by the previous start, so a continuous flow cannot push it back.
+//     The due time is set by the previous start, so a continuous flow cannot push it back;
+//   - a disk failure never throws: the old file stays, the value stays to be saved and is tried
+//     again at the same pace until the disk is back (`close()` waits as long: bound it);
+//   - `stats()` counts publications, failures, refused renames and late publications.
 // ============================================================================
 
 import fs from 'node:fs/promises';
@@ -22,16 +25,23 @@ import { RENAME_RETRY_CODES } from './atomic-file.mjs';
 
 /**
  * @param {object} [o]
- * @param {object} [o.fsImpl]              fs.promises-like (mkdir, writeFile, rename)
+ * @param {object} [o.fsImpl]              fs.promises-like (mkdir, writeFile, rename, rm)
  * @param {number} [o.minIntervalMs=1000]  minimum time between two write starts of one file
  * @param {number} [o.renameRetryMs=10000] how long a refused rename is retried
+ * @param {number} [o.lateAfterMs]         a publication this long after the value started waiting
+ *                                         is counted late (default: two intervals)
  */
-export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000, renameRetryMs = 10_000 } = {}) {
+export function createStateWriter({
+  fsImpl = fs, minIntervalMs = 1000, renameRetryMs = 10_000, lateAfterMs = 2 * minIntervalMs,
+} = {}) {
   const files = new Map(); // mutable by nature: pending I/O state, private to this writer
   let seq = 0;
+  const counts = { writes: 0, failures: 0, renameRetries: 0, late: 0 }; // mutable by nature: statistics
+  let lastError = null; // mutable by nature: statistics
   let closers = []; // mutable by nature: resolvers of the close() calls still waiting
 
-  const idle = () => [...files.values()].every((e) => !e.dirty && !e.writing);
+  const unsaved = () => [...files.values()].filter((e) => e.dirty || e.writing);
+  const idle = () => unsaved().length === 0;
 
   function releaseClosersWhenIdle() {
     if (!closers.length || !idle()) return;
@@ -45,7 +55,9 @@ export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000, renameRet
     for (let attempt = 0; ; attempt++) {
       try { return await fsImpl.rename(from, to); }
       catch (err) {
-        if (!RENAME_RETRY_CODES.has(err.code) || performance.now() >= end) throw err;
+        if (!RENAME_RETRY_CODES.has(err.code)) throw err;
+        counts.renameRetries++;
+        if (performance.now() >= end) throw err;
         await delay(Math.min(5 * (attempt + 1), 50));
       }
     }
@@ -54,7 +66,11 @@ export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000, renameRet
   const entryFor = (file) => {
     const key = path.resolve(file);
     if (!files.has(key)) {
-      files.set(key, { file: key, text: undefined, dirty: false, writing: false, timer: null, lastStart: -Infinity });
+      files.set(key, {
+        file: key, text: undefined, dirty: false, writing: false, timer: null, lastStart: -Infinity,
+        waitingSince: null, // oldest value not yet picked up by a write
+        writingSince: null, // same, for the value the write in flight carries
+      });
     }
     return files.get(key);
   };
@@ -75,12 +91,23 @@ export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000, renameRet
     const tmp = `${e.file}.${process.pid}.${++seq}.tmp`;
     e.writing = true;
     e.dirty = false;
+    e.writingSince = e.waitingSince;
+    e.waitingSince = null;
     e.lastStart = performance.now();
     try {
       await fsImpl.mkdir(path.dirname(e.file), { recursive: true });
       await fsImpl.writeFile(tmp, text);
       await renameWithRetry(tmp, e.file);
+      counts.writes++;
+      if (performance.now() - e.writingSince > lateAfterMs) counts.late++;
+    } catch (err) {
+      counts.failures++;
+      lastError = String(err?.message || err);
+      e.dirty = true; // `e.text` is still the latest value: it remains to be saved
+      e.waitingSince = e.writingSince;
+      await fsImpl.rm(tmp, { force: true }).catch(() => { /* best effort, the disk may be gone */ });
     } finally {
+      e.writingSince = null;
       e.writing = false;
       schedule(e);
       releaseClosersWhenIdle();
@@ -92,11 +119,21 @@ export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000, renameRet
       const e = entryFor(file);
       e.text = JSON.stringify(value);
       e.dirty = true;
+      e.waitingSince ??= performance.now();
       schedule(e);
     },
     get(file) {
       const text = files.get(path.resolve(file))?.text;
       return text === undefined ? undefined : JSON.parse(text);
+    },
+    stats() {
+      const starts = unsaved().map((e) => e.writingSince ?? e.waitingSince);
+      return Object.freeze({
+        ...counts,
+        lastError,
+        pending: starts.length,
+        oldestPendingMs: starts.length ? performance.now() - Math.min(...starts) : 0,
+      });
     },
     close() {
       return idle() ? Promise.resolve() : new Promise((resolve) => closers.push(resolve));
