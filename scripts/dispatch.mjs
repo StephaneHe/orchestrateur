@@ -2043,6 +2043,7 @@ function pausedReplyKind(text) {
   if (/^(continue|continuer|reprends|reprendre|on continue|oui|go|vas-y)\b/i.test(reply)) return 'continuer';
   if (/^accept/i.test(reply)) return 'accepter';
   if (/^tout\s+supprimer\b/i.test(reply)) return 'tout supprimer';
+  if (pauseMenu.KEEPING_KEYS.includes(pauseMenu.matchOptionKey(reply))) return pauseMenu.matchOptionKey(reply);
   if (/^(abandonner|abandonne|abandon|annuler|annule|arr[eê]te)\b/i.test(reply)) return 'abandonner';
   if (/^simplifi/i.test(reply)) return 'simplifier';
   if (/^changer?\s+(de\s+|le\s+)?mod[eè]le?/i.test(reply)) return 'changer le model';
@@ -2061,11 +2062,14 @@ function notifyConductor(text, source, to = CONDUCTOR, about = projectName) {
 /** Dernière exécution EN PAUSE de ce projet (logs/runs/<run>/run.json), ou null. */
 /** The pause menu choices other than « continuer » / « accepter » (explicit answers, not keyword routing). */
 function pauseAnswer(reply) {
+  // Keeping answers first: « arrêter en conservant … » must never read as « arrête » (a folding close).
+  const key = pauseMenu.matchOptionKey(reply);
+  if (pauseMenu.KEEPING_KEYS.includes(key)) return key;
   return /^(abandonner|abandonne|abandon|annuler|annule|arr[eê]te)\b/i.test(reply) ? 'abandonner'
     : /^simplifi/i.test(reply) ? 'simplifier'
     : /^changer?\s+(de\s+|le\s+)?mod[eè]le?/i.test(reply) ? 'changer le model'
     : /^tester?(\s+(le|du|un)\s+mod[eè]le?)?\b/i.test(reply) ? 'tester le model'
-    : pauseMenu.matchOptionKey(reply) === 'livrer sans eux' ? 'livrer sans eux' : null;
+    : null;
 }
 
 /** The chef's paused Routage run an answer targets: the one cited with it, else the latest Routage run if paused (or orphaned). */

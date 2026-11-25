@@ -286,7 +286,7 @@ export function diagnosePause(input = {}) {
     // Lot 4 (loop-guard.mjs, lever methodChange): a step that cannot succeed by construction.
     case 'structural': return out('structural', `L’étape « ${step} » ne peut pas réussir par construction : ${clean(input.extra?.why || motif, 400)}. La relancer échouerait encore ; une tâche directe (un tour ordinaire, hors pipeline) peut faire ce travail.`, { reason: input.extra?.reason || null, files: input.extra?.files || [] });
     case 'orphaned': return out('interrupted', `L’exécution s’est arrêtée sans finir : ${clean(why || 'son processus n’existe plus', 200)}.`);
-    case 'items_blocked': return out('items_blocked', `${(input.aside || []).length} item(s) ont été mis de côté pour une raison précise (${(input.aside || []).map(a => `item ${a.group} : ${clean(a.reason || a.why, 80)}`).join(' ; ')}), les autres sont livrés.`, { aside: input.aside || [] });
+    case 'items_blocked': return out('items_blocked', `${(input.aside || []).length} item(s) ont été mis de côté pour une raison précise (${(input.aside || []).map(a => `item ${a.group} : ${clean(a.reason || a.why, 80)}`).join(' ; ')})${deliveryState(input)}.`, { aside: input.aside || [], provisional: input.provisional || [] });
     case 'aside_conflict': return out('aside_conflict', `Les modifications d’un item mis de côté ne s’appliquent plus sur le travail livré depuis : ${clean(motif, 200)}.`);
     case 'launch_refused': return out('orchestrator', `L’orchestrateur (dispatch.mjs) a refusé de lancer l’étape « ${step} » avant d’appeler le model : ${clean(motif, 200)}.`);
     case 'classifier': {
@@ -502,9 +502,18 @@ export const OPTION_KEYS = Object.freeze({
   'valider la maquette': 'resume', 'corriger la maquette': 'resume', 'décider à ma place': 'resume',
   'tâche directe': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
-  'abandonner': 'abandon', 'simplifier': 'abandon', 'livrer sans eux': 'abandon',
+  'abandonner': 'abandon', 'simplifier': 'abandon', 'livrer sans eux': 'abandon', 'arrêter en conservant les commits provisoires': 'abandon',
   'tester le model': 'test', 'changer le model': 'model',
 });
+/** Closing words that never fold a commit (« livrer sans eux » is also the answer to older pauses). */
+export const KEEP_COMMITS_KEY = 'arrêter en conservant les commits provisoires';
+export const KEEPING_KEYS = Object.freeze(['livrer sans eux', KEEP_COMMITS_KEY]);
+const provisionalList = (provisional) => (provisional || []).map(p => `${p.group === 0 ? 'travail d’avant la montée en complet' : `item ${p.group}`} (${String(p.commit).slice(0, 7)})`).join(' ; ');
+/** What the rest of the work really is: never « les autres sont livrés » without a delivered item. */
+const deliveryState = ({ delivered, provisional }) => (provisional?.length
+  ? ` ; ${delivered ? `${delivered} item(s) livré(s)` : 'aucun item livré'}, commits provisoires non livrés : ${provisionalList(provisional)}`
+  : delivered > 0 ? ', les autres sont livrés' : delivered === 0 ? ', aucun item n’est livré' : '');
+
 const keyNorm = (s) => STRIP(s).replace(/[’']/g, '\'').replace(/\s+/g, ' ').trim();
 
 /** The menu word a reply starts with (longest first), or null. Explicit menu words only. */
@@ -529,7 +538,9 @@ export function smartMenu(d, ctx = {}) {
   let rec = null;
   const step = ctx.step?.label || 'l’étape';
   const delivered = ctx.delivered > 0;
-  const abandonText = delivered
+  const abandonText = d.provisional?.length
+    ? `j’arrête et je retire de la branche les commits provisoires non relus (${provisionalList(d.provisional)}) ; leurs modifications restent dans le projet, non commitées${delivered ? ' ; les items déjà livrés restent dans leurs commits' : ''}.`
+    : delivered
     ? 'j’arrête : les items déjà livrés restent dans leurs commits, le reste n’est pas livré (ses modifications restent dans le projet).'
     : 'j’arrête et je ne livre rien ; les modifications déjà faites restent dans le projet, non enregistrées dans git.';
   const approach = (text) => add('changer d’approche', `je relance « ${step} » avec une autre méthode : ${text}`, { message: `CHANGER D’APPROCHE (décision prise à la pause, cause : ${d.cause}) — ne refais pas la même tentative. ${text}` });
@@ -760,8 +771,10 @@ export function smartMenu(d, ctx = {}) {
     case 'items_blocked':
       add('reprendre les items', 'je reprends les items mis de côté, un à un, avec une allocation de plus chacun, en tenant compte de la raison de chacun ; ceux qui aboutissent sont livrés.', { extend: true });
       if (ctx.canAccept) add('accepter', 'vous acceptez les défauts relevés par la relecture tels quels : je livre quand même, notés comme problèmes connus.');
-      add('livrer sans eux', 'j’arrête ici : les items livrés restent dans leurs commits, les items mis de côté restent dans leurs correctifs (à redemander séparément).');
-      rec = (d.aside || []).some(a => a.limit === 'item_tests') ? ['livrer sans eux', 'un item qui demande plus de tests que prévu est trop large : mieux vaut le redemander séparément.']
+      add(d.provisional?.length ? KEEP_COMMITS_KEY : 'livrer sans eux', d.provisional?.length
+        ? `j’arrête sans toucher à git : les commits provisoires ${provisionalList(d.provisional)} restent dans git, non livrés ; les items mis de côté restent dans leurs correctifs (à redemander séparément).`
+        : 'j’arrête ici : les items livrés restent dans leurs commits, les items mis de côté restent dans leurs correctifs (à redemander séparément).');
+      rec = (d.aside || []).some(a => a.limit === 'item_tests') ? [d.provisional?.length ? KEEP_COMMITS_KEY : 'livrer sans eux', 'un item qui demande plus de tests que prévu est trop large : mieux vaut le redemander séparément.']
         : ['reprendre les items', 'chaque item mis de côté a une raison précise, donnée à la reprise.'];
       break;
     case 'aside_conflict':

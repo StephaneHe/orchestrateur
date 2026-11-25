@@ -69,7 +69,7 @@ import { judgeCitedPaths, observedInTurn, toolUsesInTurn } from './cited-paths.m
 import * as Ops from './typed-operations.mjs';
 import * as Files from './files-check.mjs';
 import * as Doc from './document-check.mjs';
-import { diagnosePause, diagnoseWithModel, smartMenu, fixMenu, menuQuestion, menuBlock, matchOptionKey, readTestOutput, excludeAnswered } from './pause-diagnosis.mjs';
+import { diagnosePause, diagnoseWithModel, smartMenu, fixMenu, menuQuestion, menuBlock, matchOptionKey, readTestOutput, excludeAnswered, KEEPING_KEYS } from './pause-diagnosis.mjs';
 import { routePause, pauseSignature, decisionText, codeDecision, codeDecisionText } from './process-pause.mjs';
 import { editableTests, editableTestsLine } from './test-scope.mjs';
 import { launchPauseAnswer, decidedByWord } from './pause-timeout.mjs';
@@ -3873,6 +3873,7 @@ function checkCriteria(ctx, step, before, after) {
  * Grouped Review (0.143.0): the batch's provisional commits — never reviewed —
  * go back to the work tree (soft reset to the last delivered commit) when the
  * run ends without delivering them (abandoned, failed, closed by command).
+ * → false (nothing folded) | { before, after, removed: [{sha, subject}] }.
  */
 export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
   if (!state?.batch?.seq?.length || !cwd) return false;
@@ -3882,10 +3883,20 @@ export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
   // 0.185.4: the orchestrator's automatic commits on top (docs/TESTS.md refresh)
   // are folded with the batch; their file goes back to the run's own version.
   const autos = checkHead ? acceptedAutoCommits(cwd, state) : [];
+  const before = headOf(cwd);
   if (!foldTo(cwd, state.lastDelivered || state.base)) return false;
   if (autos.length) undoAutoFiles(cwd, autos, state.pausedHead);
   state.batch = { ...state.batch, seq: [], folded: true };
-  return true;
+  const after = headOf(cwd);
+  const removed = git(cwd, ['log', '--format=%H%x09%s', `${after}..${before}`]).out.split('\n').filter(Boolean)
+    .map((l) => { const [sha, ...subject] = l.split('\t'); return { sha, subject: subject.join('\t') }; });
+  return { before, after, removed };
+}
+
+/** What a fold did to the branch, said in every message that closes with one. */
+export function foldText({ before, after, removed }) {
+  const list = removed.map(c => `${c.sha.slice(0, 7)} « ${c.subject.slice(0, 100)} »`).join(' ; ');
+  return `Repli des commits provisoires non relus : HEAD avant ${before.slice(0, 7)}, HEAD après ${after.slice(0, 7)} ; commits retirés de la branche (${removed.length}) : ${list}. Leurs modifications restent dans la copie, non commitées.`;
 }
 
 /** Extra fields the caller adds to an event of the musician's log (never throws). */
@@ -4469,7 +4480,8 @@ async function runPipelineInner(o) {
   const finish = async ({ code, result, isError = false, paused = false, question = null, limit = null, notice = null, chef = false, hold = false, auto = false }) => {
     clearInterval(progress);
     // A failed run delivers nothing more: unreviewed provisional commits go back to the work tree.
-    if (isError) unfoldBatch(cwd, state);
+    const fold = isError ? unfoldBatch(cwd, state) : false;
+    if (fold) { state.fold = fold; result = `${result}\n\n${foldText(fold)}`; }
     state.status = paused ? 'paused' : isError ? 'failed' : 'done';
     state.endedAt = new Date().toISOString();
     state.activeMs = elapsed();
@@ -4485,7 +4497,7 @@ async function runPipelineInner(o) {
       type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline, mode: state.mode, kind, status: state.status, escalated: state.escalated || undefined, items: state.itemsDone || undefined },
       steps: state.steps.map(s => ({ id: s.id, key: s.key, title: s.title, slot: s.slot, model: s.model, served: s.served, source: s.source, status: s.status, why: s.why, durationMs: s.durationMs, costUsd: s.costUsd, attempt: s.attempt })),
       totalMs: elapsed(), costUsd: totals.costUsd || null,
-      text: `exécution ${run} : ${state.status === 'done' ? 'terminée' : state.status === 'paused' ? 'en pause' : 'échec'} — ${state.steps.filter(s => s.status === 'ok').length} étape(s) validée(s)`,
+      text: `exécution ${run} : ${state.status === 'done' ? 'terminée' : state.status === 'paused' ? 'en pause' : 'échec'} — ${state.steps.filter(s => s.status === 'ok').length} étape(s) validée(s)${fold ? ` — ${foldText(fold)}` : ''}`,
     };
     writeEvent(summary);
     // Langue de discussion (0.51.0) : le résultat final (réponse, livraison)
@@ -4781,9 +4793,11 @@ async function runPipelineInner(o) {
         const ds = state.delivered || [], as = state.aside || [];
         const it = (x) => (x.group === 0 ? 'le travail d’avant la montée en complet' : `l’item ${x.group} « ${String(x.text).replace(/\(\s*tests?\s*:\s*\d+\s*\)\s*/i, '')} »`);
         const rel = (state.releases || []).at(-1);
+        const prov = state.batch?.seq || [];
         return {
           short: `${as.length} item(s) mis de côté, ${ds.length} livré(s)`,
           what: `chaque item est livré séparément. ${ds.length ? `Déjà livré(s), chacun dans son propre commit : ${ds.map(d => `${it(d)} (${d.commit.slice(0, 7)})`).join(' ; ')}${rel?.version ? ` — version ${rel.version}` : ''}.` : 'Aucun item n’a encore pu être livré.'} `
+            + (prov.length ? `Commits provisoires, non livrés : ${prov.map(p => `${p.group === 0 ? 'le travail d’avant la montée en complet' : `item ${p.group}`} (${p.commit.slice(0, 7)})`).join(' ; ')}. ` : '')
             + `Mis de côté, sans bloquer les autres : ${as.map(a => `${it(a)} — ${ASIDE_WORDS[a.limit] || a.limit} (${plainWhy(a.why)}) ; ses modifications sont gardées dans \`${a.patch}\``).join(' ; ')}.`
             + (discardedText(state) ? ` ${discardedText(state).trim()}` : ''),
         };
@@ -4802,6 +4816,7 @@ async function runPipelineInner(o) {
         heldOpen: !!lastTest.heldOpen, leftovers: (lastTest.leftovers || []).slice(0, 30) } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
         written: limit === 'item_tests' ? value : undefined, defects, codeDelivery,
         aside: (state.aside || []).map(a => ({ group: a.group, limit: a.limit, reason: ASIDE_WORDS[a.limit] || a.limit, why: plainWhy(a.why) })),
+        delivered: (state.delivered || []).length, provisional: (state.batch?.seq || []).map(p => ({ group: p.group, commit: p.commit })),
         extra: { rounds: value, duration: fmtDur(limits.runMs) } },
       menuCtx: { canAccept, keep: limit === 'items' && (state.itemsDone || 0) === 0 ? maxItems : 0, restoreQueue: (state.restoreQueue || []).length, conflicts: state.asideGrouped ? (state.aside || []).filter(a => a.conflict).length : 0 } });
   };
@@ -6488,23 +6503,28 @@ async function answerPausedRunInner({ logsDir, project, projectName, run, answer
     // 0.185.3: another turn committed on this copy during the pause — git is
     // left exactly as it is (no fold, no reset), and its files are not claimed.
     const moved = inGit ? headMoved(workDir, state) : null;
+    const keeps = KEEPING_KEYS.includes(answer);
+    const hadProvisional = !!state.batch?.seq?.length;
+    let fold = false;
     if (moved) {
       state.headMovedAtClose = { head: moved.head, expected: moved.expected, commits: moved.commits.map(c => c.sha), at: new Date().toISOString() };
       writeEvent({ type: 'system', subtype: 'pipeline_head_moved', pipeline: { run, pipeline: state.pipeline }, head: moved.head, expected: moved.expected, commits: moved.commits.map(c => c.sha), text: `⚠ ${movedText(moved)} : clôture sans toucher à git` });
-    } else if (answer !== 'livrer sans eux') unfoldBatch(workDir, state, { checkHead: true });
-    // « livrer sans eux » never folds a commit: the batch's provisional commits stay, undelivered.
-    const kept = answer === 'livrer sans eux' ? state.batch?.seq || [] : [];
+    } else if (!keeps) fold = unfoldBatch(workDir, state, { checkHead: true });
+    if (fold) state.fold = fold;
+    // A keeping answer never folds a commit: the batch's provisional commits stay, undelivered.
+    const kept = keeps ? state.batch?.seq || [] : [];
     const keptList = kept.map(p => `${p.group === 0 ? 'travail d’avant la montée en complet' : `item ${p.group}`} (${p.commit.slice(0, 7)})`).join(' ; ');
     const changed = git(workDir, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3))).map(l => l.slice(3));
     state.status = 'abandoned'; state.abandonedBy = answer; state.endedAt = new Date().toISOString();
     save();
     writeEvent({ type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' },
-      text: `exécution ${run} arrêtée ${chefDecision ? 'par décision du chef' : 'à la demande de l’utilisateur'} (« ${answer} ») — ${(state.delivered || []).length ? `${state.delivered.length} item(s) déjà livré(s), le reste non livré` : 'rien n’est livré'}${kept.length ? ` ; commits provisoires conservés : ${keptList}` : ''}` });
+      text: `exécution ${run} arrêtée ${chefDecision ? 'par décision du chef' : 'à la demande de l’utilisateur'} (« ${answer} ») — ${(state.delivered || []).length ? `${state.delivered.length} item(s) déjà livré(s), le reste non livré` : 'rien n’est livré'}${kept.length ? ` ; commits provisoires conservés : ${keptList}` : ''}${fold ? ` — ${foldText(fold)}` : ''}` });
     const ds = state.delivered || [], as = state.aside || [];
     const sugg = chefDecision && state.chefPause?.suggestions?.length ? `**Demandes séparées suggérées** (une par item bloqué, à envoyer ensuite) :\n${state.chefPause.suggestions.map(s => `- ${s}`).join('\n')}\n\n` : '';
     text = (chefDecision ? `${decisionText({ key: answer, reason: chefDecision.reason })}\n\n` : '') + (ds.length
       ? `■ Exécution arrêtée ${whose} (« ${answer} »). Les items déjà livrés restent dans leurs commits : ${ds.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} (${d.commit.slice(0, 7)})`).join(' ; ')}. Le reste n’est pas livré.\n\n`
-      : `■ Exécution arrêtée ${whose} (« ${answer} »). Rien n’est livré${kept.length ? '' : ', aucun commit n’a été fait'}.\n\n`) + sugg +
+      : `■ Exécution arrêtée ${whose} (« ${answer} »). Rien n’est livré${hadProvisional ? '' : ', aucun commit n’a été fait'}.\n\n`) + sugg +
+      (fold ? `${foldText(fold)}\n\n` : '') +
       (as.length ? `Items mis de côté, non livrés — leurs modifications sont gardées hors du projet (à réappliquer avec « git apply » si vous voulez les reprendre) :\n${as.map(a => `- ${a.group === 0 ? 'travail d’avant la montée en complet' : `item ${a.group}`} : \`${a.patch}\` (${(a.files || []).slice(0, 10).join(', ')})${a.conflict ? ' — ne s’applique plus sur le travail livré depuis' : ''}`).join('\n')}\n\n` : '') +
       (kept.length ? `Commits provisoires conservés tels quels dans git, non livrés : ${keptList}.\n\n` : '') +
       (discardedText(state) ? `${discardedText(state)}\n` : '') +

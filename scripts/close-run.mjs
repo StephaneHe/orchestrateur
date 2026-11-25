@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RUN_RE, reclaimOrphanedRun, unfoldBatch } from './pipeline-engine.mjs';
+import { RUN_RE, reclaimOrphanedRun, unfoldBatch, foldText } from './pipeline-engine.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -81,6 +81,7 @@ state.abandonedBy = 'commande';
 state.closed = { by, reason, at, pausedLimit: state.pausedLimit || null };
 state.endedAt = at;
 state.updatedAt = at;
+if (unfolded) state.fold = unfolded;
 writeFileAtomic(file, JSON.stringify(state, null, 2));
 
 const what = `exécution ${run} close par commande (${by})${reason ? ` : ${reason}` : ''}`;
@@ -88,11 +89,11 @@ const log = path.join(LOGS, `${state.project}.jsonl`);
 const ev = (e) => JSON.stringify({ ...e, timestamp: at });
 fs.appendFileSync(log, [
   ev({ type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' }, closed: state.closed,
-    text: `${what} — rien n'est annulé dans le projet, ce qui est déjà livré reste livré${unfolded ? ' ; les commits provisoires non relus (relecture groupée) sont redevenus des modifications non commitées' : ''}` }),
+    text: `${what} — rien n'est annulé dans le projet, ce qui est déjà livré reste livré${unfolded ? ` — ${foldText(unfolded)}` : ''}` }),
   ev({ type: 'notification', subtype: 'question_resolved', question, note: what, by, run }),
 ].join('\n') + '\n');
 
 const after = read();
 if (after?.status !== 'abandoned') { console.error(`[close-run] ${run} : postcondition non remplie (statut relu : ${after?.status})`); process.exit(1); }
-console.log(`[close-run] ✓ ${what}. Statut relu : abandoned. Question de la pause acquittée dans ${state.project}.`);
+console.log(`[close-run] ✓ ${what}. Statut relu : abandoned. Question de la pause acquittée dans ${state.project}.${unfolded ? ` ${foldText(unfolded)}` : ''}`);
 process.exit(0);

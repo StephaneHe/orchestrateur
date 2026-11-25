@@ -26,7 +26,7 @@
 // run.json.tuning when the run starts). Off = exactly the behaviour before.
 // ============================================================================
 
-import { OPTION_KEYS, matchOptionKey } from './pause-diagnosis.mjs';
+import { OPTION_KEYS, matchOptionKey, KEEPING_KEYS, KEEP_COMMITS_KEY } from './pause-diagnosis.mjs';
 
 /** Limits whose pauses are about the organisation of the work. */
 export const PROCESS_LIMITS = Object.freeze(['items', 'items_blocked', 'aside_conflict', 'item_tests', 'green', 'criteria', 'review', 'duration', 'orphaned']);
@@ -43,7 +43,7 @@ export const PROCESS_KINDS = Object.freeze(['too_big', 'items_blocked', 'aside_c
  */
 export const CHEF_KEYS = Object.freeze(['continuer', 'corriger le test', 'écrire le test', 'changer d’approche', 'corriger le code', 'corriger les références',
   'créer le fichier', 'ajuster le critère', 'découper', 'prolonger', 'corriger les défauts', 'réduire les tests', 'compléter le compte rendu',
-  'respecter le périmètre', 'corriger le format', 'reprendre les items', 'écarter l’item', 'relancer l’étape', 'refaire le commit', 'livrer sans eux',
+  'respecter le périmètre', 'corriger le format', 'reprendre les items', 'écarter l’item', 'relancer l’étape', 'refaire le commit', 'livrer sans eux', KEEP_COMMITS_KEY,
   'confier au model', 'corriger la fermeture']);
 
 /** Same option on the same pause at most this many times (a 3rd identical resume is refused). */
@@ -88,8 +88,9 @@ export function routePause({ limit, d, menu, pipeline = null, lane = 0, history 
     ? (aside || []).map(a => `${project} — demande séparée ciblée sur l’item ${a.group}${a.text ? ` « ${itemText(a.text)} »` : ''} : ${one(a.why || a.limit, 220)}${a.patch ? ` (correctif gardé : ${a.patch})` : ''}`)
     : [];
   let recommend = menu?.recommend && options.some(o => o.key === menu.recommend.key) ? menu.recommend : null;
-  if (!recommend && options.some(o => o.key === 'livrer sans eux')) {
-    recommend = { key: 'livrer sans eux', why: `${blocked.map(b => `« ${b.key} »`).join(', ')} a déjà été choisi ${blocked[0]?.times || MAX_SAME_ANSWER} fois pour les mêmes items bloqués pour la même raison : recommencer à l’identique échouerait encore ; le travail livré est gardé et chaque item bloqué devient une demande séparée ciblée.` };
+  const stop = options.find(o => KEEPING_KEYS.includes(o.key));
+  if (!recommend && stop) {
+    recommend = { key: stop.key, why: `${blocked.map(b => `« ${b.key} »`).join(', ')} a déjà été choisi ${blocked[0]?.times || MAX_SAME_ANSWER} fois pour les mêmes items bloqués pour la même raison : recommencer à l’identique échouerait encore ; le travail déjà commité est gardé et chaque item bloqué devient une demande séparée ciblée.` };
   }
   // Never the menu's justification here: it argues for an option the chef was not offered.
   if (!recommend) recommend = { key: options[0].key, why: blocked.length ? `« ${blocked.map(b => b.key).join('», «')} » a déjà été choisi ${blocked[0].times} fois sur cette même pause : une autre option est nécessaire.` : (options[0].does || 'c’est l’option qui agit sur la cause établie.') };
