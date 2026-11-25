@@ -19,7 +19,7 @@
 //      `vX.Y.Z` (annotated, never moved: a tag on another commit is reported);
 //      then the NEWEST release is jumped by prod-jump.mjs
 //      `--from <dev main checkout> --apply --restart-when-idle`, whose single
-//      condition (DEV_TESTS_RULE) is unchanged. A refusal is sent to the chef
+//      condition (RELEASE_TESTS_RULE since 0.211.0: one targeted run on the tag).  A refusal is sent to the chef
 //      (notify.mjs), never forced. Once per tag (logs/auto-release/<tag>.json).
 //
 // Never pushes anything (GitHub push stays the user's decision). Disabled by
@@ -131,7 +131,8 @@ export function defaultJump({ main, prod, tag, script = path.join(main, 'scripts
   const childEnv = { ...env };
   for (const k of ['ANTHROPIC_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'ORCH_REQUEST_ID']) delete childEnv[k];
   const r = spawnSync(process.execPath, [script, '--tag', tag, '--prod', prod, '--from', main, '--dev', main, '--apply', '--restart-when-idle'],
-    { cwd: main, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 600_000 });
+    // 0.211.0: the jump now runs the targeted release check on the tag (release-check.mjs, up to ~2 h).
+    { cwd: main, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 3 * 3600_000 });
   return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
 }
 

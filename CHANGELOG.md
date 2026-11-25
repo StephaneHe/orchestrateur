@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.211.0] - 2026-11-25
+
+User decision, 2026-11-25 (« oui » to the chef's proposal): the production condition of 0.167.0 (last development result of every test since production is green) blocked 0.207.1 although the shipped code passed its tests — the « last reds » were upkeep checks, reds wanted by the Red step of TDD, and HTTP / browser checks unstable under load.
+
+### Changed
+- (server) `prod-jump.mjs --restart-when-idle` (so `auto-release.mjs`) is now judged on ONE targeted non-regression run launched on the tag's exact content (`scripts/release-check.mjs`, `RELEASE_TESTS_RULE`): detached worktree of the dev at the tag under `.regress/release/`, `regression.mjs --targeted --since <production commit> --no-full --no-cap --no-express`. Only its own report (`.regress/report-release-<tag>.json`, tree and base checked) counts; a green one is reused, a red one is always rerun; a Red-step report never counts. The development history (`DEV_TESTS_RULE`) is printed as information only.
+- (server) `auto-release.mjs` waits up to 3 h for the jump (the release check runs inside it).
+
+### Added
+- (server) A failing HTTP or browser check is replayed once by `regression.mjs` (`scripts/flaky-tests.mjs`, `runCheck`): green the second time = OK marked `flaky` (« instable », recorded in `.regress/flaky.ndjson`, never blocking); red twice = KO with both errors.
+- (server) Recurring unstable checks (14 days): `node scripts/flaky-tests.mjs list`, also printed by `prod-jump.mjs` and written to its journal.
+- (server) `regression.mjs --no-cap` (no covering-suite cap) and `launchedBy` (turn project and step) in every report.
+
 ## [0.210.0] - 2026-11-25
 
 User decision, 2026-11-24 (« ok » to: « Signaler toute pause pour limite, au chef et à toi, en une ligne, avec l'heure de reprise »): a session limit stopped two musicians for 80 minutes and neither the chef nor the user was told, because no decision was expected.
@@ -9652,6 +9665,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.211.0]: ./
 [0.210.0]: ./
 [0.209.1]: ./
 [0.209.0]: ./

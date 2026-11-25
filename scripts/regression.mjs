@@ -160,7 +160,7 @@ if (flag('--targeted')) {
   const sel = express
     ? { full: false, kind: 'express', suites: express.suites, checks: express.checks, http: express.checks.length > 0, browser: express.checks.some(c => c.id.startsWith('navigateur:')),
       reasons: { http: [], browser: [] }, docsOnly: [], outOfScope: [], dropped: [], express: { baseCommit: express.baseCommit, stats: express.stats } }
-    : selectTargets(REPO, changed, { since, noFull });
+    : selectTargets(REPO, changed, { since, noFull, cap: !flag('--no-cap') });
   console.log(`\n=== Non-régression CIBLÉE${express ? ' — VOIE EXPRESS' : ''} — ${changed.length} fichier(s) modifié(s) depuis ${since}${noFull ? ' — jamais la complète (elle tourne a posteriori, pendant l’inactivité)' : ''}`);
   if (sel.full) console.log(`   → bascule sur la COMPLÈTE : ${sel.reason}`);
   else if (express) console.log(`   ${sel.suites.length} suite(s), ${sel.checks.length} parcours ; --no-express pour la ciblée habituelle`);
@@ -215,10 +215,17 @@ class NotApplicable extends Error {}
 const NA = (why) => { throw new NotApplicable(why); };
 // Express lane (0.185.0): only the HTTP and browser checks that cover the changed files.
 const onlyChecks = selection?.kind === 'express' ? new Set(selection.checks.map(c => c.id)) : null;
+// 0.211.0 (user decision 2026-11-25): a failing HTTP or browser check is replayed once;
+// green the second time = OK marked `flaky` (listed by flaky-tests.mjs, never blocking);
+// red twice = KO, both errors kept.
+const Flaky = await import('./flaky-tests.mjs').catch(() => null);
 async function check(stage, id, name, fn) {
   if (onlyChecks && stage !== 'suite' && !onlyChecks.has(`${stage}:${id}`)) return;
-  try { const d = await fn(); record(stage, id, name, 'OK', d || ''); }
-  catch (e) { record(stage, id, name, e instanceof NotApplicable ? 'NA' : 'KO', e?.message || String(e)); }
+  const isNA = (e) => e instanceof NotApplicable;
+  // Fail-open: a partial copy of these scripts without flaky-tests.mjs runs each check once.
+  const r = Flaky ? await Flaky.runCheck(stage, fn, { isNA, onRetry: (msg) => console.log(`  ~   [${stage}] ${name} — échec au 1ᵉʳ essai, rejoué une fois : ${msg.slice(0, 160)}`) })
+    : await Promise.resolve().then(fn).then((d) => ({ status: 'OK', detail: d || '' }), (e) => ({ status: isNA(e) ? 'NA' : 'KO', detail: e?.message || String(e) }));
+  record(stage, id, name, r.status, r.detail, r.flaky ? { flaky: r.flaky } : null);
 }
 function assert(c, msg) { if (!c) throw new Error(msg); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -2992,6 +2999,9 @@ function writeReport(tree, extra = {}) {
       ...(selection.kind === 'express' ? { kind: 'express', baseCommit: selection.express.baseCommit, checks: selection.checks.map(c => c.id) } : {}),
       ...(selection.kind === 'perimeter' ? { kind: 'perimeter', base: selection.base, baseCommit: selection.baseCommit, target: selection.target, perimeters: selection.perimeters || null } : {}) } } : {}),
     ...(selection?.kind === 'express' ? { express: selection.express } : {}),
+    // 0.211.0: who launched it (a Red step of TDD never makes a production verdict, release-check.mjs).
+    launchedBy: { project: process.env.ORCH_TURN_PROJECT || null, step: process.env.ORCH_TURN_STEP || null },
+    ...(results.some(r => r.flaky) ? { flaky: results.filter(r => r.flaky).map(r => r.id) } : {}),
     ...extra, counts: c, results };
   fs.writeFileSync(out, JSON.stringify(report, null, 2));
   return { report, out, c, mode: reportMode };
@@ -3111,6 +3121,11 @@ async function main() {
   const tree = staleWatch?.start || (source.worktree ? worktreeTree(REPO)
     : source.ref ? (gitSync(['-C', REPO, 'rev-parse', `${source.ref}^{tree}`], { encoding: 'utf8' }).stdout || '').trim() || null : null);
   const { report, out, c, mode } = writeReport(tree);
+  const unstable = results.filter(r => r.flaky);
+  if (unstable.length) {
+    Flaky?.recordFlaky(REGRESS_DIR, unstable, { label });
+    console.log(`\n   ${unstable.length} parcours instable(s) (vert au 2ᵉ essai, ne bloque pas) : ${unstable.map(r => r.id).join(', ')}`);
+  }
   live?.finish({ status: c.KO ? 'ko' : 'ok', counts: c, reportAt: report.at, durationS: Math.round((Date.now() - t0) / 1000) });
   console.log(`\n=== ${mode === 'full' ? 'COMPLÈTE' : mode === 'targeted' ? (selection?.kind === 'express' ? 'CIBLÉE (VOIE EXPRESS)' : 'CIBLÉE') : mode === 'perimeter' ? 'PAR PÉRIMÈTRE' : 'PARTIELLE'} : ${c.OK} OK · ${c.KO} KO · ${c.NA} NA — ${Math.round((Date.now() - t0) / 1000)} s — rapport : ${out}`);
   const gate = checkReport(report, { knownKo: readKnownKo(REPO) });

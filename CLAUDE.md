@@ -322,6 +322,21 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   maintenant ; couloir orphelin : `lanes.mjs recover <p> <k>`), `restart-orchestrateur.mjs`, version servie vérifiée,
   chef prévenu ; journal `logs/prod-jump/<tag>-<horodatage>.log` de la dev.
   `--apply` seul : inchangé (0.156.1). Recette : `_test_prod_jump_release.mjs`.
+- **Condition de mise en prod depuis 0.211.0** (décision « oui » du 2026-11-25 :
+  l'historique bloquait la prod sur des contrôles de tenue, les rouges voulus du
+  TDD et des parcours instables sous charge) : `DEV_TESTS_RULE` ne décide plus.
+  `--restart-when-idle` (donc auto-release) juge sur **UNE ciblée lancée sur le
+  contenu exact du tag** (`scripts/release-check.mjs`, `RELEASE_TESTS_RULE`) :
+  worktree détaché de la dev au tag sous `.regress/release/`, `regression.mjs
+  --targeted --since <commit de la prod> --no-full --no-cap --no-express` (socle +
+  tests des fichiers changés depuis la prod, jamais la complète, rien d'écarté),
+  rapport `.regress/report-release-<tag>.json` seul compté (arbre et base
+  vérifiés ; vert réutilisé, rouge toujours relancé ; un rapport d'étape Rouge
+  jamais). **Parcours HTTP / navigateur rejoué une fois** (`scripts/flaky-tests.mjs`,
+  `runCheck`, utilisé par `check` de `regression.mjs`) : vert au 2ᵉ essai =
+  `flaky` (« instable », `.regress/flaky.ndjson`, ne bloque pas) ; rouge deux fois
+  = KO. Instables récurrents : `node scripts/flaky-tests.mjs list`, affichés par
+  prod-jump. Recettes : `_test_release_check.mjs`, `_test_prod_jump_release.mjs`.
 - **Chaque release part en prod d'elle-même** (0.182.0, règle « De manière
   générale, il faut passer en prod dès qu'une release est dispo, pas besoin de
   mon accord ») : `scripts/auto-release.mjs`. Le hook `pre-commit`

@@ -54,6 +54,14 @@ w(D, 'scripts/restart-orchestrateur.mjs', `import fs from 'node:fs'; import path
 fs.writeFileSync(path.join(process.env.FAKE_OUT, 'restarted'), process.cwd()); console.log('[restart] up');\n`);
 // The suite the reports name must exist in the tag's tree: since 0.180.5 a test absent from it is not counted.
 w(D, 'scripts/_test_a.mjs', '// fixture suite\n');
+// 0.211.0: the jump's condition is ONE targeted run on the tag's content (release-check.mjs runs
+// THIS script in a worktree of the dev at the tag); results come from FAKE_RELEASE_RESULTS.
+w(D, 'scripts/regression.mjs', `import fs from 'node:fs'; import { spawnSync } from 'node:child_process';
+const a = process.argv.slice(2), o = (n) => a[a.indexOf(n) + 1];
+const tree = spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+const results = JSON.parse(process.env.FAKE_RELEASE_RESULTS || '[]');
+fs.writeFileSync(o('--out'), JSON.stringify({ at: new Date().toISOString(), tree, mode: 'targeted', selection: { since: o('--since') }, results }));
+process.exit(results.some(r => r.status === 'KO') ? 1 : 0);\n`);
 g(D, ['init', '-q', '-b', 'dev']); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'v1.0.0']); g(D, ['tag', '-a', 'v1.0.0', '-m', 'v1']);
 const V100 = sha(D, 'HEAD');
 spawnSync('git', ['clone', '-q', '-b', 'dev', D, P], { windowsHide: true });
@@ -114,13 +122,15 @@ try {
   section('3. Mise en prod : tags posés, prod-jump --from la dev, refus signalé au chef, jamais forcé');
   ok(defaultFrom(L) === path.resolve(D), 'prod-jump : --from par défaut = copie principale de la dev (le tag n’est pas sur GitHub)');
   ok(devCopies(D).map(p => path.resolve(p)).includes(path.resolve(L)), 'prod-jump lit aussi les rapports des couloirs');
-  report(L, 'report-red.json', V120, [res('_test_a.mjs', 'KO')]);
+  // The history (a lane report) is green: it no longer decides (0.211.0); the run on the tag is red.
+  report(L, 'report-green.json', V120, [res('_test_a.mjs', 'OK')]);
+  jumpEnv.FAKE_RELEASE_RESULTS = JSON.stringify([res('_test_a.mjs', 'KO')]);
   let r = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {} });
-  ok(r.status === 'refused' && r.tag === 'v1.2.0' && sha(P, 'HEAD') === V100, 'dernier test rouge (rapport d’un couloir) ⇒ refus, prod intacte', JSON.stringify({ status: r.status, out: r.out }));
+  ok(r.status === 'refused' && r.tag === 'v1.2.0' && sha(P, 'HEAD') === V100, 'ciblée sur le tag rouge (historique vert) ⇒ refus, prod intacte', JSON.stringify({ status: r.status, out: r.out }));
   ok(notes.length === 1 && /REFUSÉE/.test(notes[0]) && /_test_a\.mjs/.test(notes[0]) && /rien n'a été forcé/.test(notes[0]), 'refus envoyé au chef avec sa cause', notes[0]);
   ok(sha(D, 'v1.1.0^{commit}') === V110 && sha(D, 'v1.2.0^{commit}') === V120, 'les tags des releases depuis la prod sont posés même si la mise en prod est refusée');
   ok(rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {} }).status === 'done-before' && notes.length === 1, 'une seule tentative par tag (pas de boucle de refus)');
-  report(L, 'report-red.json', V120, [res('_test_a.mjs', 'OK')]);
+  jumpEnv.FAKE_RELEASE_RESULTS = JSON.stringify([res('_test_a.mjs', 'OK')]);
   r = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {}, retry: true });
   ok(r.status === 'jumped' && sha(P, 'HEAD') === V120 && sha(P, 'prod-before-v1.2.0^{commit}') === V100, 'tests verts ⇒ prod avancée sur la release la plus récente, point de retour posé', `${r.status}\n${r.out}`);
   ok(fs.existsSync(path.join(OUT, 'restarted')), 'redémarrage par l’attente de prod-jump quand la flotte est au repos');

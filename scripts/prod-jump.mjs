@@ -47,6 +47,13 @@
 // the chef. Journal: <dev>/logs/prod-jump/<tag>-<stamp>.log. Plain --apply is
 // unchanged (0.156.1 requirement).
 //
+// Since 0.211.0 (user decision 2026-11-25, « oui »: the history rule blocked
+// production on 0.207.1 on upkeep checks, wanted TDD reds and checks unstable
+// under load), the condition of `--restart-when-idle` is RELEASE_TESTS_RULE
+// (release-check.mjs): ONE targeted run launched on the tag's exact content,
+// HTTP / browser checks replayed once (flaky-tests.mjs). devTestsVerdict stays,
+// printed as information on a plain --apply or a plan.
+//
 // Step 2 of docs/DEV-PROD.md, made mechanical. Without --apply nothing is
 // written (plan only). Since 0.182.0 (user, 2026-11-15, « De manière
 // générale, il faut passer en prod dès qu'une release est dispo, pas besoin
@@ -71,6 +78,8 @@ import { fileURLToPath } from 'node:url';
 import { readKnownKo, checkUnitReport, findUnitReport } from './delivery-gate.mjs';
 import { readSettings as readIdleSettings, readState as readIdleState } from './idle-regression.mjs';
 import { gitSync } from './git-run.mjs';
+import { RELEASE_TESTS_RULE, ensureReleaseCheck } from './release-check.mjs';
+import { recurringUnstable, unstableLines } from './flaky-tests.mjs';
 
 const DEV = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -385,8 +394,9 @@ Depuis 0.182.0, chaque release de la dev part en prod d'elle-même (auto-release
 
 Passage en prod complet, UNE commande (le chef n'écrit plus de script) :
   node I:\\Dev\\orchestrateur-dev\\scripts\\prod-jump.mjs --tag vX.Y.Z --prod I:\\orchestrateur --apply --restart-when-idle
-  1. condition unique : le dernier résultat de développement de chaque test, depuis la prod actuelle, est vert
-     (un seul rouge, ou aucun test enregistré ⇒ refus, le test rouge est cité) ;
+  1. condition unique (0.211.0) : UNE non-régression ciblée lancée sur le contenu exact du tag (copie de la dev au tag),
+     socle + tests des fichiers changés depuis la prod ; un parcours HTTP / navigateur rouge est rejoué une fois
+     (vert au 2ᵉ essai = instable, listé, ne bloque pas) ; un rouge ⇒ refus, le test est cité ; l'historique ne compte plus ;
   2. la non-régression complète est affichée pour information, jamais attendue ni exigée ; aucun test n'est lancé sur la prod ;
   3. tag prod-before-vX.Y.Z, fetch du tag, merge --ff-only ;
   4. processus détaché (survit à l'arrêt du serveur) : redémarrage par restart-orchestrateur.mjs quand aucun musicien
@@ -405,14 +415,25 @@ async function main() {
   const p = preflight({ dev, prod: path.resolve(prod), tag, from, unit: argv.includes('--unit') });
   for (const a of p.report?.accepted || []) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
   let verdict = null;
+  const unstable = recurringUnstable(path.join(dev, '.regress'));
   if (p.commit && fs.existsSync(path.join(path.resolve(prod), '.git'))) {
     const prodHead = git(path.resolve(prod), ['rev-parse', 'HEAD']).out;
-    verdict = devTestsVerdict({ dev, prodHead, commit: p.commit, extraDirs: devCopies(dev) });
-    for (const a of verdict.accepted) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
-    console.log(`[prod-jump] derniers tests de développement : ${verdict.ok ? 'VERTS' : 'NON VERTS'} — ${verdict.why}`);
-    if (release) console.log(`[prod-jump] définition : ${DEV_TESTS_RULE}`);
-    if (release && !verdict.ok) p.problems.push(`condition des derniers tests de développement non remplie : ${verdict.why}`);
-  } else if (release) p.problems.push('derniers tests de développement non vérifiables (tag ou dépôt de prod introuvable)');
+    if (release) {
+      // 0.211.0 (user decision 2026-11-25): ONE targeted run on the tag's exact content, never the history.
+      console.log(`[prod-jump] définition : ${RELEASE_TESTS_RULE}`);
+      if (!p.problems.length) {
+        verdict = ensureReleaseCheck({ dev, tag, tree: p.tree, prodHead, knownKo: readKnownKo(dev), log: (l) => console.log(`[prod-jump] ${l}`) });
+        for (const a of verdict.accepted) console.log(`KO accepté (docs/known-ko.json) : ${a.id} — ${a.reason}`);
+        console.log(`[prod-jump] non-régression de mise en prod (${verdict.ran ? 'lancée' : 'déjà verte, réutilisée'}, ${path.basename(verdict.reportFile)}) : ${verdict.ok ? 'VERTE' : 'ROUGE'} — ${verdict.why}`);
+        for (const f of verdict.flaky) console.log(`[prod-jump] instable (vert au 2ᵉ essai, ne bloque pas) : ${f.id} — 1ᵉʳ échec : ${f.firstError.slice(0, 160)}`);
+        if (!verdict.ok) p.problems.push(`non-régression de mise en prod non verte : ${verdict.why}`);
+      }
+    } else {
+      verdict = devTestsVerdict({ dev, prodHead, commit: p.commit, extraDirs: devCopies(dev) });
+      console.log(`[prod-jump] derniers tests de développement (information) : ${verdict.ok ? 'VERTS' : 'NON VERTS'} — ${verdict.why}`);
+    }
+  } else if (release) p.problems.push('non-régression de mise en prod impossible (tag ou dépôt de prod introuvable)');
+  console.log(`[prod-jump] parcours instables récurrents (14 jours, information) :\n${unstableLines(unstable).join('\n')}`);
   if (p.problems.length) {
     console.error(`[prod-jump] MISE EN PROD REFUSÉE (${tag}) :`);
     for (const x of p.problems) console.error(`  - ${x}`);
@@ -438,8 +459,10 @@ async function main() {
   const expect = tagVersion({ dev, tag });
   fs.appendFileSync(log, [
     `[${new Date().toISOString()}] passage en prod ${tag} (version ${expect || '?'}) demandé par prod-jump --restart-when-idle`,
-    `[${new Date().toISOString()}] condition : ${DEV_TESTS_RULE}`,
-    `[${new Date().toISOString()}] derniers tests de développement : VERTS — ${verdict.why}`,
+    `[${new Date().toISOString()}] condition : ${RELEASE_TESTS_RULE}`,
+    `[${new Date().toISOString()}] non-régression de mise en prod : VERTE — ${verdict.why} (${verdict.reportFile})`,
+    ...verdict.flaky.map(f => `[${new Date().toISOString()}] instable (vert au 2ᵉ essai) : ${f.id}`),
+    `[${new Date().toISOString()}] parcours instables récurrents : ${unstable.length ? unstable.slice(0, 10).map(x => `${x.key.slice(0, 80)} (${x.total})`).join(' ; ') : 'aucun'}`,
     `[${new Date().toISOString()}] non-régression a posteriori (information, jamais une condition) : ${posterioriState(path.resolve(prod))}`,
     `[${new Date().toISOString()}] tag prod-before-${tag} posé, fetch et merge --ff-only faits ; retour : ${rollbackCommand({ prod: path.resolve(prod), tag })}`,
   ].join('\n') + '\n');

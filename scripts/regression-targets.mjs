@@ -208,7 +208,7 @@ export function versionOnlyPackageChange(repo, since = 'HEAD') {
  *   | { full: true, reason }
  * With `noFull` (0.142.0): never `full`; `deferred: [{file, reason}]` instead.
  */
-export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles(repo), noFull = false } = {}) {
+export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles(repo), noFull = false, cap = true } = {}) {
   const graph = referenceGraph(repo, files);
   const suites = files.filter(f => /^scripts\/_test_[^/]+\.mjs$/.test(f));
   const coverage = new Map(suites.map(s => [s, coverageOf(graph, s)]));
@@ -247,7 +247,8 @@ export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles
     if (!covered) { const r = fullOr(f, `${f} n'est couvert par aucune suite ni aucun étage : non-régression complète`); if (r) return r; }
   }
   const weight = (k) => { const n = graph.get(suites.find(x => x.endsWith(`/${k}`))); return n ? new Set([...n.mentions, ...n.imports]).size : 0; };
-  const dropped = noFull ? capSuites(picked, rank, weight) : [];
+  // 0.211.0: `cap: false` (--no-cap, the production jump's run): never the full run, nothing dropped either.
+  const dropped = noFull && cap ? capSuites(picked, rank, weight) : [];
   return {
     full: false,
     dropped,

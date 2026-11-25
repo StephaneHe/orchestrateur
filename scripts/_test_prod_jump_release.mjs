@@ -46,8 +46,16 @@ fs.appendFileSync(path.join(out, 'status-cwd'), process.cwd() + '\\n');
 process.stdout.write(JSON.stringify({ fleet: seq[Math.min(i, seq.length - 1)] }));\n`);
 w('scripts/restart-orchestrateur.mjs', `import fs from 'node:fs'; import path from 'node:path';
 fs.writeFileSync(path.join(process.env.FAKE_OUT, 'restarted'), process.cwd()); console.log('[restart] server is up');\n`);
-w('scripts/regression.mjs', `import fs from 'node:fs'; import path from 'node:path';
+// 0.211.0: the release check runs THIS script in a worktree of the dev at the tag; it
+// writes the report the jump judges (results from FAKE_RELEASE_RESULTS).
+w('scripts/regression.mjs', `import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
 fs.writeFileSync(path.join(process.env.FAKE_OUT, 'REGRESSION-RAN'), process.cwd());
+const a = process.argv.slice(2), o = (n) => a[a.indexOf(n) + 1];
+const tree = spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+const results = JSON.parse(process.env.FAKE_RELEASE_RESULTS || '[]');
+fs.appendFileSync(path.join(process.env.FAKE_OUT, 'release-args'), a.join(' ') + '\\n');
+fs.writeFileSync(o('--out'), JSON.stringify({ at: new Date().toISOString(), tree, mode: 'targeted', selection: { since: o('--since') }, results }));
+process.exit(results.some(r => r.status === 'KO') ? 1 : 0);
 // Checks known at the tag (0.180.5: a test absent from the tag is not counted):
 // check(S, 'parcours-y', 'Parcours Y');
 // check(S, 'model-routing', 'Models par tâche : 20 pipelines (boucles, retours, renvois, une case par étape)');
@@ -192,7 +200,7 @@ try {
     superseded: () => (k3++ >= 2 ? 'la prod n’est plus sur v1' : null), sleep: async () => {}, now: () => 0 });
   ok(r5.code === 5 && r5.checks === 3 && lines3.some(l => /attente arrêtée/.test(l)), 'tag remplacé pendant l’attente : arrêt aussitôt (plus deux attentes en parallèle)', JSON.stringify(r5));
 
-  console.log('\n── 3. Commande complète : refus sur un rouge, rien touché');
+  console.log('\n── 3. Commande complète (0.211.0) : la ciblée sur le tag est rouge ⇒ refus, rien touché');
   const seqFile = path.join(R, 'seq.json');
   const busy = [{ name: 'chef', state: 'live' }, { name: 'm', state: 'live' }], idle = [{ name: 'chef', state: 'think' }, { name: 'm', state: 'idle' }];
   fs.writeFileSync(seqFile, JSON.stringify([busy, idle, busy, idle, idle, idle]));
@@ -206,19 +214,29 @@ try {
     let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
     c.on('close', code => resolve({ code, out }));
   });
-  report('report-c.json', TAG, '2026-11-03T09:40:00Z', [res('_test_b.mjs', 'KO')]);
+  env.FAKE_RELEASE_RESULTS = JSON.stringify([res('_test_a.mjs', 'OK'), { stage: 'http', id: 'http:parcours-y', name: 'Parcours Y', status: 'KO', detail: 'rouge aux deux essais' }]);
   let r = await cli('red.log');
-  ok(r.code === 1 && /REFUSÉE/.test(r.out) && /_test_b\.mjs/.test(r.out), 'un dernier résultat rouge ⇒ refus, test cité', r.out);
+  ok(r.code === 1 && /REFUSÉE/.test(r.out) && /http:parcours-y/.test(r.out) && /non-régression de mise en prod non verte/.test(r.out), 'la ciblée sur le tag est rouge ⇒ refus, test cité', r.out);
   ok(sha(P, 'HEAD') === PROD_HEAD && g(P, ['rev-parse', '-q', '--verify', 'prod-before-v2.0.0']).status !== 0 && !fs.existsSync(path.join(OUT, 'restarted')), 'refus : prod intacte, aucun tag, aucun redémarrage');
+  const ranIn = fs.readFileSync(path.join(OUT, 'REGRESSION-RAN'), 'utf8');
+  ok(path.resolve(ranIn).startsWith(path.resolve(D, '.regress', 'release')) && !path.resolve(ranIn).startsWith(path.resolve(P)), 'la ciblée tourne dans une copie de la dev au tag, jamais dans la prod', ranIn);
+  ok(!fs.existsSync(ranIn) && !g(D, ['worktree', 'list']).stdout.includes('release'), 'copie du tag retirée après la ciblée');
+  const args1 = fs.readFileSync(path.join(OUT, 'release-args'), 'utf8');
+  ok(new RegExp(`--targeted --since ${PROD_HEAD} --no-express --no-full --no-cap`).test(args1), 'ciblée depuis le commit de la prod, jamais la complète, rien d’écarté par le plafond', args1);
 
-  console.log('\n── 4. Commande complète : tout vert (complète rouge ou absente) ⇒ bond, attente, redémarrage');
-  fs.rmSync(path.join(RG, 'report-c.json'));
+  console.log('\n── 4. Commande complète : ciblée verte sur le tag (historique rouge, complète rouge) ⇒ bond, attente, redémarrage');
+  // The history still holds a red (_test_b.mjs, and a TDD Red-step report): it no longer counts (0.211.0).
+  report('report-c.json', TAG, '2026-11-03T09:40:00Z', [res('_test_b.mjs', 'KO')]);
+  env.FAKE_RELEASE_RESULTS = JSON.stringify([res('_test_a.mjs', 'OK'), res('_test_b.mjs', 'OK'), { stage: 'navigateur', id: 'navigateur:todo-item-notes', name: 'Notes', status: 'OK', flaky: { firstError: 'timeout 5000ms' } }]);
   r = await cli('ok.log');
   const log = fs.existsSync(path.join(R, 'ok.log')) ? fs.readFileSync(path.join(R, 'ok.log'), 'utf8') : '';
   ok(r.code === 0, 'passage accepté alors que la complète a posteriori est rouge', `${r.out.slice(-1500)}\nJOURNAL : ${log.slice(-1500)}`);
   ok(sha(P, 'prod-before-v2.0.0^{commit}') === PROD_HEAD && sha(P, 'HEAD') === TAG, 'point de retour prod-before-v2.0.0 sur l’ancienne prod, puis avance rapide sur le tag');
   ok(fs.existsSync(path.join(OUT, 'restarted')) && Number(fs.readFileSync(path.join(OUT, 'count'), 'utf8')) === 6, 'redémarrage seulement après 3 contrôles au repos d’affilée (6ᵉ contrôle), le chef occupé n’empêche rien', log);
-  ok(!fs.existsSync(path.join(OUT, 'REGRESSION-RAN')) && !/regression\.mjs/.test(r.out), 'aucune non-régression lancée sur la cible');
+  ok(/historique|non-régression de mise en prod \(lancée/.test(r.out) && /VERTE/.test(r.out), 'historique rouge ignoré : seule la ciblée sur le tag décide', r.out.slice(-1500));
+  ok(/instable \(vert au 2ᵉ essai, ne bloque pas\) : navigateur:todo-item-notes/.test(r.out) && /instable \(vert au 2ᵉ essai\) : navigateur:todo-item-notes/.test(log), 'parcours vert au 2ᵉ essai : instable, affiché et journalisé, ne bloque pas');
+  ok(fs.readFileSync(path.join(RG, 'flaky.ndjson'), 'utf8').includes('navigateur:todo-item-notes'), 'liste des instables tenue à jour (.regress/flaky.ndjson de la dev)');
+  ok(!path.resolve(fs.readFileSync(path.join(OUT, 'REGRESSION-RAN'), 'utf8')).startsWith(path.resolve(P)), 'aucune non-régression lancée dans la prod');
   ok(/condition : Condition unique/.test(log) && /occupé — m \(LIVE\)/.test(log) && /3\/3 d’affilée/.test(log) && /redémarrage fait/.test(log) && /version servie après le redémarrage : 2\.0\.0/.test(log) && /TERMINÉ/.test(log),
     'journal lisible : condition, chaque contrôle, redémarrage, version servie', log);
   ok(fs.readFileSync(path.join(OUT, 'status-cwd'), 'utf8').split('\n')[0].trim() === P, 'fleet-status et le redémarrage sont ceux de la prod visée');
