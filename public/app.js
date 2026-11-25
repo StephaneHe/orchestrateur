@@ -1314,8 +1314,10 @@ const App = {
         // 0.188.0 — a server → chef message: a folded supervision line, with
         // the chef's reply inside when the server folded it there.
         if (m.machine && e.role === "user") {
-          flush(e.ts);
-          const awaitsReply = !m.machine.reply && window.TurnCore?.opensChefTurn?.(m.machine.kind) !== false;
+          // An information line (usage limit) opens no turn: as live, held results stay held.
+          const opensTurn = window.TurnCore?.opensChefTurn?.(m.machine.kind) !== false;
+          if (opensTurn) flush(e.ts);
+          const awaitsReply = opensTurn && !m.machine.reply;
           if (awaitsReply) { inTurn = true; currentTaking = sinceChefTurn; sinceChefTurn = []; }
           built.push(this._supervisionEntry(m.machine, e.text, e.ts, e.projects));
           continue;

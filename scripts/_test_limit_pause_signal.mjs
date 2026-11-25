@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
@@ -430,4 +431,34 @@ test('after a server restart, a limit already said is not said again and its res
     await sb.stop();
     fs.rmSync(sb.root, { recursive: true, force: true });
   }
+});
+
+test('a reloaded thread keeps the reports held during a user turn below the chef reply, limit line or not', () => {
+  // The real _buildChat of public/app.js with the real turn-core.js, without a DOM.
+  const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').split(String.fromCharCode(13)).join('');
+  const app = read('public/app.js');
+  const NL = String.fromCharCode(10);
+  const method = (start) => {
+    const i = app.indexOf(`${NL}  ${start}`);
+    assert.ok(i >= 0, `${start} not found in public/app.js`);
+    const end = `${NL}  },${NL}`;
+    return app.slice(i, app.indexOf(end, i) + end.length);
+  };
+  const ctx = vm.createContext({ console });
+  vm.runInContext(read('public/turn-core.js'), ctx);
+  vm.runInContext(`globalThis.window = globalThis;
+    const CALLBACK_RELAY_RE = /(?!)/;
+    const chatKey = (t) => String(t || '');
+    globalThis.client = {
+      _makeResultItem: (m, text, source) => ({ source, outcome: 'done', text, ts: m.ts }),${method('_buildChat(msgs) {')}${method('_supervisionEntry(machine')}
+    };`, ctx);
+  const text = 'p-20261124T130404-aaaaaa : alpha en pause pour limite';
+  const machine = ctx.TurnCore.machinePrompt({ type: 'user_prompt', source: ctx.TurnCore.LIMIT_PAUSE_SOURCE, text });
+  const built = ctx.client._buildChat([
+    { role: 'user', text: 'Où en est-on ?', ts: 1 },
+    { role: 'user', source: 'beta', text: 'beta : tour terminé', ts: 2 },
+    { role: 'user', text, machine, ts: 3 },
+    { role: 'conductor', text: 'Beta a terminé.', ts: 4 },
+  ]);
+  assert.deepEqual(Array.from(built, e => e.role), ['user', 'supervision', 'conductor', 'results']);
 });
