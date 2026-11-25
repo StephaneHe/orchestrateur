@@ -368,3 +368,66 @@ test('on a test instance, a limit pause is one supervision line of the chef thre
     fs.rmSync(sb.root, { recursive: true, force: true });
   }
 });
+
+test('after a server restart, a limit already said is not said again and its resume is said once', async () => {
+  // The real server.js on a private instance, stopped and started again.
+  const { startSandbox, waitUp } = await import('./_regression_sandbox.mjs');
+  const sb = await startSandbox({ worktree: true }, 'limit-restart');
+  const logs = path.join(sb.root, 'logs');
+  const chefLines = () => {
+    try { return fs.readFileSync(path.join(logs, 'chef.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }); } catch { return []; }
+  };
+  const run = 'p-20261124T130404-bbbbbb';
+  const other = 'p-20261124T140000-cccccc';
+  const signals = () => chefLines().filter(e => e.type === 'user_prompt' && e.source === 'limit-pause').map(e => String(e.text));
+  const pausesSaid = () => signals().filter(t => t.startsWith('⏸ alpha'));
+  const resumesSaid = () => signals().filter(t => t.startsWith('▶ alpha'));
+  const append = (...lines) => fs.appendFileSync(path.join(logs, 'alpha.jsonl'), '\n' + lines.map(l => JSON.stringify({ ...l, timestamp: new Date().toISOString() })).join('\n') + '\n');
+  const until = new Date(Date.now() + 3 * 3600_000).toISOString();
+  const hold = (id) => ({ type: 'system', subtype: 'pipeline_infra_hold', pipeline: { run: id, step: 'vert' }, infra: { cause: 'limit', step: 'vert', until } });
+  const waitFor = async (fn) => { const end = Date.now() + 60_000; while (!fn() && Date.now() < end) await sleep(200); return fn(); };
+
+  let server = null;
+  const start = async () => {
+    server = spawn(process.execPath, ['server.js'], { cwd: sb.root, env: sb.env, stdio: 'ignore', windowsHide: true });
+    assert.ok(await waitUp(sb.port), 'precondition: the restarted server answers');
+  };
+  const stop = async () => {
+    const gone = new Promise(r => server.once('exit', r));
+    server.kill();
+    await gone;
+    server = null;
+  };
+
+  try {
+    append(hold(run));
+    assert.ok(await waitFor(() => pausesSaid().length === 1), 'precondition: the pause is said before any restart');
+    await sleep(1500); // the pump position is published within a second
+    await sb.stop();
+
+    // Written while the server is down: the same limit stops another run.
+    append(hold(other));
+    await start();
+    // Time for the replay to produce a second line, if it were going to.
+    await sleep(3000);
+    assert.equal(pausesSaid().length, 1, `the limit already said is not said again: ${JSON.stringify(signals())}`);
+    assert.equal(resumesSaid().length, 0, JSON.stringify(signals()));
+
+    // Written while the server is down: the work resumed.
+    await stop();
+    append({ type: 'system', subtype: 'pipeline_step_done', status: 'ok', pipeline: { run, step: 'vert' } });
+    await start();
+    assert.ok(await waitFor(() => resumesSaid().length === 1), `the resume written during the stop is said: ${JSON.stringify(signals())}`);
+    await sleep(1500);
+
+    await stop();
+    await start();
+    await sleep(3000);
+    assert.equal(resumesSaid().length, 1, `the resume is said only once: ${JSON.stringify(signals())}`);
+    assert.equal(pausesSaid().length, 1, `and the pause stays said once: ${JSON.stringify(signals())}`);
+  } finally {
+    if (server) await stop();
+    await sb.stop();
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+});
