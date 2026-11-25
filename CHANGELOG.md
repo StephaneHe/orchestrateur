@@ -11,6 +11,29 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.208.1] - 2026-11-25
+
+User request (2026-11-24): two serious defects of the pipeline engine, seen on run p-20261124T133856-86833f.
+
+### Fixed
+- (server) A new script suite (`scripts/_test_*.mjs`, with no `test(` declaration and no perimeter) is now always picked by the targeted selection; fixtures, data and `_regression*.mjs` are still not suites.
+- (server) A Red or Red-green check whose tests were not executed (suite skipped, item test left out of the selection or reported as not played) is a tooling error: never a passing test, a failing one nor `DEJA_COUVERT`. No new try, no 4a/4b fallback: the run pauses with `system/pipeline_tooling_error`.
+- (server) After such an error in Red-green, the production code written by the step stays in the working copy, and the resumed step is still judged against the state before that code.
+- (server) `scripts/regression-files.mjs` with `ORCH_REQUIRE_EXECUTION=1` (set by the engine on targeted proof runs only) reports « erreur d'outillage » and exits non-zero when nothing is run, on `--dry-run`, or when a requested suite is neither OK nor KO in the report.
+- (server) « livrer sans eux » on an `items_blocked` pause no longer folds any commit: the provisional commits stay in git, undelivered, and are listed in the closing message. A later `close-run.mjs` does not fold them either.
+- (server) The `items_blocked` pause no longer says that the other items are delivered when none is. With provisional commits, the cause and the menu name them and offer « arrêter en conservant les commits provisoires ».
+- (server) When a pause goes to the chef and the menu's recommendation is not one of the chef's options, the justification now describes the option actually recommended.
+
+### Added
+- (server) Pause cause `tooling`, with « réparé » (the test tooling was repaired) and « changer d'approche » (put the test where the targeted command runs it). The chef may only choose the latter.
+
+### Changed
+- (server) Every other close that folds provisional commits (« abandonner », « simplifier », failure, `close-run.mjs`) now says HEAD before, HEAD after and the commits removed from the branch.
+
+### Known limits
+- Another project's targeted launcher that exits green without running anything is only detected through the list of targeted files or a skipped suite.
+- The delivery written by the program tests the release tree before it refreshes `docs/TESTS.md`: a new requirement line can make this repository's catalog test fail. Not fixed in this release.
+
 ## [0.208.0] - 2026-11-25
 
 User requests (2026-11-24): « aucune écriture de journal du serveur ne doit plus bloquer la boucle d'événements », then « j'autorise une rotation des journaux du serveur seulement ».
@@ -9575,6 +9598,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.208.1]: ./
 [0.208.0]: ./
 [0.207.1]: ./
 [0.207.0]: ./
