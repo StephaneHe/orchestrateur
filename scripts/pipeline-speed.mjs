@@ -174,12 +174,16 @@ export function changedSince(cwd, from) {
   return [...new Set([...tracked, ...untracked].map(posix).filter(f => f && !LOCAL_ONLY(f)))].sort();
 }
 
-/** The project's runnable test files: under its test globs AND declaring at least one test case. */
+// Script suites by convention (what regression-files.mjs runs): they declare no test case,
+// yet each file is a suite. Fixtures, data and « _regression* » helpers are not.
+const SCRIPT_SUITE_RE = /^scripts\/_test_[^/]+\.mjs$/;
+
+/** The project's runnable test files: under its test globs AND a script suite or declaring at least one test case. */
 export function runnableTests(cwd, isTest) {
   const files = git(cwd, ['ls-files', '-c', '-o', '--exclude-standard']).out.split('\n').map(posix).filter(f => f && !LOCAL_ONLY(f) && isTest(f));
   return [...new Set(files)].filter((f) => {
     let s = ''; try { s = fs.readFileSync(path.join(cwd, f), 'utf8'); } catch { return false; }
-    return countTestCases(s, f) > 0;
+    return SCRIPT_SUITE_RE.test(f) || countTestCases(s, f) > 0;
   }).sort();
 }
 
