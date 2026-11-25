@@ -17,7 +17,9 @@
 //   3. (item 2) a slow or refused rename never lets an older version end up last, and close
 //      publishes the latest value;
 //   4. (item 3) a disk failure leaves the old file intact and readable, raises nothing, keeps the
-//      state to be saved and publishes it when the disk is back; failures and delays are counted.
+//      state to be saved and publishes it when the disk is back; failures and delays are counted;
+//   5. (item 4) with writes and renames taking 400 ms each, the real loop-lag monitor reports no
+//      block, while it does report a slow synchronous write (positive control).
 //
 //   node scripts/_test_state_writer.mjs
 // ============================================================================
@@ -29,6 +31,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createLoopMonitor } from './loop-lag.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const load = () => import(pathToFileURL(path.join(ROOT, 'scripts', 'state-writer.mjs')).href);
@@ -292,4 +295,52 @@ test('failures, rename retries and late publications are counted in the statisti
   assert.equal(after.late, 1, 'a publication that waited out an outage was not counted as late');
   assert.equal(after.pending, 0);
   assert.equal(after.oldestPendingMs, 0);
+});
+
+/** The real loop-lag monitor, with the settings of the recipe. */
+const watchLoop = () => {
+  const mon = createLoopMonitor({ thresholdMs: 150, intervalMs: 20 });
+  mon.start();
+  return mon;
+};
+
+test('slow state writes and renames report no event-loop block, a slow synchronous write does', async (t) => {
+  const { createStateWriter } = await load();
+  const dir = tempDir(t);
+  const SLOW_MS = 400;
+
+  // Positive control: a synchronous write on a slow disk holds the loop and is reported.
+  const control = watchLoop();
+  t.after(() => control.stop());
+  await sleep(60);
+  fs.writeFileSync(path.join(dir, 'sync.json'), '{}');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SLOW_MS); // the disk being slow
+  await sleep(80);
+  control.stop();
+  assert.ok(control.blocks.length >= 1, 'control: loop-lag did not report a blocking write');
+
+  const slow = { writes: 0, renames: 0 }; // counters of the test
+  const slowFs = {
+    ...fsp,
+    async writeFile(file, data) { slow.writes++; await sleep(SLOW_MS); return fsp.writeFile(file, data); },
+    async rename(from, to) { slow.renames++; await sleep(SLOW_MS); return fsp.rename(from, to); },
+  };
+  const writer = createStateWriter({ fsImpl: slowFs, minIntervalMs: 50 });
+  const files = ['cursor.json', 'activity.json', 'idle.json'].map((name) => path.join(dir, 'state', name));
+
+  const mon = watchLoop();
+  t.after(() => mon.stop());
+  await sleep(60);
+  // Values keep arriving while slow writes and renames are in flight.
+  for (let n = 1; n <= 40; n++) {
+    files.forEach((file) => writer.set(file, { n }));
+    await sleep(50);
+  }
+  await writer.close();
+  await sleep(80);
+  mon.stop();
+
+  assert.deepEqual(mon.blocks.map((b) => b.line), [], 'a slow state write blocked the event loop');
+  assert.ok(slow.writes >= 2 * files.length && slow.renames >= 2 * files.length, `the slow disk was not exercised: ${JSON.stringify(slow)}`);
+  files.forEach((file) => assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { n: 40 }));
 });
