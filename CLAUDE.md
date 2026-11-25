@@ -5395,6 +5395,34 @@ boucle d'événements », puis « j'autorise une rotation des journaux du serveu
   `_test_server_log_failures.mjs`, `_test_server_log_flush.mjs`, `_test_server_log_guard.mjs`,
   `_test_async_log_rotation.mjs`, `_test_server_log_scope.mjs`.
 
+## Test non exécuté = erreur de l'outillage, jamais un verdict (2026-11-24)
+
+Exécution p-20261124T133856-86833f : aucune des suites neuves n'avait été lancée à l'étape Rouge ;
+le moteur en a conclu « le test n'échoue pas », a retiré le code et accepté des items « déjà
+couverts » (commits de tests seuls).
+
+- **Nouvelle suite toujours ciblée** (`runnableTests` de `pipeline-speed.mjs`) : un
+  `scripts/_test_*.mjs` est une suite exécutable même sans déclaration `test(` et sans périmètre.
+  Données, fixtures et `_regression*.mjs` n'en sont pas.
+- **Preuve d'exécution** : aux contrôles Rouge et Rouge-vert (déjà couvert, rouge sans le code,
+  vert), la commande CIBLÉE reçoit `ORCH_REQUIRE_EXECUTION=1` (jamais la suite complète).
+- **Contrat de `scripts/regression-files.mjs`** avec cette variable : rien à lancer, `--dry-run`
+  ou suite demandée ni OK ni KO dans le rapport ⇒ ligne « [regression-files] erreur d'outillage :
+  … », sortie non nulle (**70** si `regression.mjs` sortait en 0). Le lancement écrit son propre
+  rapport (`.regress/report-launch-<pid>.json`), renommé ensuite en `report-worktree.json` (lu par
+  le garde-fou de livraison) ; la variable n'est pas transmise aux suites. Sans elle, comportement
+  inchangé. Un lanceur d'un autre projet qui sort vert sans rien exécuter n'est détecté que par la
+  liste des fichiers ciblés (`ranFiles`) ou une suite sautée.
+- **Moteur** (`executionProblem`, `pipeline-engine.mjs`) : suite sautée, test de l'item hors de la
+  sélection ou signalé non joué ⇒ aucun verdict (ni passant, ni échouant, ni DEJA_COUVERT), aucun
+  nouvel essai ni repli 4a/4b : `system/pipeline_tooling_error`, défaut « outillage » rapporté,
+  pause.
+- **Cause `tooling`** (`pause-diagnosis.mjs`) : « réparé » (recommandé, l'outillage a été réparé)
+  ou « changer d'approche » (placer et nommer le test là où la ciblée l'exécute). Pause de
+  processus : le chef peut choisir « changer d'approche », jamais « réparé ».
+- Redémarrage inutile (moteur, lanceur). Recettes : `_test_new_suite_selected.mjs`,
+  `_test_launcher_execution_proof.mjs`, `_test_rouge_execution_proof.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
