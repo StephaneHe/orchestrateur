@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.209.1] - 2026-11-25
+
+Chef, 2026-11-25 (delivery of p-20261125T014128-3d1c29): the program delivery appended the requirement line, then ran the final-tree check BEFORE regenerating `docs/TESTS.md`; the « list up to date » check failed and the delivery stopped with « code 1, no test named ». This failed many deliveries over two days and cost whole re-runs.
+
+### Fixed
+- (server) `deliverRelease` (`scripts/code-delivery.mjs`) regenerates the list of tests before the final-tree check; a red check puts the list back with the version, the CHANGELOG and the requirement line.
+- (server) A suite that ends in error without naming a failing test: the pause cause now quotes the raw end of its output (« Fin de la sortie : … », `rawTail` of `pause-diagnosis.mjs`, up to 6 lines and 600 characters), never a bare « code 1 ».
+- (server) `scripts/_test_run_head_guard.mjs` was red on `dev` since a keeping answer (« livrer sans eux ») stopped folding provisional commits: its fold scenarios (sections 4 and 8) now answer « abandonner », and a new section 4b checks that « livrer sans eux » keeps the batch.
+
 ## [0.209.0] - 2026-11-25
 
 User request (2026-11-24), after the production server slowdown: take the frequent state writes off the server's event loop.
@@ -9620,6 +9629,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.209.1]: ./
 [0.209.0]: ./
 [0.208.1]: ./
 [0.208.0]: ./

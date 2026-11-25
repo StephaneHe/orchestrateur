@@ -29,7 +29,7 @@ import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { commitWork } from './item-delivery.mjs';
 import { withVersionLink } from './changelog-links.mjs';
-import { refreshTestList, guardTestList } from './test-catalog.mjs';
+import { refreshTestList, guardTestList, TEST_LIST_FILE } from './test-catalog.mjs';
 import { gitSync } from './git-run.mjs';
 
 const BUMPS = ['patch', 'minor', 'major'];
@@ -280,7 +280,8 @@ function insertChangelogEntry(file, version, body, date) {
 
 /** Contents of the files a release may write ([rel, text|null]), to put back if it is refused. */
 function readReleaseFiles(cwd, cfg) {
-  const rels = [cfg.changelog || 'CHANGELOG.md', ...(cfg.requirements ? [cfg.requirements] : []), ...(cfg.versionFiles || []), ...versionMentions(cwd, cfg).map(m => m.file)];
+  // The list of tests is regenerated before the final-tree check: put back with the rest when it is red.
+  const rels = [cfg.changelog || 'CHANGELOG.md', ...(cfg.requirements ? [cfg.requirements] : []), ...(cfg.versionFiles || []), ...versionMentions(cwd, cfg).map(m => m.file), TEST_LIST_FILE];
   return [...new Set(rels)].map((rel) => {
     try { return [rel, fs.readFileSync(path.join(cwd, rel), 'utf8')]; } catch { return [rel, null]; }
   });
@@ -375,6 +376,10 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
         why: `mention(s) de version pas à jour après le passage à ${version} : ${staleText(sync.stale, version)} — le programme n’a pas pu l’écrire (déclarer l’emplacement dans .orchestrateur/pipeline.json → versionMentions, ou confier la livraison au model)` };
     }
   }
+  // 0.209.1: the list of tests is regenerated BEFORE the final-tree check — the requirement line just
+  // written changes it, and a check that reads it (_test_test_catalog.mjs) failed on the stale list,
+  // « code 1 » with no test named (p-20261125T014128-3d1c29 and many deliveries before it).
+  let listed = refreshTestList(cwd);
   if (saved) {
     const t = treeCheck(cwd);
     if (t?.ran && !t.ok) {
@@ -386,8 +391,6 @@ export function deliverRelease(cwd, cfg, text, { prebump = null, versionBase = n
         why: `la suite échoue après la livraison (${t.command}${stop}) — commit refusé, version et CHANGELOG remis comme avant, le travail reste dans la copie :\n${String(t.out).slice(-1500)}` };
     }
   }
-  // 0.181.0: the list of the project's tests (docs/TESTS.md, when it exists) follows the delivery.
-  let listed = refreshTestList(cwd);
   // 0.182.2 (A3): the project's docs checks run on the new list first; red ⇒ list put back, chef told, release still goes.
   const listCheck = listed.changed && !testListGuard?.skip ? guardTestList(cwd, testListGuard || {}) : null;
   if (listCheck && !listCheck.ok) listed = { ...listed, changed: false, refused: listCheck };

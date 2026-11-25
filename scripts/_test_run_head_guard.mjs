@@ -137,13 +137,22 @@ section('3. Même scénario, exécution en pause d’un ancien moteur (sans paus
   ok(s.r.head() === s.F.at(-1) && s.r.status().length === 0, 'branche intacte, rien de revendiqué');
 }
 
+// A keeping answer (« livrer sans eux », KEEPING_KEYS, commit 72799f9) never folds:
+// the fold is exercised with « abandonner », and 4b checks the keeping answer.
 section('4. Sans autre tour : la clôture replie le lot comme avant');
 {
   const s = scenario('s4', { foreign: false });
-  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'livrer sans eux', promptForLog: 'livrer sans eux' });
+  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'abandonner', promptForLog: 'abandonner' });
   ok(s.r.head() === s.D, 'retour au dernier commit livré (son propre commit provisoire seulement)');
   ok(s.r.status().some(l => l.includes('src/item2.mjs')), 'le travail non relu redevient une modification non commitée', s.r.status().join(' | '));
   ok(/Les modifications déjà faites restent dans le projet/.test(lastText(s.LOGS).text), 'listé comme travail de l’exécution');
+}
+
+section('4b. « livrer sans eux » garde les commits provisoires (jamais replié)');
+{
+  const s = scenario('s4b', { foreign: false });
+  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'livrer sans eux', promptForLog: 'livrer sans eux' });
+  ok(s.r.head() === s.P1 && s.r.status().length === 0, 'HEAD reste sur le commit provisoire, rien ne redevient modifié', s.r.status().join(' | '));
 }
 
 section('5. close-run.mjs : même garde');
@@ -274,7 +283,7 @@ section('8. Clôture d’un lot replié avec un commit automatique par-dessus');
   const s = scenario('s8', { foreign: false });
   fs.mkdirSync(path.join(s.P, 'docs'), { recursive: true });
   s.r.commit('docs/TESTS.md', '# Tests (auto)\n', 'docs(tests): refresh the list of non-regression tests\n\nOrchestrator-Auto: test-list');
-  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'livrer sans eux', promptForLog: 'livrer sans eux' });
+  await answerPausedRun({ logsDir: s.LOGS, project: { path: s.P }, projectName: 'vu', run: RUN, answer: 'abandonner', promptForLog: 'abandonner' });
   ok(s.r.head() === s.D, 'le lot est replié comme avant (le commit automatique n’empêche rien)');
   ok(!s.r.status().some(l => l.includes('docs/TESTS.md')) && s.r.status().some(l => l.includes('src/item2.mjs')), 'la liste régénérée n’est pas revendiquée par l’exécution', s.r.status().join(' | '));
 }

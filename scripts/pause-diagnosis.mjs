@@ -176,7 +176,13 @@ export function readTestOutput(out) {
   const line = text.split('\n').map(l => l.trim()).find(l => FAILURE_LINE_RE.test(l) && !PASSED_LINE_RE.test(l) && !/^✖\s*failing tests:?$/i.test(l));
   if (line) return { kind: 'code_wrong', line: clean(line) };
   // No failing test in the output: said as such, never a target made up.
-  return { kind: 'no_failure', line: '', reason: f.kind === 'not-run' ? f.reason : null, tail: f.tail.filter(l => !PASSED_LINE_RE.test(l)).slice(-3) };
+  return { kind: 'no_failure', line: '', reason: f.kind === 'not-run' ? f.reason : null, tail: f.tail.filter(l => !PASSED_LINE_RE.test(l)).slice(-6) };
+}
+
+/** Last useful lines of a test output, joined on one line and bounded (cause of a « no failure » pause). */
+export function rawTail(lines, max = 600) {
+  const text = (Array.isArray(lines) ? lines : []).map(l => String(l).trim()).filter(Boolean).slice(-6).join(' | ');
+  return text.length > max ? `…${text.slice(-max)}` : text;
 }
 
 /** One failed test in one line: its runner line (or name), first error line, expected and actual. */
@@ -409,8 +415,10 @@ export function diagnosePause(input = {}) {
         return withRepeat(out('suite_timeout', `Suite trop longue / délai dépassé — ${scope} n’${ts.targeted ? 'ont' : 'a'} pas fini dans le délai${mins} : arrêté${ts.targeted ? 's' : 'e'} sans qu’aucun test soit en échec dans la sortie. Il n’y a donc pas d’échec précis à corriger : ${ts.targeted ? 'un test qui ne se termine pas, ou un processus resté ouvert' : 'la suite est trop longue pour ce délai, ou un test ne se termine pas'} — c’est ce qu’il faut trouver, pas « faire passer » un test.`,
           { failure: null, timedOut: true, targeted: !!ts.targeted, timeoutFactor: ts.timeoutFactor || 1 }), input);
       }
-      return withRepeat(out('no_failure', `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.`,
-      { failure: null, timedOut }), input);
+      // 0.209.1: the raw end of the output is the only clue left — always quoted, never a bare « code 1 ».
+      const tail = rawTail(t.tail);
+      return withRepeat(out('no_failure', `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.${tail ? ` Fin de la sortie : ${tail}` : ''}`,
+      { failure: null, timedOut, ...(tail ? { outputTail: tail } : {}) }), input);
     }
     if (input.limit === 'green' || /la suite échoue encore/i.test(motif)) return withRepeat(out('code_wrong', `Le code ne fait pas encore passer le test${input.item?.text ? ` « ${clean(input.item.text, 80)} »` : ''} : ${t.line || 'la suite reste rouge'}.`, { failure: t.line }), input);
   }
