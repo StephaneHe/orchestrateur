@@ -15,6 +15,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';
+import { diagnosePause, smartMenu, fixMenu } from './pause-diagnosis.mjs';
+import { routePause } from './process-pause.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'tests', 'fake_claude', 'fake_claude.mjs');
@@ -112,6 +114,20 @@ test('an empty or skipped selection at Red is a tooling error, never passing, fa
     const root = await makeRoot(t, { redGreen: c.redGreen, pipelineCfg, extraFiles });
     assertToolingPause(c.label, await runDev(root, c.env));
   }
+});
+
+// Review of item 3: « réparé » is not a choice of the chef, so its justification
+// must not be attached to the option recommended to the chef instead.
+test('a tooling pause handed to the chef recommends « changer d’approche » with its own reason', () => {
+  const d = diagnosePause({ limit: 'criteria', step: { id: 'rouge', label: 'écrire un test' }, why: `erreur d'outillage : test de l'item non exécuté — attendus : ${ITEM_TEST} ; non exécutés : ${ITEM_TEST}` });
+  assert.equal(d.kind, 'tooling');
+  const menu = fixMenu(d, smartMenu(d, { step: { id: 'rouge', label: 'écrire un test' } }));
+  const r = routePause({ limit: 'criteria', d, menu, pipeline: 'dev', sig: 's', project: 'P', run: 'p-20261125T014128-3d1c29' });
+  assert.equal(r.to, 'chef');
+  assert.equal(r.menu.recommend.key, 'changer d’approche');
+  assert.doesNotMatch(r.menu.recommend.why, /dans la sélection ou le lanceur/i, 'not the reason of « réparé »');
+  assert.match(r.menu.recommend.why, /placer et nommer le test là où la commande de tests ciblée/i);
+  assert.ok(r.question.includes(`Je recommande « changer d’approche » : ${r.menu.recommend.why.slice(0, 80)}`), r.question);
 });
 
 test('a targeted command that did not play the item test is a tooling error', { timeout: 900_000 }, async (t) => {

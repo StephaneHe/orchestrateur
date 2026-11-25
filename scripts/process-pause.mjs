@@ -91,7 +91,8 @@ export function routePause({ limit, d, menu, pipeline = null, lane = 0, history 
   if (!recommend && options.some(o => o.key === 'livrer sans eux')) {
     recommend = { key: 'livrer sans eux', why: `${blocked.map(b => `« ${b.key} »`).join(', ')} a déjà été choisi ${blocked[0]?.times || MAX_SAME_ANSWER} fois pour les mêmes items bloqués pour la même raison : recommencer à l’identique échouerait encore ; le travail livré est gardé et chaque item bloqué devient une demande séparée ciblée.` };
   }
-  if (!recommend) recommend = { key: options[0].key, why: blocked.length ? `« ${blocked.map(b => b.key).join('», «')} » a déjà été choisi ${blocked[0].times} fois sur cette même pause : une autre option est nécessaire.` : (menu?.recommend?.why || 'c’est l’option qui agit sur la cause établie.') };
+  // Never the menu's justification here: it argues for an option the chef was not offered.
+  if (!recommend) recommend = { key: options[0].key, why: blocked.length ? `« ${blocked.map(b => b.key).join('», «')} » a déjà été choisi ${blocked[0].times} fois sur cette même pause : une autre option est nécessaire.` : (options[0].does || 'c’est l’option qui agit sur la cause établie.') };
   const chefMenu = { options, recommend };
   return { to: 'chef', menu: chefMenu, blocked, suggestions, why: f.why, question: chefQuestion({ project, run, n, d, menu: chefMenu, blocked, suggestions }) };
 }
