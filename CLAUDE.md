@@ -5369,6 +5369,32 @@ Même décision (2026-11-24, « oui ») : filet de sécurité quotidien derrièr
   lancée détachée ; le serveur vérifie déjà `isDue` toutes les heures).
 - Recette : `_test_task_reconcile.mjs`.
 
+## Journaux du serveur écrits en tâche de fond (0.208.0)
+
+Demande utilisateur (2026-11-24) : « aucune écriture de journal du serveur ne doit plus bloquer la
+boucle d'événements », puis « j'autorise une rotation des journaux du serveur seulement ».
+
+- **`scripts/server-log.mjs`, seul écrivain** de `logs/server-debug.log` et `logs/server-crash.log`
+  (`createServerLog`, `installProcessHooks`) : ligne horodatée à l'appel, tampon dans l'ordre d'appel,
+  lot écrit toutes les 200 ms par `fs.promises` sur un descripteur ouvert une fois (refermé après 5 s
+  sans ligne). `debugLog` / `crashLog` de `server.js` passent par lui ; `serverLog.append(file, ligne)`
+  sert aux autres diagnostics par requête (`traces.jsonl`, `tool-audit/`, `router-<jour>.ndjson`),
+  sans rotation. **Toute nouvelle écriture de diagnostic du serveur passe par lui**, jamais par
+  `appendFileSync`.
+- **Rotation** (seule exception à « Don't add log rotation ») : debug 20 Mio, crash 5 Mio, 3 générations,
+  asynchrone ; renommage refusé ⇒ reportée, rien de perdu. Seuls ces deux noms tournent : jamais un
+  `logs/<projet>.jsonl`, jamais une archive manuelle (`server-debug.<date>.log`).
+- **Fin de vie** : exit, exception non rattrapée, rejet non traité, signaux d'arrêt ⇒ ligne de cycle de
+  vie dans les deux fichiers, puis vidage SYNCHRONE du tampon et du lot en cours (jamais écrit deux fois).
+  Le gardien lit toujours battement et marqueurs de mort dans `server-crash.log`.
+- Disque plein ou fichier verrouillé : ligne perdue et comptée (`stats().lost`), jamais d'exception ;
+  reprise seule après 5 s.
+- Restent synchrones, volontairement : la ligne « instance refusée » (avant le journal, puis sortie), les
+  événements `logs/<projet>.jsonl`, `chef.wake-log.ndjson`, `chef.pool-log.ndjson`.
+- Redémarrage nécessaire. Recettes : `_test_server_log_no_block.mjs`, `_test_server_log_order.mjs`,
+  `_test_server_log_failures.mjs`, `_test_server_log_flush.mjs`, `_test_server_log_guard.mjs`,
+  `_test_async_log_rotation.mjs`, `_test_server_log_scope.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in
@@ -5399,7 +5425,11 @@ Recettes : `_test_attach_documents.mjs`, HTTP et navigateur `attach-documents`, 
 - No database. `config.json` + JSONL + sidecar files = full persistence.
 - Don't resurrect Claude Agent SDK, native subagents, Agent Teams, or
   Cowork (all rejected in brief).
-- Don't add log rotation, multi-machine, or Telegram — deferred.
+- Don't add log rotation, multi-machine, or Telegram — deferred. Log rotation
+  exception: logs/server-debug.log (20 MiB) and logs/server-crash.log (5 MiB),
+  3 generations, by `scripts/server-log.mjs` only (user decision 2026-11-24:
+  « j'autorise une rotation des journaux du serveur seulement »). The rule stays
+  for everything else: never a `logs/<project>.jsonl`, never a manual archive.
 - Don't disable the network guard (loopback + Tailscale) or the token gate.
 
 ---

@@ -72,7 +72,7 @@ import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scri
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { createSweepRunner } from './scripts/sweep-worker.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
-import { rotateIfBig } from './scripts/log-rotate.mjs';
+import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
 import { claimServerLock, markServerPhase, releaseServerLock } from './scripts/server-instance.mjs';
 import * as ClaudeLimit from './scripts/claude-limit.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
@@ -150,7 +150,6 @@ const __dirname  = path.dirname(fileURLToPath(import.meta.url));
 const PORT       = 7777;
 const LOGS_DIR        = path.join(__dirname, 'logs');
 const CENTRAL_LOG     = path.join(LOGS_DIR, 'central.log');
-const CRASH_LOG       = path.join(LOGS_DIR, 'server-crash.log');
 
 // 0.195.0 (incident 2026-11-22, up to 8 servers started together): at most ONE
 // server.js per root. Taken before anything else; a second instance exits at
@@ -192,32 +191,15 @@ fs.mkdirSync(SECRETS_DIR,     { recursive: true });
 
 // ---------- Crash & lifecycle diagnostics ----------------------------------
 //
-// Server.out historically captured only the boot banner — when the process
-// died we had no idea why (uncaught throw, unhandled rejection, or
-// external SIGTERM all looked identical). Everything below writes
-// SYNCHRONOUSLY to logs/server-crash.log so even a crash mid-write leaves
-// a usable trace, and is also mirrored to stderr/server.out.
-
-// 0.150.0: the crash log is rotated by size (5 MiB, 3 generations), checked at
-// most every 30 s so a burst of lines costs no extra stat.
-let _crashRotateAt = 0;
-function crashLog(line) {
-  const stamped = `[${new Date().toISOString()}] ${line}\n`;
-  const _t = Date.now();
-  if (_t - _crashRotateAt >= 30_000) { _crashRotateAt = _t; rotateIfBig(CRASH_LOG, { maxBytes: 5 * 1024 * 1024, keep: 3 }); }
-  try { fs.appendFileSync(CRASH_LOG, stamped); } catch {}
-  try { process.stderr.write(stamped); } catch {}
-}
-
-// Verbose runtime tracing — separate file so the crash log keeps the
-// signal/lifecycle events readable, while debug.log catches per-request,
-// per-SSE-client, per-watcher detail. Append-synchronous so a crash mid-
-// write still leaves an actionable last line.
-const DEBUG_LOG = path.join(LOGS_DIR, 'server-debug.log');
-function debugLog(line) {
-  const stamped = `[${new Date().toISOString()}] ${line}\n`;
-  try { fs.appendFileSync(DEBUG_LOG, stamped); } catch {}
-}
+// logs/server-crash.log (lifecycle, heartbeat read by the watchdog, mirrored to
+// stderr/server.out) and logs/server-debug.log (per-request, per-sweep detail).
+// 0.208.0: written off the event loop by scripts/server-log.mjs (buffer, one
+// handle per file, async rotation: debug 20 MiB, crash 5 MiB, 3 generations);
+// the buffer is flushed synchronously on exit, uncaught exception, unhandled
+// rejection and stop signals, so the last useful line still survives a crash.
+const serverLog = createServerLog({ dir: LOGS_DIR, stderr: process.stderr });
+const crashLog = (line) => serverLog.crash(line);
+const debugLog = (line) => serverLog.debug(line);
 debugLog(`==== boot pid=${process.pid} ====`);
 
 // Event-loop latency (0.150.0, incident « serveur figé »): a block of 2 s or more
@@ -231,36 +213,16 @@ loopMon.start();
 
 crashLog(`==== boot pid=${process.pid} node=${process.version} platform=${process.platform} ====`);
 
-process.on('uncaughtException', (err, origin) => {
-  crashLog(`UNCAUGHT EXCEPTION (origin=${origin}): ${err && err.stack || err}`);
-  try { fs.appendFileSync(DEBUG_LOG, `[${new Date().toISOString()}] UNCAUGHT ${err && err.stack || err}\n`); } catch {}
+// Uncaught exception, unhandled rejection, warning, stop signals, beforeExit and
+// exit: the line is logged and the buffer flushed synchronously first.
+installProcessHooks(serverLog, {
   // A failed bind leaves the process alive but useless — never survive it.
   // Scoped to the dashboard port so an SFTP bind failure doesn't take it down.
-  if (err && err.syscall === 'listen' && err.port === PORT && !httpServer.listening) process.exit(1);
+  onUncaught: (err) => { if (err && err.syscall === 'listen' && err.port === PORT && !httpServer.listening) process.exit(1); },
+  // Exit non-zero so a supervisor can distinguish from clean shutdown.
+  onSignal: () => setTimeout(() => process.exit(143), 50),
+  onExit: () => releaseServerLock(__dirname),
 });
-process.on('unhandledRejection', (reason, promise) => {
-  const r = reason instanceof Error ? (reason.stack || reason.message) : String(reason);
-  crashLog(`UNHANDLED REJECTION: ${r}`);
-  try { fs.appendFileSync(DEBUG_LOG, `[${new Date().toISOString()}] UNHANDLED_REJECTION ${r}\n`); } catch {}
-});
-// 'warning' often signals a file-descriptor / listener leak before the
-// process actually dies — invaluable for "fell over silently" cases.
-process.on('warning', (warn) => {
-  crashLog(`WARNING ${warn.name}: ${warn.message}\n${warn.stack || ''}`);
-});
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
-  // SIGBREAK + SIGHUP only exist on some platforms — guard with try.
-  try {
-    process.on(sig, () => {
-      crashLog(`signal received: ${sig} — exiting cleanly`);
-      // Give the log a tick to flush, then exit non-zero so a supervisor
-      // can distinguish from clean shutdown.
-      setTimeout(() => process.exit(143), 50);
-    });
-  } catch {}
-}
-process.on('beforeExit', (code) => crashLog(`beforeExit code=${code} — event loop empty`));
-process.on('exit', (code) => { crashLog(`exit code=${code}`); releaseServerLock(__dirname); });
 
 // Heartbeat — appended every 60s. If server-crash.log shows a sequence of
 // heartbeats that stops abruptly without an exit/signal/exception trace
@@ -4735,7 +4697,7 @@ function newTraceId() {
 
 function traceWrite(event) {
   const line = JSON.stringify({ ts: new Date().toISOString(), ...event }) + '\n';
-  try { fs.appendFileSync(TRACES_LOG, line); } catch { /* best-effort */ }
+  serverLog.append(TRACES_LOG, line); // off the event loop (0.208.0)
 }
 
 function readFileTail(filePath, maxBytes = 2 * 1024 * 1024) {
@@ -5017,7 +4979,7 @@ function auditToolUse(project, line) {
         : null,
     };
     const file = path.join(TOOL_AUDIT_DIR, `tool-audit-${new Date().toISOString().slice(0, 10)}.ndjson`);
-    try { fs.appendFileSync(file, JSON.stringify(record) + '\n'); } catch {}
+    serverLog.append(file, JSON.stringify(record) + '\n'); // off the event loop (0.208.0)
   }
 }
 
@@ -6622,7 +6584,7 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
       override_source: overrideDetected.override ? 'prefix' : 'api_flag',
       trace_id: traceId,
     };
-    try { fs.appendFileSync(routerLine, JSON.stringify(record) + '\n'); } catch {}
+    serverLog.append(routerLine, JSON.stringify(record) + '\n'); // off the event loop (0.208.0)
     traceWrite({ trace: traceId, event: 'override', project: name, source: record.override_source });
     debugLog(`dispatch trace=${traceId} explicit override (${record.override_source})`);
   }

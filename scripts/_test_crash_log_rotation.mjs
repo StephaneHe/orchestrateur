@@ -39,8 +39,13 @@ check('generations shift and the oldest beyond keep is dropped',
   rd(`${f}.1`) === 'C'.repeat(200) && rd(`${f}.2`) === 'B'.repeat(200) && rd(`${f}.3`) === null && !fs.existsSync(`${f}.3`));
 check('missing file: no error', rotateIfBig(path.join(dir, 'nope.log')) === false);
 
+// 3. Since 0.208.0 the rotation runs off the event loop in scripts/server-log.mjs (same limits:
+// 5 MiB, 3 generations), and crashLog() of the server source writes through it.
 const srv = fs.readFileSync(path.join(here, '..', 'serve' + 'r.js'), 'utf8');
-check('the server source rotates CRASH_LOG from crashLog()', /rotateIfBig\(CRASH_LOG/.test(srv));
+const { SERVER_LOG_FILES } = await import('./server-log.mjs');
+check('server-crash.log is rotated by the server log at 5 MiB, 3 generations',
+  SERVER_LOG_FILES.crash.name === 'server-crash.log' && SERVER_LOG_FILES.crash.maxBytes === 5 * 1024 * 1024 && SERVER_LOG_FILES.crash.keep === 3);
+check('the server source writes crashLog() through that rotating log', /const crashLog = \(line\) => serverLog\.crash\(line\)/.test(srv) && /createServerLog\(\{ dir: LOGS_DIR/.test(srv));
 
 try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
 if (fail) { console.log(`\n${fail} failure(s)`); process.exit(1); }

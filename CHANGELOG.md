@@ -11,6 +11,22 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.208.0] - 2026-11-25
+
+User requests (2026-11-24): « aucune écriture de journal du serveur ne doit plus bloquer la boucle d'événements », then « j'autorise une rotation des journaux du serveur seulement ».
+
+### Added
+- (server) `scripts/server-log.mjs`, the only writer of `logs/server-debug.log` and `logs/server-crash.log` (`createServerLog`, `installProcessHooks`): each line is stamped when it is logged, buffered in call order and written in batches every 200 ms through `fs.promises` on a descriptor opened once (closed after 5 s without a line). `debugLog` / `crashLog` of `server.js` go through it; `serverLog.append(file, line)` serves the other per-request diagnostics (`traces.jsonl`, `tool-audit/`, `router-<day>.ndjson`), without rotation.
+- (server) Rotation of these two files only (the one exception to « no log rotation »): debug 20 MiB, crash 5 MiB, 3 generations, asynchronous; a refused rename postpones it, nothing is lost. Never a `logs/<project>.jsonl`, never a manual archive.
+- (server) End of life (exit, uncaught exception, unhandled rejection, stop signals): a lifecycle line in both files, then a SYNCHRONOUS flush of the buffer and of the batch in flight (never written twice). The watchdog still reads the heartbeat and the death markers in `server-crash.log`.
+
+### Changed
+- (server) Disk full or locked file: the line is lost and counted (`stats().lost`), never an exception; writing resumes on its own after 5 s.
+- (server) Kept synchronous on purpose: the « instance refusée » line (before the log exists, then exit), the `logs/<project>.jsonl` events, `chef.wake-log.ndjson`, `chef.pool-log.ndjson`.
+
+### Notes
+- Server restart required.
+
 ## [0.207.1] - 2026-11-24
 
 ### Fixed
@@ -9559,6 +9575,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.208.0]: ./
 [0.207.1]: ./
 [0.207.0]: ./
 [0.206.0]: ./

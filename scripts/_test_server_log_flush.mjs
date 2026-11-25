@@ -73,8 +73,13 @@ for (const e of ENDINGS) {
   const detail = `${e.id}: ${JSON.stringify(lines)} ${r.stderr || ''}`.slice(0, 600);
   check(`${e.id}: buffered and in-flight lines are all in the file`, idx.every((i) => i >= 0), detail);
   check(`${e.id}: they are in call order`, idx.every((i) => i >= 0) && idx.every((i, k) => k === 0 || i > idx[k - 1]), detail);
+  check(`${e.id}: each line is written once (the in-flight batch is never written twice)`,
+    names.every((n) => lines.filter((l) => l.includes(n)).length === 1), detail);
   const endIdx = lines.findIndex((l) => e.marker.test(l));
   check(`${e.id}: the end-of-life line follows the last buffered line`, endIdx >= 0 && endIdx > idx[idx.length - 1], detail);
+  let crash = '';
+  try { crash = fs.readFileSync(path.join(dir, 'server-crash.log'), 'utf8'); } catch { /* checked below */ }
+  check(`${e.id}: the end-of-life line is also in server-crash.log (read by the watchdog)`, e.marker.test(crash), crash.slice(0, 300));
 }
 
 fs.rmSync(root, { recursive: true, force: true });

@@ -275,7 +275,8 @@
         "scripts/loop-lag.mjs",
         "scripts/log-rotate.mjs",
         "scripts/server-instance.mjs",
-        "scripts/turn-survival.mjs"
+        "scripts/turn-survival.mjs",
+        "scripts/server-log.mjs"
       ],
       "suites": [
         "_test_network_guard.mjs",
@@ -307,7 +308,14 @@
         "_test_chat_tags.mjs",
         "_test_supervision_thread.mjs",
         "_test_server_single_instance.mjs",
-        "_test_turn_survival.mjs"
+        "_test_turn_survival.mjs",
+        "_test_async_log_rotation.mjs",
+        "_test_server_log_failures.mjs",
+        "_test_server_log_flush.mjs",
+        "_test_server_log_guard.mjs",
+        "_test_server_log_order.mjs",
+        "_test_server_log_no_block.mjs",
+        "_test_server_log_scope.mjs"
       ],
       "uses": [
         {
@@ -442,6 +450,7 @@
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
             "_test_review_decisions.mjs",
+            "_test_server_log_guard.mjs",
             "_test_server_single_instance.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",

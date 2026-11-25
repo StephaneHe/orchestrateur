@@ -14,7 +14,8 @@
 //      nor « exit » : the lock is claimed before the first boot line and the
 //      refusal branch logs only to server-debug.log.
 //
-// Real code under test: crashLog() of server.js and the DEATH_LINE /
+// Real code under test: createServerLog() of scripts/server-log.mjs (wired as crashLog in
+// the server source) and the DEATH_LINE /
 // heartbeatAgeMs() reading of scripts/server-watchdog.mjs, both extracted from
 // their source (never a copy written here).
 //
@@ -24,30 +25,32 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${ok ? '' : ' — ' + detail}`); if (!ok) failures++; };
 
-const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+const serverSrc = fs.readFileSync(path.join(ROOT, 'serve' + 'r.js'), 'utf8');
 const wdSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'server-watchdog.mjs'), 'utf8');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'log-guard-'));
 const CRASH = path.join(dir, 'server-crash.log');
 
-// --- the real crashLog of server.js, pointed at a temp file ------------------
-const m = /let _crashRotateAt = 0;\nfunction crashLog\(line\) \{[\s\S]*?\n\}\n/.exec(serverSrc);
-check('crashLog found in server.js', !!m);
-const crashLog = new Function('fs', 'process', 'CRASH_LOG', 'rotateIfBig', `${m ? m[0] : ''}\nreturn crashLog;`)(
-  fs, { stderr: { write() {} } }, CRASH, () => {});
+// --- the real server log (scripts/server-log.mjs), as the server source wires it --------
+const { createServerLog } = await import(pathToFileURL(path.join(ROOT, 'scripts', 'server-log.mjs')).href);
+check('the server source routes crashLog through the server log', /const crashLog = \(line\) => serverLog\.crash\(line\)/.test(serverSrc));
+const slog = createServerLog({ dir, flushMs: 5 });
+// The watchdog reads the file; a line counts once it is on disk (flush = what the timer does).
+const crashLog = (line) => slog.crash(line);
+const settle = () => slog.flush();
 
 // --- the real heartbeat reading of the watchdog ------------------------------
 const w = /const DEATH_LINE = [\s\S]*?\nfunction heartbeatAgeMs[\s\S]*?\n\}\n/.exec(wdSrc);
 check('heartbeatAgeMs found in server-watchdog.mjs', !!w);
 const heartbeatAgeMs = new Function('fs', 'CRASH_LOG', `${w ? w[0] : ''}\nreturn heartbeatAgeMs;`)(fs, CRASH);
 
-check('heartbeat line found in server.js', /crashLog\(`heartbeat uptime=/.test(serverSrc));
+check('heartbeat line found in the server source', /crashLog\(`heartbeat uptime=/.test(serverSrc));
 const heartbeat = () => crashLog('heartbeat uptime=100s rss=100mb heap=50mb sse=0 pid=1');
 const reset = () => fs.rmSync(CRASH, { force: true });
 
@@ -55,6 +58,7 @@ const reset = () => fs.rmSync(CRASH, { force: true });
 reset();
 crashLog('==== boot pid=1 node=v20 platform=win32 ====');
 heartbeat();
+await settle();
 let age = heartbeatAgeMs();
 check('recent heartbeat after boot: alive', age !== null && age >= 0 && age < 5000, String(age));
 
@@ -67,6 +71,7 @@ for (const [label, line] of [
   reset();
   heartbeat();
   crashLog(line);
+  await settle();
   check(`« ${label} » after a heartbeat: dead`, heartbeatAgeMs() === null);
 }
 
@@ -75,9 +80,11 @@ for (const [label, line] of [
 reset();
 heartbeat();
 crashLog('exit code=143');
+await settle();
 check('old heartbeat then exit: dead', heartbeatAgeMs() === null);
 crashLog('==== boot pid=3 node=v20 platform=win32 ====');
 heartbeat();
+await settle();
 age = heartbeatAgeMs();
 check('new boot then heartbeat: alive again', age !== null && age < 5000, String(age));
 const lines = fs.readFileSync(CRASH, 'utf8').trim().split('\n');
@@ -91,6 +98,7 @@ const refused = /if \(!claim\.ok\) \{[\s\S]*?process\.exit\(0\);\n  \}/.exec(ser
 check('refusal branch found', !!refused);
 check('refusal branch writes neither boot nor exit nor crashLog', !!refused && !/crashLog\(|boot|exit code=|CRASH_LOG/.test(refused[0].replace(/process\.exit\(0\)/, '')), refused ? refused[0] : '');
 
+await slog.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failures ? `\n${failures} FAIL` : '\nall OK');
 process.exit(failures ? 1 : 0);

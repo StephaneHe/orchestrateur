@@ -432,6 +432,10 @@ export async function startSandbox(source, label, { port: fixedPort = null } = {
       fs.appendFileSync(path.join(root, 'logs', 'eps.jsonl'),
         JSON.stringify(tool('Bash', { command: 'npm test -- --shard ' + Math.floor(Math.random() * 9) }, 0)) + '\n');
     } catch {}
+    // iota must stay a "lost process" fixture for the whole run: since 0.207.1 the
+    // server closes a dead main-copy turn whose log is quiet for 2 min
+    // (closeDeadMainTurn). Touching the mtime keeps it "recent" without new events.
+    try { const t = new Date(); fs.utimesSync(path.join(root, 'logs', 'iota.jsonl'), t, t); } catch {}
   }, 20_000);
   pulse.unref();
 
