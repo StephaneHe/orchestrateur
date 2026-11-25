@@ -5285,10 +5285,14 @@ survie des tours et reprise.
   chaque server.js de la racine SEUL (`taskkill /F`, sans `/T`), ses aides avec leur arbre, jamais
   un dispatch.mjs (« tours épargnés » dans la sortie) ; mort des serveurs vérifiée comme en 0.195.0.
 - **Reprise** (`scripts/turn-survival.mjs`) : position de lecture de chaque journal
-  `logs/pump-cursor.json` (enregistrée aussitôt après une ligne à effets) ; au démarrage, la lecture
-  de fond repart de là et relit UNE fois ce qui a été écrit pendant l'arrêt, avec tous les effets
-  (carte au chef, réveil, file, relais `NEEDS_CHEF_INPUT` dans les deux sens — lus par elle, plus par
-  le flux du tableau de bord). Plus de 7 jours, plus de 64 Mo ou journal raccourci : depuis la fin.
+  `logs/pump-cursor.json` (remise à l'écrivain d'état, `state-writer.mjs`, après chaque lecture de
+  lignes : publiée hors de la boucle, aussitôt ou au plus une seconde après la publication
+  précédente ; elle ne recule que pour un journal raccourci) ; au démarrage, la lecture de fond
+  repart de là et relit UNE fois ce qui a été écrit pendant l'arrêt, avec tous les effets (carte au
+  chef, réveil, file, relais `NEEDS_CHEF_INPUT` dans les deux sens — lus par elle, plus par le flux
+  du tableau de bord). Un plantage peut perdre au plus la dernière seconde de position (davantage si
+  le disque refuse ou ralentit les écritures) : les effets de cet intervalle sont alors rejoués une
+  fois. Plus de 7 jours, plus de 64 Mo ou journal raccourci : depuis la fin.
   Ticket du pool du chef dont le tour a fini pendant l'arrêt : clos, jamais relancé.
 - **Messages pendant l'arrêt** (`scripts/notify-spool.mjs`) : `/api/notify` injoignable ⇒
   `logs/notify-spool/`, livré au démarrage puis toutes les 30 s ; `notifyId` : jamais deux fois ;
