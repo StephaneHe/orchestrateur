@@ -8,22 +8,48 @@
 //   - `set(file, value)` takes a JSON snapshot at once (a later mutation of `value` changes
 //     nothing) and returns without touching the disk;
 //   - `get(file)` returns a copy of the latest submitted value, written or not;
-//   - publication = temporary file in the same directory, then rename, through fs.promises;
+//   - publication = temporary file in the same directory, then rename, through fs.promises; a
+//     rename refused by a Windows reader (EPERM / EBUSY / EACCES) is retried on a timer;
+//   - `close()` resolves once every submitted value is published, through that same queue;
 //   - per file: one write in flight at most, and write starts at least `minIntervalMs` apart.
 //     The due time is set by the previous start, so a continuous flow cannot push it back.
 // ============================================================================
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { RENAME_RETRY_CODES } from './atomic-file.mjs';
 
 /**
  * @param {object} [o]
  * @param {object} [o.fsImpl]              fs.promises-like (mkdir, writeFile, rename)
  * @param {number} [o.minIntervalMs=1000]  minimum time between two write starts of one file
+ * @param {number} [o.renameRetryMs=10000] how long a refused rename is retried
  */
-export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000 } = {}) {
+export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000, renameRetryMs = 10_000 } = {}) {
   const files = new Map(); // mutable by nature: pending I/O state, private to this writer
   let seq = 0;
+  let closers = []; // mutable by nature: resolvers of the close() calls still waiting
+
+  const idle = () => [...files.values()].every((e) => !e.dirty && !e.writing);
+
+  function releaseClosersWhenIdle() {
+    if (!closers.length || !idle()) return;
+    closers.forEach((resolve) => resolve());
+    closers = [];
+  }
+
+  // The write stays "in flight" while retrying, so a newer value cannot be published before it.
+  async function renameWithRetry(from, to) {
+    const end = performance.now() + renameRetryMs;
+    for (let attempt = 0; ; attempt++) {
+      try { return await fsImpl.rename(from, to); }
+      catch (err) {
+        if (!RENAME_RETRY_CODES.has(err.code) || performance.now() >= end) throw err;
+        await delay(Math.min(5 * (attempt + 1), 50));
+      }
+    }
+  }
 
   const entryFor = (file) => {
     const key = path.resolve(file);
@@ -53,10 +79,11 @@ export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000 } = {}) {
     try {
       await fsImpl.mkdir(path.dirname(e.file), { recursive: true });
       await fsImpl.writeFile(tmp, text);
-      await fsImpl.rename(tmp, e.file);
+      await renameWithRetry(tmp, e.file);
     } finally {
       e.writing = false;
       schedule(e);
+      releaseClosersWhenIdle();
     }
   }
 
@@ -70,6 +97,9 @@ export function createStateWriter({ fsImpl = fs, minIntervalMs = 1000 } = {}) {
     get(file) {
       const text = files.get(path.resolve(file))?.text;
       return text === undefined ? undefined : JSON.parse(text);
+    },
+    close() {
+      return idle() ? Promise.resolve() : new Promise((resolve) => closers.push(resolve));
     },
   });
 }

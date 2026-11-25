@@ -113,3 +113,69 @@ test('a submitted value is readable at once, and a later mutation does not chang
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { at: 1, list: ['a'] });
   assert.deepEqual(JSON.parse(fs.readFileSync(other, 'utf8')), { k: 1 });
 });
+
+/**
+ * fs.promises whose renames follow a script, one step per call: `{ refuse: code }` throws that
+ * Windows sharing error, `{ delayMs }` renames late. Past the script, renames are immediate.
+ */
+const scriptedFs = (steps) => {
+  const base = recordingFs();
+  const seen = { calls: 0, inFlight: 0, maxInFlight: 0 }; // counters of the test
+  return {
+    published: base.published,
+    seen,
+    fsImpl: {
+      ...base.fsImpl,
+      async rename(from, to) {
+        const step = steps[seen.calls++] ?? {};
+        seen.maxInFlight = Math.max(seen.maxInFlight, ++seen.inFlight);
+        try {
+          if (step.refuse) throw Object.assign(new Error(`${step.refuse}: scripted refusal`), { code: step.refuse });
+          if (step.delayMs) await sleep(step.delayMs);
+          await base.fsImpl.rename(from, to);
+        } finally {
+          seen.inFlight--;
+        }
+      },
+    },
+  };
+};
+
+test('an older version whose rename is refused then slow never ends up last on disk', async (t) => {
+  const { createStateWriter } = await load();
+  const file = path.join(tempDir(t), 'cursor.json');
+  // A is refused twice, then its accepted rename lasts far longer than the interval between writes.
+  const { published, seen, fsImpl } = scriptedFs([{ refuse: 'EPERM' }, { refuse: 'EBUSY' }, { delayMs: 600 }]);
+  const writer = createStateWriter({ fsImpl, minIntervalMs: 50 });
+
+  writer.set(file, { v: 'A' });
+  assert.ok(await until(() => seen.calls === 3, 2500), `the refused rename was not retried (${seen.calls} call(s))`);
+  writer.set(file, { v: 'B' }); // B arrives while the rename of A is still running
+
+  assert.ok(await until(() => published.length === 2, 3000), `publications: ${published.map((p) => p.value.v)}`);
+  assert.deepEqual(published.map((p) => p.value.v), ['A', 'B']);
+  assert.equal(seen.maxInFlight, 1, 'two renames of the same file ran at the same time');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 'B' });
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['cursor.json'], 'temporary files left behind');
+});
+
+test('close waits for the queue and publishes the latest value (A, B, then A again gives A)', async (t) => {
+  const { createStateWriter } = await load();
+  const dir = tempDir(t);
+  const file = path.join(dir, 'state.json');
+  // The rename of B (second call) is slow: A is submitted again while B is in flight.
+  const { published, seen, fsImpl } = scriptedFs([{}, { delayMs: 300 }]);
+  const writer = createStateWriter({ fsImpl, minIntervalMs: 200 });
+
+  writer.set(file, { v: 'A' });
+  assert.ok(await until(() => published.length === 1, 2000), 'A was never published');
+  writer.set(file, { v: 'B' });
+  assert.ok(await until(() => seen.calls === 2, 2000), 'the write of B never started');
+  writer.set(file, { v: 'A' });
+
+  await writer.close();
+  assert.deepEqual(published.map((p) => p.value.v), ['A', 'B', 'A'], 'close resolved before the queue was drained');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 'A' });
+  assert.deepEqual(fs.readdirSync(dir), ['state.json'], 'temporary files left behind');
+  await writer.close(); // an idle writer closes at once
+});
