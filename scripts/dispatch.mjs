@@ -2531,10 +2531,12 @@ async function finishLane(code, opts = {}) {
   // lane is kept for the answer, its work left uncommitted for the engine.
   const pipelinePaused = !!(res && !res.is_error && res.pipeline_paused);
   const asked = res && !res.is_error && (code === 0 || pipelinePaused) && lanesMod.turnAsks(text);
-  const end = opts.end || (asked ? 'input' : !res || res.is_error || code !== 0 ? 'error' : 'done');
+  // A limit hold asks nothing but is no failure: the lane is kept for the relaunch, nothing told to the chef.
+  const limitHeld = pipelinePaused && !!res.limit_hold;
+  const end = opts.end || (asked || limitHeld ? 'input' : !res || res.is_error || code !== 0 ? 'error' : 'done');
   const laneLog = (ev) => { try { fs.appendFileSync(logPath, JSON.stringify({ orch_turn: TURN_ID, ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
   const r = lanesMod.finishTask({ logsDir: LOGS, project, k: LANE.k, dir: LANE.dir, turnEnd: end, title: LANE.title, log: laneLog, commitOnInput: !pipelinePaused });
-  const marker = lanesMod.laneEndMarker({ lane: LANE, r, end, run: res?.pipeline?.run, question: end === 'input' ? text.slice(-600) : null,
+  const marker = lanesMod.laneEndMarker({ lane: LANE, r, end, run: res?.pipeline?.run, question: end === 'input' && !limitHeld ? text.slice(-600) : null,
     wakeGen: Number(process.env.DISPATCH_WAKE_GEN) || 0 });
   if (r.outcome === 'paused') laneLog({ type: 'system', subtype: 'lane_integration_paused', lane: LANE.k, task: marker.task, branch: marker.branch, reason: r.reason, why: r.why, diff: r.diff || null });
   // A limit stops a lane turn in the lane's own journal: say it in the main one too.

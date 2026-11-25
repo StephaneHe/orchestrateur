@@ -21,6 +21,7 @@
 
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -513,6 +514,75 @@ test('a limit with no known end time says « heure de reprise inconnue » instea
     const second = await dispatch('Q', ['Complète le README'], { FAKE_CLAUDE_INFRA_ANY: '1' });
     unknown('Q', second.out);
   } finally {
+    try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('a turn paused on a limit sends nothing to the chef itself, main copy or lane: only the server signals', async () => {
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-limit-silent-turn-'));
+  const LOGS = path.join(T, 'logs');
+  // Stands for the server: every request a turn would send to it is kept.
+  const received = [];
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => { received.push(`${req.method} ${req.url} ${b}`); res.end('{}'); }); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  try {
+    const projects = ['P', 'L'];
+    fs.mkdirSync(LOGS, { recursive: true });
+    fs.mkdirSync(path.join(T, 'chef'));
+    fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({
+      conductor: 'chef', defaults: { model: 'claude-haiku-5-5', allowedTools: 'Read,Edit,Write,Bash', provider: 'claude', maxParallel: 1 },
+      projects: [{ name: 'chef', path: path.join(T, 'chef') }, { name: 'P', path: path.join(T, 'P') },
+        { name: 'L', path: path.join(T, 'L'), maxParallel: 2, pipelineLanes: true }],
+    }));
+    fs.writeFileSync(path.join(T, 'model-routing.json'), JSON.stringify({
+      version: 2, history: [], enforcement: { projects, pipelines: ['discussion', 'dev'] },
+      assignments: { 'routage.classifier': { provider: 'anthropic', model: 'claude-haiku-5-5' }, ...Object.fromEntries(['comprendre', 'concevoir', 'liste-tests', 'rouge', 'vert', 'refactor', 'revue', 'livrer'].map(s => ['dev.' + s, { provider: 'anthropic', model: 'claude-opus-5-5' }])) },
+    }));
+    for (const name of projects) {
+      const P = path.join(T, name);
+      for (const d of ['test', 'src', 'docs', '.orchestrateur']) fs.mkdirSync(path.join(P, d), { recursive: true });
+      const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: P, encoding: 'utf8' });
+      fs.writeFileSync(path.join(P, 'package.json'), JSON.stringify({ name: name.toLowerCase(), version: '1.0.0', type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n');
+      fs.writeFileSync(path.join(P, 'test', 'base.test.mjs'), "import { test } from 'node:test';\ntest('base', () => {});\n");
+      fs.writeFileSync(path.join(P, 'src', 'pipe.mjs'), 'export const id = (x) => x;\n');
+      fs.writeFileSync(path.join(P, 'CHANGELOG.md'), '# Changelog\n\n## [1.0.0] - 2026-10-01\n- début\n');
+      fs.writeFileSync(path.join(P, 'docs', 'USER_REQUIREMENTS.md'), '| date | demande | test | version |\n|---|---|---|---|\n');
+      fs.writeFileSync(path.join(P, '.orchestrateur', 'pipeline.json'), JSON.stringify({ testCommand: FAST_TEST_COMMAND, testGlobs: ['test/**'], versionFiles: ['package.json'], changelog: 'CHANGELOG.md', requirements: 'docs/USER_REQUIREMENTS.md' }));
+      g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'init');
+    }
+
+    const INFRA = path.join(T, 'infra.json');
+    const env = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, FAKE_CLAUDE_PIPELINE: '1', FAKE_CLAUDE_ECHO_MODEL: '1', FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0',
+      ORCH_PERM_DISABLE: '1', ORCH_PORT: String(srv.address().port), ORCH_PIPE_PROGRESS_MS: '200', ORCH_NO_PENDING_RELEASE: '1', FAKE_CLAUDE_INFRA_FILE: INFRA, ORCH_CLAUDE_PROBE_MS: '1',
+      ORCH_BACKOFF_STEP_MS: '1', ORCH_BACKOFF_MAX_TIERS: '1', FAKE_PIPE_ITEMS: '1' };
+    for (const k of Object.keys(env)) if (/^(ANTHROPIC|OPENAI|OPENROUTER|NVIDIA)_API_KEY$|^ORCH_(TURN_PROJECT|TURN_STEP|STEP_TOKEN|OBS_ID|TEST_LABEL|TURN_ID|REQUEST_ID)$|^DISPATCH_SLOT$|^FAKE_PIPE_(BAD|REVIEW|BIG|REFACTOR)|^NODE_TEST_CONTEXT$/.test(k)) delete env[k];
+    const dispatch = (p, args) => new Promise((resolve) => {
+      const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), p, ...args, '--pipeline', 'dev', '--mode', 'complet', '--source', 'chef', '--callback', 'chef'], { env, windowsHide: true });
+      let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+      const t = setTimeout(() => c.kill(), 300_000);
+      c.on('exit', code => { clearTimeout(t); resolve({ code, out }); });
+    });
+    const spooled = () => { try { return fs.readdirSync(path.join(LOGS, 'notify-spool')); } catch { return []; } };
+    const states = () => fs.readdirSync(path.join(LOGS, 'runs')).map(r => JSON.parse(fs.readFileSync(path.join(LOGS, 'runs', r, 'run.json'), 'utf8')));
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+
+    for (const project of projects) {
+      const before = received.length;
+      // Served up to the Red step, so the limit strikes with work in the tree.
+      fs.writeFileSync(INFRA, JSON.stringify({ cause: 'weekly', left: 3, skip: 4, resetsAt }));
+      fs.rmSync(path.join(LOGS, 'claude-limited.until'), { force: true });
+      const known = new Set(fs.existsSync(path.join(LOGS, 'runs')) ? fs.readdirSync(path.join(LOGS, 'runs')) : []);
+      const r = await dispatch(project, ['Ajoute la multiplication par deux']);
+      const state = states().find(s => !known.has(s.run));
+      assert.equal(state?.infra?.cause, 'limit', `${project}: precondition, paused on the limit\n${r.out.slice(-900)}`);
+      assert.equal(!!state.lane, project === 'L', `${project}: precondition, main copy or lane`);
+      assert.deepEqual(received.slice(before).filter(q => q.includes('/api/notify')), [], `${project}: the paused turn sends nothing to the chef\n${r.out.slice(-900)}`);
+      assert.deepEqual(spooled(), [], `${project}: nothing left to deliver later`);
+      const journal = fs.readFileSync(path.join(LOGS, `${project}.jsonl`), 'utf8');
+      assert.ok(!/NEEDS_(USER|CHEF)_INPUT:/.test(journal), `${project}: no question`);
+    }
+  } finally {
+    srv.close();
     try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
   }
 });
