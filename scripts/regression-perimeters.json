@@ -276,7 +276,8 @@
         "scripts/log-rotate.mjs",
         "scripts/server-instance.mjs",
         "scripts/turn-survival.mjs",
-        "scripts/server-log.mjs"
+        "scripts/server-log.mjs",
+        "scripts/state-writer.mjs"
       ],
       "suites": [
         "_test_network_guard.mjs",
@@ -315,7 +316,8 @@
         "_test_server_log_guard.mjs",
         "_test_server_log_order.mjs",
         "_test_server_log_no_block.mjs",
-        "_test_server_log_scope.mjs"
+        "_test_server_log_scope.mjs",
+        "_test_state_writer.mjs"
       ],
       "uses": [
         {

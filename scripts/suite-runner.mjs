@@ -97,6 +97,7 @@ export const SERIAL_SUITES = new Set([
   '_test_test_pool.mjs',           // two batches measured as concurrent, real node --test runs (0.201.0)
   '_test_loop_guard.mjs',          // nine sequential real pipeline runs, levers off then on (lot 4)
   '_test_test_process.mjs',        // real leftover processes, timed ends (grace, timeouts) and a real pipeline run (0.194.0)
+  '_test_state_writer.mjs',        // publication spacing measured against one second
 ]);
 
 // Suites known to run close to the default 300 s cap even alone get their own
