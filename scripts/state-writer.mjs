@@ -35,7 +35,7 @@ export function createStateWriter({
   fsImpl = fs, minIntervalMs = 1000, renameRetryMs = 10_000, lateAfterMs = 2 * minIntervalMs,
 } = {}) {
   const files = new Map(); // mutable by nature: pending I/O state, private to this writer
-  let seq = 0;
+  let seq = 0; // mutable by nature: counter that keeps temporary file names unique
   const counts = { writes: 0, failures: 0, renameRetries: 0, late: 0 }; // mutable by nature: statistics
   let lastError = null; // mutable by nature: statistics
   let closers = []; // mutable by nature: resolvers of the close() calls still waiting
