@@ -516,6 +516,20 @@ export function changedFiles(a, b) {
   for (const f of a.keys()) if (!b.has(f)) out.push(f);
   return [...new Set(out)].sort();
 }
+/**
+ * A one-call step paused on a tooling error keeps its code: the image of the
+ * files it changed, as they were before it, so that the resumed step is still
+ * judged against that state (null = the file did not exist).
+ */
+function keptImage(before, after, item) {
+  return { item, files: Object.fromEntries(changedFiles(before, after).map(f => [f, before.get(f) ?? null])) };
+}
+/** A new snapshot: `snap` as it was before the kept code. */
+function beforeKept(snap, { files }) {
+  const untouched = [...snap].filter(([f]) => !(f in files));
+  const earlier = Object.entries(files).filter(([, hash]) => hash != null);
+  return new Map([...untouched, ...earlier]);
+}
 export function globToRe(glob) {
   let re = '';
   const g = String(glob).replace(/\\/g, '/');
@@ -5001,7 +5015,10 @@ async function runPipelineInner(o) {
     const dualBlocks = info.second ? Object.fromEntries(placed.map(e => [e.position, SlotPrompts.slotPromptBlock(e)])) : null;
     const text = stepPrompt(ctx, step, extra) + (info.second ? '' : SlotPrompts.slotPromptBlock(SlotPrompts.promptFor(placed, 'principal')));
     const slotTrace = SlotPrompts.traceOf(placed);
-    const before = snapshot(cwd);
+    const taken = snapshot(cwd);
+    // Resumed after a tooling error: « before » is the state without the kept code, or the red proof would run with it.
+    const kept = step.id === 'rouge-vert' && state.keptStep && state.keptStep.item === ctx.item?.n && !isWalkSnapshot(taken) ? state.keptStep : null;
+    const before = kept ? beforeKept(taken, kept) : taken;
     current = { id: step.id, title: step.title, model: info.model, t0: Date.now() };
     writeEvent({ type: 'system', subtype: 'pipeline_step_start', pipeline: { run, step: step.id, key, slot: info.slot, attempt, ...(ctx.item ? { item: ctx.item.n, itemText: ctx.item.text } : {}) },
       model: info.model, provider: info.provider, second: info.second, modelSource: info.source, ...(slotTrace.length ? { slotPrompts: slotTrace } : {}),
@@ -5898,10 +5915,13 @@ async function runPipelineInner(o) {
       }
       launchFails = 0;
       last = r;
+      // A one-call step whose tests were never executed: nothing was judged, its code stays,
+      // with the image from before it for the resume. Any judged try forgets that image.
+      const unjudged = step.id === 'rouge-vert' && !!r.crit?.tooling;
+      if (step.id === 'rouge-vert') state.keptStep = unjudged && r.before && r.after ? keptImage(r.before, r.after, ctx.item?.n) : null;
       if (r.rec.status === 'ok') break;
       // Un essai refusé n'est pas gardé : retour à l'état d'avant l'essai.
-      // Except a one-call step whose tests were never executed: nothing was judged, its code stays.
-      const unjudged = step.id === 'rouge-vert' && !!r.crit?.tooling;
+      // Except an unjudged one (above).
       if (!step.judge && !unjudged && r.before && r.after) restoreFiles(cwd, r.before, r.after, delivering ? foldBase : null);
       // Outside git restoreFiles never undoes anything: a document has its own copy (phase 1).
       if (step.checks?.document === 'modification' && r.before && r.after && isWalkSnapshot(r.before)) restoreDocAttempt(ctx, r.before, r.after);

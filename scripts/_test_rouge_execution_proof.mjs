@@ -61,13 +61,13 @@ async function makeRoot(t, { redGreen, pipelineCfg, extraFiles = {} }) {
 }
 
 /** One full Development with one item; → {code, out, events, state}. */
-async function runDev({ T, port }, env) {
+async function runDev({ T, port }, env, args = ['Ajoute 1 multiplication', '--pipeline', 'dev', '--mode', 'complet']) {
   const base = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, FAKE_CLAUDE_PIPELINE: '1', FAKE_CLAUDE_ECHO_MODEL: '1', FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0',
     ORCH_PERM_DISABLE: '1', ORCH_PORT: String(port), ORCH_PIPE_PROGRESS_MS: '200', ORCH_NO_PENDING_RELEASE: '1', ORCH_PAUSE_MODEL_DIAG: '0', FAKE_PIPE_ITEMS: '1' };
   for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'DISPATCH_SLOT', 'ORCH_TEST_LABEL',
     'ORCH_REQUIRE_EXECUTION', 'NODE_TEST_CONTEXT', 'FAKE_PIPE_BAD', 'FAKE_PIPE_COVERED', 'FAKE_PIPE_RG_NOFAIL', 'FAKE_PIPE_REVIEW', 'FAKE_PIPE_BIG']) delete base[k];
   const r = await new Promise((resolve) => {
-    const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', 'Ajoute 1 multiplication', '--pipeline', 'dev', '--mode', 'complet'], { env: { ...base, ...env }, windowsHide: true });
+    const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', ...args], { env: { ...base, ...env }, windowsHide: true });
     let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
     const timer = setTimeout(() => c.kill(), 240_000);
     c.on('exit', code => { clearTimeout(timer); resolve({ code, out }); });
@@ -161,4 +161,36 @@ test('a tooling error at Rouge-vert keeps the step’s code, a real Red then Gre
   assert.deepEqual(done.state.steps.filter(x => ['rouge', 'vert', 'rouge-vert'].includes(x.id)).map(x => `${x.id}:${x.status}`), ['rouge-vert:ok'], seen);
   assert.ok(done.events.some(e => e.subtype === 'pipeline_red_proof'), seen);
   assert.equal(codeOf(sound), CODE, seen);
+});
+
+const REAL_LAUNCHER = [
+  "import { spawnSync } from 'node:child_process';",
+  'const env = { ...process.env };',
+  'delete env.NODE_TEST_CONTEXT;',
+  "process.exit(spawnSync(process.execPath, ['--test', ...process.argv.slice(2)], { stdio: 'inherit', env, windowsHide: true }).status ?? 1);",
+  '',
+].join('\n');
+
+// Item 8: the code kept after the tooling error must not become the « before »
+// image of the resumed step, or the red proof would run with the code present.
+test('« réparé » after a tooling error at Rouge-vert proves the red without the kept code', { timeout: 600_000 }, async (t) => {
+  // The launcher lives outside the project: repairing it moves no project commit.
+  const root = await makeRoot(t, { redGreen: true, pipelineCfg: { targetedTestCommand: 'node ../launcher.mjs {files}' } });
+  const launcher = path.join(root.T, 'launcher.mjs');
+  fs.writeFileSync(launcher, MUTE_LAUNCHER);
+  const paused = await runDev(root, {});
+  assertToolingPause('Rouge-vert, code written', paused);
+  const run = paused.state.run;
+
+  // The tooling is repaired: the same targeted command now runs the tests.
+  fs.writeFileSync(launcher, REAL_LAUNCHER);
+
+  const done = await runDev(root, {}, [`réparé ${run}`, '--pipeline-resume', run]);
+  const steps = done.state.steps.filter(x => ['rouge', 'vert', 'rouge-vert'].includes(x.id)).map(x => `${x.id}:${x.status}`);
+  const seen = `${JSON.stringify(done.state.steps?.map(x => `${x.id}:${x.status}:${x.why || ''}`))}\n${done.out.slice(-1200)}`;
+  assert.deepEqual(steps, ['rouge-vert:refused', 'rouge-vert:ok'], seen);
+  assert.ok(done.events.some(e => e.subtype === 'pipeline_red_proof'), seen);
+  assert.ok(!done.events.some(e => e.subtype === 'pipeline_redgreen_fallback' || e.subtype === 'pipeline_item_covered'), seen);
+  assert.deepEqual(done.state.coveredItems || [], [], seen);
+  assert.equal(done.code, 0, seen);
 });
