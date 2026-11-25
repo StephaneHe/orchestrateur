@@ -4336,8 +4336,13 @@ dispatch, sans redémarrage.
   ne reprend que son item (case rattachée insérée après les items commencés),
   le préfixe relu est livré (`deliverablePrefix`). Limite de relecture : l'item
   et ceux commités par-dessus dans le lot mis de côté ensemble (nommés).
-  **Rien de non relu ne reste commité** : abandon, échec, `close-run.mjs` ⇒
-  `unfoldBatch`. Une mise de côté d'un item seul part du dernier commit du lot.
+  **Commits provisoires à la clôture** : abandon, simplifier, échec,
+  `close-run.mjs` ⇒ repli (`unfoldBatch`), et le message de clôture annonce HEAD
+  avant, HEAD après et les commits retirés (`foldText`). Exception : « livrer
+  sans eux » et « arrêter en conservant les commits provisoires »
+  (`KEEPING_KEYS`) ne replient jamais rien ; les commits provisoires restent
+  dans git, non relus et non livrés, listés dans le bilan. Une mise de côté d'un
+  item seul part du dernier commit du lot.
 - `reuseContext` : une exécution complète qui cite (identifiant, jamais des
   mots) l'exécution précédente de la même demande reprend `comprehension.md` et
   `plan.md`, sauf divergence du code depuis sa fin (`divergence` : autre chose

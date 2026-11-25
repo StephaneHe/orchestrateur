@@ -3873,6 +3873,9 @@ function checkCriteria(ctx, step, before, after) {
  * Grouped Review (0.143.0): the batch's provisional commits — never reviewed —
  * go back to the work tree (soft reset to the last delivered commit) when the
  * run ends without delivering them (abandoned, failed, closed by command).
+ * Exception: a keeping answer (KEEPING_KEYS: « livrer sans eux », « arrêter en
+ * conservant les commits provisoires ») never folds anything; the caller does
+ * not call this then, and the provisional commits stay in git, undelivered.
  * → false (nothing folded) | { before, after, removed: [{sha, subject}] }.
  */
 export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
