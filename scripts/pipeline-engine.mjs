@@ -5882,7 +5882,9 @@ async function runPipelineInner(o) {
       last = r;
       if (r.rec.status === 'ok') break;
       // Un essai refusé n'est pas gardé : retour à l'état d'avant l'essai.
-      if (!step.judge && r.before && r.after) restoreFiles(cwd, r.before, r.after, delivering ? foldBase : null);
+      // Except a one-call step whose tests were never executed: nothing was judged, its code stays.
+      const unjudged = step.id === 'rouge-vert' && !!r.crit?.tooling;
+      if (!step.judge && !unjudged && r.before && r.after) restoreFiles(cwd, r.before, r.after, delivering ? foldBase : null);
       // Outside git restoreFiles never undoes anything: a document has its own copy (phase 1).
       if (step.checks?.document === 'modification' && r.before && r.after && isWalkSnapshot(r.before)) restoreDocAttempt(ctx, r.before, r.after);
       if (step.judge && r.before && r.after) restoreFiles(cwd, r.before, r.after, null);

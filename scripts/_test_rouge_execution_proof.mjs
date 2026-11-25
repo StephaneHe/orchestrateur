@@ -65,7 +65,7 @@ async function runDev({ T, port }, env) {
   const base = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, FAKE_CLAUDE_PIPELINE: '1', FAKE_CLAUDE_ECHO_MODEL: '1', FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0',
     ORCH_PERM_DISABLE: '1', ORCH_PORT: String(port), ORCH_PIPE_PROGRESS_MS: '200', ORCH_NO_PENDING_RELEASE: '1', ORCH_PAUSE_MODEL_DIAG: '0', FAKE_PIPE_ITEMS: '1' };
   for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'DISPATCH_SLOT', 'ORCH_TEST_LABEL',
-    'ORCH_REQUIRE_EXECUTION', 'FAKE_PIPE_BAD', 'FAKE_PIPE_COVERED', 'FAKE_PIPE_RG_NOFAIL', 'FAKE_PIPE_REVIEW', 'FAKE_PIPE_BIG']) delete base[k];
+    'ORCH_REQUIRE_EXECUTION', 'NODE_TEST_CONTEXT', 'FAKE_PIPE_BAD', 'FAKE_PIPE_COVERED', 'FAKE_PIPE_RG_NOFAIL', 'FAKE_PIPE_REVIEW', 'FAKE_PIPE_BIG']) delete base[k];
   const r = await new Promise((resolve) => {
     const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', 'Ajoute 1 multiplication', '--pipeline', 'dev', '--mode', 'complet'], { env: { ...base, ...env }, windowsHide: true });
     let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
@@ -138,4 +138,27 @@ test('a targeted command that did not play the item test is a tooling error', { 
     assert.ok(r.events.some(e => e.subtype === 'pipeline_suite_targeted' && e.files?.includes(ITEM_TEST)), `${c.label}: the item test is selected`);
     assertToolingPause(c.label, r);
   }
+});
+
+// Item 5: nothing was judged, so the one-call step is not undone — its code is
+// still there after the pause. A real Red then Green is accepted as before.
+test('a tooling error at Rouge-vert keeps the step’s code, a real Red then Green is still accepted', { timeout: 600_000 }, async (t) => {
+  const CODE = 'export const f = (x) => x * 1;\n';
+  const codeOf = ({ T }) => {
+    const f = path.join(T, 'proj', 'src', 'pipe-1.mjs');
+    return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n') : null;
+  };
+  const muted = await makeRoot(t, { redGreen: true, pipelineCfg: { targetedTestCommand: 'node mute.mjs {files}' } });
+  const paused = await runDev(muted, {});
+  assertToolingPause('Rouge-vert, code written', paused);
+  assert.equal(codeOf(muted), CODE, 'production code intact after the pause');
+  assert.ok(fs.existsSync(path.join(muted.T, 'proj', ITEM_TEST)), 'the item test is kept with it');
+
+  const sound = await makeRoot(t, { redGreen: true, pipelineCfg: { targetedTestCommand: 'node --test {files}' } });
+  const done = await runDev(sound, {});
+  const seen = `${JSON.stringify(done.state.steps?.map(x => `${x.id}:${x.status}:${x.why || ''}`))}\n${done.out.slice(-600)}`;
+  assert.equal(done.code, 0, seen);
+  assert.deepEqual(done.state.steps.filter(x => ['rouge', 'vert', 'rouge-vert'].includes(x.id)).map(x => `${x.id}:${x.status}`), ['rouge-vert:ok'], seen);
+  assert.ok(done.events.some(e => e.subtype === 'pipeline_red_proof'), seen);
+  assert.equal(codeOf(sound), CODE, seen);
 });
