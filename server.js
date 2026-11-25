@@ -63,7 +63,7 @@ import { detectOverride } from './src/message_router.mjs';
 // Shared fleet state/silence/stall derivation — same module the CLI supervisor
 // (scripts/fleet-status.mjs) uses, so the live desk view (/api/pupitre) can
 // never diverge from `node scripts/fleet-status.mjs`.
-import { readPumpCursor, writePumpCursor, replayStart, processedOffset, effectfulLine, ticketResultInLog, SURVIVAL_CAPABILITY } from './scripts/turn-survival.mjs';
+import { readPumpCursor, writePumpCursor, replayStart, processedOffset, ticketResultInLog, SURVIVAL_CAPABILITY } from './scripts/turn-survival.mjs';
 import { drainSpool, listSpool, NOTIFY_ID_RE } from './scripts/notify-spool.mjs';
 import { scanProject as scanFleetMember, isPhantomResult, awaitedWake, isQuestionResolved, isAcknowledged, isConductorStop, stopInfo, createJournal } from './scripts/fleet-status-core.mjs';
 import { readJobs as readVerifyJobs, queueView as verifyQueueView } from './scripts/verify-job.mjs';
@@ -73,6 +73,7 @@ import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { createSweepRunner } from './scripts/sweep-worker.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
+import { createStateWriter } from './scripts/state-writer.mjs';
 import { claimServerLock, markServerPhase, releaseServerLock } from './scripts/server-instance.mjs';
 import * as ClaudeLimit from './scripts/claude-limit.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
@@ -200,6 +201,9 @@ fs.mkdirSync(SECRETS_DIR,     { recursive: true });
 const serverLog = createServerLog({ dir: LOGS_DIR, stderr: process.stderr });
 const crashLog = (line) => serverLog.crash(line);
 const debugLog = (line) => serverLog.debug(line);
+// Frequent state files (pump cursor, user activity, presented proposals, idle regression state,
+// read markers) are published off the event loop, at most once a second per file.
+const stateWriter = createStateWriter();
 debugLog(`==== boot pid=${process.pid} ====`);
 
 // Event-loop latency (0.150.0, incident « serveur figé »): a block of 2 s or more
@@ -219,8 +223,12 @@ installProcessHooks(serverLog, {
   // A failed bind leaves the process alive but useless — never survive it.
   // Scoped to the dashboard port so an SFTP bind failure doesn't take it down.
   onUncaught: (err) => { if (err && err.syscall === 'listen' && err.port === PORT && !httpServer.listening) process.exit(1); },
-  // Exit non-zero so a supervisor can distinguish from clean shutdown.
-  onSignal: () => setTimeout(() => process.exit(143), 50),
+  // Exit non-zero so a supervisor can distinguish from clean shutdown — once the pending
+  // state is published (2 s at most: a stuck disk must not keep the server alive).
+  onSignal: () => {
+    const published = Promise.all([stateWriter.close(), new Promise((r) => setTimeout(r, 50))]);
+    Promise.race([published, new Promise((r) => setTimeout(r, 2000))]).then(() => process.exit(143));
+  },
   onExit: () => releaseServerLock(__dirname),
 });
 
@@ -2734,7 +2742,7 @@ app.use((req, res, next) => {
     const a = AutoAnswer.activityOf({ method: req.method, path: req.path, userAgent: req.get('user-agent'), body: req.body });
     if (!a) return;
     const project = typeof req.body?.project === 'string' ? req.body.project.slice(0, 64) : null;
-    try { AutoAnswer.recordActivity(LOGS_DIR, { kind: a.kind, source: clientOf(req), project }, Date.now(), { idleMs: AutoAnswer.readSettings(__dirname).idleMin * 60_000 }); }
+    try { AutoAnswer.recordActivity(LOGS_DIR, { kind: a.kind, source: clientOf(req), project }, Date.now(), { idleMs: AutoAnswer.readSettings(__dirname).idleMin * 60_000, writer: stateWriter }); }
     catch (e) { debugLog(`[auto-answer] activité non enregistrée : ${e.message}`); }
   });
   next();
@@ -2758,9 +2766,14 @@ app.use('/attachments', express.static(ATTACHMENTS_DIR, { etag: true }));
 // Per-project last-read marker — ISO timestamp written by /api/mark-read,
 // read on every /api/config. Clients use it to suppress unread counting on
 // events that precede the marker (so a reload doesn't re-inflate unreads).
+// Taken in memory at once, published by the state writer: the next request already sees it.
+function writeReadMarker(projectName, ts) {
+  stateWriter.setText(path.join(LOGS_DIR, `${projectName}.read`), ts);
+}
 function readMarker(projectName) {
   try {
-    const v = fs.readFileSync(path.join(LOGS_DIR, `${projectName}.read`), 'utf8').trim();
+    const file = path.join(LOGS_DIR, `${projectName}.read`);
+    const v = (stateWriter.pendingText(file) ?? fs.readFileSync(file, 'utf8')).trim();
     return v || null;
   } catch { return null; }
 }
@@ -3630,7 +3643,7 @@ let autoChildEnv = process.env;
 try { if (process.env.ORCH_AUTO_ANSWER_CHILD_ENV) autoChildEnv = { ...process.env, ...JSON.parse(process.env.ORCH_AUTO_ANSWER_CHILD_ENV) }; }
 catch (e) { console.warn(`[auto-answer] ORCH_AUTO_ANSWER_CHILD_ENV illisible : ${e.message}`); }
 const autoAnswer = AutoAnswer.createAutoAnswer({
-  root: __dirname, logsDir: LOGS_DIR, bootAt: AUTO_BOOT_AT, env: autoChildEnv,
+  root: __dirname, logsDir: LOGS_DIR, bootAt: AUTO_BOOT_AT, env: autoChildEnv, writer: stateWriter,
   log: (m) => console.log(m),
   listWaits() {
     const projects = config.projects.map(p => ({ name: p.name, path: p.path }));
@@ -4216,12 +4229,8 @@ app.post('/api/mark-read', express.json({ limit: '2kb' }), (req, res) => {
   const ts = typeof req.body?.timestamp === 'string' && req.body.timestamp
     ? req.body.timestamp
     : new Date().toISOString();
-  try {
-    fs.writeFileSync(path.join(LOGS_DIR, `${name}.read`), ts);
-    res.json({ ok: true, project: name, readAt: ts });
-  } catch (e) {
-    res.status(500).json({ error: `write failed: ${e.message}` });
-  }
+  writeReadMarker(name, ts);
+  res.json({ ok: true, project: name, readAt: ts });
 });
 
 // ---------- Acquitter une question sans relancer le musicien (0.25.0) --------
@@ -4306,14 +4315,13 @@ app.post('/api/ack/:project', express.json({ limit: '4kb' }), async (req, res) =
     };
     try { fs.appendFileSync(path.join(LOGS_DIR, `${name}.jsonl`), JSON.stringify(ev) + '\n'); }
     catch (e) { return res.status(500).json({ error: `écriture impossible : ${e.message}` }); }
-    try { fs.writeFileSync(path.join(LOGS_DIR, `${name}.read`), now); } catch { /* non bloquant */ }
+    writeReadMarker(name, now);
     const msg = `[vu] ${name} : ${of === 'stopped' ? 'arrêt' : 'échec'} acquitté par ${by}${auto ? ' (volet ouvert)' : ''}`;
     console.log(msg); debugLog(msg);
     return res.json({ ok: true, project: name, kind: of, by, auto, acknowledgedAt: now });
   }
   if (st.state === 'unread') {
-    try { fs.writeFileSync(path.join(LOGS_DIR, `${name}.read`), now); }
-    catch (e) { return res.status(500).json({ error: `write failed: ${e.message}` }); }
+    writeReadMarker(name, now);
     return res.json({ ok: true, project: name, kind: snap.awaitingChef ? 'awaiting_chef' : 'unread', by, auto, readAt: now });
   }
   return res.status(409).json({ error: `rien à marquer vu pour ${name} (état : ${st.state})`, state: st.state });
@@ -4917,9 +4925,9 @@ function sweepIdleRegression() {
     let enf = { projects: [] };
     try { enf = readEnforcement(__dirname) || enf; } catch { /* unreadable: no project in service */ }
     IdleRegression.sweep({
-      logsDir: LOGS_DIR, now: Date.now(), bootAt: IDLE_REGRESSION_BOOT_AT, log: (m) => debugLog(m),
+      logsDir: LOGS_DIR, now: Date.now(), bootAt: IDLE_REGRESSION_BOOT_AT, log: (m) => debugLog(m), writer: stateWriter,
       settings: () => IdleRegression.readSettings(__dirname),
-      lastActivityAt: () => { try { return AutoAnswer.readActivity(LOGS_DIR)?.at || 0; } catch { return 0; } },
+      lastActivityAt: () => { try { return AutoAnswer.readActivity(LOGS_DIR, stateWriter)?.at || 0; } catch { return 0; } },
       targets: (settings) => IdleRegression.targetsOf({ projects: config.projects, inService: enf.projects || [], conductor: conductorName(), settings }),
       busy: idleRegressionBusy,
       projectActivityAt: (name, dir) => IdleRegression.projectActivityAt(LOGS_DIR, name, dir),
@@ -7267,17 +7275,16 @@ function startBackgroundNotifyWatchers() {
   // 0.199.0 — the pump cursor (scripts/turn-survival.mjs). Turns outlive the
   // server; what they wrote while it was down is read ONCE at boot, from the
   // last position this pump processed, with every effect (card to the chef,
-  // wake, queue drain, relays). Saved at once after a line with effects (no
-  // double), otherwise within a second.
+  // wake, queue drain, relays). Handed to the state writer after every read:
+  // published at once, or within a second of the previous publication.
   const savedCursor = readPumpCursor(LOGS_DIR);
   const cursorOffsets = { ...(savedCursor?.projects || {}) };
-  let cursorTimer = null;
+  const truncatedLogs = new Set(); // pump state: logs found shorter than the position read, until the next save
   const saveCursor = () => {
-    clearTimeout(cursorTimer); cursorTimer = null;
     for (const [n, a] of bgActive) cursorOffsets[n] = processedOffset(a.fileState.offset, a.fileState.partial);
-    try { writePumpCursor(LOGS_DIR, cursorOffsets); } catch (e) { debugLog(`[reprise] position des journaux non enregistrée : ${e.message}`); }
+    writePumpCursor(LOGS_DIR, cursorOffsets, Date.now(), { writer: stateWriter, truncated: [...truncatedLogs] });
+    truncatedLogs.clear();
   };
-  const saveCursorSoon = () => { if (!cursorTimer) { cursorTimer = setTimeout(saveCursor, 1000); cursorTimer.unref?.(); } };
   const startOf = (name) => {
     let size = 0;
     try { size = fs.statSync(path.join(LOGS_DIR, `${name}.jsonl`)).size; } catch {}
@@ -7303,7 +7310,7 @@ function startBackgroundNotifyWatchers() {
     const pump = () => {
       let stat;
       try { stat = fs.statSync(logPath); } catch { return; }
-      if (stat.size < fileState.offset) { fileState.offset = 0; fileState.partial = ''; }
+      if (stat.size < fileState.offset) { fileState.offset = 0; fileState.partial = ''; truncatedLogs.add(name); }
       if (stat.size <= fileState.offset) return;
       const want = Math.min(stat.size - fileState.offset, WATCH_READ_MAX);
       const buf = Buffer.alloc(want);
@@ -7315,10 +7322,8 @@ function startBackgroundNotifyWatchers() {
       const moreToDrain = stat.size > fileState.offset;
       const lines = fileState.partial.split('\n');
       fileState.partial = lines.pop() ?? '';
-      let effects = false;
       for (const line of lines) {
         if (!line) continue;
-        if (effectfulLine(line)) effects = true;
         try {
           const ev = JSON.parse(line);
           // v6: NEEDS_CHEF_INPUT auto-relay, both directions (moved here from the
@@ -7482,7 +7487,7 @@ function startBackgroundNotifyWatchers() {
           }
         } catch { /* malformed line — skip */ }
       }
-      if (effects) saveCursor(); else if (lines.length) saveCursorSoon();
+      if (lines.length) saveCursor();
       // A big append was only partially read this tick — keep draining without
       // blocking the loop, so no result/notification is missed.
       if (moreToDrain) setImmediate(pump);
@@ -7677,7 +7682,9 @@ function onListening() {
 function shutdown(signal) {
   console.log(`\n[orchestrator] ${signal} → shutting down`);
   if (centralPty) { try { centralPty.kill(); } catch {} }
-  httpServer.close(() => process.exit(0));
+  // Exit once the server is closed AND the pending state is published (bounded by the timer).
+  const published = stateWriter.close();
+  httpServer.close(() => { published.then(() => process.exit(0)); });
   setTimeout(() => process.exit(1), 3000).unref();
 }
 process.on('SIGINT', () => shutdown('SIGINT'));

@@ -216,11 +216,14 @@ export const stateFile = (logsDir) => path.join(logsDir, 'idle-regression.json')
 export const journalFile = (logsDir) => path.join(logsDir, 'idle-regression.ndjson');
 export const stepsDir = (logsDir) => path.join(logsDir, 'idle-regression');
 
-export function readState(logsDir) {
-  const j = readJson(stateFile(logsDir)) || {};
+export function readState(logsDir, writer = null) {
+  // Not yet published by the server's writer (state-writer.mjs): that value, else the disk.
+  const pending = writer?.pendingText(stateFile(logsDir));
+  const j = (pending === undefined ? readJson(stateFile(logsDir)) : JSON.parse(pending)) || {};
   return { projects: j.projects && typeof j.projects === 'object' ? j.projects : {}, active: j.active || null };
 }
-function saveState(logsDir, st) {
+function saveState(logsDir, st, writer = null) {
+  if (writer) { writer.set(stateFile(logsDir), st); return; }
   fs.mkdirSync(logsDir, { recursive: true });
   writeFileAtomic(stateFile(logsDir), JSON.stringify(st, null, 2) + '\n', `${stateFile(logsDir)}.${process.pid}.tmp`);
 }
@@ -387,13 +390,13 @@ export function projectActivityAt(logsDir, name, dir) {
 export function sweep(deps) {
   const { logsDir, now = Date.now(), log = () => {} } = deps;
   const settings = deps.settings();
-  let st = readState(logsDir);
+  let st = readState(logsDir, deps.writer);
   const out = { actions: [] };
   const act = (ev) => { out.actions.push(ev); journal(logsDir, now, ev); log(`[idle-regression] ${ev.event} ${ev.project || ''} ${ev.why || ev.commit || ''}`.trim()); };
 
   // Switched off: stop what runs, touch nothing else.
   if (!settings.enabled) {
-    if (st.active) { stopActive(deps, st, 'règle coupée', act); saveState(logsDir, st); }
+    if (st.active) { stopActive(deps, st, 'règle coupée', act); saveState(logsDir, st, deps.writer); }
     return { ...out, off: true };
   }
   const last = Math.max(Number(deps.lastActivityAt?.()) || 0, Number(deps.bootAt) || 0);
@@ -416,9 +419,9 @@ export function sweep(deps) {
       stopActive(deps, st, 'activité de l’utilisateur reprise', act);
     } else if (deps.busy(a.project)) {
       stopActive(deps, st, 'un musicien est en cours sur le projet', act);
-    } else { saveState(logsDir, st); return { ...out, running: a }; }
+    } else { saveState(logsDir, st, deps.writer); return { ...out, running: a }; }
   }
-  if (!idle) { saveState(logsDir, st); return { ...out, waiting: `utilisateur actif il y a ${Math.round(idleMs / 60_000)} min (seuil ${settings.idleMin} min)` }; }
+  if (!idle) { saveState(logsDir, st, deps.writer); return { ...out, waiting: `utilisateur actif il y a ${Math.round(idleMs / 60_000)} min (seuil ${settings.idleMin} min)` }; }
 
   // 2. Next work, one step at a time for the whole fleet: fix, bisect, full.
   // The project itself must be quiet for idleMin too (end of its last turn,
@@ -443,7 +446,7 @@ export function sweep(deps) {
         if (chk && chk.red === false) {
           r.fix = { at: isoNow(now), by: 'inactivité', skipped: `déjà corrigé dans ${short(head)} (le test en échec est vert sur HEAD)` };
           act({ event: 'fix-skipped', project: t.name, commit: r.commit, why: r.fix.skipped });
-          saveState(logsDir, st); return out;
+          saveState(logsDir, st, deps.writer); return out;
         }
       }
       // A culprit that CREATES the failing test is more likely an unstable, environment-bound test
@@ -463,11 +466,11 @@ export function sweep(deps) {
       r.fix = { at: isoNow(now), by: 'inactivité' };
       p.lastFix = { at: r.fix.at, commit: r.commit, sig: failureSignature(r), auto: true };
       act({ event: 'fix-dispatched', project: t.name, commit: r.commit });
-      saveState(logsDir, st); return out;
+      saveState(logsDir, st, deps.writer); return out;
     }
     if (r && !r.searchDone && r.bisect?.next) {
       startStep(deps, st, t, { kind: 'bisect', commit: r.bisect.next, ko: r.ko }, act);
-      saveState(logsDir, st); return out;
+      saveState(logsDir, st, deps.writer); return out;
     }
   }
   for (const t of targets) {
@@ -481,12 +484,12 @@ export function sweep(deps) {
     // is itself that check, recorded by applyResult).
     if (t.plan.declared && t.test && cleanCheckNeeded(readCleanChecks(logsDir).projects[t.name], t.test.testCommand, head)) {
       startStep(deps, st, t, { kind: 'clean-check', commit: head }, act);
-      saveState(logsDir, st); return out;
+      saveState(logsDir, st, deps.writer); return out;
     }
     startStep(deps, st, t, { kind: 'full', commit: head }, act);
-    saveState(logsDir, st); return out;
+    saveState(logsDir, st, deps.writer); return out;
   }
-  saveState(logsDir, st);
+  saveState(logsDir, st, deps.writer);
   return { ...out, nothing: true };
 }
 

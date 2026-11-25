@@ -251,9 +251,18 @@ const activityFile = (logsDir) => path.join(logsDir, 'user-activity.json');
 // (reading counts: tab visible and focused, recent pointer, scroll or keys).
 export const PRESENCE_KINDS = Object.freeze(['présence', 'lecture', 'saisie', 'panneau', 'retour']);
 
-export function readActivity(logsDir) {
+/** The latest text of a state file: not yet published by `writer` (state-writer.mjs), else on disk. */
+const stateText = (file, writer) => writer?.pendingText(file) ?? fs.readFileSync(file, 'utf8');
+/** Saves a state file: `value` handed to `writer` when there is one, else `text` written at once. */
+function saveStateFile(file, value, writer, text) {
+  if (writer) { writer.set(file, value); return; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeFileAtomic(file, text);
+}
+
+export function readActivity(logsDir, writer = null) {
   try {
-    const j = JSON.parse(fs.readFileSync(activityFile(logsDir), 'utf8'));
+    const j = JSON.parse(stateText(activityFile(logsDir), writer));
     const at = Date.parse(j.at);
     if (!Number.isFinite(at)) return null;
     const ps = Date.parse(j.presentSince || '');
@@ -269,16 +278,15 @@ export function readActivity(logsDir) {
  * the current presence period: it starts again after `idleMs` without any sign
  * (the user's return). Waits born before it are backlog (0.123.0).
  */
-export function recordActivity(logsDir, { kind = 'activité', source = null, project = null } = {}, now = Date.now(), { idleMs = DEFAULT_SETTINGS.idleMin * 60_000 } = {}) {
-  fs.mkdirSync(logsDir, { recursive: true });
-  const prev = readActivity(logsDir);
+export function recordActivity(logsDir, { kind = 'activité', source = null, project = null } = {}, now = Date.now(), { idleMs = DEFAULT_SETTINGS.idleMin * 60_000, writer = null } = {}) {
+  const prev = readActivity(logsDir, writer);
   const continued = prev && now >= prev.at && now - prev.at < idleMs;
   const presence = PRESENCE_KINDS.includes(kind);
   const rec = { at: new Date(now).toISOString(), kind, source, project,
     presentSince: new Date(continued ? prev.presentSince : now).toISOString(),
     lastGestureAt: presence ? (prev?.lastGestureAt ? new Date(prev.lastGestureAt).toISOString() : null) : new Date(now).toISOString(),
     lastGestureKind: presence ? (prev?.lastGestureKind || null) : kind };
-  writeFileAtomic(activityFile(logsDir), JSON.stringify(rec) + '\n');
+  saveStateFile(activityFile(logsDir), rec, writer, JSON.stringify(rec) + '\n');
   return rec;
 }
 
@@ -293,22 +301,22 @@ export function idleInfo({ activity, bootAt = 0, now = Date.now(), settings }) {
 
 // What the dashboard actually showed the user (proposed gaps): key → first time.
 const presentedFile = (logsDir) => path.join(logsDir, 'auto-answer-presented.json');
-export function readPresented(logsDir) {
+export function readPresented(logsDir, writer = null) {
   try {
-    const j = JSON.parse(fs.readFileSync(presentedFile(logsDir), 'utf8'));
+    const j = JSON.parse(stateText(presentedFile(logsDir), writer));
     const out = {};
     for (const [k, v] of Object.entries(j.keys || {})) { const t = Date.parse(v); if (Number.isFinite(t)) out[k] = t; }
     return out;
   } catch { return {}; }
 }
-export function recordPresented(logsDir, keys, now = Date.now()) {
-  const cur = readPresented(logsDir);
+export function recordPresented(logsDir, keys, now = Date.now(), writer = null) {
+  const cur = readPresented(logsDir, writer);
   let n = 0;
   for (const k of Array.isArray(keys) ? keys : []) if (typeof k === 'string' && /^gap:.{1,200}$/.test(k) && !cur[k]) { cur[k] = now; n++; }
   if (!n) return 0;
-  fs.mkdirSync(logsDir, { recursive: true });
   const all = Object.entries(cur).sort((a, b) => b[1] - a[1]).slice(0, 2000);
-  writeFileAtomic(presentedFile(logsDir), JSON.stringify({ version: 1, keys: Object.fromEntries(all.map(([k, t]) => [k, new Date(t).toISOString()])) }, null, 2) + '\n');
+  const state = { version: 1, keys: Object.fromEntries(all.map(([k, t]) => [k, new Date(t).toISOString()])) };
+  saveStateFile(presentedFile(logsDir), state, writer, JSON.stringify(state, null, 2) + '\n');
   return n;
 }
 
@@ -967,13 +975,13 @@ export function createAutoAnswer(deps) {
 
   function state() {
     const settings = ensureActivation(deps.root, now());
-    const activity = readActivity(deps.logsDir);
+    const activity = readActivity(deps.logsDir, deps.writer);
     const idle = idleInfo({ activity, bootAt: deps.bootAt || 0, now: now(), settings });
     return { settings, idle, activity };
   }
   const targetOpen = (rec) => { try { return deps.targetOpen ? deps.targetOpen(rec) : null; } catch { return null; } };
 
-  async function processWait(wait, settings, idle, activity = readActivity(deps.logsDir)) {
+  async function processWait(wait, settings, idle, activity = readActivity(deps.logsDir, deps.writer)) {
     const { guardrails } = loadGuardrails(deps.root);
     const rec = {
       id: newId(now()), key: wait.key, kind: wait.kind, project: wait.project, lane: wait.lane || 0, isChef: !!wait.isChef,
@@ -1083,7 +1091,7 @@ export function createAutoAnswer(deps) {
     if (!idle.idle) return { skipped: 'utilisateur actif' };
     running = (async () => {
       const waits = await deps.listWaits();
-      const due = dueWaits({ waits, now: now(), idle, settings, ledger: readLedger(deps.logsDir), presented: readPresented(deps.logsDir) });
+      const due = dueWaits({ waits, now: now(), idle, settings, ledger: readLedger(deps.logsDir), presented: readPresented(deps.logsDir, deps.writer) });
       if (!due.length) return { answered: null };
       return { answered: await processWait(due[0], settings, idle, activity) };
     })();
@@ -1119,7 +1127,7 @@ export function createAutoAnswer(deps) {
     let waits = [];
     try { waits = await deps.listWaits(); } catch { /* backlog unknown */ }
     const { idle } = state();
-    const { backlog } = classifyWaits({ waits, settings: v.settings, idle, presented: readPresented(deps.logsDir), ledger: readLedger(deps.logsDir) });
+    const { backlog } = classifyWaits({ waits, settings: v.settings, idle, presented: readPresented(deps.logsDir, deps.writer), ledger: readLedger(deps.logsDir) });
     v.backlog = backlog.sort((a, b) => a.since - b.since).slice(0, 200).map(w => ({ key: w.key, kind: w.kind, project: w.project, lane: w.lane || 0,
       since: new Date(w.since).toISOString(), question: String(w.question || ''), reason: w.backlog, reasonText: w.backlogText,
       ...(w.context?.gapKey ? { gapKey: w.context.gapKey } : {}), ...(w.context?.run ? { run: w.context.run } : {}) }));
@@ -1143,5 +1151,5 @@ export function createAutoAnswer(deps) {
   }
 
   return { sweep, view, overview, undo, dismiss, state, seen: (list) => markSeen(deps.logsDir, list, now()),
-    presented: (keys) => recordPresented(deps.logsDir, keys, now()), processWait };
+    presented: (keys) => recordPresented(deps.logsDir, keys, now(), deps.writer), processWait };
 }

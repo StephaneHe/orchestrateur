@@ -8,6 +8,9 @@
 //   - `set(file, value)` takes a JSON snapshot at once (a later mutation of `value` changes
 //     nothing) and returns without touching the disk;
 //   - `get(file)` returns a copy of the latest submitted value, written or not;
+//   - `setText(file, text)` is the same for a file that is not JSON; `pendingText(file)` is the
+//     latest text while it is not published yet, undefined once the disk holds it (so a reader
+//     of a file that another process also writes goes back to the disk);
 //   - publication = temporary file in the same directory, then rename, through fs.promises; a
 //     rename refused by a Windows reader (EPERM / EBUSY / EACCES) is retried on a timer;
 //   - `close()` resolves once every submitted value is published, through that same queue;
@@ -114,13 +117,20 @@ export function createStateWriter({
     }
   }
 
+  const setText = (file, text) => {
+    const e = entryFor(file);
+    e.text = text;
+    e.dirty = true;
+    e.waitingSince ??= performance.now();
+    schedule(e);
+  };
+
   return Object.freeze({
-    set(file, value) {
-      const e = entryFor(file);
-      e.text = JSON.stringify(value);
-      e.dirty = true;
-      e.waitingSince ??= performance.now();
-      schedule(e);
+    set(file, value) { setText(file, JSON.stringify(value)); },
+    setText,
+    pendingText(file) {
+      const e = files.get(path.resolve(file));
+      return e && (e.dirty || e.writing) ? e.text : undefined;
     },
     get(file) {
       const text = files.get(path.resolve(file))?.text;

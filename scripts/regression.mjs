@@ -2095,7 +2095,10 @@ async function apiChecks(sb) {
   await check(S, 'mark-read', 'Marquer lu (/api/mark-read) persiste le marqueur', async () => {
     const r = await post('/api/mark-read', { project: 'lambda' });
     assert(r.ok, `HTTP ${r.status}`);
-    assert(fs.existsSync(path.join(sb.root, 'logs', 'lambda.read')), 'marqueur absent');
+    // The marker is published off the event loop, right after the answer.
+    const marker = path.join(sb.root, 'logs', 'lambda.read');
+    for (let i = 0; i < 40 && !fs.existsSync(marker); i++) await sleep(50);
+    assert(fs.existsSync(marker), 'marqueur absent');
   });
   // Exigence 0.38.0 : « Ce concept de mis de côté n'a plus d'intérêt » — aucun
   // projet n'est exclu par un ancien marqueur (zeta/eta le gardent en fixtures).

@@ -49,8 +49,19 @@ export function readPumpCursor(logsDir) {
   } catch { return null; }
 }
 
-export function writePumpCursor(logsDir, projects, now = Date.now()) {
-  writeFileAtomic(cursorPath(logsDir), JSON.stringify({ version: 1, savedAt: new Date(now).toISOString(), projects }));
+/**
+ * With a `writer` (state-writer.mjs: the server) the snapshot is taken at once and published off
+ * the event loop, in submission order, and no offset goes below the one already submitted unless
+ * its log is named in `truncated`. Without a writer, written at once as given.
+ */
+export function writePumpCursor(logsDir, projects, now = Date.now(), { writer = null, truncated = [] } = {}) {
+  const file = cursorPath(logsDir);
+  const state = (offsets) => ({ version: 1, savedAt: new Date(now).toISOString(), projects: offsets });
+  if (!writer) { writeFileAtomic(file, JSON.stringify(state(projects))); return; }
+  const current = writer.get(file)?.projects ?? {};
+  writer.set(file, state(Object.fromEntries(Object.entries(projects).map(
+    ([name, offset]) => [name, !truncated.includes(name) && current[name] > offset ? current[name] : offset],
+  ))));
 }
 
 /**
@@ -71,7 +82,7 @@ export function replayStart({ size, saved, savedAt, now = Date.now(), maxBytes =
 /** Offset of the last COMPLETE line read by a pump (the partial tail is read again next time). */
 export const processedOffset = (offset, partial) => offset - Buffer.byteLength(partial || '', 'utf8');
 
-/** Does this line carry an event whose effects must never be repeated (the cursor is then saved at once)? */
+/** Does this line carry an event whose effects must never be repeated? */
 export function effectfulLine(line) {
   return line.includes('"type":"result"') || line.includes('NEEDS_CHEF_INPUT') || line.includes('"ticket"') || line.includes('"subtype":"lane_task"');
 }

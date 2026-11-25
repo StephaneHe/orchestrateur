@@ -354,6 +354,7 @@
             "_test_responses_shim.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
+            "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -387,6 +388,7 @@
             "_test_responses_shim.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
+            "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
             "_test_watchdog_frozen.mjs",
@@ -426,6 +428,7 @@
             "_test_responses_shim.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
+            "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -454,6 +457,7 @@
             "_test_review_decisions.mjs",
             "_test_server_log_guard.mjs",
             "_test_server_single_instance.mjs",
+            "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
             "_test_watchdog_frozen.mjs",
@@ -483,6 +487,7 @@
             "_test_responses_shim.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
+            "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]

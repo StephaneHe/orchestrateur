@@ -19,7 +19,11 @@
 //   4. (item 3) a disk failure leaves the old file intact and readable, raises nothing, keeps the
 //      state to be saved and publishes it when the disk is back; failures and delays are counted;
 //   5. (item 4) with writes and renames taking 400 ms each, the real loop-lag monitor reports no
-//      block, while it does report a slow synchronous write (positive control).
+//      block, while it does report a slow synchronous write (positive control);
+//   6. (item 5) the pump cursor published by the writer never goes back, except for a log declared
+//      truncated, and stays readable by the boot replay; server.js hands its one writer to the
+//      cursor, the activity, the presented proposals, the idle regression state and the read marks
+//      (source check).
 //
 //   node scripts/_test_state_writer.mjs
 // ============================================================================
@@ -343,4 +347,87 @@ test('slow state writes and renames report no event-loop block, a slow synchrono
   assert.deepEqual(mon.blocks.map((b) => b.line), [], 'a slow state write blocked the event loop');
   assert.ok(slow.writes >= 2 * files.length && slow.renames >= 2 * files.length, `the slow disk was not exercised: ${JSON.stringify(slow)}`);
   files.forEach((file) => assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { n: 40 }));
+});
+
+const loadSurvival = () => import(pathToFileURL(path.join(ROOT, 'scripts', 'turn-survival.mjs')).href);
+
+test('the pump cursor published by the writer never goes back, except for a truncated log, and the boot replay reads it', async (t) => {
+  const { createStateWriter } = await load();
+  const { writePumpCursor, readPumpCursor, replayStart, cursorPath } = await loadSurvival();
+  const logs = tempDir(t);
+  const { published, fsImpl } = recordingFs();
+  const renames = { started: 0 }; // counter of the test
+  const slowFs = { ...fsImpl, async rename(from, to) { renames.started++; await sleep(250); return fsImpl.rename(from, to); } };
+  const writer = createStateWriter({ fsImpl: slowFs, minIntervalMs: 50 });
+  const save = (projects, extra = {}) => writePumpCursor(logs, projects, Date.now(), { writer, ...extra });
+  const pending = () => writer.get(cursorPath(logs))?.projects;
+
+  save({ alpha: 100, beta: 10 });
+  assert.equal(readPumpCursor(logs), null, 'the cursor was written synchronously instead of through the writer');
+  assert.ok(await until(() => renames.started === 1, 2000), 'the first snapshot never reached the disk');
+
+  // The old snapshot is still being renamed: a progress, then a stale snapshot arrive.
+  save({ alpha: 300, beta: 10 });
+  save({ alpha: 200, beta: 10 });
+  assert.deepEqual(pending(), { alpha: 300, beta: 10 }, 'a stale snapshot moved the cursor back');
+  await writer.close();
+  const saved = readPumpCursor(logs);
+  assert.deepEqual(saved.projects, { alpha: 300, beta: 10 });
+  assert.equal(replayStart({ size: 500, saved: saved.projects.alpha, savedAt: saved.savedAt }).offset, 300, 'the boot replay cannot use the published cursor');
+  assert.deepEqual(published.map((p) => p.value.projects.alpha), [100, 300], 'publications went back or lost the progress');
+
+  // A truncated log is the only way back, even with an older transaction in flight.
+  save({ alpha: 400, beta: 10 });
+  const inFlight = renames.started + 1;
+  assert.ok(await until(() => renames.started === inFlight, 2000), 'the snapshot before the truncation never started');
+  save({ alpha: 20, beta: 5 }, { truncated: ['alpha'] });
+  assert.deepEqual(pending(), { alpha: 20, beta: 10 }, 'only the truncated log may go back');
+  save({ alpha: 50, beta: 10 });
+  await writer.close();
+  assert.deepEqual(readPumpCursor(logs).projects, { alpha: 50, beta: 10 });
+});
+
+/** Text of every call of the function in the source (arguments included, balanced parentheses). */
+const callsOf = (src, callee) => {
+  const calls = []; // local accumulator
+  for (let at = src.indexOf(callee + '('); at >= 0; at = src.indexOf(callee + '(', at + 1)) {
+    if (/function\s+$/.test(src.slice(Math.max(0, at - 12), at))) continue;
+    let depth = 0, end = at + callee.length;
+    do { depth += src[end] === '(' ? 1 : src[end] === ')' ? -1 : 0; end++; } while (depth && end < src.length);
+    calls.push(src.slice(at, end));
+  }
+  return calls;
+};
+
+test('server.js hands its one state writer to the cursor, activity, presented, idle regression and read marks', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').replace(/\r\n/g, '\n').replace(/^\s*\/\/.*$/gm, '');
+  assert.ok(/from\s+'\.\/scripts\/state-writer\.mjs'/.test(src), 'server.js does not import the state writer');
+  const instances = [...src.matchAll(/(?:const|let)\s+(\w+)\s*=\s*createStateWriter\(/g)].map((m) => m[1]);
+  assert.equal(instances.length, 1, `server.js must create exactly one state writer, found ${instances.length}`);
+  const name = instances[0];
+  const uses = new RegExp(String.raw`\b${name}\b`);
+  const handsWriter = (callee) => {
+    const calls = callsOf(src, callee);
+    assert.ok(calls.length >= 1, `no call of ${callee} in server.js`);
+    calls.forEach((call) => assert.match(call, uses, `${callee} is not given the state writer: ${call.slice(0, 160)}`));
+    return calls;
+  };
+
+  // Pump cursor, with the truncation of a log declared to it.
+  assert.ok(handsWriter('writePumpCursor').every((call) => /\btruncated\b/.test(call)), 'the cursor is not told which logs were truncated');
+  // Activity (written and read back) and presented proposals (read and written by the engine).
+  handsWriter('AutoAnswer.recordActivity');
+  handsWriter('AutoAnswer.readActivity');
+  handsWriter('AutoAnswer.createAutoAnswer');
+  // Idle regression state.
+  handsWriter('IdleRegression.sweep');
+
+  // Read marks: no synchronous write left, written and read back through the writer.
+  const syncMarks = src.split('\n').filter((l) => /writeFile(Sync|Atomic)\(.*\.read\b/.test(l));
+  assert.deepEqual(syncMarks.map((l) => l.trim()), [], 'a read mark is still written synchronously');
+  const markThroughWriter = new RegExp(String.raw`\b${name}\.\w+\([^\n]*\.read\b`);
+  assert.ok(markThroughWriter.test(src), 'no read mark goes through the state writer');
+  const at = src.indexOf('function readMarker(');
+  assert.ok(at >= 0, 'readMarker not found in server.js');
+  assert.match(src.slice(at).split('\n}')[0], uses, 'a pending read mark is not seen by readMarker');
 });
