@@ -462,3 +462,57 @@ test('a reloaded thread keeps the reports held during a user turn below the chef
   ]);
   assert.deepEqual(Array.from(built, e => e.role), ['user', 'supervision', 'conductor', 'results']);
 });
+
+test('a limit with no known end time says « heure de reprise inconnue » instead of an invented time', async () => {
+  const { limitSignals } = await import('./limit-signal.mjs');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-limit-no-end-'));
+  const LOGS = path.join(T, 'logs');
+  try {
+    // no-failover: a limit stops the ordinary turn instead of switching model.
+    fs.mkdirSync(LOGS, { recursive: true });
+    fs.writeFileSync(path.join(LOGS, 'no-failover'), '');
+    for (const name of ['chef', 'P', 'Q']) fs.mkdirSync(path.join(T, name), { recursive: true });
+    fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({
+      conductor: 'chef', defaults: { model: 'claude-haiku-5-5', allowedTools: 'Read,Edit,Write,Bash', provider: 'claude', maxParallel: 1 },
+      projects: ['chef', 'P', 'Q'].map(name => ({ name, path: path.join(T, name) })),
+    }));
+    fs.writeFileSync(path.join(T, 'model-routing.json'), JSON.stringify({
+      version: 2, history: [], enforcement: { projects: ['P'], pipelines: ['discussion'] },
+      assignments: { 'routage.classifier': { provider: 'anthropic', model: 'claude-haiku-5-5' }, ...Object.fromEntries(['comprendre', 'rechercher', 'repondre'].map(s => ['discussion.' + s, { provider: 'anthropic', model: 'claude-opus-5-5' }])) },
+    }));
+    for (const name of ['P', 'Q']) {
+      const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: path.join(T, name), encoding: 'utf8' });
+      fs.writeFileSync(path.join(T, name, 'README.md'), '# ' + name + '\n');
+      g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'init');
+    }
+    const INFRA = path.join(T, 'infra.json');
+    const env = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, FAKE_CLAUDE_PIPELINE: '1', FAKE_CLAUDE_ECHO_MODEL: '1', FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0',
+      ORCH_PERM_DISABLE: '1', ORCH_PORT: '1', ORCH_NO_PENDING_RELEASE: '1', FAKE_CLAUDE_INFRA_FILE: INFRA, ORCH_CLAUDE_PROBE_MS: '1', ORCH_BACKOFF_STEP_MS: '1', ORCH_BACKOFF_MAX_TIERS: '1' };
+    for (const k of Object.keys(env)) if (/^(ANTHROPIC|OPENAI|OPENROUTER|NVIDIA)_API_KEY$|^ORCH_(TURN_PROJECT|TURN_STEP|STEP_TOKEN|OBS_ID|TEST_LABEL|TURN_ID|REQUEST_ID)$|^DISPATCH_SLOT$|^NODE_TEST_CONTEXT$/.test(k)) delete env[k];
+    const mainLog = (p) => { try { return fs.readFileSync(path.join(LOGS, p + '.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+    const dispatch = (p, args, extra = {}) => new Promise((resolve) => {
+      const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), p, ...args, '--source', 'chef'], { env: { ...env, ...extra }, windowsHide: true });
+      let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+      const t = setTimeout(() => c.kill(), 120_000);
+      c.on('exit', code => { clearTimeout(t); resolve({ code, out }); });
+    });
+    const unknown = (project, out) => {
+      const signals = limitSignals(mainLog(project), { project, state: {} }).signals;
+      assert.deepEqual(signals.map(s => s.kind), ['pause'], project + ': one pause signal\n' + out.slice(-900));
+      assert.ok(signals[0].text.includes('limite d’utilisation') && signals[0].text.includes('heure de reprise inconnue') && !/reprise prévue/.test(signals[0].text), signals[0].text);
+      assert.equal(signals[0].until, null, project + ': no invented time');
+    };
+    // The CLI states the limit without any reset time.
+    fs.writeFileSync(INFRA, JSON.stringify({ cause: 'limit', left: 20, text: "You've hit your session limit" }));
+
+    // 1. A pipeline run: its step has an explicit model, the run is held.
+    const first = await dispatch('P', ['Que fait ce projet ?', '--pipeline', 'discussion']);
+    unknown('P', first.out);
+
+    // 2. An ordinary turn met by the recorded limit, still without a known end.
+    const second = await dispatch('Q', ['Complète le README'], { FAKE_CLAUDE_INFRA_ANY: '1' });
+    unknown('Q', second.out);
+  } finally {
+    try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  }
+});

@@ -31,15 +31,15 @@ export function limitEventOf(ev) {
   if (!ev || typeof ev !== 'object') return null;
   const run = ev.pipeline?.run || null;
   if (ev.type === 'system' && ev.subtype === 'limit_note') {
-    const { note, kind = null, run: noteRun = null, step = null, until = null, knownUntil = null, model = null, models, lane = null } = ev;
-    return { note, kind, run: noteRun, step, until, knownUntil, model, ...(models ? { models } : {}), lane };
+    const { note, kind = null, run: noteRun = null, step = null, until = null, model = null, models, lane = null } = ev;
+    return { note, kind, run: noteRun, step, until, model, ...(models ? { models } : {}), lane };
   }
   if (ev.type === 'system' && ev.subtype === 'pipeline_infra_hold' && ev.infra?.cause === 'limit') {
     return { note: 'pause', kind: 'limit', run, step: ev.infra.step || ev.pipeline?.step || null,
-      until: ev.infra.until || ev.infra.retryAt || null, knownUntil: ev.infra.until || null, model: ev.infra.model || null };
+      until: ev.infra.until || null, model: ev.infra.model || null };
   }
   if (ev.type === 'notification' && ev.subtype === 'pipeline_limit' && ev.limit === 'model_unavailable') {
-    return { note: 'pause', kind: 'model', run, step: ev.pipeline?.step || null, until: null, knownUntil: null, model: ev.value || null };
+    return { note: 'pause', kind: 'model', run, step: ev.pipeline?.step || null, until: null, model: ev.value || null };
   }
   // A program step succeeds without any model: it proves nothing about the limit.
   if (ev.type === 'system' && ev.subtype === 'pipeline_step_done') {
@@ -49,11 +49,11 @@ export function limitEventOf(ev) {
   if (ev.type !== 'result') return null;
   if (ev.subtype === 'error_limited') {
     const until = /jusqu'à (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/.exec(String(ev.result || ''))?.[1] || null;
-    return { note: 'pause', kind: 'limit', run, step: null, until, knownUntil: until, model: null };
+    return { note: 'pause', kind: 'limit', run, step: null, until, model: null };
   }
   if (ev.subtype === 'error_model_unavailable') {
     const until = ev.limited_until || null;
-    return { note: 'pause', kind: until ? 'limit' : 'model', run, step: null, until, knownUntil: until, model: ev.model_requested || null };
+    return { note: 'pause', kind: until || ev.limit_end_unknown ? 'limit' : 'model', run, step: null, until, model: ev.model_requested || null };
   }
   const worked = !ev.is_error && !ev.synthetic && !ev.pipeline_paused && !ev.limit_hold && Number(ev.num_turns) > 0;
   return worked ? resumed(run, ev) : null;
@@ -114,8 +114,8 @@ function pauseLine(project, info, now) {
 function sameLimit(open, info, now) {
   if (!open || open.kind !== info.kind || now - open.at > OPEN_MAX_MS) return false;
   if (info.kind === 'model' && open.model !== info.model) return false;
-  const before = timeOf(open.knownUntil);
-  const after = timeOf(info.knownUntil);
+  const before = timeOf(open.until);
+  const after = timeOf(info.until);
   return !(before != null && after != null && now > before && after > before + WINDOW_MARGIN_MS);
 }
 
@@ -138,10 +138,10 @@ export function limitSignals(events, { project, state = {} } = {}) {
     const { open } = acc.state;
     if (info.note === 'pause') {
       if (sameLimit(open, info, now)) return acc;
-      const { kind, run, step, until, knownUntil, model, lane = null } = info;
+      const { kind, run, step, until, model, lane = null } = info;
       return {
         signals: [...acc.signals, { kind: 'pause', project, run, step, until, text: pauseLine(project, info, now) }],
-        state: { open: { kind, run, step, knownUntil, model, lane, at: now } },
+        state: { open: { kind, run, step, until, model, lane, at: now } },
       };
     }
     if (!open || !closes(open, info)) return acc;

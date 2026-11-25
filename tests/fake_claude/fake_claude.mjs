@@ -288,7 +288,7 @@ async function run() {
       else if (spec.cause === 'refusal') {
         emit({ type: 'system', subtype: 'model_refusal_no_fallback', session_id: sessionId, original_model: askedModel, api_refusal_category: 'frontier_llm' });
         emit({ ...base, num_turns: 2, duration_ms: 1946, duration_api_ms: 28715, stop_reason: 'refusal', result: "API Error: Sonnet 5.5 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup\n\nDetails: `[frontier_llm]`" });
-      } else emit({ ...base, num_turns: 1, duration_ms: 300, duration_api_ms: 10, stop_reason: 'stop_sequence', result: "You've hit your session limit · resets 2:50pm (Asia/Jerusalem)" });
+      } else emit({ ...base, num_turns: 1, duration_ms: 300, duration_api_ms: 10, stop_reason: 'stop_sequence', result: spec.text || "You've hit your session limit · resets 2:50pm (Asia/Jerusalem)" });
       process.exit(1);
     }
   }

@@ -906,12 +906,24 @@ function readClaudeLimitFlag() {
   return until;
 }
 
+/** What a turn states about the end of a limit: the instant, or that nobody gave one
+ *  (the marker then holds a fallback delay, never to be announced as a time). */
+const statedEnd = (until, known) => (known
+  ? { text: `jusqu'à ${until.toISOString()}`, fields: { limited_until: until.toISOString() } }
+  : { text: '(heure de fin inconnue)', fields: { limit_end_unknown: true } });
+/** Beside the marker: the instant it holds when that instant is only the fallback. */
+const LIMIT_ESTIMATED_PATH = `${LIMIT_FLAG_PATH}.estimated`;
+const isEstimatedEnd = (until) => {
+  try { return fs.readFileSync(LIMIT_ESTIMATED_PATH, 'utf8') === until.toISOString(); } catch { return false; }
+};
+
 /** Persist the reset instant. Returns the Date actually written. */
 function writeClaudeLimitFlag(resetAt) {
   const until = resetAt instanceof Date && !Number.isNaN(resetAt.getTime())
     ? resetAt
     : new Date(Date.now() + LIMIT_FALLBACK_MS);   // parsing failed → conservative
   try {
+    if (until !== resetAt) fs.writeFileSync(LIMIT_ESTIMATED_PATH, until.toISOString());
     // Temp + rename: a concurrent dispatch must never read a half-written
     // timestamp and conclude the flag is corrupt.
     const tmp = LIMIT_FLAG_PATH + '.tmp';
@@ -3729,7 +3741,8 @@ function runClaude() {
         // Le compte EST limité : on pose quand même le drapeau de flotte, pour
         // que les dispatches SANS model explicite continuent de basculer.
         const until = writeClaudeLimitFlag(limitResetAt);
-        failExplicitModel(`limite de session Claude jusqu'à ${until.toISOString()}`, { limited_until: until.toISOString(), evidence: limitEvidence });
+        const end = statedEnd(until, !!limitResetAt);
+        failExplicitModel(`limite de session Claude ${end.text}`, { ...end.fields, evidence: limitEvidence });
         return;
       }
       if (turnFailed && resultAtMs == null && !signal) {
@@ -3755,7 +3768,7 @@ function runClaude() {
         // Close the turn so the dashboard doesn't stay pinned on "le chef
         // répond…". `is_error && synthetic` is already understood as → idle by
         // every reducer; this does NOT fabricate a successful answer.
-        try { logStream.write(JSON.stringify({ type:'result', is_error:true, synthetic:true, subtype:'error_limited', result:`Claude limité jusqu'à ${until.toISOString()}`, ...(sessionId ? { session_id: sessionId } : {}), timestamp:new Date().toISOString() }) + '\n'); } catch {}
+        try { logStream.write(JSON.stringify({ type:'result', is_error:true, synthetic:true, subtype:'error_limited', result:`Claude limité ${statedEnd(until, !!limitResetAt).text}`, ...(sessionId ? { session_id: sessionId } : {}), timestamp:new Date().toISOString() }) + '\n'); } catch {}
         endLogAndExit(1);
         return;
       }
@@ -3847,16 +3860,17 @@ if (provider === 'codex' || HARNESS_PROVIDER) {
       console.error(`[LIMIT] real check: ${v.status} (${v.why || ''}) — marker kept until ${limitedUntil.toISOString()}`);
     }
   }
+  // The recorded limit as this turn states it (null when there is none).
+  const recordedEnd = limitedUntil && statedEnd(limitedUntil, !isEstimatedEnd(limitedUntil));
   if (limitedUntil && EXPLICIT_MODEL) {
     // Model demandé explicitement et Claude limité : ni NVIDIA ni codex.
-    failExplicitModel(`limite de session Claude active jusqu'à ${limitedUntil.toISOString()}`,
-      { limited_until: limitedUntil.toISOString() });
+    failExplicitModel(`limite de session Claude active ${recordedEnd.text}`, recordedEnd.fields);
   } else if (limitedUntil && NO_FAILOVER) {
     console.error(`[NO-FAILOVER] Claude limited until ${limitedUntil.toISOString()} — skipping dispatch (no model switch).`);
     try { logStream.write(JSON.stringify({ type:'system', subtype:'limited-no-failover', reason:'claude_session_limit_active', limited_until: limitedUntil.toISOString(), timestamp:new Date().toISOString() }) + '\n'); } catch {}
     // Close the turn (see lifecycleEnd guard above) so a prompt received during
     // a limited window doesn't leave the chef pinned on "le chef répond…".
-    try { logStream.write(JSON.stringify({ type:'result', is_error:true, synthetic:true, subtype:'error_limited', result:`Claude limité jusqu'à ${limitedUntil.toISOString()}`, ...(sessionId ? { session_id: sessionId } : {}), timestamp:new Date().toISOString() }) + '\n'); } catch {}
+    try { logStream.write(JSON.stringify({ type:'result', is_error:true, synthetic:true, subtype:'error_limited', result:`Claude limité ${recordedEnd.text}`, ...(sessionId ? { session_id: sessionId } : {}), timestamp:new Date().toISOString() }) + '\n'); } catch {}
     endLogAndExit(1);
   } else if (limitedUntil) {
     console.error(`[FAILOVER] Claude limited until ${limitedUntil.toISOString()}, routing ${projectName} -> NVIDIA cascade`);
