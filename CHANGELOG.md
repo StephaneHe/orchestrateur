@@ -11,6 +11,28 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.209.0] - 2026-11-25
+
+User request (2026-11-24), after the production server slowdown: take the frequent state writes off the server's event loop.
+
+**A server restart is needed.**
+
+### Added
+- (server) `scripts/state-writer.mjs`: state files are published off the event loop (temporary file then rename, through `fs.promises`). One write in flight per file, write starts at least one second apart, only the latest value is kept, a continuous flow cannot postpone the save, and an older version never ends up last. A rename refused by a reader (`EPERM`, `EBUSY`, `EACCES`) is retried on a timer. A disk failure never throws: the old file stays and the value is tried again. Failures, retries and late publications are counted by `stats()`.
+- (server) Test `scripts/_test_state_writer.mjs`, including: with state writes and renames taking 400 ms each, the loop-lag detector (150 ms threshold) reports no block, while a slow synchronous write does. The existing code of the writer already provided this behaviour when the test was added (commit 843cfd7, `scripts/state-writer.mjs`); the test documents and protects it.
+
+### Changed
+- (server) The pump cursor, the user activity, the presented proposals, the idle regression state and the read markers (`/api/mark-read`, `/api/ack`) now go through the state writer. The server reads a pending value before the one on disk. The command-line tools and callers without a writer still write at once.
+- (server) The pump cursor never goes back, except for a log found shorter than the position read.
+- (server) An idle regression sweep that changes nothing writes nothing. A `fix --now` requested from the command line before the publication is kept (shared lock and reconciliation, for the same red result only).
+- (server) `/api/mark-read` and `/api/ack` answer as soon as the marker is taken in memory: a later disk failure no longer returns 500.
+- (server) On `SIGINT` / `SIGTERM`, the server waits for the pending state to be published, within a bounded delay.
+
+### Known limits
+- A forced kill (including the restart script) or a crash loses what is not yet published: at most about the last second when the disk accepts writes, more while the disk is slow or refuses them. The effects of the log lines read in that interval are then replayed once after the restart.
+- The queue, chef pool and chef wake files are still written synchronously: other processes read them at once and they carry the "never twice" guarantees.
+- A pre-existing race between an automatic correction and a simultaneous `fix --now` on the same result is not addressed.
+
 ## [0.208.1] - 2026-11-25
 
 User request (2026-11-24): two serious defects of the pipeline engine, seen on run p-20261124T133856-86833f.
@@ -9598,6 +9620,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.209.0]: ./
 [0.208.1]: ./
 [0.208.0]: ./
 [0.207.1]: ./
