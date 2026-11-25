@@ -6491,18 +6491,22 @@ async function answerPausedRunInner({ logsDir, project, projectName, run, answer
     if (moved) {
       state.headMovedAtClose = { head: moved.head, expected: moved.expected, commits: moved.commits.map(c => c.sha), at: new Date().toISOString() };
       writeEvent({ type: 'system', subtype: 'pipeline_head_moved', pipeline: { run, pipeline: state.pipeline }, head: moved.head, expected: moved.expected, commits: moved.commits.map(c => c.sha), text: `⚠ ${movedText(moved)} : clôture sans toucher à git` });
-    } else unfoldBatch(workDir, state, { checkHead: true });
+    } else if (answer !== 'livrer sans eux') unfoldBatch(workDir, state, { checkHead: true });
+    // « livrer sans eux » never folds a commit: the batch's provisional commits stay, undelivered.
+    const kept = answer === 'livrer sans eux' ? state.batch?.seq || [] : [];
+    const keptList = kept.map(p => `${p.group === 0 ? 'travail d’avant la montée en complet' : `item ${p.group}`} (${p.commit.slice(0, 7)})`).join(' ; ');
     const changed = git(workDir, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3))).map(l => l.slice(3));
     state.status = 'abandoned'; state.abandonedBy = answer; state.endedAt = new Date().toISOString();
     save();
     writeEvent({ type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' },
-      text: `exécution ${run} arrêtée ${chefDecision ? 'par décision du chef' : 'à la demande de l’utilisateur'} (« ${answer} ») — ${(state.delivered || []).length ? `${state.delivered.length} item(s) déjà livré(s), le reste non livré` : 'rien n’est livré'}` });
+      text: `exécution ${run} arrêtée ${chefDecision ? 'par décision du chef' : 'à la demande de l’utilisateur'} (« ${answer} ») — ${(state.delivered || []).length ? `${state.delivered.length} item(s) déjà livré(s), le reste non livré` : 'rien n’est livré'}${kept.length ? ` ; commits provisoires conservés : ${keptList}` : ''}` });
     const ds = state.delivered || [], as = state.aside || [];
     const sugg = chefDecision && state.chefPause?.suggestions?.length ? `**Demandes séparées suggérées** (une par item bloqué, à envoyer ensuite) :\n${state.chefPause.suggestions.map(s => `- ${s}`).join('\n')}\n\n` : '';
     text = (chefDecision ? `${decisionText({ key: answer, reason: chefDecision.reason })}\n\n` : '') + (ds.length
       ? `■ Exécution arrêtée ${whose} (« ${answer} »). Les items déjà livrés restent dans leurs commits : ${ds.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} (${d.commit.slice(0, 7)})`).join(' ; ')}. Le reste n’est pas livré.\n\n`
-      : `■ Exécution arrêtée ${whose} (« ${answer} »). Rien n’est livré, aucun commit n’a été fait.\n\n`) + sugg +
+      : `■ Exécution arrêtée ${whose} (« ${answer} »). Rien n’est livré${kept.length ? '' : ', aucun commit n’a été fait'}.\n\n`) + sugg +
       (as.length ? `Items mis de côté, non livrés — leurs modifications sont gardées hors du projet (à réappliquer avec « git apply » si vous voulez les reprendre) :\n${as.map(a => `- ${a.group === 0 ? 'travail d’avant la montée en complet' : `item ${a.group}`} : \`${a.patch}\` (${(a.files || []).slice(0, 10).join(', ')})${a.conflict ? ' — ne s’applique plus sur le travail livré depuis' : ''}`).join('\n')}\n\n` : '') +
+      (kept.length ? `Commits provisoires conservés tels quels dans git, non livrés : ${keptList}.\n\n` : '') +
       (discardedText(state) ? `${discardedText(state)}\n` : '') +
       (state.lane?.k >= 1
         // P9: the lane is freed; its work is committed on the task branch, never integrated.
