@@ -133,6 +133,7 @@ import { armTurnRefresh } from './test-catalog.mjs';
 import { listSwarms } from './swarm.mjs';
 import { attachedFileNote } from './attach-note.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
+import { relayLaneNote } from './limit-signal.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFromEvents } from './claude-limit.mjs';
 import { recordUsage } from './usage-budget.mjs';
 
@@ -2524,6 +2525,9 @@ async function finishLane(code, opts = {}) {
   const marker = lanesMod.laneEndMarker({ lane: LANE, r, end, run: res?.pipeline?.run, question: end === 'input' ? text.slice(-600) : null,
     wakeGen: Number(process.env.DISPATCH_WAKE_GEN) || 0 });
   if (r.outcome === 'paused') laneLog({ type: 'system', subtype: 'lane_integration_paused', lane: LANE.k, task: marker.task, branch: marker.branch, reason: r.reason, why: r.why, diff: r.diff || null });
+  // A limit stops a lane turn in the lane's own journal: say it in the main one too.
+  const note = relayLaneNote(res, LANE.k, logPath);
+  if (note) laneMainLog({ ...note, timestamp: new Date().toISOString() });
   laneMainLog(marker);
   const say = r.outcome === 'integrated' ? `intégrée (${r.commit}${r.version ? `, v${r.version}` : ''})`
     : r.outcome === 'nothing' ? 'rien à intégrer' : r.outcome === 'input' ? `en attente d'une réponse (--lane ${LANE.k})` : `intégration en pause : ${r.why}`;

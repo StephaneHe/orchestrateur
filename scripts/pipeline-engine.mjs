@@ -36,6 +36,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
 import { derivedToken } from './local-secret.mjs';
+import { relayLaneNote } from './limit-signal.mjs';
 import { renameRetry, writeFileAtomic } from './atomic-file.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
 import { runTestCommandSync, suiteStuck, leftoverText, hasBrowser } from './test-process.mjs';
@@ -3955,7 +3956,14 @@ async function runPipelineInner(o) {
   // o.eventTag (dispatch.mjs) adds the requests registry's acknowledgement
   // (`taskId`) to the run's user_prompt: without it, a chef task launched with
   // --pipeline was never acknowledged (prod, 2026-10-22).
-  const writeEvent = (ev) => { try { fs.appendFileSync(projectLog, JSON.stringify({ ...(process.env.ORCH_TURN_ID ? { orch_turn: process.env.ORCH_TURN_ID } : {}), ...eventTagOf(o, ev), ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
+  const mainLog = path.join(logsDir, `${projectName}.jsonl`);
+  const writeEvent = (ev) => {
+    const line = (e) => JSON.stringify({ ...(process.env.ORCH_TURN_ID ? { orch_turn: process.env.ORCH_TURN_ID } : {}), ...eventTagOf(o, e), ...e, timestamp: new Date().toISOString() }) + '\n';
+    try { fs.appendFileSync(projectLog, line(ev)); } catch {}
+    // A lane run: the server only reads the main journal, so a limit pause and the resume are copied there.
+    const note = path.resolve(projectLog) === path.resolve(mainLog) ? null : relayLaneNote(ev, o.lane?.k ?? null, projectLog);
+    if (note) { try { fs.appendFileSync(mainLog, line(note)); } catch {} }
+  };
   const limits = {
     criteriaAttempts: Number(process.env.ORCH_PIPE_CRITERIA_ATTEMPTS) || LIMITS.criteriaAttempts,
     greenAttempts: Number(process.env.ORCH_PIPE_GREEN_ATTEMPTS) || LIMITS.greenAttempts,

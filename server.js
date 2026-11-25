@@ -127,6 +127,7 @@ import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
 import { laneEndWakeItem, mainTurnLostWakeItem } from './scripts/lane-end-wake.mjs';
+import { limitEventOf, limitSignals } from './scripts/limit-signal.mjs';
 import { closeDeadMainTurn, lastTurnEventType } from './scripts/orphan-turn.mjs';
 import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './scripts/chat-tags.mjs';
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
@@ -7269,6 +7270,27 @@ app.ws('/ws/pty', (ws, req) => {
 // prevents duplicate notifications whether or not SSE clients are also
 // processing the same lines concurrently.
 
+// User decision 2026-11-24: a pause on a usage limit (or an unavailable model)
+// is one line in the chef thread, then one more when the work resumes. The state
+// survives a restart so the same limit is never said twice.
+const LIMIT_SIGNALS_FILE = path.join(LOGS_DIR, 'limit-signals.json');
+let limitSignalStates = null; // cache of the file above
+function signalLimit(name, ev) {
+  if (!limitEventOf(ev)) return;
+  if (!limitSignalStates) {
+    try { limitSignalStates = JSON.parse(fs.readFileSync(LIMIT_SIGNALS_FILE, 'utf8')); } catch { limitSignalStates = {}; }
+  }
+  const before = limitSignalStates[name] || {};
+  const { signals, state } = limitSignals([ev], { project: name, state: before });
+  if (state === before) return;
+  limitSignalStates = { ...limitSignalStates, [name]: state };
+  try { writeFileAtomic(LIMIT_SIGNALS_FILE, JSON.stringify(limitSignalStates, null, 2)); } catch (e) { debugLog(`[limite] état non écrit : ${e.message}`); }
+  for (const s of signals) {
+    const r = deliverNotify({ project: conductorName(), text: s.text, source: 'limit-pause', about: name });
+    debugLog(`[limite] ${s.text}${r.ok ? '' : ` — non signalé : ${r.error}`}`);
+  }
+}
+
 function startBackgroundNotifyWatchers() {
   const bgActive = new Map(); // name → { state: { offset, partial }, watcher }
 
@@ -7334,6 +7356,9 @@ function startBackgroundNotifyWatchers() {
               if (name !== conductorName()) { const q = extractNeedsChefInput(ev); if (q) maybeDispatchChefQuestion(name, q); }
               else maybeRelayChefAnswer(ev);
             } catch (e) { debugLog(`[relais] ${name} : ${e.message}`); }
+          }
+          if (name !== conductorName() && !isPhantomResult(ev)) {
+            try { signalLimit(name, ev); } catch (e) { debugLog(`[limite] ${name} : ${e.message}`); }
           }
           const { prevState, newState, lastLine, awaitingChef, expectCallback, wakeGen, phantom, resolved, afterStop } =
             reduceMusician(name, ev);
