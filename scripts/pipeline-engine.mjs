@@ -743,6 +743,43 @@ export function failingTestFiles(cwd, cfg, out, code = 1) {
   return Speed.failingTestFiles(tests, Speed.readTexts(cwd, tests), out, code);
 }
 
+/**
+ * Why a Red / Green check proves nothing (pure): the suite was skipped, the
+ * selection left out a test of the item, or the targeted launcher said it did
+ * not play it. Never a passing test, a failing one nor « already covered ».
+ * expected = test files of the step; → reason, or null.
+ */
+export function executionProblem(expected, t) {
+  const last = String(t?.out || '').split(/\r?\n/).filter(l => l.trim()).slice(-3);
+  const said = !t?.ok ? last.find(l => /^\[regression-files\] erreur d'outillage : /.test(l)) : null;
+  const named = said ? expected.filter(f => said.includes(path.posix.basename(f))) : [];
+  const missing = said ? (named.length ? named : expected)
+    : t?.skipped ? expected
+    : t?.ranFiles ? expected.filter(f => !t.ranFiles.includes(f)) : [];
+  if (!said && !t?.skipped && !missing.length) return null;
+  const list = (l) => `${l.slice(0, 4).join(', ')}${l.length > 4 ? ` (+${l.length - 4})` : ''}`;
+  return `erreur d'outillage : test de l'item non exécuté — attendus : ${list(expected)} ; non exécutés : ${list(missing)}`;
+}
+
+/** The step's test files that must be seen running: its changed suites, else every changed test file. */
+function expectedTests(cwd, cfg, tests) {
+  const present = tests.filter(f => fs.existsSync(path.join(cwd, f)));
+  const suites = new Set(Speed.runnableTests(cwd, (f) => isTestFile(f, cfg.testGlobs)));
+  const own = present.filter(f => suites.has(f));
+  return own.length ? own : present;
+}
+
+/** The refusal of a check whose tests were not executed, or null when the run proves something. */
+function toolingRefusal(expected, test, changed) {
+  const why = executionProblem(expected, test);
+  return why ? { ok: false, tooling: true, why, changed, test } : null;
+}
+
+/** A TDD proof run: the targeted command is asked to prove it played the files. */
+const proofSuite = (ctx) => runSuite({ ...ctx, requireExecution: true });
+/** Only for targeted commands: a full suite must not hand the demand down to its own tests. */
+const withProofEnv = (ctx) => (ctx.requireExecution ? { ...ctx, testEnv: { ...ctx.testEnv, ORCH_REQUIRE_EXECUTION: '1' } } : ctx);
+
 function runSuite(ctx) {
   const { cwd, cfg } = ctx;
   // The full suite is only deferred when the after-the-fact (idle) regression is on for the project:
@@ -759,16 +796,21 @@ function runSuite(ctx) {
     const plan = Speed.selectAreaTests({ cwd, cfg, changed: Speed.changedSince(cwd, ctx.targetFrom()), lean: lean && ctx.suiteMode !== 'full' });
     const t0 = Date.now(); const outs = [];
     let last = { ok: true, code: 0, out: '' };
+    const done = [];
     for (const c of plan.commands) {
       // a zone's whole suite run because of tests that read changed files: said
       if (c.why && !c.files && c.area !== null) ctx.onSuiteTargeted?.({ targeted: false, files: [], requirement: [], total: 0, why: `zone ${c.area} : ${c.why}` });
       if (c.area === null) last = runMainSuite(ctx, lean);
-      else if (c.command) last = { ...runTestCommand(ctx, cwd, c.command), area: c.area };
+      else if (c.command) last = { ...runTestCommand(c.files ? withProofEnv(ctx) : ctx, cwd, c.command), ...(c.files ? { ranFiles: c.files } : {}), area: c.area };
       else continue;
+      done.push(last);
       outs.push(`[${c.area ?? 'principale'}] ${c.command || cfg.testCommand}\n${last.out || ''}`);
       if (!last.ok) break;
     }
-    return { ...last, out: outs.join('\n').slice(-12_000), ms: Date.now() - t0, areas: plan.commands.map(c => c.area ?? 'principale') };
+    // What the areas played together: nothing at all, or the union of the targeted files (unknown once a whole suite ran).
+    const played = done.filter(x => !x.skipped);
+    const ranFiles = played.every(x => x.ranFiles) ? played.flatMap(x => x.ranFiles) : undefined;
+    return { ...last, skipped: !played.length, ranFiles, out: outs.join('\n').slice(-12_000), ms: Date.now() - t0, areas: plan.commands.map(c => c.area ?? 'principale') };
   }
   return runMainSuite(ctx, lean);
 }
@@ -777,6 +819,7 @@ function runMainSuite(ctx, lean) {
   const mainGlobs = cfg.mainTestGlobs || cfg.testGlobs;
   let run = () => runTestCommand(ctx, cwd, cfg.testCommand);
   let command = cfg.testCommand;
+  let runCtx = ctx, ranFiles;
   // Lever targetedTests (0.143.0): a TDD step runs the item's tests and those
   // its changes reach; anything uncertain runs the full suite, said.
   if ((ctx.tuning?.targetedTests || ctx.fixRule || ctx.verifyLean) && ctx.suiteMode === 'targeted' && command && ctx.targetFrom) {
@@ -785,14 +828,17 @@ function runMainSuite(ctx, lean) {
     if (sel.targeted && sel.empty) return { ok: true, code: 0, out: '', ms: 0, skipped: true };
     if (sel.targeted) {
       command = sel.command;
+      runCtx = withProofEnv(ctx);
+      ranFiles = sel.files;
       const pooled = !!(ctx.tuning?.testFileCache || ctx.tuning?.testPool);
-      run = () => ({ ...(pooled ? runPooledTests(ctx, sel) : runTestCommand(ctx, cwd, sel.command, false)), targeted: { files: sel.files.length, total: sel.total } });
+      run = () => ({ ...(pooled ? runPooledTests(runCtx, sel) : runTestCommand(runCtx, cwd, sel.command, false)), targeted: { files: sel.files.length, total: sel.total } });
     }
   }
-  if (!ctx.tuning?.suiteCache || !command || !ctx.suiteCacheFile) return run();
-  const t = cachedSuite({ cwd, command, env: ctx.testEnv, indexFile: ctx.suiteCacheIndex, file: ctx.suiteCacheFile }, run);
+  const withRan = (t) => (ranFiles ? { ...t, ranFiles } : t);
+  if (!ctx.tuning?.suiteCache || !command || !ctx.suiteCacheFile) return withRan(run());
+  const t = cachedSuite({ cwd, command, env: runCtx.testEnv, indexFile: ctx.suiteCacheIndex, file: ctx.suiteCacheFile }, run);
   if (t.cached) ctx.onSuiteCached?.(t.cached);
-  return t;
+  return withRan(t);
 }
 
 /** Scanners de sécurité du projet (`scanCommands` de .orchestrateur/pipeline.json),
@@ -3572,9 +3618,12 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
     if (!v.ok && !tolerated) return { ok: false, why: v.why, changed, itemTests: v };
   }
   const extra = tolerated ? { toleratedTests: tolerated } : {};
+  const expected = expectedTests(cwd, cfg, tests);
   if (!code.length) {
     // Already covered (Q10): the faithful test passes with the code as it is.
-    const t = runSuite(ctx);
+    const t = proofSuite(ctx);
+    const unrun = toolingRefusal(expected, t, changed);
+    if (unrun) return unrun;
     if (claimed && t.ok) {
       const proof = coveredProof(cwd, art, cfg);
       if (!proof.length) return { ok: false, why: 'DEJA_COUVERT déclaré sans preuve vérifiable : cite le commit (hash) et/ou le fichier:ligne du code de production', changed, test: t };
@@ -3590,7 +3639,7 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
     if (failed.length) return { ok: false, why: `preuve du rouge impossible : ${failed.slice(0, 4).join(', ')} non restaurable(s)`, changed };
     // Never a cached green here (test-pool.mjs): the red must be seen running.
     ctx.noFileCache = true;
-    red = runSuite(ctx);
+    red = proofSuite(ctx);
   } finally {
     ctx.noFileCache = false;
     const back = Speed.restoreFromSnapshot(cwd, code, after);
@@ -3598,10 +3647,14 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
   }
   try { fs.writeFileSync(redFile, `# Preuve du rouge — ${ctx.stepKey || ''}\n# code de production remis comme avant l’étape : ${code.join(', ')}\n# code de sortie : ${red.code}\n\n${red.out}`); } catch {}
   const redRef = path.relative(ctx.root, redFile).split(path.sep).join('/');
+  const unrunRed = toolingRefusal(expected, red, changed);
+  if (unrunRed) return unrunRed;
   if (red.ok) return { ok: false, why: `le test passe sans le code de l’étape : il ne prouve rien (sortie : ${redRef}) — écris un test qui échoue tant que le comportement manque`, changed, test: red };
   if (!Speed.failureCites(cwd, tests, red.out)) return { ok: false, why: `sans le code, la suite échoue, mais l’échec ne cite pas le test de l’item (cause sans rapport ? sortie : ${redRef})`, changed, test: red };
   // GREEN: the step's code back, every test must pass.
-  const green = runSuite(ctx);
+  const green = proofSuite(ctx);
+  const unrunGreen = toolingRefusal(expected, green, changed);
+  if (unrunGreen) return unrunGreen;
   if (!green.ok) return { ok: false, why: suiteFailWhy('la suite échoue avec le code de l’étape', cfg.testCommand, green), changed, test: green };
   return { ok: true, changed, test: green, red: { code: red.code, ms: red.ms, file: redRef, ...(red.targeted ? { targeted: red.targeted } : {}) }, ...extra };
 }
@@ -3697,7 +3750,9 @@ function checkCriteria(ctx, step, before, after) {
       if (!v.ok && !tolerated) return { ok: false, why: v.why, changed, itemTests: v };
     }
     const okRed = (r) => (tolerated && r.ok ? { ...r, toleratedTests: tolerated } : r);
-    const t = runSuite(ctx);
+    const t = proofSuite(ctx);
+    const unrun = toolingRefusal(expectedTests(cwd, cfg, changed), t, changed);
+    if (unrun) return unrun;
     if (t.ok) {
       // Décision utilisateur Q10 (« A », 2026-10-09) : un comportement DÉJÀ
       // assuré par le code existant est accepté si le model le DÉCLARE
@@ -5832,6 +5887,14 @@ async function runPipelineInner(o) {
       if (step.checks?.document === 'modification' && r.before && r.after && isWalkSnapshot(r.before)) restoreDocAttempt(ctx, r.before, r.after);
       if (step.judge && r.before && r.after) restoreFiles(cwd, r.before, r.after, null);
       if (r.crit?.noRetry && delivering) git(cwd, ['reset', '-q']);
+      // The tests were not executed: nothing was judged, so neither another try nor
+      // the 4a/4b fallback — they would use the same tooling. Pause with its own cause.
+      if (r.crit?.tooling) {
+        writeEvent({ type: 'system', subtype: 'pipeline_tooling_error', pipeline: { run, step: step.id, key: r.rec.key, ...(ctx.item ? { item: ctx.item.n } : {}) }, why: String(r.rec.why),
+          text: `⛔ « ${step.title} » : ${r.rec.why} — pause, rien n’est accepté` });
+        await reportDefects(step, [String(r.rec.why)], 'outillage');
+        return pauseForLimit({ limit: 'criteria', value: attempt, step, why: r.rec.why, lastOutput: r.crit.test?.out, lastTest: r.crit.test || null });
+      }
       // Lever redGreen: the one-call step refused once → the item goes the classic
       // way, 4a then 4b (its try is undone above); never a defect, never a pause.
       if (step.id === 'rouge-vert' && ctx.item) {

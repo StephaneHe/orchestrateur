@@ -97,6 +97,7 @@ export const CAUSE_KINDS = Object.freeze({
   refusal: 'le fournisseur du model refuse la demande',
   launch: 'le model ne démarre pas (sorties sans résultat)',
   orchestrator: 'l’orchestrateur a refusé de lancer l’étape',
+  tooling: 'l’outillage de tests n’a pas exécuté les tests attendus',
   base_red: 'les tests du projet échouent déjà avant toute modification',
   classifier: 'le choix automatique (routage interne, variante) a échoué',
   missing_info: 'une information de l’utilisateur est nécessaire',
@@ -301,6 +302,10 @@ export function diagnosePause(input = {}) {
   // 1. Refused criterion and its reason (orchestrator messages).
   if (motif) ev.push({ source: 'critère', text: clean(motif, 300) });
   let m;
+  // The item's tests were not executed at a Red / Green check: nothing about the code or the model.
+  if ((m = /^erreur d.outillage\s*:\s*(.*)$/i.exec(motif))) {
+    return out('tooling', `Erreur de l’outillage de tests à l’étape « ${step} » : ${clean(m[1], 600)}. Aucun verdict n’a été rendu sur le test ni sur le code.`);
+  }
   // Livrer done by the program (0.140.0): its own release broke the delivery —
   // never « corriger le code », which would relaunch the identical release.
   if (input.codeDelivery) {
@@ -791,6 +796,12 @@ export function smartMenu(d, ctx = {}) {
     case 'structural':
       add('tâche directe', `je ferme cette exécution et je relance la même demande en tâche directe (un tour ordinaire, hors pipeline, en file derrière ce tour), qui a le droit de toucher ${(d.files || []).length ? (d.files || []).slice(0, 4).join(', ') : 'les fichiers nécessaires'} ; le travail déjà fait reste dans le projet, non commité.`, { direct: true });
       rec = ['tâche directe', 'aucun nouvel essai de cette étape ne peut réussir : seul un tour qui a le droit de toucher ces fichiers peut faire ce travail.'];
+      break;
+    case 'tooling':
+      add('changer d’approche', `je relance « ${step} » avec la consigne : placer et nommer le test là où la commande de tests ciblée l’exécute réellement (convention des suites du projet).`,
+        { message: `CHANGER D’APPROCHE : ${d.cause} Le test doit être exécuté par la commande de tests ciblée du projet : vérifie son emplacement, son nom et sa déclaration dans la configuration des tests.` });
+      add('réparé', 'l’outillage de tests a été réparé (sélection ou lanceur) : je relance l’étape, qui doit alors exécuter les tests attendus.');
+      rec = ['réparé', 'la cause est dans la sélection ou le lanceur des tests : tant qu’ils n’exécutent pas ces fichiers, aucun résultat n’est probant.'];
       break;
     case 'git_commit':
       add('refaire le commit', 'vous avez corrigé ce que git refuse (crochet, identité, verrou) : je refais le commit de l’item.');
