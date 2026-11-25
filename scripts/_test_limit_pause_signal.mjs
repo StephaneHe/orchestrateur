@@ -257,3 +257,63 @@ test('a lane run writes a limit_note in the main journal only around a limit pau
     try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
   }
 });
+
+test('a lane turn without pipeline stopped by a usage limit is said in the main journal, then its resume', async () => {
+  const { limitSignals } = await import('./limit-signal.mjs');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-lane-turn-limit-'));
+  const LOGS = path.join(T, 'logs');
+  const P = path.join(T, 'L');
+  try {
+    // no-failover: a limit stops the turn instead of switching model.
+    fs.mkdirSync(LOGS, { recursive: true });
+    fs.writeFileSync(path.join(LOGS, 'no-failover'), '');
+    for (const d of [path.join(T, 'chef'), P]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({
+      conductor: 'chef', defaults: { model: 'claude-haiku-5-5', allowedTools: 'Read,Edit,Write,Bash', provider: 'claude', maxParallel: 1 },
+      projects: [{ name: 'chef', path: path.join(T, 'chef') }, { name: 'L', path: P, maxParallel: 2 }],
+    }));
+    const g = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: P, encoding: 'utf8' });
+    fs.writeFileSync(path.join(P, 'README.md'), '# L\n');
+    g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'init');
+    // A live turn holds the main copy, so the task takes lane 1.
+    fs.writeFileSync(path.join(LOGS, 'L.turnlock'), JSON.stringify({ pid: process.pid, turn: 'main-turn', at: new Date().toISOString() }));
+
+    const INFRA = path.join(T, 'infra.json');
+    const env = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0',
+      ORCH_PERM_DISABLE: '1', ORCH_PORT: '1', ORCH_NO_PENDING_RELEASE: '1', FAKE_CLAUDE_INFRA_FILE: INFRA, FAKE_CLAUDE_INFRA_ANY: '1', ORCH_CLAUDE_PROBE_MS: '1' };
+    for (const k of Object.keys(env)) if (/^(ANTHROPIC|OPENAI|OPENROUTER|NVIDIA)_API_KEY$|^ORCH_(TURN_PROJECT|TURN_STEP|STEP_TOKEN|OBS_ID|TEST_LABEL|TURN_ID|REQUEST_ID)$|^DISPATCH_SLOT$|^NODE_TEST_CONTEXT$/.test(k)) delete env[k];
+    const mainLog = () => { try { return fs.readFileSync(path.join(LOGS, 'L.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+    const dispatch = (prompt) => new Promise((resolve) => {
+      const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'L', prompt, '--source', 'chef'], { env, windowsHide: true });
+      let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+      const t = setTimeout(() => c.kill(), 120_000);
+      c.on('exit', code => { clearTimeout(t); resolve({ code, out }); });
+    });
+
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+    fs.writeFileSync(INFRA, JSON.stringify({ cause: 'weekly', left: 1, resetsAt }));
+    const limited = await dispatch('Complète le README');
+    const markers = mainLog().filter(e => e.subtype === 'lane_task');
+    assert.ok(markers.some(e => e.lane === 1), `precondition: the turn worked in lane 1
+${limited.out.slice(-900)}`);
+    assert.ok(!mainLog().some(e => e.pipeline), 'precondition: no pipeline');
+    const seen = mainLog().length;
+    const first = limitSignals(mainLog(), { project: 'L', state: {} });
+    assert.deepEqual(first.signals.map(s => s.kind), ['pause'], `one pause signal
+${limited.out.slice(-900)}`);
+    const text = first.signals[0].text;
+    assert.ok(!text.includes('\n') && text.includes(' L ') && text.includes('couloir 1') && text.includes(hour(resetsAt * 1000)),
+      `one line with project, lane and resume time: ${text}`);
+
+    // The quota is back: the next turn of the same lane is the resume.
+    fs.writeFileSync(INFRA, JSON.stringify({ cause: 'weekly', left: 0 }));
+    fs.rmSync(path.join(LOGS, 'claude-limited.until'), { force: true });
+    const again = await dispatch('Complète le README, suite');
+    const back = limitSignals(mainLog().slice(seen), { project: 'L', state: first.state }).signals;
+    assert.deepEqual(back.map(s => s.kind), ['resume'], `one resume signal
+${again.out.slice(-900)}`);
+    assert.ok(!back[0].text.includes('\n') && back[0].text.includes('L') && back[0].text.includes('couloir 1') && /reprend/.test(back[0].text), back[0].text);
+  } finally {
+    try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  }
+});
