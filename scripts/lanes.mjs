@@ -291,6 +291,74 @@ export function runReleaseCheck(dir, { base, version, logsDir, project, task }) 
 }
 
 /**
+ * 0.216.0: a green release check stays valid while the release tree is the same
+ * (same task branch, same integration tip ⇒ same tree) and the check command is
+ * unchanged: kept in logs/lanes/<p>/<task>.release-check.json and reused, never
+ * a red one. Before, an integration that found the main checkout dirty ran the
+ * whole check again at each attempt (~35 min, holding the project's suite lock).
+ */
+const releaseMemoFile = (logsDir, project, task) => path.join(logsDir, 'lanes', project, `${task}.release-check.json`);
+export function forgetReleaseCheck(logsDir, project, task) { try { fs.unlinkSync(releaseMemoFile(logsDir, project, task)); } catch {} }
+function stagedTree(dir) {
+  git(dir, ['add', '-A', '--', '.', ...EXCLUDED_FROM_COMMIT.map(p => `:(exclude)${p}`)]);
+  return git(dir, ['write-tree']).out || null;
+}
+function releaseCheckKey(dir) {
+  const cfg = laneConfig(dir);
+  return JSON.stringify({ releaseCheck: cfg.lanes?.releaseCheck ?? null, testCommand: cfg.testCommand ?? null });
+}
+export function memoizedReleaseCheck(dir, args) {
+  const file = releaseMemoFile(args.logsDir, args.project, args.task);
+  const tree = stagedTree(dir);
+  const key = releaseCheckKey(dir);
+  let memo = null;
+  try { memo = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  if (tree && memo?.ok === true && memo.tree === tree && memo.key === key) return { ok: true, ran: true, reused: true, tree, output: memo.output || null, at: memo.at };
+  const check = runReleaseCheck(dir, args);
+  if (check.ok && check.ran && tree) {
+    try { writeJson(file, { tree, key, ok: true, version: args.version, base: args.base, output: check.output || null, at: new Date().toISOString() }); } catch {}
+  } else if (!check.ok) forgetReleaseCheck(args.logsDir, args.project, args.task);
+  return { ...check, tree };
+}
+
+/**
+ * 0.216.0: files the fast-forward of the task would write (diff of the lane's
+ * working tree against the integration tip) that carry local changes in the main
+ * checkout (tracked, staged or not, and untracked ones it would overwrite). Pure
+ * over git reads.
+ */
+export function mainBlockingFiles(mainDir, dir, base) {
+  const touched = new Set(git(dir, ['diff', '--name-only', base]).out.split('\n').filter(Boolean));
+  if (!touched.size) return [];
+  const local = new Set([
+    ...git(mainDir, ['diff', '--name-only', 'HEAD']).out.split('\n'),
+    ...git(mainDir, ['ls-files', '--others', '--exclude-standard']).out.split('\n'),
+  ].filter(Boolean));
+  return [...touched].filter(f => local.has(f)).sort();
+}
+
+/**
+ * Waits (no lock of the tests held) until the main checkout has no local change on
+ * the files of the task, at most waitMs. The integration branch moving meanwhile
+ * ends the wait (`moved`): the caller merges again.
+ */
+export function waitMainClean({ mainDir, dir, base, integration, waitMs, pollMs = Number(process.env.ORCH_LANE_MAIN_POLL_MS) || 2000 }) {
+  const t0 = Date.now();
+  const first = mainBlockingFiles(mainDir, dir, base);
+  let files = first;
+  while (files.length) {
+    if (git(mainDir, ['rev-parse', integration]).out !== base) break;
+    if (Date.now() - t0 >= waitMs) return { clean: false, files, waitedMs: Date.now() - t0 };
+    sleepSync(pollMs);
+    files = mainBlockingFiles(mainDir, dir, base);
+  }
+  const waitedMs = first.length ? Date.now() - t0 : 0;
+  // Clean because the main checkout committed its changes: the release tree is stale, merge again.
+  if (git(mainDir, ['rev-parse', integration]).out !== base) return { clean: false, moved: true, files: first, waitedMs };
+  return { clean: true, files: first, waitedMs };
+}
+
+/**
  * Crash recovery: the lane's owner died during a task (killed, crashed). Its
  * work is frozen on the task branch and archived, the turn is closed in the
  * lane log, and the lane is reset. Same pattern as dual-run's recoverInterrupted.
@@ -906,15 +974,36 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
         }
         // A lane of an ordinary turn has no dependencies of its own (no-op when already linked).
         provisionPipelineLane(project.path, dir);
-        const check = runReleaseCheck(dir, { base: mb, version: release.version, logsDir, project: project.name, task: t.task });
+      }
+      // 0.216.0: the fast-forward would fail on local changes of the main checkout:
+      // wait for it to be clean BEFORE the release check, never holding the suite
+      // lock (the main checkout's own verification is what makes it clean).
+      const wait = waitMainClean({ mainDir: project.path, dir, base: mb, integration: t.integration, waitMs });
+      if (wait.waitedMs || !wait.clean) log({ type: 'system', subtype: 'lane_main_dirty_wait', lane: k, task: t.task, files: wait.files, waitedMs: wait.waitedMs, clean: wait.clean, ...(wait.moved ? { moved: true } : {}) });
+      if (!wait.clean) {
+        git(dir, ['reset', '-q', '--hard']);
+        if (wait.moved) continue;                                    // the integration branch moved: merge again
+        return finish('paused', { reason: 'main-dirty', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
+          why: `la copie principale a des modifications locales sur les fichiers de la tâche (${wait.files.slice(0, 8).join(', ')}) ; rien n'est écrasé, contrôle de release non lancé` });
+      }
+      if (release) {
+        const checkArgs = { base: mb, version: release.version, logsDir, project: project.name, task: t.task };
+        const check = memoizedReleaseCheck(dir, checkArgs);
         if (!check.ok) {
           git(dir, ['reset', '-q', '--hard']);
           log({ type: 'system', subtype: 'lane_release_check', lane: k, task: t.task, ok: false, code: check.code, output: check.output });
           return finish('paused', { reason: 'release-check', diff: archiveLane(logsDir, project.name, dir, t.task, t.base), why: `contrôle de release en échec (${check.why}) ; rien n'est intégré` });
         }
-        if (check.ran) log({ type: 'system', subtype: 'lane_release_check', lane: k, task: t.task, ok: true, output: check.output });
+        if (check.ran) log({ type: 'system', subtype: 'lane_release_check', lane: k, task: t.task, ok: true, output: check.output, ...(check.reused ? { reused: true, tree: check.tree } : {}) });
         // Hooks run on the release commit (e.g. this repository's delivery gate).
-        const c = commitLeftovers(dir, `chore(release): v${release.version} (${title || t.title || t.task})`, { verify: true });
+        let c = commitLeftovers(dir, `chore(release): v${release.version} (${title || t.title || t.task})`, { verify: true });
+        if (!c && check.reused) {
+          // The reused check's report may be gone (gate refused): run it for real once.
+          forgetReleaseCheck(logsDir, project.name, t.task);
+          const again = memoizedReleaseCheck(dir, checkArgs);
+          log({ type: 'system', subtype: 'lane_release_check', lane: k, task: t.task, ok: again.ok, output: again.output, rerun: true });
+          if (again.ok) c = commitLeftovers(dir, `chore(release): v${release.version} (${title || t.title || t.task})`, { verify: true });
+        }
         if (!c) {
           const why = commitLeftovers.lastError || 'commit de version impossible';
           git(dir, ['reset', '-q', '--hard']);
