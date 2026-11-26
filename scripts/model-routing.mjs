@@ -70,6 +70,23 @@ const NVIDIA_CAPS = [
 ];
 const NVIDIA_NOT_TEXT = /deplot|kosmos|fuyu|nemotron-parse|parakeet|canary|fastpitch|magpie|radtts|flux|stable-diffusion|sdxl/i;
 
+// 2026-11-26: NVIDIA's image/video generators are served on ai.api.nvidia.com/v1/genai,
+// absent from the /v1/models list above. Only the ones that answered a real minimal
+// call with our key are listed (no public list for them). Probed and refused that day:
+// flux.1-schnell and flux.1-dev (listed in NVCF, 504 after 5 min, three tries),
+// flux.1-kontext-dev (hosted demo accepts only its example images), flux-3-image-klein
+// (410), Stable Diffusion 3 / 3.5 / XL / SDXL Turbo, Bria 2.3, ConsiStory, SANA,
+// Stable Video Diffusion, Cosmos Predict (404, not offered to this account),
+// TRELLIS (text→3D, 500). No video generator is reachable.
+export const NVIDIA_GENAI_VERIFIED = {
+  checkedAt: '2026-11-26',
+  models: [
+    { id: 'black-forest-labs/flux.2-klein-4b',
+      endpoint: 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b',
+      hint: 'texte → image (et retouche), 512 à 1568 px par côté (≈ 1 Mpx), 4 pas au plus ; gratuit pour le prototypage (NVIDIA Developer Program)' },
+  ],
+};
+
 export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+~-]{0,159}$/;
 export const SLOT_RE = /^[a-z0-9-]+(\.[a-z0-9-]+){1,2}$/;
 export const HISTORY_MAX = 500;
@@ -601,9 +618,13 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
       const caps = nvidiaCaps(id);
       if (caps.length) models.push({ id, label: id, caps });
     }
+    for (const g of NVIDIA_GENAI_VERIFIED.models) {
+      if (models.some(m => m.id === g.id)) continue;
+      models.push({ id: g.id, label: `${g.id} — génération (ai.api.nvidia.com)`, caps: nvidiaCaps(g.id), endpoint: g.endpoint, hint: g.hint });
+    }
     return {
       models,
-      source: 'cascade du failover (dispatch.mjs) + liste publique integrate.api.nvidia.com (capacités déduites du nom)',
+      source: `cascade du failover (dispatch.mjs) + liste publique integrate.api.nvidia.com (capacités déduites du nom) + générateurs d’images vérifiés le ${NVIDIA_GENAI_VERIFIED.checkedAt} (ai.api.nvidia.com/v1/genai)`,
       fetchedAt: new Date().toISOString(),
       ...(error ? { error } : {}),
     };
@@ -732,7 +753,9 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     if (!catalog) {
       const c = readCache();
       // Cache d'avant 0.40.0 : pas de capacités ni d'outils locaux → on refait.
-      if (c?.providers && c.schema === 2) catalog = c;
+      // A cache built before a verified NVIDIA generator was added is rebuilt too.
+      const genaiKnown = NVIDIA_GENAI_VERIFIED.models.every(g => c?.providers?.nvidia?.models?.some(m => m.id === g.id));
+      if (c?.providers && c.schema === 2 && genaiKnown) catalog = c;
       else return refresh();
     }
     // La présence de la clé et la liste codex sont relues à chaque fois : peu coûteux.
