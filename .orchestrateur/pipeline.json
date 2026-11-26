@@ -41,6 +41,7 @@
       "scripts/regression.mjs",
       "--ref",
       "{ref}",
+      "--coverage-map",
       "--out",
       "{report}"
     ],

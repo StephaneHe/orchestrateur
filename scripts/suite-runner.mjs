@@ -24,13 +24,13 @@ export const liveSuites = new Set();
  * interleaved). Through test-process.mjs (0.194.0): every process the suite starts
  * is closed at its end, timeout included, and named in its output.
  */
-export async function runNode(file, cwd, timeoutMs = 300_000) {
+export async function runNode(file, cwd, timeoutMs = 300_000, extraEnv = {}) {
   let child = null;
   // ORCH_REGRESS_LIVE=0: a regression a suite starts on its fixtures is not a
   // run of this checkout and stays out of the dashboard (0.119.0).
   // ORCH_AUTO_RELEASE=0: a commit a suite makes never arms a production jump (0.182.0).
   const r = await runTestCommandAsync({ cwd, command: process.execPath, args: [file], shell: false, timeoutMs,
-    env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1' },
+    env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1', ...extraEnv },
     onSpawn: (c) => { child = c; liveSuites.add(c); } });
   if (child) liveSuites.delete(child);
   return { code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers };
@@ -176,12 +176,12 @@ export async function runPool(tasks, { jobs = 1, serial = new Set(), onResult = 
  * Runs one suite. → {code, ok, tail, durationS, out, outputFile}; outputFile
  * is set only when the suite failed (its full output is then on disk).
  */
-export async function runSuite(file, cwd, { failedOutputDir, timeoutMs } = {}) {
+export async function runSuite(file, cwd, { failedOutputDir, timeoutMs, env = {} } = {}) {
   const t0 = Date.now();
-  let r = await runNode(file, cwd, timeoutMs ?? SUITE_TIMEOUT_MS[path.basename(file)]);
+  let r = await runNode(file, cwd, timeoutMs ?? SUITE_TIMEOUT_MS[path.basename(file)], env);
   if (r.code !== 0 && RETRY_ONCE_SUITES.has(path.basename(file))) {
     const first = r.out;
-    r = await runNode(file, cwd, timeoutMs ?? SUITE_TIMEOUT_MS[path.basename(file)]);
+    r = await runNode(file, cwd, timeoutMs ?? SUITE_TIMEOUT_MS[path.basename(file)], env);
     r.out = `${first}
 --- first attempt failed (timing-sensitive suite), re-run once ---
 ${r.out}`;

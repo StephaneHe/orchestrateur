@@ -1390,6 +1390,16 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
   consigne du couloir fait écrire « prêt à intégrer », jamais « livré ». **Tout fichier
   réécrit à chaque release va dans `REGENERATED_ON_INTEGRATION`.** Recette :
   `_test_lane_integration_lands.mjs`.
+- **Copie principale modifiée : attendre, sans tests ni verrou** (0.216.0, défaut constaté par le chef :
+  contrôle de release relancé ~35 min à chaque essai, verrou des tests tenu, la vérification de la copie
+  principale bloquée derrière lui). `waitMainClean` (`lanes.mjs`) : avant le contrôle de release,
+  l'intégration attend (jusqu'à `waitMs`) qu'aucun fichier que l'avance rapide écrirait n'ait de
+  modification locale dans la copie principale (`mainBlockingFiles`) ; branche d'intégration avancée
+  pendant l'attente ⇒ nouvelle fusion ; délai ⇒ pause `main-dirty`, contrôle jamais lancé.
+  `memoizedReleaseCheck` : un contrôle VERT est gardé (`logs/lanes/<p>/<task>.release-check.json`) et
+  réutilisé tant que l'arbre de la release (donc branche et dev) et la commande sont les mêmes ; jamais
+  un rouge ; commit de version refusé après réutilisation ⇒ relancé une fois pour de bon.
+  Recette : `_test_lane_release_check_wait.mjs`.
 - **Tâche de couloir au processus disparu : close d'elle-même** (0.200.0, question
   « Pourquoi [projet] a toujours un processus perdu d'affiché ? » : tâche tuée par
   le chef, restée « running » jusqu'à la reprise de CE couloir, alerte à chaque tour).
@@ -5113,6 +5123,28 @@ Seulement quand la complète tourne a posteriori pour le projet (`idleRegression
   commande de tests, ciblée comprise.
 - Redémarrage inutile (moteur, livraison). Recette : `_test_lean_test_volume.mjs`.
 
+## Sélection ciblée affinée par la carte de couverture (0.213.0)
+
+Demande utilisateur (2026-11-26) : « Je vois qu'il y a 139 tests en cours. Est-ce que le developpement
+qui a été fait a vraiment besoin d'autant ? », « Il reste 90 tests à faire, c'est trop long. Arrête
+les », « Puis fait affiner » (65 lignes de `dispatch.mjs` : toutes les suites qui NOMMENT dispatch.mjs).
+
+- **Carte** (`scripts/coverage-map.mjs`, seul lecteur et écrivain de `.regress/coverage-map.json` de la
+  copie principale, couloirs compris) : par suite réussie, les lignes de chaque fichier de code du dépôt
+  réellement exécutées (couverture V8 de tous ses processus node, `NODE_V8_COVERAGE`), avec le blob git
+  du fichier. Écrite par `regression.mjs --coverage-map`, passé par la complète a posteriori
+  (`idleRegression.full`). Une copie d'un fichier lancée hors du dépôt compte pour lui (chemin relatif).
+- **Finesse**, seulement là où la complète a posteriori existe (lean du moteur, `--no-full` de la
+  ciblée ; jamais `--no-cap`) : une suite liée à un fichier de code modifié reste si la carte montre
+  qu'elle exécute une ligne modifiée (diff traduit vers la version vue par la carte). **Tout doute garde
+  la suite** et le dit : carte absente, suite modifiée depuis, lignes modifiées depuis la carte, version
+  introuvable, fichier non code ou nouveau, aucune exécution relevée (processus tué de force : aucune
+  couverture écrite). Jamais vidée par la finesse. Sortie : « n retenue(s) sur N », chaque suite écartée
+  avec sa raison (`refined` de `pipeline_suite_targeted`, `selection.dropped`).
+- Limite connue : un appel ajouté depuis la carte n'est vu qu'à son rafraîchissement (la complète le
+  rattrape).
+- Redémarrage inutile. Recette : `_test_coverage_refine.mjs`.
+
 ## Une suite de tests = un seul navigateur, une seule session (0.196.0)
 
 Règle utilisateur (2026-11-23) : « des tests qui n'utilisent qu'un seul navigateur et une seule
@@ -5362,6 +5394,11 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
   - réveil : le musicien (`dispatch.mjs --source verification --resume-session --queue-if-busy`, rappel du
     tour lanceur, `--hors-pipeline` seulement si le projet est en service), ou le chef (`/api/notify`, mis
     en attente si le serveur est arrêté), ou personne.
+- **Contenu testé = celui du départ réel** (0.216.0, défaut du 2026-11-26 : v0.215.0 verte refusée « périmée »
+  après 95 min d'attente du verrou, la liste des tests régénérée entre-temps) : l'empreinte comparée est prise
+  quand la commande démarre (`fingerprintAtStart`), pas au lancement. Verte mais commit refusé ⇒ le musicien est
+  AUSSI réveillé (`wakeTargets`, `commitStuck`) avec la cause : sa copie modifiée retient la file. Une liste des
+  tests régénérée PENDANT la commande périme encore le résultat (le hook de livraison refuserait l'arbre).
 - File visible : `queueView` (par projet : en cours, puis en attente par arrivée ; début / fin prévus
   enchaînés depuis la médiane des 5 dernières durées de la même commande, sinon « inconnue ») ; `GET
   /api/verify-jobs[?project=]` (lecture seule), bande `#verify-band` (`public/verify-queue.js`),

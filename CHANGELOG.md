@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.216.0] - 2026-11-26
+
+### Added
+- Coverage map per suite (`scripts/coverage-map.mjs`): `regression.mjs --coverage-map` records, for every passed suite, the lines of each repository code file it really executed (V8 block coverage of all its node processes) in `.regress/coverage-map.json` of the main copy. The full run after the fact (`idleRegression.full` of `.orchestrateur/pipeline.json`) keeps it up to date.
+- Finer targeted selection (user request 2026-11-26, « Puis fait affiner »): under the idle-time policy only, a suite linked to a changed code file is kept only if the map shows it executes one of the changed lines (diff translated to the version the map saw). Pipeline steps (`selectForChanged`) and `regression.mjs --targeted --no-full` (`selectTargets`, never with `--no-cap`). Every doubt keeps the usual selection for that file and says why (map absent, suite changed since the map, lines changed since the map, file not code, new file, no execution recorded); a refinement never empties the selection. The step text and the console give the suites kept out of how many, and each dropped suite with its reason. Test: `_test_coverage_refine.mjs`.
+
+### Fixed
+- (server) A green detached verification (`verify-job.mjs`) whose automatic commit was refused as stale left the main copy modified for good, holding the project's queue, and only the requested addressee was told (2026-11-26: v0.215.0 green on the exact tree, refused, 26 min at a standstill, 9 queued tasks). The content compared is now the one found when the command really starts (`fingerprintAtStart`), not at launch: a test list regenerated while the job waited for the suite lock no longer makes the result stale. A green verification whose commit is still refused also wakes the musician (`wakeTargets`, besides the chef when `--wake chef`), with the cause and what to do. Test: `_test_verify_jobs.mjs`.
+- (server) Lane integration that found the main checkout modified ran its whole release check again at each attempt (~35 min, holding the project's suite lock, so the main checkout's own verification waited behind it: endless loop, three checks in a row on 2026-11-26). It now waits for the main checkout to be clean on the task's files BEFORE the release check (`waitMainClean`, `mainBlockingFiles` in `scripts/lanes.mjs`), without running tests or holding the lock; the integration branch moving meanwhile means a new merge; timeout = pause `main-dirty`, check never started. A green release check is kept and reused while the release tree and the check command are the same (`memoizedReleaseCheck`); a red one never. Test: `_test_lane_release_check_wait.mjs`.
+
 ## [0.215.0] - 2026-11-26
 
 User request, 2026-11-26 (« Commences par rajouter les modèles nvidia qui manquent. Puis fais moi un tableau récapitulatif avec prix »): the model catalogue only read integrate.api.nvidia.com/v1/models, which lists chat models; NVIDIA's image and video generators (ai.api.nvidia.com/v1/genai) appeared nowhere.
@@ -9713,6 +9723,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.216.0]: ./
 [0.215.0]: ./
 [0.214.0]: ./
 [0.213.0]: ./

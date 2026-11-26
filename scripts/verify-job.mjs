@@ -173,10 +173,23 @@ export function wakeText(job) {
     : `Commit NON fait : ${job.commitResult.why}`);
   if (job.tail) lines.push('', 'Fin de la sortie :', '```', job.tail, '```');
   lines.push('', `Sortie complète : ${job.logFile}`);
-  lines.push(job.outcome === 'ok'
+  lines.push(commitStuck(job)
+    ? 'Le commit automatique n’a PAS été fait : la copie principale reste modifiée et retient la file du projet. Regarde ce qui a changé depuis le début de la vérification (git status, git diff) ; si c’est anodin, relance seulement les suites concernées puis commite toi-même, sinon relance la vérification.'
+    : job.outcome === 'ok'
     ? (job.commit ? 'Reprends la suite de ta tâche (ne relance pas cette vérification).' : 'Reprends la suite de ta tâche : la vérification est verte, ne la relance pas.')
     : 'Corrige la cause, puis relance la vérification avec verify-job.mjs (jamais une boucle d’attente).');
   return lines.join('\n');
+}
+
+/** Green verification whose requested commit was refused: the main copy stays modified (and holds the project's queue). */
+export function commitStuck(job) {
+  return job.outcome === 'ok' && !!job.commit && !job.lane && job.commitResult?.ok === false;
+}
+
+/** Who is woken: the requested one, plus the musician whenever its copy is left stuck (only it can settle it). */
+export function wakeTargets(job) {
+  const asked = job.wake === 'none' ? [] : [job.wake];
+  return commitStuck(job) && !asked.includes('musician') ? [...asked, 'musician'] : asked;
 }
 
 /** argv of the musician's wake turn (dispatch.mjs). */
@@ -324,7 +337,11 @@ export async function runJob(root, id, deps = {}) {
   let r;
   try {
     r = lock(({ heldKey } = {}) => {
-      save({ state: 'running', startedAt: new Date().toISOString(), waitingFor: null });
+      // The content tested is the one found when the command really starts, not at launch: the
+      // job may wait a long time for the suite lock, and the launching turn's end may regenerate
+      // the test list meanwhile (2026-11-26: v0.215.0 refused as stale after 95 min of waiting).
+      const fpStart = job.commit ? fingerprint(job.cwd) : null;
+      save({ state: 'running', startedAt: new Date().toISOString(), waitingFor: null, ...(job.commit ? { fingerprintAtStart: fpStart } : {}) });
       const env = { ...process.env, ...(heldKey ? { ORCH_SUITE_LOCK_HELD: heldKey } : {}), ORCH_REGRESS_LAUNCHER: `verify-job ${job.project}` };
       const res = runCommand({ cwd: job.cwd, command: job.command, shell: true, env, timeoutMs: job.timeoutMin * 60_000, keep: 200_000 });
       return { ok: !!res.ok, code: res.code ?? null, ms: res.ms || 0, timedOut: !!res.timedOut, out: String(res.out || '') };
@@ -336,16 +353,20 @@ export async function runJob(root, id, deps = {}) {
   const outcome = r.error ? 'error' : r.ok ? 'ok' : r.timedOut ? 'timeout' : 'ko';
   const tail = r.out.split(/\r?\n/).filter(l => l.trim()).slice(-25).join('\n').slice(-3000);
   save({ outcome, code: r.code, durationMs: r.ms, tail });
-  const d = decideCommit(job, { ok: outcome === 'ok', fpBefore: job.fingerprint, fpAfter: job.commit ? fingerprint(job.cwd) : null });
+  const d = decideCommit(job, { ok: outcome === 'ok', fpBefore: job.fingerprintAtStart !== undefined ? job.fingerprintAtStart : job.fingerprint, fpAfter: job.commit ? fingerprint(job.cwd) : null });
   if (job.commit) {
     const c = d.commit ? (deps.commit || commitWork)(job) : { ok: false, why: d.why };
     save({ commitResult: c });
   }
   save({ state: 'done', endedAt: new Date().toISOString() });
   let w = { ok: true, how: 'aucun réveil demandé' };
-  if (job.wake !== 'none') {
-    try { w = await (deps.wake || wakeUp)(root, job); } catch (e) { w = { ok: false, how: e.message }; }
+  const woken = [];
+  for (const target of wakeTargets(job)) {
+    let one;
+    try { one = await (deps.wake || wakeUp)(root, { ...job, wake: target }); } catch (e) { one = { ok: false, how: e.message }; }
+    woken.push(one);
   }
+  if (woken.length) w = { ok: woken.every(x => x.ok), how: woken.map(x => x.how).join(' ; ') };
   save({ woke: w });
   try { prune(root); } catch { /* housekeeping */ }
   return { ok: true, job };

@@ -671,6 +671,7 @@
         "_test_lane_rules.mjs",
         "_test_lane_changelog_rule.mjs",
         "_test_lane_integration_lands.mjs",
+        "_test_lane_release_check_wait.mjs",
         "_test_lane_dead_task_closed.mjs",
         "_test_lane_end_wake.mjs",
         "_test_limit_pause_signal.mjs",
@@ -753,6 +754,7 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
+            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -808,6 +810,7 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
+            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -853,6 +856,7 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
+            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -901,6 +905,7 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
+            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -1025,6 +1030,7 @@
         "scripts/pipeline-discussion-bench.mjs",
         "tests/pipeline-corpus/cases.json",
         "scripts/pipeline-speed.mjs",
+        "scripts/coverage-map.mjs",
         "scripts/pipeline-speed-bench.mjs",
         "tests/speed-bench-cases.json",
         "scripts/suite-lock.mjs",
@@ -1120,6 +1126,7 @@
         "_test_interface.mjs",
         "_test_pipeline_corpus.mjs",
         "_test_pipeline_speed.mjs",
+        "_test_coverage_refine.mjs",
         "_test_suite_lock.mjs",
         "_test_suite_lock_pid_reuse.mjs",
         "_test_git_hang.mjs",
@@ -1155,6 +1162,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_coverage_refine.mjs",
             "_test_aside_rework.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
@@ -1334,6 +1342,7 @@
         {
           "perimeter": "outillage",
           "suites": [
+            "_test_coverage_refine.mjs",
             "_test_chef_alerts.mjs",
             "_test_dev_instance_pipelines.mjs",
             "_test_git_hang.mjs",
@@ -1425,6 +1434,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_coverage_refine.mjs",
             "_test_aside_rework.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
