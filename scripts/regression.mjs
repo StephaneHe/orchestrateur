@@ -170,6 +170,15 @@ if (flag('--targeted')) {
     if (sel.docsOnly.length) console.log(`   sans test propre (docs, version) : ${sel.docsOnly.join(', ')}`);
     for (const o of sel.outOfScope || []) console.log(`   ${o.file} — ${o.reason}`);
     for (const l of RT.selectionLines(sel)) console.log(l);   // deferred AND dropped by the cap: never silent
+    // 2026-11-26 (« Puis fait affiner »): what the coverage map kept, and the files without finesse.
+    if (sel.refined) {
+      const r = sel.refined;
+      console.log(r.used
+        ? `   Finesse (carte de couverture${r.mapAt ? ` du ${String(r.mapAt).slice(0, 10)}` : ''}) : ${r.kept} suite(s) retenue(s) sur ${r.before}, ${r.dropped} écartée(s) (listées ci-dessus) — laissées à la complète a posteriori`
+        : `   Finesse : non appliquée — sélection habituelle`);
+      for (const f of r.files.filter(x => !x.precise)) console.log(`     ${f.file} — sans finesse : ${f.why} (sélection habituelle pour ce fichier)`);
+    }
+    console.log(`   → ${sel.suites.length} suite(s) retenue(s)`);
   }
   selection = { since, changed, ...sel };
 }
@@ -278,6 +287,24 @@ const HERMETIC_OVERLAY = [
 // referenced by `output` in the report entry.
 const FAILED_OUTPUT_DIR = path.join(REGRESS_DIR, 'suite-output', `${safeLabel}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 
+// Coverage map (2026-11-26, « Puis fait affiner »): `--coverage-map` records, per passed suite,
+// the lines of every repository code file it executed (coverage-map.mjs). The full run after
+// the fact passes it; the targeted selection reads the map.
+const coverageMap = flag('--coverage-map');
+const CM = coverageMap ? await import('./coverage-map.mjs') : null;
+const coverageEntries = [];
+function coverageEntry(suite, covDir, codeRoot) {
+  try {
+    const files = RT.repoFiles(codeRoot);
+    const lines = CM.collectCoverage(covDir, codeRoot, files);
+    const abs = [path.join(codeRoot, 'scripts', suite), ...[...lines.keys()].map(f => path.join(codeRoot, f))];
+    CM.ensureBlobs(REPO, abs);
+    const blobOf = (p) => CM.blobSha(fs.readFileSync(p));
+    return { suite: `scripts/${suite}`, suiteBlob: blobOf(path.join(codeRoot, 'scripts', suite)),
+      files: new Map([...lines].map(([f, l]) => [f, { blob: blobOf(path.join(codeRoot, f)), lines: l }])) };
+  } catch { return null; }
+}
+
 async function runSuites() {
   let codeRoot = REPO;
   if (!source.worktree) {
@@ -313,7 +340,16 @@ async function runSuites() {
     tasks.push({ name: f, run: async () => {
       if (EXCLUDED_SUITES[f]) return { na: `${f} (exclue : ${EXCLUDED_SUITES[f]})` };
       if (!suites.includes(f)) return { na: f, detail: 'absente de cet état du code' };
-      return await runSuite(path.join(dir, f), codeRoot, { failedOutputDir: FAILED_OUTPUT_DIR });
+      if (!coverageMap) return await runSuite(path.join(dir, f), codeRoot, { failedOutputDir: FAILED_OUTPUT_DIR });
+      // --coverage-map (2026-11-26): every node process of the suite writes its V8 coverage here.
+      const covDir = path.join(REGRESS_DIR, 'coverage-tmp', `${f}-${process.pid}`);
+      fs.rmSync(covDir, { recursive: true, force: true });
+      fs.mkdirSync(covDir, { recursive: true });
+      try {
+        const r = await runSuite(path.join(dir, f), codeRoot, { failedOutputDir: FAILED_OUTPUT_DIR, env: { NODE_V8_COVERAGE: covDir } });
+        if (r.ok) coverageEntries.push(coverageEntry(f, covDir, codeRoot));
+        return r;
+      } finally { fs.rmSync(covDir, { recursive: true, force: true }); }
     } });
   }
   const jobs = Number(opt('--jobs')) >= 1 ? Number(opt('--jobs')) : defaultJobs();
@@ -327,6 +363,12 @@ async function runSuites() {
     record('suite', f, f, r.ok ? 'OK' : 'KO', `${r.tail} (${r.durationS} s, exit ${r.code})`, output ? { output } : null);
     if (output) console.log(`       sortie complète : ${output}`);
   } });
+  if (coverageMap) {
+    try {
+      const n = CM.recordSuites(REPO, coverageEntries.filter(Boolean), { ref: opt('--ref') || null });
+      console.log(`   carte de couverture : ${n} suite(s) enregistrée(s) dans ${path.relative(REPO, CM.mapPath(REPO)) || CM.mapPath(REPO)}`);
+    } catch (e) { console.log(`   carte de couverture : non enregistrée — ${e.message}`); }
+  }
   const serialRun = tasks.filter(t => SERIAL_SUITES.has(t.name)).length;
   console.log(`   étage des suites : ${Math.round((Date.now() - t0) / 1000)} s — ${tasks.length} suite(s), ${jobs} en parallèle, ${serialRun} en série`);
 }

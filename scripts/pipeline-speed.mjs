@@ -35,6 +35,7 @@ import { countTestCases } from './item-tests.mjs';
 import { attachedCase } from './item-review.mjs';
 import { parseTestOutput } from './test-failures.mjs';
 import { gitSync } from './git-run.mjs';
+import { refineLinks } from './coverage-map.mjs';
 
 function git(cwd, args, opts = {}) {
   const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
@@ -309,7 +310,7 @@ export function codeOnly(text) {
  * → {targeted:true, command, files, reasons, requirement, total} | {targeted:false, why}
  */
 export function selectTargetedTests({ cwd, cfg, from, isTest, lean = false, include = [] }) {
-  return selectForChanged({ cwd, cfg, changed: changedSince(cwd, from), isTest, lean, include });
+  return selectForChanged({ cwd, cfg, changed: changedSince(cwd, from), isTest, lean, include, from });
 }
 
 /**
@@ -333,7 +334,7 @@ export function failingTestFiles(tests, texts, out, code = 1) {
 /** Same selection for a given list of changed files (the bench reads them from real commits, read-only).
  *  `others`: changed files outside this zone, searched only for the tests that read them.
  *  `include`: test files that always run (the tests that failed when an Incident opened). */
-export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean = false, others = [], include = [] }) {
+export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean = false, others = [], include = [], from = null }) {
   // Files of a declared area are tested by that area's own command, never by the main suite
   // (but a main test that reads one of them still runs).
   if (Array.isArray(cfg.areas) && cfg.areas.length) {
@@ -394,17 +395,34 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   const max = citedMax(cfg);
   if (readers.size > max) return { targeted: false, why: tooManyReaders(readers.size, max) };
   for (const [t, why] of readers) add(t, why, why.replace(/^lit /, ''));
+  // 2026-11-26 (« Puis fait affiner »), lean only (the full run after the fact covers the rest):
+  // a test linked to changed code is kept only if the coverage map shows it executes a changed line.
+  let refined = null;
+  if (lean && from) {
+    const keep = new Set([...include, ...changed, ...readers.keys()].filter(t => reasons.has(t)));
+    const srcSet = new Set(sources);
+    const links = new Map([...via].filter(([t]) => !keep.has(t)).map(([t, fs_]) => [t, new Set(fs_.filter(f => srcSet.has(f)))]).filter(([, s]) => s.size));
+    for (const t of reasons.keys()) if (!keep.has(t) && !links.has(t)) keep.add(t);
+    const before = reasons.size;
+    const r = refineLinks({ repo: cwd, since: from, links, keep });
+    // Never refined down to nothing: no suite would check the step at all.
+    const all = before > 0 && r.dropped.length >= before;
+    if (!all) for (const d of r.dropped) { reasons.delete(d.test); via.delete(d.test); }
+    refined = { used: r.used && !all, before, kept: reasons.size, mapAt: r.map?.at || null, dropped: all ? [] : r.dropped, files: r.files,
+      ...(all ? { why: 'aucune suite n’exécute les lignes modifiées d’après la carte : sélection habituelle gardée' } : {}) };
+  }
+  const refinedOut = refined ? { refined } : {};
   // lean (lever targetedTests): a changed file no test reaches no longer forces the
   // full suite at each step — the full run happens once, after the fact (idle regression).
   if (uncovered.length && !lean) return { targeted: false, why: `fichier modifié couvert par aucun test : ${uncovered.slice(0, 4).join(', ')}` };
   const files = [...reasons.keys()].sort();
   const deferred = indirect.size ? { deferred: [...indirect].sort() } : {};
-  if (!files.length && lean) return { targeted: true, empty: true, command: null, files, reasons: {}, requirement: [], total: tests.length, uncovered, ...deferred };
+  if (!files.length && lean) return { targeted: true, empty: true, command: null, files, reasons: {}, requirement: [], total: tests.length, uncovered, ...deferred, ...refinedOut };
   if (!files.length) return { targeted: false, why: 'aucun test touché par les fichiers modifiés' };
   const cmd = targetedCommand(cwd, cfg, files);
   if (!cmd.command) return { targeted: false, why: cmd.why };
   const req = requirementTests(cwd, cfg, files);
-  return { targeted: true, command: cmd.command, files, reasons: Object.fromEntries(reasons), via: Object.fromEntries(files.filter(t => via.has(t)).map(t => [t, via.get(t)])), requirement: [...req], total: tests.length, ...(uncovered.length ? { uncovered } : {}), ...deferred };
+  return { targeted: true, command: cmd.command, files, reasons: Object.fromEntries(reasons), via: Object.fromEntries(files.filter(t => via.has(t)).map(t => [t, via.get(t)])), requirement: [...req], total: tests.length, ...(uncovered.length ? { uncovered } : {}), ...deferred, ...refinedOut };
 }
 
 // ---------------------------------------------------------------------------

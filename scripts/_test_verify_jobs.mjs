@@ -112,6 +112,27 @@ try {
   ok(sj.outcome === 'ok' && sj.commitResult?.ok === false && /modifié pendant/.test(sj.commitResult.why), 'contenu modifié pendant la vérification : rien de commité (résultat périmé)');
   ok(woke.length === 2, 'réveil aussi quand rien n’est commité');
   ok((await V.runJob(root, r2.job.id, { lock: (fn) => fn({}), wake })).ok === false, 'une tâche déjà faite ne se relance pas');
+  // Requirement 2026-11-26 (stale refusal, nobody woken): content changed while the job
+  // WAITED (before the command started) is the content tested — committed.
+  fs.rmSync(path.join(proj, 'd.txt'), { force: true });
+  git(proj, 'add', '-A'); git(proj, 'commit', '-q', '-m', 'base');
+  fs.writeFileSync(path.join(proj, 'e.txt'), 'travail\n');
+  const r3 = V.launchJob(root, { ...p, wake: 'chef', commit: 'feat: attente', command: 'node -e "process.exit(0)"' }, { start });
+  fs.writeFileSync(path.join(proj, 'liste.md'), 'liste régénérée pendant l’attente\n');
+  const woke3 = [];
+  await V.runJob(root, r3.job.id, { lock: (fn) => fn({}), wake: async (r, job) => { woke3.push(job.wake); return { ok: true, how: job.wake }; } });
+  const aj = V.readJob(root, r3.job.id);
+  ok(aj.commitResult?.ok === true && git(proj, 'status', '--porcelain').stdout.trim() === '', 'changement pendant l’attente du verrou : le contenu testé est celui du départ réel, commit fait');
+  ok(woke3.join(',') === 'chef', 'commit fait : seul le destinataire demandé est réveillé');
+  // Stale during the run, wake chef: the musician is woken too, with the cause.
+  fs.writeFileSync(path.join(proj, 'f.txt'), 'travail\n');
+  const r4 = V.launchJob(root, { ...p, wake: 'chef', commit: 'feat: perime', command: 'node -e "require(\'fs\').writeFileSync(\'g.txt\',\'x\')"' }, { start });
+  const woke4 = [];
+  await V.runJob(root, r4.job.id, { lock: (fn) => fn({}), wake: async (r, job) => { woke4.push(job); return { ok: true, how: job.wake }; } });
+  const pj = V.readJob(root, r4.job.id);
+  ok(pj.commitResult?.ok === false && woke4.map(j => j.wake).join(',') === 'chef,musician', 'verte mais commit refusé (périmé) : le chef ET le musicien sont réveillés');
+  ok(/modifié pendant/.test(V.wakeText(woke4[1])) && /PAS été fait/.test(V.wakeText(woke4[1])) && /retient la file/.test(V.wakeText(woke4[1])), 'le réveil dit la cause et que la copie modifiée retient la file');
+  ok(V.wakeTargets({ ...pj, lane: true }).join(',') === 'chef', 'couloir : jamais de réveil en plus (le commit y reste au musicien)');
 
   section('3. le tour de réveil');
   const text = V.wakeText({ ...gj, logFile: 'x.log' });
