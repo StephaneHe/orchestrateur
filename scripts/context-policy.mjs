@@ -31,10 +31,11 @@
 //   - a continuation whose session is too long (last request over
 //     CONTEXT_MAX_TOKENS) starts fresh too, with the context of the current
 //     task regenerated from the log (taskBrief): its requests and answers only.
-// Pipeline step (stepSessionGroup): a session per run AND per item for the TDD
-// steps (4a/4b/4c), per reviewed group for the review, and a session of its own
-// for Livrer — item 3 no longer re-reads the exchanges of items 1 and 2: the
-// plan, the test list and the code on disk carry what it needs.
+// Pipeline step (stepSessionGroup): ONE session per run, item and model for the
+// TDD steps (4a/4b/4c, user decision 2026-11-25: the project context is not
+// reloaded at every step), per reviewed group for the review (a fresh eye), and a
+// session of its own for Livrer — item 3 no longer re-reads the
+// exchanges of items 1 and 2: the plan, the test list and the code on disk carry what it needs.
 // Rules appended to a step's prompt (stepRules): only those the step can use.
 // ============================================================================
 
@@ -111,8 +112,24 @@ export function stepSessionGroup({ step, model = null, item = null, reviewGroup 
   const scope = ITEM_STEPS.has(step.id) && item?.n != null ? `-i${item.n}`
     : step.id === 'revue' && reviewGroup != null ? `-g${reviewGroup}`
     : '';
-  const group = step.id === 'livrer' ? 'livrer' : step.group;
+  const group = step.id === 'livrer' ? 'livrer' : ITEM_STEPS.has(step.id) ? 'code' : step.group;
   return `${group}${scope}-${m}`.replace(/-+$/, '').slice(0, 40).replace(/-+$/, '');
+}
+
+/**
+ * Lines of the step log that last used this session (logs: [{ mtimeMs, text }]),
+ * newest first. A step log is per step, a session spans several of them.
+ */
+export function sessionLines(logs, sessionId) {
+  const hit = [...logs].sort((a, b) => b.mtimeMs - a.mtimeMs).find(l => l.text.includes(sessionId));
+  return hit ? hit.text.split('\n') : [];
+}
+
+// What the CLI says when the session itself cannot be resumed. Any other failure
+// (launch, limit, refusal) keeps its own handling.
+const RESUME_IMPOSSIBLE = /No conversation found with session ID|prompt is too long/i;
+export function resumeImpossible(...texts) {
+  return texts.some(t => typeof t === 'string' && RESUME_IMPOSSIBLE.test(t));
 }
 
 /** Rules dispatch.mjs appends to a step's prompt: only the ones the step can use. */

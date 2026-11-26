@@ -132,6 +132,7 @@ import { readPending, releaseReady, textHash as taskTextHash } from './routage-p
 import { armTurnRefresh } from './test-catalog.mjs';
 import { listSwarms } from './swarm.mjs';
 import { attachedFileNote } from './attach-note.mjs';
+import { resumeImpossible } from './context-policy.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { relayLaneNote } from './limit-signal.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFromEvents } from './claude-limit.mjs';
@@ -2243,6 +2244,29 @@ if (provider === 'claude' && !NEW_SESSION && projectName !== CONDUCTOR && !CHEF_
   }
 }
 
+// ---------- pipeline step: reuse of the previous step's session -------------
+// Steps sharing a session group resume it (user decision 2026-11-25). A session
+// past the existing length threshold is archived: the step starts fresh (its
+// prompt and artefacts carry what it needs).
+if (provider === 'claude' && PIPE_STEP && !DUAL_BRANCH && sessionId) {
+  try {
+    const cp = await import('./context-policy.mjs');
+    const logs = fs.readdirSync(STEP_DIR).filter(f => f.endsWith('.jsonl')).map(f => {
+      const file = path.join(STEP_DIR, f);
+      return { mtimeMs: fs.statSync(file).mtimeMs, text: fs.readFileSync(file, 'utf8') };
+    });
+    const used = cp.lastContextTokens(cp.sessionLines(logs, sessionId));
+    const max = cp.contextMaxTokens();
+    if (used != null && used > max) {
+      fs.renameSync(sessionPath, `${sessionPath}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+      console.log(`[dispatch] session d'étape trop longue (${used} tokens > ${max}) : session neuve`);
+      sessionId = null;
+    }
+  } catch (e) {
+    console.error(`[dispatch] longueur de la session d'étape illisible (${e.message}) — session reprise`);
+  }
+}
+
 // ---------- règle de fin de tour : pas d'attente sur l'arrière-plan (0.24.1) --
 //
 // Un tour `claude -p` se termine au `result` et ses tâches d'arrière-plan sont
@@ -3540,6 +3564,7 @@ function runClaude() {
   let limitResetAt  = null;
   let limitEvidence = '';
   let resultIsError = false;
+  let resumeFailed = false;    // the resumed session cannot be used (pipeline step)
   let modelMismatch = null;   // { actual, where } si le CLI sert un autre model que le --model explicite
   let stderrTail    = '';
 
@@ -3580,6 +3605,7 @@ function runClaude() {
       let ev;
       try { ev = JSON.parse(line); } catch { continue; }
       if (firstEventAtMs == null) firstEventAtMs = Date.now();
+      if (ev.type === 'result' && ev.is_error && resumeImpossible(ev.result, ...(ev.errors || []))) resumeFailed = true;
       if (!newSessionId && typeof ev.session_id === 'string' && ev.session_id.length > 0) {
         newSessionId = ev.session_id;
         try { fs.writeFileSync(sessionPath, newSessionId); } catch {}
@@ -3748,6 +3774,18 @@ function runClaude() {
     // Rien d'autre ici : ni « model indisponible », ni bascule, ni repli — sinon
     // l'arrêt volontaire passait pour un échec.
     if (killedByConductor(dispatchStartedAt)) { endLogAndExit(1); return; }
+
+    // A step whose resume is impossible is replayed once in a fresh session
+    // (sessionId is then null, so it cannot loop).
+    if (PIPE_STEP && sessionId && turnFailed && !signal && (resumeFailed || resumeImpossible(stderrTail))) {
+      console.error(`[dispatch] reprise de la session ${sessionId} impossible : nouvel essai en session neuve`);
+      logStream.write(JSON.stringify({ type: 'system', subtype: 'session_resume_failed', session_id_asked: sessionId,
+        text: 'reprise de la session impossible : étape relancée en session neuve', timestamp: new Date().toISOString() }) + '\n');
+      try { fs.unlinkSync(sessionPath); } catch {}
+      sessionId = null;
+      runClaude();
+      return;
+    }
 
     // 0.177.0: Claude has just answered, so a recorded limit is stale.
     if (!turnFailed && !limitDetected && resultAtMs != null) {
