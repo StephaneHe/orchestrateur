@@ -151,20 +151,35 @@ export function isTurnProcess(cmd) {
 /**
  * What a restart stops (pure). serverPids: the server.js processes of the root;
  * procs: [{pid, ppid, cmd}] of the machine (null = unreadable). →
- * { servers: pids killed alone (no /T), helpers: direct children killed with
- * their tree (/T), spared: turn processes left running }.
- * A turn is never in `helpers`: its own tree holds the musician's claude.
+ * { servers: pids killed alone (no /T), helpers: every non-turn descendant of
+ * a server, each killed ALONE (deepest first), spared: turn processes left
+ * running }.
+ * A turn is never in `helpers`, and nothing under a turn is either: its own
+ * tree holds the musician's claude. 2026-11-25: a lane turn launched by a
+ * helper (swarm sweep, chef action…) died with that helper's /T kill.
  */
 export function stopPlan({ serverPids, procs }) {
   const servers = [...new Set(serverPids)];
   if (!Array.isArray(procs)) return { servers, helpers: [], spared: [] };
-  const set = new Set(servers);
-  const helpers = [], spared = [];
+  const serverSet = new Set(servers);
+  const childrenOf = new Map();
   for (const p of procs) {
-    if (!set.has(p.ppid) || set.has(p.pid)) continue;
-    if (isTurnProcess(p.cmd)) spared.push(p.pid); else helpers.push(p.pid);
+    if (serverSet.has(p.pid)) continue;
+    childrenOf.set(p.ppid, [...(childrenOf.get(p.ppid) || []), p]);
   }
-  return { servers, helpers, spared };
+  const helpers = [], spared = [];
+  const seen = new Set();
+  const walk = (parent, depth) => {
+    for (const p of childrenOf.get(parent) || []) {
+      if (seen.has(p.pid)) continue;
+      seen.add(p.pid);
+      if (isTurnProcess(p.cmd)) { spared.push(p.pid); continue; }
+      helpers.push({ pid: p.pid, depth });
+      walk(p.pid, depth + 1);
+    }
+  };
+  for (const s of servers) walk(s, 0);
+  return { servers, helpers: [...helpers].sort((a, b) => b.depth - a.depth).map(h => h.pid), spared };
 }
 
 /** Every process of the machine: [{ pid, ppid, cmd }], or null when they cannot be listed. */
@@ -188,7 +203,8 @@ export async function stopServers(pids, { procs = listProcesses(), timeoutMs = 3
   const plan = stopPlan({ serverPids: pids, procs });
   if (procs === null) log('liste des processus illisible : seuls les serveurs sont arrêtés (sans /T), leurs aides non surveillées');
   for (const pid of plan.servers) { log(`taskkill /PID ${pid} /F (serveur seul : ses tours continuent)`); killOne(pid, false); }
-  for (const pid of plan.helpers) { log(`taskkill /PID ${pid} /T /F (aide du serveur)`); killOne(pid, true); }
+  // Helpers one by one, never /T: a turn may hang under one of them.
+  for (const pid of plan.helpers) { log(`taskkill /PID ${pid} /F (aide du serveur)`); killOne(pid, false); }
   if (plan.spared.length) log(`tours épargnés (dispatch.mjs, ils continuent et seront repris au redémarrage) : ${plan.spared.join(', ')}`);
   const deadline = Date.now() + timeoutMs;
   let left = plan.servers.filter(alive);

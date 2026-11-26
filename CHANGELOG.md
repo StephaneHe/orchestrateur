@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.212.0] - 2026-11-25
+
+User question, 2026-11-25 (« et le mise à jour qui concerne le lancement de serveur indépendant des process qui tournent n'est pas en prod ? »): turn survival (0.199.0) was in production, but the restarts of 24 and 25 November still closed lane turns « without integration », emptied the queue of a musician (7 tasks) and left runs « running » without a process, relaunched hours later on top of other work.
+
+### Fixed
+- (server) A restart never kills a turn hanging under a helper of the server (`stopPlan` / `stopServers` of `scripts/server-instance.mjs`): every non-turn descendant of the server is stopped ALONE (deepest first, never `taskkill /T`); a `dispatch.mjs` anywhere in that tree is spared with everything under it. Before, a lane turn launched by a helper died with the helper's tree.
+- (server) A queue task is never lost while the server restarts (`scripts/queue-spool.mjs`): a drained head or a held task that `dispatch.mjs` cannot hand back (connection refused, timeout, HTTP 5xx) is written to `logs/queue-spool/`; the server queues it through its own route at boot and every 30 s (`ORCH_QUEUE_SPOOL_SWEEP_MS`), in order. A `spoolId` sent from the first try and kept on the queue entry prevents a double. Other dispatches keep waiting on their turn lock, as before.
+- (server) A run « running » whose process is gone is paused (`orphaned`, `reclaimOrphanedRun`) by the server at boot and every minute (`ORCH_ORPHAN_SWEEP_MS`), in the sweep worker (job `orphans`, run index), off the event loop.
+- (server) An `orphaned` pause is never resumed automatically: excluded from the pause timeout (`USER_ONLY_LIMITS`) and from the automatic answer (backlog `execution-orpheline`).
+
+### Added
+- (server) Suite `_test_restart_no_loss.mjs` (private instance of the real server; closes everything it starts, global 6 min deadline).
+
 ## [0.211.0] - 2026-11-25
 
 User decision, 2026-11-25 (« oui » to the chef's proposal): the production condition of 0.167.0 (last development result of every test since production is green) blocked 0.207.1 although the shipped code passed its tests — the « last reds » were upkeep checks, reds wanted by the Red step of TDD, and HTTP / browser checks unstable under load.
@@ -9665,6 +9678,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.212.0]: ./
 [0.211.0]: ./
 [0.210.0]: ./
 [0.209.1]: ./

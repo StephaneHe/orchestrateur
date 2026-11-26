@@ -339,6 +339,7 @@ export const BACKLOG_TEXT = {
   'limite-sans-choix': 'limite de pipeline sans option autorisée (seulement abandonner ou changer le model) : elle vous attend',
   'decision-utilisateur': 'point d’arrêt arrivé à sa limite de corrections : seule votre décision fait continuer, jamais une réponse automatique',
   'autorisation-utilisateur': 'autorisation d’une opération irréversible (push, installation, redémarrage…) : seule votre réponse l’accorde, jamais une réponse automatique',
+  'execution-orpheline': 'exécution arrêtée sans finir (processus disparu, redémarrage) : jamais relancée automatiquement par-dessus le travail du musicien, elle vous attend',
 };
 
 /**
@@ -359,6 +360,8 @@ export function classifyWaits({ waits, settings, idle, presented = {}, ledger = 
     else if (w.kind === 'gap' && !presented[w.key]) reason = 'non-presentee';
     // Pipelines phase 1, decision 5: an irreversible operation is authorized by the user only.
     else if (w.kind === 'pause' && USER_ONLY_PAUSES.includes(w.context?.pausedLimit)) reason = 'autorisation-utilisateur';
+    // 0.212.0: a run whose process died is never resumed on top of the musician's later work.
+    else if (w.kind === 'pause' && w.context?.pausedLimit === 'orphaned') reason = 'execution-orpheline';
     // A delegated pause whose menu no longer offers the delegation (limit of corrections reached): the user's.
     else if (delegatedPause(w) && !(w.context?.diagnosis?.options || []).some(o => o.key === delegatedPause(w).key)) reason = 'decision-utilisateur';
     else if (isLimitPause(w) && limitAnswered(w, ledger)) reason = 'limite-deja-repondue';

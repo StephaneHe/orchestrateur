@@ -56,6 +56,7 @@ export const SERIAL_SUITES = new Set([
   '_test_interface.mjs',           // real headless captures, own 600 s timeout
   '_test_run_index.mjs',           // 1 000 run.json pass measured against ~1 s
   '_test_server_single_instance.mjs', // real server.js and restart script, process kills, waits
+  '_test_restart_no_loss.mjs',     // private real server restarted by the restart script, timed waits
   '_test_headless_browser_guard.mjs', // real headless Edge, owner processes killed
   '_test_chef_turn_calls.mjs',     // parallel classification measured against the summed times; detached shadow
   '_test_requests_pending_link.mjs', // detached turns released at the end of another turn (waits)

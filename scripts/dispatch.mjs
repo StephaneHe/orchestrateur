@@ -136,6 +136,7 @@ import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { relayLaneNote } from './limit-signal.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFromEvents } from './claude-limit.mjs';
 import { recordUsage } from './usage-budget.mjs';
+import { newSpoolId, shouldSpool, spoolQueuePost } from './queue-spool.mjs';
 
 // Scientific database keys (0.187.0): out of this process's env from the start,
 // so no child (model turn, one-shot call, tests) can inherit them; our modules
@@ -1242,6 +1243,28 @@ function postQueueIfBusy(extra = {}, route = '/api/dispatch') {
     if (REQ?.task)         payload.taskId          = REQ.task;
     // 0.148.0: an answer to a pause passes before the ordinary tasks of the queue.
     if (!extra.heldBy && queuedPauseReply()) payload.pauseReply = true;
+    // 0.212.0 (scripts/queue-spool.mjs): a server restarting or answering an
+    // error never loses the task — it is written to logs/queue-spool/ and the
+    // server queues it at boot. The id travels from the first try: a post the
+    // server took but answered late is not queued twice.
+    payload.spoolId = newSpoolId();
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    // Only where the task was lost before: a drained head (--no-queue-if-busy)
+    // or a hold sent back to the queue. Elsewhere the dispatch still waits on
+    // its turn lock and runs the task itself, as before.
+    const spoolIt = (why) => {
+      if (!FROM_QUEUE && route !== '/api/queue-held') return done(null);
+      try {
+        spoolQueuePost(LOGS, { route, payload });
+        console.error(`[dispatch] ${projectName} : ${why} — tâche gardée sur disque (logs/queue-spool/${payload.spoolId}.json), remise en file par le serveur à son démarrage`);
+        if (REQ?.task) { try { REQ.mod.ackTask(LOGS, REQ.task, { where: 'queue', queueId: null }); REQ.handed = true; } catch {} }
+        done({ ok: true, queued: true, spooled: true, id: payload.spoolId, ...(extra.heldBy ? { held: true } : {}) });
+      } catch (e) {
+        console.error(`[dispatch] ${projectName} : ${why} ; mise en attente sur disque impossible : ${e.message}`);
+        done(null);
+      }
+    };
     const body = Buffer.from(JSON.stringify(payload));
     const req = http.request({
       hostname: '127.0.0.1', port: Number(process.env.ORCH_PORT) || 7777, path: route, method: 'POST',
@@ -1255,15 +1278,15 @@ function postQueueIfBusy(extra = {}, route = '/api/dispatch') {
       res.setEncoding('utf8');
       res.on('data', c => { buf += c; });
       res.on('end', () => {
-        if (res.statusCode !== 202 && res.statusCode !== 200) return resolve(null);
+        if (res.statusCode !== 202 && res.statusCode !== 200) return shouldSpool(res.statusCode) ? spoolIt(`le serveur répond ${res.statusCode}`) : done(null);
         let r = null; try { r = JSON.parse(buf); } catch {}
         // Acknowledgement of a registered task (phase 1): queued, or handed to the server.
         if (REQ?.task && (r?.queued || r?.direct)) { try { REQ.mod.ackTask(LOGS, REQ.task, r.queued ? { where: 'queue', queueId: r.id || null } : { where: 'server', pid: r.pid || null }); REQ.handed = true; } catch {} }
-        resolve(r);
+        done(r);
       });
     });
-    req.on('error', () => resolve(null));
-    req.setTimeout(5000, () => { try { req.destroy(); } catch {} resolve(null); });
+    req.on('error', (e) => spoolIt(`serveur injoignable (${e.code || e.message})`));
+    req.setTimeout(5000, () => { try { req.destroy(); } catch {} spoolIt('pas de réponse du serveur en 5 s'); });
     req.end(body);
   });
 }

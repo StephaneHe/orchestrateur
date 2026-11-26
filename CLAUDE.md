@@ -5322,6 +5322,28 @@ survie des tours et reprise.
   `dispatch.mjs`, le moteur et le script de relance sont actifs tout de suite.
 - Recette : `_test_turn_survival.mjs` (vrai redémarrage pendant un tour, instance privée).
 
+## Redémarrage : couloirs, file et exécutions orphelines (0.212.0)
+
+Question utilisateur (2026-11-25) : « et le mise à jour qui concerne le lancement de serveur
+indépendant des process qui tournent n'est pas en prod ? » (redémarrages des 24 et 25/11 : tours de
+couloir clos « sans intégration », file d'un musicien vidée, exécutions « running » sans processus
+relancées des heures plus tard).
+
+- **Arrêt** (`stopPlan` / `stopServers`) : tout descendant du serveur qui n'est pas un tour est arrêté
+  SEUL (le plus profond d'abord, jamais `/T`) ; un `dispatch.mjs` n'importe où dans l'arbre est épargné
+  avec tout ce qui est sous lui.
+- **File** (`scripts/queue-spool.mjs`) : une tête drainée ou une tâche retenue que `dispatch.mjs` ne
+  peut pas rendre au serveur (refus de connexion, délai, 5xx) va dans `logs/queue-spool/` ; le serveur
+  la remet en file par sa propre route au démarrage puis toutes les 30 s
+  (`ORCH_QUEUE_SPOOL_SWEEP_MS`). `spoolId` sur l'entrée : jamais deux fois. Les autres dispatches
+  attendent toujours leur verrou de tour.
+- **Exécution orpheline** : « running » au processus mort ⇒ pause `orphaned` par le serveur au
+  démarrage puis toutes les minutes (travail `orphans` du travailleur de balayage,
+  `ORCH_ORPHAN_SWEEP_MS`) ; **jamais reprise automatiquement** (délai sans réponse : `USER_ONLY_LIMITS` ;
+  réponse automatique : arriéré `execution-orpheline`).
+- Redémarrage nécessaire (balayages, `spoolId`) ; `dispatch.mjs` et le script de relance sont actifs
+  tout de suite. Recette : `_test_restart_no_loss.mjs` (ferme tout ce qu'elle lance, délai global 6 min).
+
 ## Vérifications longues détachées : pas de boucle d'attente (0.204.0)
 
 Décision utilisateur (2026-11-24) : « je retiens tout sauf le changement de modèle. a moins preuve du

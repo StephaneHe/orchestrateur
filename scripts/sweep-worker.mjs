@@ -20,6 +20,7 @@
 //   unapplied  { logsDir, conductor, graceMs }     → chef-relay.unappliedChefAnswers()
 //   alerts     { root, logsDir, conductor, chefNames, projects, since, stallMin }
 //                                                  → the chef alerts read from files
+//   orphans    { logsDir }                         → runs « running » without process paused (0.212.0)
 // Server side: `createSweepRunner(job)` → { run(args) → Promise, close() }.
 // ============================================================================
 
@@ -43,8 +44,27 @@ export async function runJob(job, args) {
     return unappliedChefAnswers({ logsDir: args.logsDir, conductor: args.conductor, graceMs: args.graceMs });
   }
   if (job === 'alerts') return collectAlerts(args);
+  if (job === 'orphans') return reclaimOrphans(args);
   if (job === 'sleep') { const until = Date.now() + (args.ms || 0); while (Date.now() < until) { /* test only: a blocking pass */ } return { slept: args.ms }; }
   throw new Error(`travail de balayage inconnu : ${job}`);
+}
+
+/**
+ * 0.212.0 — runs left « running » by a dead process (server restart, kill, crash) become a
+ * pause 'orphaned' (reclaimOrphanedRun of the engine: never resumed by the pause timeout nor by
+ * the automatic answer). Active runs only, through the run index of this worker. → { reclaimed }.
+ */
+async function reclaimOrphans({ logsDir }) {
+  const { refreshRunIndex } = await import('./run-index.mjs');
+  const { reclaimOrphanedRun } = await import('./pipeline-engine.mjs');
+  const { entries } = refreshRunIndex(path.join(logsDir, 'runs'));
+  const reclaimed = [];
+  for (const e of entries.values()) {
+    if (e.status !== 'running') continue;
+    const why = 'son processus n’existe plus (redémarrage du serveur, arrêt ou plantage) — jamais relancée automatiquement';
+    try { const st = reclaimOrphanedRun(logsDir, e.run, { why }); if (st) reclaimed.push({ run: e.run, project: st.project }); } catch { /* next pass */ }
+  }
+  return { reclaimed };
 }
 
 /** The chef alerts that come from files (regressions, pauses, stalls, after-the-fact), and whether the chef's log says it is busy. */

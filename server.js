@@ -52,7 +52,7 @@ for (const k of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'SEMANTIC_SCHOLAR_API_K
   delete process.env[k];
 }
 
-import { createServer as createHttpServer } from 'node:http';
+import http, { createServer as createHttpServer } from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 // v5 integration: !interrupt override detection in the dispatch hot path.
@@ -65,6 +65,7 @@ import { detectOverride } from './src/message_router.mjs';
 // never diverge from `node scripts/fleet-status.mjs`.
 import { readPumpCursor, writePumpCursor, replayStart, processedOffset, ticketResultInLog, SURVIVAL_CAPABILITY } from './scripts/turn-survival.mjs';
 import { drainSpool, listSpool, NOTIFY_ID_RE } from './scripts/notify-spool.mjs';
+import { drainQueueSpool, listQueueSpool, SPOOL_ID_RE } from './scripts/queue-spool.mjs';
 import { scanProject as scanFleetMember, isPhantomResult, awaitedWake, isQuestionResolved, isAcknowledged, isConductorStop, stopInfo, createJournal } from './scripts/fleet-status-core.mjs';
 import { readJobs as readVerifyJobs, queueView as verifyQueueView } from './scripts/verify-job.mjs';
 import { readRuns as readRegressionRuns, progressText as regressionProgressText, reportPath as regressionReportPath } from './scripts/regression-live.mjs';
@@ -6144,6 +6145,49 @@ function sweepNotifySpool(why) {
 setTimeout(() => sweepNotifySpool('démarrage'), 1500).unref?.();
 setInterval(() => sweepNotifySpool('balayage'), Number(process.env.ORCH_NOTIFY_SPOOL_SWEEP_MS) || 30_000).unref?.();
 
+// 0.212.0 — a run left « running » by a dead process (restart, kill, crash) becomes a
+// pause 'orphaned' (scripts/sweep-worker.mjs, off this loop), at boot then every minute.
+// Such a pause is never resumed by the pause timeout nor the automatic answer: hours
+// later it started again on top of the musician's other work (production, 2026-11-25).
+const orphanSweeper = createSweepRunner('orphans');
+async function sweepOrphanedRuns(why) {
+  try {
+    const v = await orphanSweeper.run({ logsDir: LOGS_DIR });
+    if (v?.skipped) return;
+    for (const r of v?.reclaimed || []) { const m = `[orphan-runs] ${why} : ${r.run} (${r.project}) sans processus — mise en pause, jamais relancée automatiquement`; console.log(m); debugLog(m); }
+  } catch (e) { debugLog(`[orphan-runs] ${why} : ${e.message}`); }
+}
+setTimeout(() => { sweepOrphanedRuns('démarrage'); }, 3000).unref?.();
+setInterval(() => { sweepOrphanedRuns('balayage'); }, Number(process.env.ORCH_ORPHAN_SWEEP_MS) || 60_000).unref?.();
+
+// 0.212.0 — queue posts a dispatch.mjs could not hand to the server (restarting,
+// or answering an error: scripts/queue-spool.mjs). Delivered through the server's
+// own queue route (same rules: held, front, lanes, pause replies), at boot and
+// every 30 s, in their order; the spoolId on the entry prevents a double.
+let queueSpoolBusy = false;
+function postToSelf(route, payload) {
+  return new Promise((resolve) => {
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
+    const req = http.request({ hostname: '127.0.0.1', port: PORT, path: route, method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length, 'X-Orchestrator-Token': TOKEN } },
+    (res) => { let data = ''; res.setEncoding('utf8'); res.on('data', c => { data += c; }); res.on('end', () => { let j = null; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, error: j?.error }); }); });
+    req.on('error', (e) => resolve({ status: 0, error: e.message }));
+    req.setTimeout(15_000, () => { try { req.destroy(); } catch {} resolve({ status: 0, error: 'délai' }); });
+    req.end(body);
+  });
+}
+async function sweepQueueSpool(why) {
+  if (queueSpoolBusy || !listQueueSpool(LOGS_DIR).length) return;
+  queueSpoolBusy = true;
+  try {
+    const r = await drainQueueSpool(LOGS_DIR, { deliver: postToSelf, log: (m) => { console.log(m); debugLog(m); } });
+    if (r.delivered || r.rejected) debugLog(`[queue-spool] ${why} : ${r.delivered} remise(s) en file, ${r.rejected} refusée(s), ${r.kept} en attente`);
+  } catch (e) { debugLog(`[queue-spool] ${why} : ${e.message}`); }
+  finally { queueSpoolBusy = false; }
+}
+setTimeout(() => { sweepQueueSpool('démarrage'); }, 2000).unref?.();
+setInterval(() => { sweepQueueSpool('balayage'); }, Number(process.env.ORCH_QUEUE_SPOOL_SWEEP_MS) || 30_000).unref?.();
+
 // ---------- Direct dispatch (conductor → musician) -------------------------
 //
 // The Orchestre UI talks to sub-agents *directly* — no central claude
@@ -6466,6 +6510,11 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
   // par musicien qui existe déjà (`dispatchQueue`) fait le travail — en
   // portant désormais le callback, la source et le model du dispatch.
   if (req.body?.queueIfBusy === true && name !== conductorName()) {
+    // 0.212.0 (scripts/queue-spool.mjs): a post the server already took (then
+    // answered too late) and delivered again from the spool is not queued twice.
+    const spoolId = typeof req.body?.spoolId === 'string' && SPOOL_ID_RE.test(req.body.spoolId) ? req.body.spoolId : undefined;
+    const twin = spoolId ? (dispatchQueue.get(name) || []).find(e => e.spoolId === spoolId) : null;
+    if (twin) return res.status(202).json({ ok: true, queued: true, duplicate: true, project: name, id: twin.id, ...(twin.heldBy ? { held: true } : {}) });
     let busy = await dispatchPidAliveAsync(name);
     const entry = {
       prompt, attachmentPaths, videoPaths,
@@ -6493,6 +6542,7 @@ app.post('/api/dispatch', express.json({ limit: '2mb' }), async (req, res) => {
       heldBy: (req.orchHeld && QueueRequeue.cleanHeldBy(req.body?.heldBy)) || undefined,
       // 0.148.0: an answer to a pause (relay, --pipeline-resume, menu word) jumps the ordinary tasks.
       pauseReply: req.body?.pauseReply === true && !req.orchHeld ? true : undefined,
+      spoolId,
     };
     // Lanes (0.101.0): a lane rule kept this task serial — it waits in the
     // queue, with its justification, even when lane 0 happens to be free.

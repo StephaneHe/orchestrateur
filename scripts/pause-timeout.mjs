@@ -47,7 +47,10 @@ export const STALE_CODE_DECISION_MS = 10 * 60_000;
 /** Pauses only the user answers (irreversible, deletion, product points). */
 export const USER_ONLY_LIMITS = Object.freeze(['autoriser', 'operation', 'doutes', 'montage_plan', 'montage_relecture', 'interface_maquette', 'infra', 'launch',
   // Lot 4: a step that cannot succeed offers a direct task (outside any pipeline) — the user decides.
-  'structural']);
+  'structural',
+  // 0.212.0: a run whose process died (restart, kill) is never resumed by the timeout — hours
+  // later it would start again on top of other work of the musician (production, 2026-11-25).
+  'orphaned']);
 /** Recommended choices never applied by the timeout: the user's decisions. */
 export const FORBIDDEN_KEYS = Object.freeze(['réparer', 'réparé', 'reconnecté', 'relancer après correction', 'autoriser', 'relancer l’opération', 'garder les doutes',
   'valider le plan', 'corriger le plan', 'valider le montage', 'corriger le montage', 'valider la maquette', 'corriger la maquette', 'décider à ma place']);

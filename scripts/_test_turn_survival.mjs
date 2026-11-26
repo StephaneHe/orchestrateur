@@ -205,7 +205,8 @@ try {
   try { turnPids.add(Number(fs.readFileSync(path.join(logs, `${P}.pid`), 'utf8'))); } catch { /* already over */ }
   // Let the queued task end, then one more restart: nothing is processed twice.
   ok(await until(() => { const ev = events(mainLog); const i = ev.findIndex(e => e.type === 'user_prompt' && String(e.text || '').includes('TACHE-EN-FILE')); return i >= 0 && ev.slice(i).some(e => e.type === 'result'); }, 120_000), 'la tâche en file se termine');
-  ok(await until(() => cardsFor().length === cardsBefore + 2, 30_000), 'sa carte arrive aussi');
+  // Same budget as the other pump waits: under a loaded targeted run the watcher can lag well past 30 s.
+  ok(await until(() => cardsFor().length === cardsBefore + 2, 90_000), 'sa carte arrive aussi', out());
   await sleep(1500);
   r = restart();
   ok(r.status === 0, 'second redémarrage, rien en cours', `${r.stdout}${r.stderr}`);

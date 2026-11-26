@@ -317,6 +317,7 @@
         "_test_supervision_thread.mjs",
         "_test_server_single_instance.mjs",
         "_test_turn_survival.mjs",
+        "_test_restart_no_loss.mjs",
         "_test_async_log_rotation.mjs",
         "_test_server_log_failures.mjs",
         "_test_server_log_flush.mjs",
@@ -363,13 +364,15 @@
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs"
+            "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs"
           ]
         },
         {
           "perimeter": "kg",
           "suites": [
-            "_test_turn_survival.mjs"
+            "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs"
           ]
         },
         {
@@ -398,6 +401,7 @@
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_watchdog_frozen.mjs",
             "_test_watchdog_heartbeat.mjs"
           ]
@@ -409,7 +413,8 @@
             "_test_permission_prompt.mjs",
             "_test_phase2_5_integrated.mjs",
             "_test_server_single_instance.mjs",
-            "_test_turn_survival.mjs"
+            "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs"
           ]
         },
         {
@@ -437,7 +442,8 @@
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs"
+            "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs"
           ]
         },
         {
@@ -467,6 +473,7 @@
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_watchdog_frozen.mjs",
             "_test_watchdog_heartbeat.mjs"
           ]
@@ -496,7 +503,8 @@
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs"
+            "_test_turn_survival.mjs",
+            "_test_restart_no_loss.mjs"
           ]
         }
       ],
@@ -648,6 +656,7 @@
         "scripts/clean-copy-check.mjs",
         "scripts/copy-setup.mjs",
         "scripts/notify-spool.mjs",
+        "scripts/queue-spool.mjs",
         "scripts/usage-budget.mjs",
         "scripts/fleet-maintenance.mjs",
         "scripts/restart-survival-check.mjs",
