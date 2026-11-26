@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.213.0] - 2026-11-26
+
+User decision, 2026-11-25 (« ok pour la conservation de session »), on the chef's proposal: « faire garder une même session à plusieurs étapes d'un point, plutôt qu'une session neuve à chaque étape. C'est ce qui coûte le plus. » (cache writes tripled on 24 November; every pipeline step reloaded the whole project context).
+
+### Changed
+- (server) The TDD steps of one item (red, green, refactor, red-green) with the same model now share ONE session (`stepSessionGroup` of `scripts/context-policy.mjs`, group `code-i<n>-<model>`): the next step resumes the previous one with `--resume`. Another model, another item, the Review (a fresh eye per reviewed group) and Livrer keep sessions of their own.
+
+### Added
+- (server) Guard rails of the shared step session (`scripts/dispatch.mjs`): a session whose last request is over the existing threshold (`ORCH_CONTEXT_MAX_TOKENS`) is archived and the step starts fresh; a resume the CLI cannot do (`No conversation found`, prompt too long) is replayed once in a fresh session (`system/session_resume_failed`), never a failed step.
+- (server) Suite `_test_step_session_reuse.mjs`.
+
 ## [0.212.0] - 2026-11-25
 
 User question, 2026-11-25 (« et le mise à jour qui concerne le lancement de serveur indépendant des process qui tournent n'est pas en prod ? »): turn survival (0.199.0) was in production, but the restarts of 24 and 25 November still closed lane turns « without integration », emptied the queue of a musician (7 tasks) and left runs « running » without a process, relaunched hours later on top of other work.
@@ -9678,6 +9689,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.213.0]: ./
 [0.212.0]: ./
 [0.211.0]: ./
 [0.210.0]: ./
