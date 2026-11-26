@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.214.0] - 2026-11-26
+
+User questions, 2026-11-26 (« pourquoi tout était inactif au moment où je t'ai posé la question ? » then « Tu as mis en route une correction pour être réveillé ? »): a detached verification launched by a « callback chef » turn woke the musician without the callback; the end of that turn only gave the chef a plain notification, and the musician stayed idle for 2 h 30 while the chef had work waiting for it.
+
+### Fixed
+- (server) The callback of a turn is handed on to what it launches: `dispatch.mjs` puts it in `ORCH_TURN_CALLBACK` of the turn (a pipeline step or a dual branch hands on the callback of its run), and `verify-job.mjs launch` without `--callback` takes it, so the wake turn at the end of the verification still wakes the chef by `[CALLBACK_WAKE]`. A turn without callback hands on none; the wake turn never inherits the variable.
+
+### Added
+- (server) Safety net `scripts/chef-idle-waiting.mjs`: a musician idle (no turn, no lane, no pending detached verification, no open question) with an empty queue while the chef's `TODO_LIST.md` has an unchecked « EN ATTENTE : <project> — … » line wakes the chef once (short report: musician free + the waiting lines), launching nothing. Checked by the server a moment after each result or lane end (`ORCH_IDLE_WAITING_MS`); lines already signalled are kept in `logs/chef-idle-waiting.json`. Server restart needed for the safety net; the callback hand-over is active at once.
+- (server) Suite `_test_chef_callback_chain.mjs`.
+
 ## [0.213.0] - 2026-11-26
 
 User decision, 2026-11-25 (« ok pour la conservation de session »), on the chef's proposal: « faire garder une même session à plusieurs étapes d'un point, plutôt qu'une session neuve à chaque étape. C'est ce qui coûte le plus. » (cache writes tripled on 24 November; every pipeline step reloaded the whole project context).
@@ -9689,6 +9700,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.214.0]: ./
 [0.213.0]: ./
 [0.212.0]: ./
 [0.211.0]: ./

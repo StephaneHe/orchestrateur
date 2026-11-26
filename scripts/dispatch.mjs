@@ -299,6 +299,10 @@ const STEP_TOKEN = process.env.ORCH_STEP_TOKEN || null;
 const TURN_OF    = process.env.ORCH_TURN_PROJECT || null;   // ce dispatch est lancé DEPUIS un tour de ce projet
 const TURN_STEP  = process.env.ORCH_TURN_STEP || null;      // … qui est une étape de pipeline
 delete process.env.ORCH_STEP_TOKEN; delete process.env.ORCH_TURN_PROJECT; delete process.env.ORCH_TURN_STEP;
+// The callback of the launching turn: only a step or a dual branch (which report
+// to nobody themselves) hands it on; any other dispatch states its own.
+const TURN_CALLBACK = process.env.ORCH_TURN_CALLBACK || null;
+delete process.env.ORCH_TURN_CALLBACK;
 let PIPE_STEP = null;   // { run, key } : ce processus est un tour d'étape du moteur
 if (pipelineStepArg) {
   // 2 digits or more (0.64.1): the engine numbers its 100th step "100-…".
@@ -2176,7 +2180,7 @@ if (secondModel && !DUAL_BRANCH && !dualSynthesis) {
     ...(PIPE_STEP ? {
       logFile: logPath, pidFile: pidPath, sessionFile: sessionPath,
       synthesisArgs: ['--pipeline-step', `${PIPE_STEP.run}:${PIPE_STEP.key}`, ...(pipelineSession ? ['--pipeline-session', pipelineSession] : [])],
-      childEnvExtra: STEP_TOKEN ? { ORCH_STEP_TOKEN: STEP_TOKEN } : {},
+      childEnvExtra: { ...(STEP_TOKEN ? { ORCH_STEP_TOKEN: STEP_TOKEN } : {}), ...(TURN_CALLBACK ? { ORCH_TURN_CALLBACK: TURN_CALLBACK } : {}) },
       stepPrompt: true,
       slotPrompts: slotPromptBlocks,
     } : {}),
@@ -2500,6 +2504,10 @@ delete env.ORCH_TEST_LABEL;
 // Pipelines (0.48.0) : le tour sait de quel projet il est, et s'il est une
 // étape. Un dispatch.mjs lancé depuis ce tour est jugé là-dessus (refus).
 env.ORCH_TURN_PROJECT = projectName;
+// 2026-11-26: what this turn launches (verify-job.mjs) inherits its callback, so
+// the end of the chain still wakes the chef — never one from another turn.
+const handedCallback = callbackProject || (PIPE_STEP || DUAL_BRANCH ? TURN_CALLBACK : null);
+if (handedCallback) env.ORCH_TURN_CALLBACK = handedCallback; else delete env.ORCH_TURN_CALLBACK;
 // 0.142.0: the targeted run of this turn never falls back to the full one.
 if (UNIT_DELIVERY) env.ORCH_UNIT_DELIVERY = '1'; else delete env.ORCH_UNIT_DELIVERY;
 if (PIPE_STEP || STEP_GRANT) env.ORCH_TURN_STEP = PIPE_STEP ? `${PIPE_STEP.run}:${PIPE_STEP.key}` : `${STEP_GRANT.run}:${STEP_GRANT.key}`;

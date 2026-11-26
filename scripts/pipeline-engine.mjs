@@ -5044,7 +5044,7 @@ async function runPipelineInner(o) {
     // anything (launch failure) leaves its only explanation there.
     const stderrFile = path.join(runDir, `${key}.stderr.log`);
     const code = await new Promise((resolve) => {
-      const c = spawn(process.execPath, [dispatchScript, ...args], { cwd: root, env: { ...childEnv, ORCH_STEP_TOKEN: token }, stdio: ['pipe', 'inherit', 'pipe'], windowsHide: true });
+      const c = spawn(process.execPath, [dispatchScript, ...args], { cwd: root, env: { ...childEnv, ORCH_STEP_TOKEN: token, ORCH_TURN_CALLBACK: state.callback || '' }, stdio: ['pipe', 'inherit', 'pipe'], windowsHide: true });
       const errOut = fs.createWriteStream(stderrFile);
       c.stderr.on('data', (d) => { errOut.write(d); try { process.stderr.write(d); } catch {} });
       c.on('error', () => { errOut.end(); resolve(127); });

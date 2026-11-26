@@ -128,6 +128,7 @@ import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
 import { laneEndWakeItem, mainTurnLostWakeItem } from './scripts/lane-end-wake.mjs';
+import { idleWaitingWake } from './scripts/chef-idle-waiting.mjs';
 import { limitEventOf, limitSignals } from './scripts/limit-signal.mjs';
 import { closeDeadMainTurn, lastTurnEventType } from './scripts/orphan-turn.mjs';
 import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './scripts/chat-tags.mjs';
@@ -783,6 +784,40 @@ function tryFireWake() {
 }
 
 loadWakeFromDisk();
+
+// ---------- Idle musician with work waiting at the chef (2026-11-26) ---------
+// Checked a moment after a turn or lane task ends (its process outlives the
+// result). A pending detached verification or an open question is not « free »:
+// the line must not be consumed while the musician will still be called back.
+const IDLE_CHECK_MS = Number(process.env.ORCH_IDLE_WAITING_MS) || 15_000;
+const IDLE_CHECK_TRIES = 40;
+const idleChecks = new Map();   // name → timer
+function scheduleIdleWaitingCheck(name, tries = IDLE_CHECK_TRIES) {
+  if (name === conductorName()) return;
+  clearTimeout(idleChecks.get(name));
+  const timer = setTimeout(() => {
+    idleChecks.delete(name);
+    try {
+      const snap = scanFleetMember(name);
+      const busy = ['live', 'think'].includes(snap.state) || !!snap.lanes?.length || drainPending.has(name) || !!dispatchPidAlive(name);
+      if (busy) { if (tries > 1) scheduleIdleWaitingCheck(name, tries - 1); return; }
+      const verifying = readVerifyJobs(__dirname).some(j => j.project === name && j.wake === 'musician' && j.state !== 'done');
+      const chefDir = config.projects.find(p => p.name === conductorName())?.path;
+      const item = idleWaitingWake({
+        project: name, conductor: conductorName(), busy: verifying || snap.state === 'input',
+        queueLength: dispatchQueue.get(name)?.length ?? 0,
+        todoFile: chefDir ? path.join(chefDir, 'TODO_LIST.md') : null,
+        stateFile: path.join(LOGS_DIR, 'chef-idle-waiting.json'),
+      });
+      if (!item) return;
+      const m = `[libre-en-attente] ${name} : ${item.summary} — réveil du chef`;
+      console.log(m); debugLog(m);
+      scheduleConductorWake(item);
+    } catch (e) { debugLog(`[libre-en-attente] ${name} : ${e.message}`); }
+  }, IDLE_CHECK_MS);
+  timer.unref?.();
+  idleChecks.set(name, timer);
+}
 
 // Spawn a dispatch to a musician directly, bypassing the conductor session.
 //
@@ -7557,6 +7592,7 @@ function startBackgroundNotifyWatchers() {
               scheduleConductorWake(item);
             }
           }
+          if ((ev.type === 'result' && !ev.synthetic) || LaneCapacity.isLaneEnd(ev)) scheduleIdleWaitingCheck(name);
           if (ev.type === 'result' && !ev.synthetic && !ev.model_unavailable &&
               (newState === 'unread' || newState === 'idle' || newState === 'error' || newState === 'input') &&
               (prevState === 'live' || prevState === 'think')) {

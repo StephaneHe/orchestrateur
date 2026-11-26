@@ -1039,7 +1039,8 @@
         "scripts/headless-browser.mjs",
         "scripts/browser-guard.mjs",
         "scripts/browser-rule.mjs",
-        "scripts/verify-job.mjs"
+        "scripts/verify-job.mjs",
+        "scripts/chef-idle-waiting.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -1130,7 +1131,8 @@
         "_test_headless_browser_guard.mjs",
         "_test_browser_rule.mjs",
         "_test_no_window.mjs",
-        "_test_verify_jobs.mjs"
+        "_test_verify_jobs.mjs",
+        "_test_chef_callback_chain.mjs"
       ],
       "uses": [
         {
@@ -1238,7 +1240,8 @@
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
             "_test_verify_jobs.mjs",
-            "_test_rouge_execution_proof.mjs"
+            "_test_rouge_execution_proof.mjs",
+            "_test_chef_callback_chain.mjs"
           ]
         },
         {
@@ -1324,7 +1327,8 @@
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
             "_test_verify_jobs.mjs",
-            "_test_rouge_execution_proof.mjs"
+            "_test_rouge_execution_proof.mjs",
+            "_test_chef_callback_chain.mjs"
           ]
         },
         {
@@ -1414,7 +1418,8 @@
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
             "_test_verify_jobs.mjs",
-            "_test_rouge_execution_proof.mjs"
+            "_test_rouge_execution_proof.mjs",
+            "_test_chef_callback_chain.mjs"
           ]
         },
         {
@@ -1499,7 +1504,8 @@
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
             "_test_verify_jobs.mjs",
-            "_test_rouge_execution_proof.mjs"
+            "_test_rouge_execution_proof.mjs",
+            "_test_chef_callback_chain.mjs"
           ]
         },
         {
@@ -1525,7 +1531,8 @@
             "_test_smart_pause.mjs",
             "_test_typed_operations.mjs",
             "_test_video_montage.mjs",
-            "_test_verify_jobs.mjs"
+            "_test_verify_jobs.mjs",
+            "_test_chef_callback_chain.mjs"
           ]
         }
       ],

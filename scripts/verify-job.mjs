@@ -285,7 +285,8 @@ export function launchJob(root, opts, { env = process.env, now = Date.now(), sta
   const id = newJobId(now);
   const job = writeJob(root, {
     id, project: proj.name, cwd, lane, label: opts.label || '', command: opts.command, commit: opts.commit || null,
-    wake: opts.wake, callback: opts.callback || null, full: !!opts.full, timeoutMin: opts.timeoutMin,
+    // Without --callback, the launching turn's own one (2026-11-26).
+    wake: opts.wake, callback: opts.callback || env.ORCH_TURN_CALLBACK || null, full: !!opts.full, timeoutMin: opts.timeoutMin,
     launcher: { turn: env.ORCH_TURN_ID || null, project: env.ORCH_TURN_PROJECT || null },
     fingerprint: fp || null, state: 'queued', createdAt: new Date(now).toISOString(), logFile: jobLog(root, id),
   });
@@ -371,7 +372,7 @@ async function wakeUp(root, job) {
   }
   const args = wakeArgs(job, { dispatchPath: path.join(root, 'scripts', 'dispatch.mjs'), enforced: enforcedProject(root, job.project) });
   const env = { ...process.env };
-  for (const k of ['ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD', 'ANTHROPIC_API_KEY']) delete env[k];
+  for (const k of ['ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_TURN_CALLBACK', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD', 'ANTHROPIC_API_KEY']) delete env[k];
   // Detached: the musician's turn outlives this runner.
   const c = spawn(process.execPath, args, { cwd: root, env, detached: true, stdio: 'ignore' });
   c.on('error', () => {});
