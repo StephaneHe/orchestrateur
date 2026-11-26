@@ -72,6 +72,7 @@ import { readRuns as readRegressionRuns, progressText as regressionProgressText,
 import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scripts/lanes.mjs';
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { createSweepRunner } from './scripts/sweep-worker.mjs';
+import * as BgProcesses from './scripts/bg-processes.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
 import { createStateWriter } from './scripts/state-writer.mjs';
@@ -6194,6 +6195,50 @@ async function sweepOrphanedRuns(why) {
 }
 setTimeout(() => { sweepOrphanedRuns('démarrage'); }, 3000).unref?.();
 setInterval(() => { sweepOrphanedRuns('balayage'); }, Number(process.env.ORCH_ORPHAN_SWEEP_MS) || 60_000).unref?.();
+
+// 0.217.0 — the register of background processes (scripts/bg-processes.mjs, user request
+// 2026-11-26 « il faut que ce soit une structure de l'orchestrateur qui le force […] un passage
+// obligé »). The safety net (synthetic closure of a recorded process dead, never started or past
+// its deadline) and the reading of the pending notices run in the sweep worker; the notices are
+// delivered HERE, the one delivery point: a line in the user's thread (result card of the chef's
+// log), a WAKE of the chef (scheduleConductorWake), the musician (a turn of its own, or a line).
+const bgSweeper = createSweepRunner('bg');
+let bgDeliverBusy = false;
+function wakeMusicianForNotice(e, notice) {
+  if (!config.projects.find(p => p.name === e.project)) throw new Error(`musicien inconnu : ${e.project}`);
+  const args = BgProcesses.musicianWakeArgs(e, notice, { dispatchPath: path.join(__dirname, 'scripts', 'dispatch.mjs'), enforced: BgProcesses.enforcedProject(__dirname, e.project) });
+  const env = { ...process.env };
+  for (const k of ['ANTHROPIC_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_TURN_CALLBACK', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD']) delete env[k];
+  // Detached (0.199.0): a turn launched by the server survives its restart.
+  const c = spawn(process.execPath, args, { cwd: __dirname, env, detached: true, stdio: 'ignore', windowsHide: true });
+  c.on('error', () => {});
+  c.unref();
+}
+async function sweepBackgroundProcesses(why) {
+  if (bgDeliverBusy) return;
+  bgDeliverBusy = true;
+  try {
+    const v = await bgSweeper.run({ root: __dirname });
+    if (v?.skipped) return;
+    for (const c of v?.closed || []) { const m = `[bg] ${why} : ${c.id} (${c.kind}, ${c.project}) clos par le gardien — ${c.cause}`; console.log(m); debugLog(m); }
+    if (!v?.pending?.length) return;
+    const conductor = conductorName();
+    const done = await BgProcesses.deliverNotices(__dirname, {
+      conductor,
+      userLine: (ev) => { fs.appendFileSync(path.join(LOGS_DIR, `${conductor}.jsonl`), '\n' + JSON.stringify(ev) + '\n'); fireDesktopNotification(ev.source, ev.text); },
+      wakeChef: (item) => scheduleConductorWake(item),
+      wakeMusician: wakeMusicianForNotice,
+      musicianLine: (project, ev) => {
+        if (!config.projects.find(p => p.name === project)) throw new Error(`musicien inconnu : ${project}`);
+        fs.appendFileSync(path.join(LOGS_DIR, `${project}.jsonl`), '\n' + JSON.stringify(ev) + '\n');
+      },
+    }, { entries: v.pending });
+    for (const d of done) { const m = `[bg] avis de fin ${d.id} (${d.project}, ${d.outcome}) livré : ${d.parts.join(', ') || 'journal seulement'}`; console.log(m); debugLog(m); }
+  } catch (e) { debugLog(`[bg] ${why} : ${e.message}`); }
+  finally { bgDeliverBusy = false; }
+}
+setTimeout(() => { sweepBackgroundProcesses('démarrage'); }, 4000).unref?.();
+setInterval(() => { sweepBackgroundProcesses('balayage'); }, Number(process.env.ORCH_BG_SWEEP_MS) || 30_000).unref?.();
 
 // 0.212.0 — queue posts a dispatch.mjs could not hand to the server (restarting,
 // or answering an error: scripts/queue-spool.mjs). Delivered through the server's

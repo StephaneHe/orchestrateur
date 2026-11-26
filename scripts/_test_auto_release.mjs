@@ -103,7 +103,7 @@ try {
   // The real hook path: delivery-gate.mjs pre-commit with a green report on the staged tree.
   const H = path.join(R, 'hookrepo');
   fs.mkdirSync(path.join(H, 'scripts'), { recursive: true });
-  for (const f of ['delivery-gate.mjs', 'auto-release.mjs', 'git-run.mjs', 'no-window.cjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(H, 'scripts', f));
+  for (const f of ['delivery-gate.mjs', 'auto-release.mjs', 'git-run.mjs', 'no-window.cjs', 'bg-processes.mjs', 'atomic-file.mjs', 'process-identity.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(H, 'scripts', f));
   w(H, '.gitignore', '.regress/\nlogs/\n.orchestrateur-instance.json\n');
   w(H, 'package.json', JSON.stringify({ name: 'h', version: '1.0.0' }));
   g(H, ['init', '-q', '-b', 'dev']); g(H, ['add', '-A']); g(H, ['commit', '-q', '-m', 'init']);
@@ -219,7 +219,9 @@ try {
   ok(/service-rollout\.mjs'\), 'sweep'/.test(src('dispatch.mjs')), 'fin de tour (dispatch.mjs) : balayage des services livrés');
   ok(/ORCH_AUTO_RELEASE: '0'/.test(src('suite-runner.mjs')), 'aucune suite ne peut armer une vraie mise en prod');
   // 0.196.0: through wmiCreateScript (no-window.cjs), the same Win32_Process Create with a hidden window.
-  ok(/wmiCreateScript\(cmd\)/.test(src('auto-release.mjs').split('export function launchWatcher')[1] || '')
+  // 0.217.0: through THE launch of background processes (recorded in the production checkout).
+  ok(/launchDetached\(prod, \{ kind: 'auto-release'/.test(src('auto-release.mjs').split('export function launchWatcher')[1] || '')
+    && /wmiCreateScript\(cmd\)/.test(src('bg-processes.mjs').split('export function launchDetached')[1] || '')
     && /Win32_Process -MethodName Create/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'no-window.cjs'), 'utf8')), 'le veilleur part par Win32_Process Create (survit au tour et au redémarrage)');
 } finally {
   g(D, ['worktree', 'remove', '--force', L]);

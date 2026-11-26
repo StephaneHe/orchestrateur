@@ -139,7 +139,8 @@ console.log('\n── 4. Wiring');
   const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   // Each spawn of dispatch.mjs, up to its first `detached:` option.
   const spawns = [...srv.matchAll(/spawn\(process\.execPath, (?:\[dispatchScript|args,|dispatchArgs,)/g)].map(m => { const tail = srv.slice(m.index, m.index + 2500); return tail.slice(0, tail.indexOf('detached:') + 14); });
-  ok(spawns.length === 3 && spawns.every(s => /detached: true$/.test(s)), `chaque lancement de dispatch.mjs par le serveur est détaché (${spawns.length} lancements)`);
+  // 0.217.0: + the musician's wake turn of an end notice (wakeMusicianForNotice).
+  ok(spawns.length === 4 && spawns.every(s => /detached: true$/.test(s)), `chaque lancement de dispatch.mjs par le serveur est détaché (${spawns.length} lancements)`);
   ok(!/detached:\s*false/.test(srv), 'aucun lancement attaché au serveur');
   ok(/turnsSurviveRestart|SURVIVAL_CAPABILITY\]/.test(srv), '/api/version annonce que les tours survivent');
   const rs = fs.readFileSync(path.join(ROOT, 'scripts', 'restart-orchestrateur.mjs'), 'utf8');

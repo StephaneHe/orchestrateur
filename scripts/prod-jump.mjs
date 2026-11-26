@@ -73,7 +73,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
+import './no-window.cjs'; // no console window for child processes
+import { launchDetached, projectForDir } from './bg-processes.mjs';
 import { fileURLToPath } from 'node:url';
 import { readKnownKo, checkUnitReport, findUnitReport } from './delivery-gate.mjs';
 import { readSettings as readIdleSettings, readState as readIdleState } from './idle-regression.mjs';
@@ -277,13 +278,14 @@ export function launchRestartWaiter({ prod, tag, expect, log, sync = process.env
     const r = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 600_000 });
     return { ok: r.status === 0, code: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
   }
-  // The chef is a child of the server and the restart kills the server's tree:
-  // only a WMI-created process (parent: WMI) survives it.
-  const q = (s) => `"${String(s).replace(/"/g, '')}"`;
-  const cmd = [q(process.execPath), ...args.map(q)].join(' ');
-  const ps = wmiCreateScript(cmd);
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-  return { ok: r.status === 0 && String(r.stdout).trim() === '0', code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+  // The chef is a child of the server and the restart kills the server's tree: only a
+  // WMI-created process survives it — THE launch of background processes does that, and
+  // records it in the production checkout, whose (restarted) server delivers its end notice.
+  try {
+    const w = launchDetached(prod, { kind: 'prod-jump-restart', project: projectForDir(prod, prod, 'orchestrateur'), label: `redémarrage de la prod sur ${tag}`,
+      ref: tag, scriptPath: script, args: args.slice(1) });
+    return { ok: w.ok, code: w.ok ? 0 : 1, out: w.out };
+  } catch (e) { return { ok: false, code: 1, out: e.message }; }
 }
 
 /** Version written in the tag's package.json (what the restarted server must serve). */

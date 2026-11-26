@@ -236,7 +236,9 @@ section('6. Conflit à l’intégration : pause, branche gardée, rien d’écra
   const kept = fs.readFileSync(path.join(dirOf('P'), 'notes', 'commun.txt'), 'utf8');
   const winner = /intégrée/.test(rb.out) ? 'claude-haiku-5-5' : 'claude-sonnet-5-5';
   ok(kept.includes(winner) && !g(dirOf('P'), 'status', '--porcelain', '--untracked-files=no').stdout.trim(), `la copie principale garde la version intégrée (${winner}) : rien d’écrasé, pas d’état de fusion`);
-  ok(posts.some(p => p.path === '/api/notify' && p.source === 'lane-integration' && /INTÉGRATION EN PAUSE/.test(p.text)), 'le chef est prévenu (notify, source lane-integration)');
+  // 0.217.0: the chef is told by the end notice of the register of background processes (woken, not a plain notification).
+  const bgEnds = (() => { try { return fs.readdirSync(path.join(LOGS, 'bg-processes')).filter(f => /^b-.*.json$/.test(f)).map(f => JSON.parse(fs.readFileSync(path.join(LOGS, 'bg-processes', f), 'utf8'))); } catch { return []; } })();
+  ok(bgEnds.some(e => e.kind === 'lane-integration' && e.project === 'P' && e.notice?.outcome === 'paused' && /INTÉGRATION EN PAUSE/.test(e.notice.text) && e.delivery?.pending), 'le chef est prévenu : avis de fin « en pause » (NON INTÉGRÉE) en attente de livraison par le serveur');
   ok(lanesFree('P'), 'les couloirs sont rendus libres après la pause');
 }
 

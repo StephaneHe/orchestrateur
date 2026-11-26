@@ -112,6 +112,7 @@ section('3. Ce qui est dit au chef et au musicien');
   const d = read(path.join(ROOT, 'scripts', 'dispatch.mjs'));
   ok(/\[INTÉGRATION EN PAUSE\][^\n]*NON INTÉGRÉE[^\n]*pas livré ni en prod/.test(d), 'pause : « NON INTÉGRÉE … pas livré ni en prod » au chef');
   ok(/\[INTÉGRÉE\][^\n]*r\.commit/.test(d), 'intégration : confirmée au chef avec le commit');
+  ok(/kind: 'lane-integration'/.test(d) && /closeProcess\(path\.dirname\(LOGS\), bg\.id, closure\)/.test(d) && /intégrée sur \$\{LANE\.integration\} \(\$\{r\.commit\}/.test(d), 'dit par l’avis de fin du registre des processus de fond (0.217.0 : chef réveillé, commit cité)');
   const rule = /function laneRule\(\)[\s\S]*?\n}\n/.exec(d)?.[0] || '';
   ok(/n'écris donc jamais que c'est « livré »/.test(rule) && /prêt à intégrer/.test(rule), 'consigne du couloir : jamais « livré », « prêt à intégrer »');
   ok(lanes.REGENERATED_ON_INTEGRATION.includes('docs/TESTS.md'), 'docs/TESTS.md est un fichier régénéré à l’intégration');

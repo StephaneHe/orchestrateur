@@ -34,7 +34,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
+import './no-window.cjs'; // no console window for child processes
+import { launchDetached, withRecordedProcess } from './bg-processes.mjs';
 import { derivedToken } from './local-secret.mjs';
 import { relayLaneNote } from './limit-signal.mjs';
 import { renameRetry, writeFileAtomic } from './atomic-file.mjs';
@@ -1721,11 +1722,11 @@ function launchHandoff({ root, logsDir, scriptsDir, run, tasks, waitPid, env = p
   try {
     // Detached like a musician task (launchTask): it outlives this turn, then
     // waits for it — two chef turns never resume the same session at once.
-    const c = spawn(process.execPath, [path.join(scriptsDir, 'chef-action-deferred.mjs'), '--wait-pid', String(waitPid), '--handoff', file,
-      '--log', path.join(logsDir, 'chef-actions.log')], { cwd: root, env: childEnv, detached: true, stdio: 'ignore', windowsHide: true });
-    c.on('error', () => {});
-    c.unref();
-    return { ref, status: c.pid ? 'scheduled' : 'failed', pid: c.pid || null, file };
+    // 0.217.0: through THE launch of background processes (recorded, end notice).
+    const w = launchDetached(root, { kind: 'chef-action', project: conductorOf(root), label: `renvoi au chef ${ref}`, ref,
+      scriptPath: path.join(scriptsDir, 'chef-action-deferred.mjs'), args: ['--wait-pid', String(waitPid), '--handoff', file, '--log', path.join(logsDir, 'chef-actions.log')],
+      cwd: root, env: childEnv }, { env: childEnv });
+    return { ref, status: w.ok ? 'scheduled' : 'failed', pid: Number(w.out) || null, file, bg: w.entry.id };
   } catch (e) { return { ref, status: 'failed', why: e.message }; }
 }
 
@@ -1757,14 +1758,15 @@ function runChefActions({ actions, scriptsDir, logsDir, waitPid, env = process.e
     }
     if (env.DISPATCH_ROOT_FOR_TESTS) { out.push({ ...rec, status: 'refused', why: 'racine de test sans ORCH_CHEF_ACTION_RUNNER : aucune action réelle' }); continue; }
     if (def.deferred) {
-      // Win32_Process Create: the waiter's parent is WMI, not this turn — the
-      // restart kills the server tree, which this turn belongs to.
-      const q = (s) => `"${String(s).replace(/"/g, '')}"`;
-      const cmd = [q(process.execPath), q(path.join(scriptsDir, 'chef-action-deferred.mjs')), '--wait-pid', String(waitPid), '--script', def.script, '--log', q(path.join(logsDir, 'chef-actions.log'))].join(' ');
-      const ps = wmiCreateScript(cmd);
-      const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { env: childEnv, encoding: 'utf8', timeout: 60_000, windowsHide: true });
-      const ok = r.status === 0 && String(r.stdout).trim() === '0';
-      out.push({ ...rec, status: ok ? 'scheduled' : 'failed', code: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim().slice(-600) });
+      // Win32_Process Create: the waiter's parent is WMI, not this turn — the restart kills
+      // the server tree, which this turn belongs to. 0.217.0: through THE launch of background
+      // processes (recorded in this root: the restarted server delivers its end notice).
+      let w;
+      try {
+        w = launchDetached(path.dirname(logsDir), { kind: 'chef-action', project: conductorOf(path.dirname(logsDir)), label: `action du chef : ${a.action}`, ref: a.action,
+          scriptPath: path.join(scriptsDir, 'chef-action-deferred.mjs'), args: ['--wait-pid', String(waitPid), '--script', def.script, '--log', path.join(logsDir, 'chef-actions.log')] }, { env: childEnv });
+      } catch (e) { w = { ok: false, out: e.message }; }
+      out.push({ ...rec, status: w.ok ? 'scheduled' : 'failed', code: w.ok ? 0 : 1, out: String(w.out || '').trim().slice(-600) });
       continue;
     }
     const r = spawnSync(process.execPath, [path.join(scriptsDir, def.script), ...args], { env: childEnv, encoding: 'utf8', timeout: 120_000, windowsHide: true });
@@ -3952,7 +3954,46 @@ async function withGitGuard(o, fn) {
   } finally { stop(); }
 }
 
-export async function runPipeline(o) { return withGitGuard(o, () => runPipelineInner(o)); }
+// 0.217.0 — every run segment (a start, or an answer to a pause) is a recorded process of
+// scripts/bg-processes.mjs: its end, whatever it is (done, failed, paused, refused, abandoned,
+// or the process dying), gives ONE end notice — user's thread, chef woken, musician.
+let lastFinished = null;
+const firstLines = (t, max = 400) => String(t || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 3).join(' — ').slice(0, max);
+
+/** The closure of a run segment (pure given run.json). */
+export function runClosure(code, { finished = null, state = null, run = null } = {}) {
+  const st = state || {};
+  const id = finished?.run || run || st.run || null;
+  if (!id || (!finished && !state)) {
+    return code === 0 ? { outcome: 'ok', quiet: true, cause: 'aucune exécution lancée (rien à faire)' }
+      : { outcome: 'refused', cause: `refusée avant le départ (code ${code}) : la raison est dans le journal du musicien`, next: 'lire le refus dans le journal du musicien, corriger, relancer' };
+  }
+  if (finished?.hold || finished?.auto) return { outcome: 'held', quiet: true, cause: finished.hold ? 'attente silencieuse d’une limite d’usage : reprise automatique après sa réinitialisation' : 'décision prise par le programme : la reprise est lancée' };
+  const status = finished?.status || st.status;
+  const label = `exécution ${id} (${finished?.pipeline || st.pipeline || '?'})`;
+  if (status === 'done') return { outcome: 'ok', cause: `${label} terminée : ${firstLines(finished?.result) || 'livrée'}` };
+  if (status === 'paused') return { outcome: 'paused', cause: `${label} en pause${finished?.limit || st.pausedLimit ? ` (${finished?.limit || st.pausedLimit})` : ''} : ${firstLines(finished?.question || st.question?.text || st.question, 500) || 'une décision est attendue'}`, next: finished?.chef ? 'le chef tranche la pause (relais automatique)' : 'répondre au menu de la pause (continuer, abandonner…)' };
+  if (status === 'abandoned') return { outcome: 'abandoned', cause: `${label} close sans livraison`, next: 'rien, sauf relancer la demande si elle reste voulue' };
+  if (status === 'failed') return { outcome: 'failed', cause: `${label} en échec : ${firstLines(finished?.result) || `code ${code}`}`, next: '« continuer » reprend à l’étape en échec, après correction de la cause' };
+  return { outcome: code === 0 ? 'ok' : 'failed', cause: `${label} : fin de tour avec l’exécution « ${status || '?'} » (code ${code})` };
+}
+
+async function recordedRun(o, run, fn) {
+  const logsDir = o.logsDir;
+  if (!logsDir) return fn();
+  const root = path.dirname(logsDir);
+  return withRecordedProcess(root, { kind: 'pipeline-run', project: o.projectName, label: run ? `reprise de ${run}` : String(o.prompt || o.promptForLog || '').replace(/\s+/g, ' ').slice(0, 160) || 'exécution', ref: run || null, requester: o.sourceProject || null },
+    async () => { lastFinished = null; return fn(); },
+    (code) => {
+      const finished = lastFinished;
+      const id = finished?.run || run;
+      let state = null;
+      if (id) { try { state = JSON.parse(fs.readFileSync(path.join(logsDir, 'runs', id, 'run.json'), 'utf8')); } catch { /* none */ } }
+      return runClosure(code, { finished, state, run: id });
+    });
+}
+
+export async function runPipeline(o) { return recordedRun(o, o.resumeRun || null, () => withGitGuard(o, () => runPipelineInner(o))); }
 
 async function runPipelineInner(o) {
   const { root, logsDir, project, projectName, prompt, dispatchScript, callbackProject, sourceProject, obsId, classification } = o;
@@ -4582,6 +4623,7 @@ async function runPipelineInner(o) {
       await postNotify(root, 'chef', `[PIPELINE — ${projectName} — ${run}] ${pausedText}`, chef ? 'pipeline-chef-pause' : 'pipeline-limit');
     }
     say(`${summary.text}`);
+    lastFinished = { run, pipeline, status: state.status, result, question, limit, chef, hold, auto };
     return code;
   };
 
@@ -6481,7 +6523,7 @@ async function runPipelineInner(o) {
  * Un tour côté musicien : user_prompt + result. Renvoie le code de sortie.
  */
 export async function answerPausedRun(a) {
-  return withGitGuard({ logsDir: a.logsDir, projectName: a.projectName, logFile: a.logFile, eventTag: a.eventTag }, () => answerPausedRunInner(a));
+  return recordedRun(a, a.run, () => withGitGuard({ logsDir: a.logsDir, projectName: a.projectName, logFile: a.logFile, eventTag: a.eventTag }, () => answerPausedRunInner(a)));
 }
 
 async function answerPausedRunInner({ logsDir, project, projectName, run, answer, promptForLog, sourceProject, callbackProject, testLabel, logFile = null, cwd = null, eventTag = null, chefDecision = null, chefCallback = null }) {

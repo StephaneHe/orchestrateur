@@ -21,6 +21,8 @@
 //   alerts     { root, logsDir, conductor, chefNames, projects, since, stallMin }
 //                                                  → the chef alerts read from files
 //   orphans    { logsDir }                         → runs « running » without process paused (0.212.0)
+//   bg         { root }                            → safety net of the register of background
+//                                                    processes + the notices to deliver (0.217.0)
 // Server side: `createSweepRunner(job)` → { run(args) → Promise, close() }.
 // ============================================================================
 
@@ -45,6 +47,11 @@ export async function runJob(job, args) {
   }
   if (job === 'alerts') return collectAlerts(args);
   if (job === 'orphans') return reclaimOrphans(args);
+  if (job === 'bg') {
+    const BG = await import('./bg-processes.mjs');
+    const closed = BG.sweepProcesses(args.root, { now: args.now || Date.now() });
+    return { closed, pending: BG.pendingNotices(args.root) };
+  }
   if (job === 'sleep') { const until = Date.now() + (args.ms || 0); while (Date.now() < until) { /* test only: a blocking pass */ } return { slept: args.ms }; }
   throw new Error(`travail de balayage inconnu : ${job}`);
 }

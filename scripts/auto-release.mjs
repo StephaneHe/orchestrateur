@@ -35,7 +35,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
+import './no-window.cjs'; // no console window for child processes
+import { launchDetached, reportEnd, projectForDir } from './bg-processes.mjs';
 import { fileURLToPath } from 'node:url';
 import { gitSync } from './git-run.mjs';
 
@@ -192,18 +193,31 @@ export async function watchThenRollout({ main, prod, branch = 'dev', version, ti
   }
 }
 
-/** Launches `watch` detached (Win32_Process Create): it outlives the turn and a server restart. */
-export function launchWatcher({ main, version, script = path.join(HERE, 'auto-release.mjs') }) {
+/**
+ * 0.217.0 — the closure of the watcher (one end notice: user's thread, chef woken).
+ * A no-op (already in production, already tried, switched off) is quiet: ledger only.
+ */
+export function watchClosure(r, version) {
+  const tag = r.tag || `v${version}`;
+  if (r.status === 'jumped') return { outcome: 'ok', cause: `${tag} : prod avancée sur la release ; son redémarrage est confié à l’attente de redémarrage (suivie à part, avec son propre avis de fin)`, next: 'attendre l’avis de fin du redémarrage de la prod (version servie)' };
+  if (r.status === 'refused') return { outcome: 'refused', cause: `${tag} refusée par prod-jump (code ${r.code ?? '?'}) : ${String(r.out || '').split(/\r?\n/).filter(Boolean).slice(-3).join(' | ').slice(0, 400)}`, next: 'corriger la cause, puis node scripts/auto-release.mjs rollout --retry (jamais forcé)' };
+  if (r.status === 'timeout') return { outcome: 'abandoned', cause: `v${version} jamais arrivée sur la branche de dev en ${Math.round(WATCH_TIMEOUT_MS / 60_000)} min (commit de version annulé ?)`, next: 'vérifier le commit de version ; rien n’a été fait sur la prod' };
+  return { outcome: 'ok', quiet: true, cause: `rien à faire (${r.status}${r.tag ? ` ${r.tag}` : ''})` };
+}
+
+/** Launches `watch` detached through THE launch of background processes (recorded, supervised, Win32_Process Create). */
+export function launchWatcher({ main, version, script = path.join(HERE, 'auto-release.mjs'), prod = devInstance(main)?.prod || main }) {
   // Tests only: record the launch instead of creating a real detached process.
   if (process.env.ORCH_AUTO_RELEASE_LAUNCH_LOG) {
     fs.appendFileSync(process.env.ORCH_AUTO_RELEASE_LAUNCH_LOG, JSON.stringify({ main, version }) + '\n');
     return { ok: true, out: 'test' };
   }
-  const q = (s) => `"${String(s).replace(/"/g, '')}"`;
-  const cmd = [q(process.execPath), q(script), 'watch', '--version', q(version), '--repo', q(main)].join(' ');
-  const ps = wmiCreateScript(cmd);
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-  return { ok: r.status === 0 && String(r.stdout).trim() === '0', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+  // Recorded in the SERVING orchestrator (the production checkout): its server delivers the end notice.
+  try {
+    const r = launchDetached(prod, { kind: 'auto-release', project: projectForDir(prod, main, path.basename(main)), label: `mise en prod de v${version}`,
+      ref: `v${version}`, scriptPath: script, args: ['watch', '--version', version, '--repo', main] });
+    return { ok: r.ok, out: r.out };
+  } catch (e) { return { ok: false, out: e.message }; }
 }
 
 /**
@@ -239,12 +253,13 @@ async function main() {
     const lock = path.join(stateDir(inst.main), `watch-${version}.lock`);
     fs.mkdirSync(stateDir(inst.main), { recursive: true });
     const holder = readJson(lock);
-    if (holder?.pid && holder.pid !== process.pid) { try { process.kill(holder.pid, 0); journal(inst.main, `v${version} : veilleur déjà actif (pid ${holder.pid})`); return; } catch { /* dead: take over */ } }
+    if (holder?.pid && holder.pid !== process.pid) { try { process.kill(holder.pid, 0); journal(inst.main, `v${version} : veilleur déjà actif (pid ${holder.pid})`); reportEnd({ outcome: 'ok', quiet: true, cause: `veilleur déjà actif (pid ${holder.pid})` }); return; } catch { /* dead: take over */ } }
     fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: stamp() }));
     try {
       const r = await watchThenRollout({ main: inst.main, prod: inst.prod, branch: inst.branch, version,
         timeoutMs: Number(opt('--timeout-ms', WATCH_TIMEOUT_MS)), intervalMs: Number(opt('--interval-ms', WATCH_INTERVAL_MS)) });
       console.log(`[auto-release] ${r.status}${r.tag ? ` ${r.tag}` : ''}`);
+      reportEnd(watchClosure(r, version));
       // 0.185.0: a release delivered by the express lane gets its broad check now, in this
       // detached process (express-delivery.mjs); a red asks for a correction, never a rollback.
       if (EXPRESS_FOLLOWUP_STATUSES.includes(r.status)) {
