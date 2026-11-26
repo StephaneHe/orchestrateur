@@ -37,7 +37,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { wmiCreateScript } from './no-window.cjs'; // no console window for child processes
+import './no-window.cjs'; // no console window for child processes
+import { launchDetached, reportEnd } from './bg-processes.mjs';
 import { gitSync } from './git-run.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { contentFingerprint, lockedSuiteRun } from './suite-lock.mjs';
@@ -192,6 +193,26 @@ export function wakeTargets(job) {
   return commitStuck(job) && !asked.includes('musician') ? [...asked, 'musician'] : asked;
 }
 
+/**
+ * 0.217.0 — the closure of the recorded process (scripts/bg-processes.mjs): ONE end
+ * notice for the user's thread, the chef (woken) and the musician. A green
+ * verification whose commit was refused is said « périmé » / « refusé », never
+ * « réussi », and wakes the musician (its copy holds the project's queue).
+ */
+export function verifyClosure(job) {
+  const stuck = commitStuck(job);
+  const outcome = stuck ? (/périm/.test(job.commitResult?.why || '') ? 'stale' : 'refused')
+    : job.outcome === 'ok' ? 'ok' : job.outcome === 'timeout' ? 'timeout' : 'failed';
+  const cause = stuck ? `vérification VERTE mais commit automatique NON fait : ${job.commitResult.why}`
+    : job.outcome === 'ok' ? `vérification verte${job.commitResult?.ok ? `, commit ${job.commitResult.sha} fait par l’orchestrateur` : ''}`
+    : job.outcome === 'timeout' ? `arrêtée à son délai (${job.timeoutMin} min) sans verdict`
+    : `vérification ${OUTCOME_TEXT[job.outcome] || job.outcome} (code ${job.code ?? '—'})`;
+  const next = stuck ? 'la copie principale reste modifiée et retient la file du projet : regarder ce qui a changé depuis le début de la vérification, puis commiter soi-même ou relancer la vérification'
+    : job.outcome === 'ok' ? 'reprendre la suite de la tâche (ne pas relancer cette vérification)'
+    : 'corriger la cause, puis relancer la vérification avec verify-job.mjs';
+  return { outcome, cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line' };
+}
+
 /** argv of the musician's wake turn (dispatch.mjs). */
 export function wakeArgs(job, { dispatchPath, enforced = false }) {
   const args = [dispatchPath, job.project, wakeText(job), '--source', 'verification', '--resume-session', '--queue-if-busy'];
@@ -261,22 +282,27 @@ function mainCheckout(cwd) {
 // launch
 // ---------------------------------------------------------------------------
 
-/** Starts `node verify-job.mjs run <id>` outside the turn's process tree. */
+/**
+ * Starts `node verify-job.mjs run <id>` outside the turn's process tree, through THE
+ * launch of background processes (launchDetached: recorded, supervised by bg-run.mjs,
+ * Win32_Process Create): its end always produces the end notice (0.217.0).
+ */
 export function startRunner(root, id, { env = process.env } = {}) {
-  const script = path.join(HERE, 'verify-job.mjs');
   if (env.ORCH_VERIFY_JOB_LAUNCH_LOG) { // tests: record instead of a real detached process
     fs.appendFileSync(env.ORCH_VERIFY_JOB_LAUNCH_LOG, JSON.stringify({ root, id }) + '\n');
     return { ok: true, out: 'test' };
   }
-  const q = (s) => `"${String(s).replace(/"/g, '')}"`;
-  const cmd = [q(process.execPath), q(script), 'run', q(id), '--root', q(root)].join(' ');
-  if (process.platform !== 'win32') {
-    const c = spawn(process.execPath, [script, 'run', id, '--root', root], { detached: true, stdio: 'ignore' });
-    c.unref();
-    return { ok: true, out: String(c.pid) };
-  }
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', wmiCreateScript(cmd)], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-  return { ok: r.status === 0 && String(r.stdout).trim() === '0', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+  const job = readJob(root, id) || { project: 'orchestrateur', timeoutMin: DEFAULT_TIMEOUT_MIN };
+  try {
+    const r = launchDetached(root, {
+      kind: 'verify-job', project: job.project, label: job.label || job.command, ref: id,
+      args: ['run', id, '--root', root], callback: job.callback || null, wakeSource: 'verification',
+      musician: job.wake === 'musician' ? 'wake' : 'line', deadlineMin: (job.timeoutMin || DEFAULT_TIMEOUT_MIN) + 6 * 60,
+      launcher: job.launcher || null,
+    }, { env });
+    if (r.ok) { try { writeJob(root, { ...readJob(root, id), bgId: r.entry.id }); } catch { /* display only */ } }
+    return { ok: r.ok, out: r.out };
+  } catch (e) { return { ok: false, out: e.message }; }
 }
 
 /** → {ok, job} | {ok:false, code, error}. */
@@ -359,6 +385,13 @@ export async function runJob(root, id, deps = {}) {
     save({ commitResult: c });
   }
   save({ state: 'done', endedAt: new Date().toISOString() });
+  // 0.217.0: supervised by bg-run.mjs (always, in production) ⇒ the end notice of the
+  // register does the wakes, the same way for every background process.
+  if (!deps.wake && reportEnd(verifyClosure(job), { env: deps.env || process.env })) {
+    save({ woke: { ok: true, how: 'avis de fin du registre des processus de fond (fil, chef réveillé, musicien)' } });
+    try { prune(root); } catch { /* housekeeping */ }
+    return { ok: true, job };
+  }
   let w = { ok: true, how: 'aucun réveil demandé' };
   const woken = [];
   for (const target of wakeTargets(job)) {

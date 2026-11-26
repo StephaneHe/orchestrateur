@@ -2568,6 +2568,10 @@ function endLogAndExit(code) {
  * marker, to the musician's log; a paused integration is reported to the chef.
  */
 async function finishLane(code, opts = {}) {
+  // 0.217.0: the integration is a recorded process (scripts/bg-processes.mjs): its end gives
+  // ONE end notice (user's thread, chef woken); a dispatch that dies here is closed by the safety net.
+  let BG = null, bg = null;
+  try { BG = await import('./bg-processes.mjs'); bg = BG.registerProcess(path.dirname(LOGS), { kind: 'lane-integration', project: projectName, label: LANE.title, ref: `couloir ${LANE.k}`, pid: process.pid }); } catch (e) { console.error(`[dispatch] registre des processus de fond : ${e.message}`); }
   let res = null;
   try {
     const st = fs.statSync(logPath);
@@ -2601,9 +2605,19 @@ async function finishLane(code, opts = {}) {
   const say = r.outcome === 'integrated' ? `intégrée (${r.commit}${r.version ? `, v${r.version}` : ''})`
     : r.outcome === 'nothing' ? 'rien à intégrer' : r.outcome === 'input' ? `en attente d'une réponse (--lane ${LANE.k})` : `intégration en pause : ${r.why}`;
   console.log(`[dispatch] ${projectName} couloir ${LANE.k} : tâche ${say}`);
-  if (r.outcome === 'paused') {
+  const pausedText = r.outcome === 'paused' ? `[INTÉGRATION EN PAUSE] ${projectName}, couloir ${LANE.k} — « ${LANE.title.slice(0, 120)} » : NON INTÉGRÉE — ce travail n'est PAS sur ${LANE.integration}, donc pas livré ni en prod, quoi qu'en dise le compte rendu du musicien. Cause : ${r.why}. Le travail reste sur la branche ${r.branch}${r.diff ? ` (différences : ${r.diff})` : ''}. Rien n'a été écrasé ni poussé. À faire : fusionner cette branche dans ${LANE.integration} (conflit à résoudre) ou la relancer ; liste des branches non intégrées : node scripts/lanes.mjs status ${projectName}.` : null;
+  if (bg) {
+    // The end notice replaces the plain notifications of 0.189.0 ([INTÉGRATION EN PAUSE], [INTÉGRÉE]).
+    const closure = r.outcome === 'integrated' ? { outcome: 'ok', cause: `intégrée sur ${LANE.integration} (${r.commit}${r.version ? `, v${r.version}` : ''})` }
+      : r.outcome === 'paused' ? { outcome: 'paused', cause: `NON INTÉGRÉE (pas livrée ni en prod) : ${r.why}`, details: pausedText,
+        next: `fusionner la branche ${r.branch} dans ${LANE.integration} ou relancer la tâche ; node scripts/lanes.mjs status ${projectName}`,
+        // Same key as the lane marker's wake (scripts/lane-end-wake.mjs): one wake of the chef, not two.
+        chefWakeKey: `lane-end:${projectName}:${marker.task}:paused:${r.reason || ''}` }
+      : { outcome: 'ok', quiet: true, cause: r.outcome === 'input' ? 'en attente d’une réponse à la question du tour' : 'rien à intégrer' };
+    try { BG.closeProcess(path.dirname(LOGS), bg.id, closure); } catch (e) { console.error(`[dispatch] clôture du registre : ${e.message}`); }
+  } else if (r.outcome === 'paused') {
     // 0.189.0: said plainly — the musician's own report may already say « livré ».
-    await notifyConductor(`[INTÉGRATION EN PAUSE] ${projectName}, couloir ${LANE.k} — « ${LANE.title.slice(0, 120)} » : NON INTÉGRÉE — ce travail n'est PAS sur ${LANE.integration}, donc pas livré ni en prod, quoi qu'en dise le compte rendu du musicien. Cause : ${r.why}. Le travail reste sur la branche ${r.branch}${r.diff ? ` (différences : ${r.diff})` : ''}. Rien n'a été écrasé ni poussé. À faire : fusionner cette branche dans ${LANE.integration} (conflit à résoudre) ou la relancer ; liste des branches non intégrées : node scripts/lanes.mjs status ${projectName}.`, 'lane-integration');
+    await notifyConductor(pausedText, 'lane-integration');
   } else if (r.outcome === 'integrated') {
     await notifyConductor(`[INTÉGRÉE] ${projectName}, couloir ${LANE.k} — « ${LANE.title.slice(0, 120)} » : sur ${LANE.integration} (${r.commit}${r.version ? `, v${r.version}` : ''}).`, 'lane-integration');
   }

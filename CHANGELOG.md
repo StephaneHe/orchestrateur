@@ -11,6 +11,24 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.217.0] - 2026-11-26
+
+User request, 2026-11-26: « Il faut absoluement que tout pipeline qui se termine prévienne le musicien et l'utilisateur. On ne peut pas réiterer encore ce problème récurrent. Et il faut que ce soit une structure de l'orchestrateur qui le force, pas seulement une revue du code actuel. Il faut que ce soit un passage obligé ». Same-nature incidents: v0.212.0 in production with no wake of the chef (plain notification), a green verification whose automatic commit was refused as stale and told nobody (9 queued tasks stuck 26 min), lane release checks run again in a loop with no report, orphaned pipeline runs, pauses nobody saw.
+
+### Added
+- (server) Register of background processes (`scripts/bg-processes.mjs`, files `logs/bg-processes/<b-…>.json` and `ledger.ndjson`, this module their only writer). ONE launch (`launchDetached`: recorded with kind, what, musician, pid, requester, then started through the supervisor `scripts/bg-run.mjs`, Win32_Process Create), ONE closure (`closeProcess`, idempotent) and ONE end notice for every process (`endNotice`: outcome among réussi / échec / refusé / arrêté / périmé / en pause / abandonné / arrêté à son délai / terminé sans compte rendu / délai dépassé, cause in one sentence, what is left to do).
+- (server) The supervisor closes the record whatever the script does: its own report (`reportEnd`, file named by `ORCH_BG_REPORT` for its direct child only), otherwise its exit code (« terminé sans compte rendu »).
+- (server) Safety net: the sweep worker (job `bg`, every 30 s, `ORCH_BG_SWEEP_MS`) gives a synthetic closure to any recorded process that is dead (pid + start time), never started (3 min) or past its deadline (nothing is killed), delivered like any other notice.
+- (server) One delivery point in the server (`deliverNotices`): a result card in the user's thread (a pause is a question card), a WAKE of the chef (`scheduleConductorWake`, never a plain notification), and the musician concerned (a turn of its own when the turn that launched the process has ended, or a line in its log). A failed part is retried, a delivered part never sent twice; a notice more than 24 h late reaches the thread only. Quiet by design: planned stops (idle-time run stopped because the user came back), silent limit holds (0.192.2), the chef's own Routage run, a successful hand-off to the chef.
+- (server) Static guard `_test_bg_registry_static.mjs`: a direct start of a recorded background script, or any new detached launch / Win32_Process Create not listed with its reason in `NOT_RECORDED`, fails the test.
+
+### Changed
+- (server) Migrated onto the register: detached verifications (`verify-job.mjs`: green with its commit refused is « périmé » / « refusé », never « réussi », and wakes the musician), production auto-release watcher (`auto-release.mjs`), production restart waiter (`prod-jump.mjs` / `prod-jump-restart.mjs`), idle-time regression runner (`idle-regression.mjs`), deferred chef actions and hand-offs (`pipeline-engine.mjs` / `chef-action-deferred.mjs`), every pipeline run segment (start or answer to a pause: `runPipeline`, `answerPausedRun`, closure `runClosure` from run.json) and lane integration (`dispatch.mjs` `finishLane`, whose plain notifications [INTÉGRATION EN PAUSE] / [INTÉGRÉE] become the end notice; same wake key as the lane marker, one wake not two). Records go to the serving orchestrator's root (the production checkout for the auto-release and the restart waiter).
+- (server) Tests updated to the single launch: `_test_verify_jobs.mjs`, `_test_auto_release.mjs`, `_test_prod_jump_release.mjs`, `_test_no_window.mjs`, `_test_turn_survival.mjs`, `_test_parallel_lanes.mjs`, `_test_lane_integration_lands.mjs` (same properties, the launch and the notice now go through the register).
+
+### Known limits
+- (server) Delivery needs a server at this version: notices written before the restart are delivered at its boot. The automatic answer and ordinary musician turns are not recorded (a turn's end is read by the server pump: result, or synthetic result of a dead turn).
+
 ## [0.216.0] - 2026-11-26
 
 ### Added
@@ -9723,6 +9741,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.217.0]: ./
 [0.216.0]: ./
 [0.215.0]: ./
 [0.214.0]: ./

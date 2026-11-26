@@ -48,6 +48,7 @@
 // folders linked), the same command for the bisect.
 // ============================================================================
 
+import { launchDetached, closeProcess } from './bg-processes.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -523,6 +524,8 @@ export function sweep(deps) {
 
 function stopActive(deps, st, why, act) {
   const a = st.active;
+  // A planned stop (the user came back, a turn started): closed quietly in the register before the kill.
+  if (a.bgId) { try { closeProcess(path.dirname(deps.logsDir), a.bgId, { outcome: 'stopped', quiet: true, cause: `arrêt prévu : ${why}` }, { by: 'balayage d’inactivité' }); } catch { /* the safety net closes it */ } }
   try { deps.kill(a.pid); } catch { /* already gone */ }
   st.active = null;
   proj(st, a.project).interrupted++;
@@ -552,8 +555,8 @@ function startStep(deps, st, t, { kind, commit, ko = null }, act) {
     ...(!clean && !useBisect && t.plan.declared && t.plan.areaCommands?.length ? { areaCommands: t.plan.areaCommands } : {}),
   };
   fs.writeFileSync(path.join(dir, `${id}.step.json`), JSON.stringify(step, null, 2));
-  const { pid } = deps.launch(step);
-  st.active = { ...step, pid, startedAt: isoNow(deps.now ?? Date.now()), stepFile: path.join(dir, `${id}.step.json`) };
+  const { pid, bgId = null } = deps.launch(step);
+  st.active = { ...step, pid, ...(bgId ? { bgId } : {}), startedAt: isoNow(deps.now ?? Date.now()), stepFile: path.join(dir, `${id}.step.json`) };
   act({ event: 'started', project: t.name, step: kind, commit, argv });
 }
 
@@ -648,14 +651,19 @@ export function gitCommitCreatesTest(dir, commit, ko = []) {
 }
 export const gitSubject = (dir, c) => git(dir, ['log', '-1', '--format=%s', c]).out.slice(0, 160) || null;
 
-/** Starts the runner (idle-regression-runner.mjs, never imported), detached from the server. */
+/**
+ * Starts the runner (idle-regression-runner.mjs, never imported), detached from the server,
+ * through THE launch of background processes (0.217.0: recorded, supervised, end notice).
+ * `pid` is the supervisor's: killing its tree stops the runner too.
+ */
 export function launchRunner(step, { root = OWN_ROOT, env = process.env } = {}) {
-  const child = spawn(process.execPath, [path.join(root, 'scripts', 'idle-regression-runner.mjs'), path.join(path.dirname(step.resultFile), `${step.id}.step.json`)], {
-    cwd: root, detached: true, stdio: 'ignore', windowsHide: true,
-    env: { ...env, ORCH_REGRESS_LAUNCHER: LAUNCHER, ORCH_TURN_PROJECT: '', ORCH_TURN_STEP: '' },
-  });
-  child.unref();
-  return { pid: child.pid };
+  const r = launchDetached(root, {
+    kind: 'idle-regression', project: step.project, label: `${step.kind} de ${step.project} sur ${short(step.commit)}`, ref: step.id,
+    scriptPath: path.join(root, 'scripts', 'idle-regression-runner.mjs'), args: [path.join(path.dirname(step.resultFile), `${step.id}.step.json`)],
+    cwd: root, env: { ORCH_REGRESS_LAUNCHER: LAUNCHER, ORCH_TURN_PROJECT: '', ORCH_TURN_STEP: '' },
+    deadlineMin: Math.ceil((step.timeoutMs || STEP_TIMEOUT_MS) / 60_000) + 60,
+  }, { env });
+  return { pid: Number(r.out) || null, bgId: r.entry.id };
 }
 
 export function killTree(pid) {

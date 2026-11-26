@@ -113,5 +113,18 @@ export async function runStep(step) {
 
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit(await runStep(JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))));
+  const step = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  const code = await runStep(step);
+  // 0.217.0: the end notice of the register (supervised by bg-run.mjs).
+  let res = {};
+  try { res = JSON.parse(fs.readFileSync(step.resultFile, 'utf8')); } catch { /* no result */ }
+  const { reportEnd } = await import('./bg-processes.mjs');
+  reportEnd({
+    outcome: code === 0 ? 'ok' : res.refused ? 'refused' : 'failed',
+    cause: code === 0 ? `${step.kind} verte sur ${String(step.commit || '').slice(0, 7)}`
+      : res.refused ? 'refusée : la cible est une prod'
+      : `${step.kind} rouge sur ${String(step.commit || '').slice(0, 7)} (code ${code})${res.ko?.length ? ` — KO : ${res.ko.slice(0, 6).join(' ; ')}` : res.why ? ` — ${res.why}` : ''}`,
+    next: code === 0 ? 'rien' : 'le balayage d’inactivité cherche le commit fautif et lance la correction (voie Incident) ; voir node scripts/idle-regression.mjs status',
+  });
+  process.exit(code);
 }

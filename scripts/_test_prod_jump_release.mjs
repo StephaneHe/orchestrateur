@@ -245,7 +245,9 @@ try {
   console.log('\n── 5. Détachement réel et aide');
   const src = fs.readFileSync(path.join(ROOT, 'scripts', 'prod-jump.mjs'), 'utf8');
   // 0.196.0: through wmiCreateScript (no-window.cjs), the same Win32_Process Create with a hidden window.
-  ok(/wmiCreateScript\(cmd\)/.test(src.split('export function launchRestartWaiter')[1] || '')
+  // 0.217.0: through THE launch of background processes (recorded; Win32_Process Create by wmiCreateScript).
+  ok(/launchDetached\(prod, \{ kind: 'prod-jump-restart'/.test(src.split('export function launchRestartWaiter')[1] || '')
+    && /wmiCreateScript\(cmd\)/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'bg-processes.mjs'), 'utf8').split('export function launchDetached')[1] || '')
     && /Win32_Process -MethodName Create/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'no-window.cjs'), 'utf8')),'hors test, l’attente part par Win32_Process Create (survit à l’arrêt du serveur)');
   ok(/--apply --restart-when-idle/.test(USAGE) && /UNE commande/.test(USAGE) && /jamais attendue ni exigée/.test(USAGE), 'aide : une seule commande à lancer, la complète jamais attendue');
   const waiter = fs.readFileSync(path.join(ROOT, 'scripts', 'prod-jump-restart.mjs'), 'utf8');

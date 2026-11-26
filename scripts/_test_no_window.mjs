@@ -54,7 +54,9 @@ ok('tout Win32_Process Create passe par wmiCreateScript (fenêtre cachée)', () 
     if (lines.length) raw.push(f);
   }
   assert.deepEqual(raw, [], `lancement WMI sans wmiCreateScript :\n${raw.join('\n')}`);
-  assert.ok(users >= 3, `lanceurs WMI détachés attendus (auto-release, moteur, mise en prod) : ${users}`);
+  // 0.217.0: every detached background launch goes through launchDetached (scripts/bg-processes.mjs),
+  // the one remaining caller of wmiCreateScript (auto-release, engine, production jump, verifications).
+  assert.ok(users >= 1 && /\bwmiCreateScript\(/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'bg-processes.mjs'), 'utf8')), `lanceur WMI détaché attendu (launchDetached) : ${users}`);
 });
 
 ok('wmiCreateScript : fenêtre cachée, apostrophes échappées', () => {

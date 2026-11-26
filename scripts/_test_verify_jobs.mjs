@@ -84,7 +84,10 @@ try {
   V.startRunner(root, 'v-20261124T000000-abcdef', { env: { ORCH_VERIFY_JOB_LAUNCH_LOG: rec } });
   ok(fs.readFileSync(rec, 'utf8').includes('v-20261124T000000-abcdef'), 'doublure de lancement (tests) : rien de réel');
   const src = fs.readFileSync(path.join(HERE, 'verify-job.mjs'), 'utf8');
-  ok(/wmiCreateScript\(cmd\)/.test(src.split('export function startRunner')[1] || ''), 'lanceur réel : Win32_Process Create (hors de l’arbre du tour, fenêtre cachée)');
+  // 0.217.0: the real launch goes through THE launch of background processes (recorded,
+  // supervised by bg-run.mjs, Win32_Process Create: outside the turn's tree, hidden window).
+  const bgSrc = fs.readFileSync(path.join(HERE, 'bg-processes.mjs'), 'utf8');
+  ok(/launchDetached\(root, \{\s*kind: 'verify-job'/.test(src.split('export function startRunner')[1] || '') && /wmiCreateScript\(cmd\)/.test(bgSrc.split('export function launchDetached')[1] || ''), 'lanceur réel : lancement unique des processus de fond (Win32_Process Create, hors de l’arbre du tour, fenêtre cachée)');
 
   section('2. le lanceur détaché (vrai verify-job.mjs run, vrai test-process.mjs)');
   // Green + --commit, real CLI runner, wake none.

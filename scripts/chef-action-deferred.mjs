@@ -69,6 +69,11 @@ if (handoffFile) {
   log(`handoff ${h.ref} exited with ${code}: ${why.replace(/\s+/g, ' ')}`);
   if (code !== 0 && out && out !== why) log(`handoff ${h.ref} output: ${out.slice(-800).replace(/\s+/g, ' ')}`);
   if (code !== 0) postHandoffFailure(h, code, why);
+  // 0.217.0: end notice of the register (supervised by bg-run.mjs). A successful hand-off is
+  // quiet: the chef's own turn is the report (waking it again would only make it repeat itself).
+  const { reportEnd } = await import('./bg-processes.mjs');
+  reportEnd(code === 0 ? { outcome: 'ok', quiet: true, cause: `renvoi ${h.ref} : tour du chef terminé` }
+    : { outcome: code === 64 || code === 65 ? 'refused' : 'failed', cause: `renvoi ${h.ref} : code ${code} — ${why.replace(/\s+/g, ' ').slice(0, 400)}`, next: 'la tâche n’a pas été exécutée par le chef : la relancer' });
   process.exit(code);
 }
 
@@ -108,5 +113,11 @@ const target = path.join(HERE, script);
 if (dryRun) { log(`dry-run: would run ${target}`); process.exit(0); }
 log(`running ${script} (turn ${pid} ended after ${Date.now() - t0} ms)`);
 const r = spawnSync(process.execPath, [target], { encoding: 'utf8', windowsHide: true });
-log(`${script} exited with ${r.status}: ${`${r.stdout || ''}${r.stderr || ''}`.trim().slice(-800)}`);
+const actionOut = `${r.stdout || ''}${r.stderr || ''}`.trim().slice(-800);
+log(`${script} exited with ${r.status}: ${actionOut}`);
+{
+  const { reportEnd } = await import('./bg-processes.mjs');
+  reportEnd(r.status === 0 ? { outcome: 'ok', cause: `${script} terminé (code 0)` }
+    : { outcome: 'failed', cause: `${script} en échec (code ${r.status ?? '—'}) : ${actionOut.replace(/\s+/g, ' ').slice(-300)}`, next: 'lire logs/chef-actions.log, corriger, relancer l’action' });
+}
 process.exit(r.status ?? 1);

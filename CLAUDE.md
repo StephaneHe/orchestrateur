@@ -5506,6 +5506,35 @@ couverts » (commits de tests seuls).
 - Redémarrage inutile (moteur, lanceur). Recettes : `_test_new_suite_selected.mjs`,
   `_test_launcher_execution_proof.mjs`, `_test_rouge_execution_proof.mjs`.
 
+## Tout processus de fond finit par un avis de fin : passage obligé (0.217.0)
+
+Demande utilisateur (2026-11-26) : « Il faut absoluement que tout pipeline qui se termine prévienne le
+musicien et l'utilisateur. […] Il faut que ce soit une structure de l'orchestrateur qui le force, pas
+seulement une revue du code actuel. Il faut que ce soit un passage obligé ».
+
+- **`scripts/bg-processes.mjs`, registre unique** (`logs/bg-processes/<b-…>.json`, historique
+  `ledger.ndjson` ; ce module seul les écrit, **jamais à la main**). `KINDS` : vérification détachée,
+  exécution de pipeline (chaque segment : départ ou réponse à une pause), intégration de couloir, mise en
+  prod automatique, redémarrage de la prod, non-régression d'inactivité, action différée du chef.
+- **Un seul lancement** : `launchDetached` (inscrit, puis `scripts/bg-run.mjs` en Win32_Process Create,
+  qui lance le script, attache son pid et clôt l'inscription quoi qu'il arrive). Dans le tour même :
+  `withRecordedProcess` (pipelines) ou `registerProcess` / `closeProcess` (intégration de couloir).
+- **Une seule clôture, un seul avis** : `closeProcess` → `endNotice` (issue, cause en une phrase, reste à
+  faire). Le script la précise par `reportEnd` (seul son enfant direct peut l'écrire) ; sinon le code de
+  sortie (« terminé sans compte rendu »).
+- **Livraison par le serveur seul** (`deliverNotices`, balayage 30 s, `ORCH_BG_SWEEP_MS`) : carte dans le
+  fil de l'utilisateur, **réveil** du chef (`scheduleConductorWake`), musicien (tour de réveil si son tour
+  lanceur est fini, sinon ligne dans son journal). Silencieux, par décision : arrêt prévu, attente
+  silencieuse d'une limite, Routage du chef, renvoi au chef réussi.
+- **Gardien** (travail `bg` du travailleur de balayage) : inscrit mort, jamais démarré (3 min) ou en
+  retard ⇒ clôture synthétique, même diffusion ; rien n'est tué.
+- **Garde statique** (`_test_bg_registry_static.mjs`) : un script de `KINDS` lancé hors de
+  `launchDetached`, ou un NOUVEAU `detached: true` / Win32_Process Create absent de `NOT_RECORDED` (avec
+  sa raison), fait échouer la suite. **Tout nouveau processus de fond passe par `launchDetached`.**
+- Hors registre : les tours ordinaires (leur fin est lue par la lecture de fond), la réponse automatique.
+- Redémarrage nécessaire (livraison, gardien) ; les lanceurs et `dispatch.mjs` écrivent tout de suite.
+- Recettes : `_test_bg_processes.mjs`, `_test_bg_registry_static.mjs`.
+
 ## Attachments
 
 Images uploaded via the dashboard (paste / drag-drop / file picker) land in

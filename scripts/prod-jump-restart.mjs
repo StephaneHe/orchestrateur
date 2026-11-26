@@ -245,7 +245,14 @@ async function main() {
     : res.code === 5 ? `REMPLACÉ : la prod a quitté ${tag} pendant l'attente ; le passage le plus récent redémarre et dit la version servie`
     : `ARRÊTÉ (code ${res.code}) : voir le journal ; retour arrière : git -C ${prod} reset --hard prod-before-${tag} puis restart-orchestrateur.mjs`;
   log(verdict);
-  if (!argv.includes('--no-notify')) {
+  // 0.217.0: supervised by bg-run.mjs ⇒ ONE end notice (user's thread, chef WOKEN), not a plain notification.
+  const { reportEnd } = await import('./bg-processes.mjs');
+  const reported = reportEnd({
+    outcome: res.code === 0 ? 'ok' : res.code === 5 ? 'stopped' : 'failed',
+    cause: verdict, details: `Journal : ${logFile}`,
+    next: res.code === 0 ? 'rien : la release est servie' : res.code === 5 ? 'rien : le passage le plus récent dit la version servie' : `lire le journal ; retour arrière : git -C ${prod} reset --hard prod-before-${tag} puis restart-orchestrateur.mjs`,
+  });
+  if (!reported && !argv.includes('--no-notify')) {
     const n = spawnSync(process.execPath, [path.join(prod, 'scripts', 'notify.mjs'), 'chef', `prod-jump ${tag} — ${verdict} — journal : ${logFile}`, '--source', 'prod-jump'], { cwd: prod, env: childEnv(), encoding: 'utf8', timeout: 60_000, windowsHide: true });
     log(n.status === 0 ? 'chef prévenu (notify.mjs)' : `notification au chef impossible (code ${n.status})`);
   }
