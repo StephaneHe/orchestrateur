@@ -11,6 +11,26 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.217.1] - 2026-11-26
+
+User report, 2026-11-26: « Je viens de revenir tous les navigateurs étaient fermés. Regardes pouquoi. » At 14:05Z, the end of the production release check of v0.215.0, the cleanup of its test command killed the user's own Chrome windows, including the KDP Chrome of another project (`logs/browser-rule.ndjson`: chrome.exe, `kdp_browser_profile`, non-headless, counted « seen: tree »).
+
+### Fixed
+- (server) A test cleanup kills only processes PROVEN to descend from what the verification launched (`scripts/proc-tree.mjs`, `provenChild`): a child is ours when created after its parent and while that pid still belonged to the parent (parent alive in the same snapshot, or the child born before the parent was last seen alive and before any later holder of the pid). Before, a dead tracked process adopted the children of a later, unrelated process that reused its pid: that is how the KDP Chrome was taken for a test browser. Never by executable name, never by « started during the test window ».
+- (server) No `taskkill /T` in any test or browser cleanup (`test-process.mjs`, `headless-browser.mjs`, `browser-guard.mjs`, `browser-rule.mjs`, `fleet-maintenance.mjs`, `idle-regression.mjs`, `stale-run.mjs`, `design.mjs`): `/T` follows stale parent ids without checking creation times and reached processes whose dead launcher had a pid later reused by a test process. Kills name exact pids (`killExact`, `killProvenTree`), with the identity of the root checked (`notAfter`: a later process reusing the pid is never touched).
+- (server) The test hook (`test-process-hook.cjs`) and the runner note each pid WITH the time it was ours; a noted pid without that time proves nothing; a present process created after it is a reuse, never adopted.
+- (server) `_test_parallel_lanes.mjs` crashed in the production release check of v0.215.0 (« Node.js v24.19.0 (69 s, exit 1) »): a fixed 700 ms delay before launching the lane tasks was not enough under load, the next task took the main copy first, no lane 2 was created and the suite threw on a missing folder. It now waits until the holding turn really owns the main copy (turn lock taken, prompt in the log), in every section; a missing lane is a readable failure, not an exception. Assertions unchanged.
+- (server) A detached verification (`verify-job.mjs`) now keeps the launching turn's « targeted never falls back to the full run » mode (0.142.0): the runner starts through Win32_Process Create and never inherited `ORCH_UNIT_DELIVERY`, so the first verification of this release fell back to the FULL run (157 suites, stopped at its 60-minute deadline). The job records `unitDelivery` at launch (never with `--full`) and sets it for its command.
+- (server) `_test_parallel_suites.mjs`: its static check of `runSuite` still expected the call without the `env` argument added in 0.213.0, so it failed on every run (not a load issue). The pattern accepts that argument; the per-suite timeout is still required.
+- (server) `_test_cleanup_proven_tree.mjs` names each known cleanup module, so the targeted selection sees `browser-guard.mjs` covered (it fell back to the full run for want of a covering suite).
+- (server) Leftovers missed by the test cleanup (seen in the first verification of this release, `_test_test_process.mjs` 10 KO): a pid noted by the hook after a listing of the process table began was judged on that listing, where it could not be yet, and stayed « gone before any sample » for good; it is now judged on a later listing (the async launchers read the notes BEFORE their listing). An unreadable table at the end of a command is read again (4 tries, 1.5 s apart) before giving up, and the output says « table des processus illisible … non vérifiés » instead of silently reporting nothing left.
+- (server) Real cause of those missed leftovers (same 10 KO in the 2nd and 3rd verifications, never alone nor under load): the detached verification runs through the PRODUCTION `verify-job.mjs`, whose own (older) hook was already in `NODE_OPTIONS`; it loaded first, claimed the process and noted pids without their time, so the dev hook stayed silent and no noted pid proved anything. A test command now puts exactly ONE hook, its own, in `NODE_OPTIONS` (`withOwnHook`: another copy's `--require …test-process-hook.cjs` is dropped). Same case for a lane or release worktree nested in another copy.
+- (server) HTTP walk `pipeline-pause-wake` (red 5 times in 14 days, then at every run): the wake worked, but the sandbox's earlier walks had already fired the 6 chef wakes allowed per hour, so this one was queued and could only fire an hour later. The ceiling is set by `ORCH_WAKE_MAX_PER_HOUR` (production: 6, unchanged) and raised in the regression sandbox only; the 1-minute floor and the batching are unchanged, and the walk still requires a real wake.
+- (server) `_test_stale_run.mjs` copies the runner's static import closure into its fixture repository instead of a fixed list (it broke with `coverage-map.mjs` in 0.213.0, then with `proc-tree.mjs`); the perimeter map attaches `_test_cleanup_proven_tree.mjs` to the modules it runs.
+
+### Added
+- (server) `scripts/_test_cleanup_proven_tree.mjs`: replay of the incident (stale parent id, dead parent with reused pid, reused hook pid), no `/T` in any module that cleans with the proven kill, and real processes (sync and async launchers): a fake user browser started outside the tree during the suite survives, the browser the suite left open is closed.
+
 ## [0.217.0] - 2026-11-26
 
 User request, 2026-11-26: « Il faut absoluement que tout pipeline qui se termine prévienne le musicien et l'utilisateur. On ne peut pas réiterer encore ce problème récurrent. Et il faut que ce soit une structure de l'orchestrateur qui le force, pas seulement une revue du code actuel. Il faut que ce soit un passage obligé ». Same-nature incidents: v0.212.0 in production with no wake of the chef (plain notification), a green verification whose automatic commit was refused as stale and told nobody (9 queued tasks stuck 26 min), lane release checks run again in a loop with no report, orphaned pipeline runs, pauses nobody saw.
@@ -9741,6 +9761,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.217.1]: ./
 [0.217.0]: ./
 [0.216.0]: ./
 [0.215.0]: ./

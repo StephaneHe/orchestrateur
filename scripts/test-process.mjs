@@ -37,9 +37,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync, execFile } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
+import { parseProcessList, listProcesses, listProcessesAsync, createdMs, provenChild, killExact, killProvenTree } from './proc-tree.mjs';
 import { BROWSER_NAMES, browserInstances, browserVerdict, instancesText, readBrowserDecl, findBrowserExe, startSharedBrowser, recordObservation } from './browser-rule.mjs';
 
 export const SAMPLE_MS = Math.max(500, Number(process.env.ORCH_TEST_TREE_SAMPLE_MS) || 5000);
@@ -51,125 +52,81 @@ export { BROWSER_NAMES };
 const NOISE = new Set(['conhost.exe']);
 const isBrowser = (p) => BROWSER_NAMES.includes(String(p?.name || '').toLowerCase());
 
-// ── Process table ────────────────────────────────────────────────────────────
-const PS_LIST = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine | ForEach-Object { '{0}|{1}|{2}|{3}|{4}' -f $_.ProcessId,$_.ParentProcessId,$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { '' }),$_.Name,(\"$($_.CommandLine)\" -replace '[\\r\\n|]',' ') }";
-const listArgv = () => (process.platform === 'win32'
-  ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_LIST]]
-  : ['ps', ['-A', '-o', 'pid=,ppid=,etimes=,comm=,args=']]);
+// ── Process table (proc-tree.mjs) ────────────────────────────────────────────
+export { parseProcessList, listProcesses, listProcessesAsync };
 
-/** Parses the listing (pure). → [{pid, ppid, created, name, cmd}] */
-export function parseProcessList(text, { platform = process.platform, now = Date.now() } = {}) {
-  const out = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    if (platform === 'win32') {
-      const [pid, ppid, created, name, ...rest] = line.split('|');
-      const p = Number(pid), pp = Number(ppid);
-      if (!Number.isInteger(p) || p <= 0) continue;
-      out.push({ pid: p, ppid: Number.isInteger(pp) ? pp : 0, created: created || '', name: name || '', cmd: rest.join('|').trim().slice(0, 400) });
-    } else {
-      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
-      if (!m) continue;
-      // etimes has a 1 s grain: rounded to the second so two listings agree.
-      const created = new Date(Math.floor((now - Number(m[3]) * 1000) / 1000) * 1000).toISOString();
-      out.push({ pid: Number(m[1]), ppid: Number(m[2]), created, name: path.basename(m[4]), cmd: m[5].slice(0, 400) });
-    }
-  }
-  return out;
-}
+// ── Tree of one command ──────────────────────────────────────────────────────
+// 0.217.1 (incident of 2026-11-26, the user's Chrome windows killed by the
+// cleanup): a process is ours only when PROVEN (proc-tree.mjs, provenChild):
+// a root this launcher started or a node process of the command noted (with
+// the time it was noted: a later holder of a reused pid is never taken), a
+// process naming the command's private temp folder, or a child proven against
+// a parent already ours. A dead parent never adopts a process born after it
+// was last seen alive, nor after a new holder of its pid appeared.
 
-/** The machine's process table, synchronously; null when it cannot be read. */
-export function listProcesses() {
-  const [exe, args] = listArgv();
-  const r = spawnSync(exe, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
-  if (r.status !== 0 || !r.stdout) return null;
-  return parseProcessList(r.stdout);
-}
-
-// One listing shared by every async caller that only needs a table taken after `after`
-// (parallel suites ending together read the table once).
-let inflight = null;
-/** The process table, asynchronously, taken at or after `after` (ms); null when unreadable. */
-export function listProcessesAsync({ after = 0 } = {}) {
-  if (inflight && inflight.started >= after) return inflight.promise;
-  const [exe, args] = listArgv();
-  const started = Date.now();
-  const promise = new Promise((resolve) => {
-    execFile(exe, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
-      resolve(err || !stdout ? null : parseProcessList(stdout));
-    });
-  });
-  inflight = { started, promise };
-  promise.then(() => { if (inflight?.promise === promise) setTimeout(() => { if (inflight?.promise === promise) inflight = null; }, 0); });
-  return promise;
-}
-
-// ── Tree of one command (pure) ───────────────────────────────────────────────
-/**
- * The processes of the tree rooted at `rootPid`, in the table `procs`, plus the
- * children of any process already known as ours (`known`: Map pid → proc), even
- * when the parent between them has died. A pid whose current creation time is
- * not the known one is someone else's (reused pid), and so are its children.
- * → Map pid → proc (the tree members present in `procs`, root included)
- */
-export function treeOf(procs, rootPid, known = new Map()) {
-  const byPid = new Map((procs || []).map(p => [p.pid, p]));
-  const anc = new Map();
-  for (const [pid, k] of known) {
-    const cur = byPid.get(pid);
-    if (!cur || cur.created === k.created) anc.set(pid, k);
-  }
-  const root = byPid.get(rootPid);
-  if (root && (!known.has(rootPid) || known.get(rootPid).created === root.created)) anc.set(rootPid, root);
-  const members = new Map();
-  for (const [pid] of anc) if (byPid.get(pid)?.created === anc.get(pid).created) members.set(pid, byPid.get(pid));
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const p of procs || []) {
-      if (members.has(p.pid) || p.pid === p.ppid || p.pid <= 4) continue;
-      const parent = anc.get(p.ppid);
-      if (!parent) continue;
-      if (parent.created && p.created && p.created < parent.created) continue;
-      if (anc.has(p.pid) && anc.get(p.pid).created !== p.created) continue;
-      members.set(p.pid, p);
-      anc.set(p.pid, p);
-      grew = true;
-    }
-  }
-  return members;
-}
+const ROOT_TOLERANCE_MS = 50;
 
 /**
- * Follows one command's tree across samples. Its `known` map is the one
- * confined mutable state of this module (a running inventory, by design).
+ * Follows one command's tree across samples. Its `known` map (pid → proc +
+ * `lastSeen` ms) is the one confined mutable state of this module (a running
+ * inventory, by design). `rootUpTo` (ms): the root was ours at that time (right
+ * after spawning it); absent, the root is taken when first seen (pure tests).
  */
-export function createTracker(rootPid, { marker = '', since = '' } = {}) {
-  const known = new Map();
+export function createTracker(rootPid, { marker = '', since = '', rootUpTo = null, known: initial = null } = {}) {
+  const known = new Map(initial || []);
   const mark = marker ? marker.toLowerCase().replace(/\//g, '\\') : '';
-  // Processes started by THIS launcher (`addRoot`), known by pid before any sample:
-  // one that dies before the first sample still has its children recognized
-  // (created after it was started; `since` keeps a 2 s margin for clock grain).
-  const roots = new Map(rootPid ? [[rootPid, since]] : []);
+  const sinceMs = since ? createdMs(since) : -Infinity;
+  // Pids proven ours at a time (`upTo`, ms): started by THIS launcher or noted by the hook.
+  const roots = new Map(rootPid ? [[rootPid, Number.isFinite(rootUpTo) ? rootUpTo : null]] : []);
+  const resolved = new Set();
+  const acceptRoot = (p, upTo) => upTo == null || (createdMs(p.created) <= upTo + ROOT_TOLERANCE_MS && !(createdMs(p.created) < sinceMs));
   return {
     rootPid,
-    addRoot(pid) { if (pid && !roots.has(pid)) roots.set(pid, since); },
+    /** `upTo` (ms) is required: a pid without the time it was ours proves nothing. */
+    addRoot(pid, upTo) { if (pid && Number.isFinite(upTo) && !roots.has(pid)) roots.set(pid, upTo); },
     observe(procs) {
       if (!procs) return new Map();
-      const present = new Set(procs.map(p => p.pid));
-      for (const [pid, at] of roots) if (!known.has(pid) && !present.has(pid) && at) known.set(pid, { pid, ppid: 0, created: at, name: '', cmd: '' });
-      for (const [pid] of roots) if (pid !== rootPid && present.has(pid) && !known.has(pid)) {
-        const p = procs.find(x => x.pid === pid);
-        if (!since || p.created >= since) known.set(pid, p);
+      const at = Number.isFinite(procs.takenAt) ? procs.takenAt : Date.now();
+      const byPid = new Map(procs.map(p => [p.pid, p]));
+      for (const [pid, upTo] of roots) {
+        if (resolved.has(pid)) continue;
+        const p = byPid.get(pid);
+        // Noted after this listing began: it may not be in it yet; judged on a later one.
+        if (!p && Number.isFinite(upTo) && at < upTo) continue;
+        resolved.add(pid);
+        if (p) { if (acceptRoot(p, upTo)) known.set(pid, { ...p, lastSeen: at }); continue; }
+        // Gone before the first sample: its children born while it was ours stay recognizable.
+        if (!known.has(pid)) known.set(pid, { pid, ppid: 0, created: '', name: '', cmd: '', lastSeen: Number.isFinite(upTo) ? upTo : -Infinity });
       }
       // A process whose command line names the command's private temp folder is
       // ours even if its parent died unseen (a browser's profile lives there).
-      if (mark) for (const p of procs) if (!known.has(p.pid) && String(p.cmd || '').toLowerCase().replace(/\//g, '\\').includes(mark)) known.set(p.pid, p);
-      const m = treeOf(procs, rootPid, known);
-      for (const [pid, p] of m) known.set(pid, p);
-      return m;
+      if (mark) for (const p of procs) if (known.get(p.pid)?.created !== p.created && String(p.cmd || '').toLowerCase().replace(/\//g, '\\').includes(mark)) known.set(p.pid, { ...p, lastSeen: at });
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const p of procs) {
+          if (known.get(p.pid)?.created === p.created) continue;
+          if (!provenChild(p, known.get(p.ppid), byPid, { sinceMs })) continue;
+          known.set(p.pid, { ...p, lastSeen: at });
+          grew = true;
+        }
+      }
+      const members = new Map();
+      for (const p of procs) {
+        const k = known.get(p.pid);
+        if (k && k.created && k.created === p.created) { known.set(p.pid, { ...k, lastSeen: at }); members.set(p.pid, p); }
+      }
+      return members;
     },
     known: () => new Map(known),
   };
+}
+
+/**
+ * The members of `rootPid`'s tree in `procs` given what is already `known` as
+ * ours (pure: works on a copy). → Map pid → proc
+ */
+export function treeOf(procs, rootPid, known = new Map()) {
+  return createTracker(rootPid, { known }).observe(procs);
 }
 
 /** The test file (or command) a leftover belongs to: its nearest ancestor that names one (pure). */
@@ -208,19 +165,15 @@ export function leftoverText(leftovers) {
 /** True when a leftover is a browser (pure). */
 export const hasBrowser = (leftovers) => (leftovers || []).some(l => l.browser);
 
-/** Kills the given pids, each only if the table still shows it with the same creation time. → pids killed */
-export function killMembers(members, procs) {
+/**
+ * Kills exactly the given members, each only if the table still shows it with
+ * the same creation time. Never `/T` (0.217.1): taskkill's tree follows stale
+ * parent ids and reached the user's own Chrome. → pids killed
+ */
+export function killMembers(members, procs, { kill = null } = {}) {
   const byPid = new Map((procs || []).map(p => [p.pid, p]));
-  const pids = [...members.values()].filter(p => byPid.get(p.pid)?.created === p.created).map(p => p.pid).filter(p => p !== process.pid);
-  if (!pids.length) return [];
-  if (process.platform === 'win32') {
-    for (let i = 0; i < pids.length; i += 40) {
-      spawnSync('taskkill', ['/F', '/T', ...pids.slice(i, i + 40).flatMap(p => ['/PID', String(p)])], { windowsHide: true, stdio: 'ignore', timeout: 30_000 });
-    }
-  } else {
-    for (const p of pids) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } }
-  }
-  return pids;
+  const pids = [...members.values()].filter(p => p.created && byPid.get(p.pid)?.created === p.created).map(p => p.pid).filter(p => p !== process.pid);
+  return killExact(pids, { kill });
 }
 
 /**
@@ -234,7 +187,18 @@ export function privateTempEnv(env, tmp, pidsFile = null) {
   if (!pidsFile) return base;
   // Every node process of the command notes the children it starts (test-process-hook.cjs).
   const opts = String(env.NODE_OPTIONS || '');
-  return { ...base, ORCH_TEST_PIDS: pidsFile, NODE_OPTIONS: opts.includes(HOOK) ? opts : `${opts} --require "${HOOK}"`.trim() };
+  return { ...base, ORCH_TEST_PIDS: pidsFile, NODE_OPTIONS: withOwnHook(opts) };
+}
+// Another copy's hook (an outer launcher from another checkout: the production
+// verify-job running the dev's tests, a lane or release worktree) would load
+// first, claim the process and note pids in its own format (an older one has no
+// time: nothing proven, every leftover missed). This command's file is ours, so
+// any other test-process hook is dropped and ours added once.
+const FOREIGN_HOOK = /(?:^|\s)(?:--require|-r)(?:\s+|=)(?:"[^"]*test-process-hook\.cjs"|'[^']*test-process-hook\.cjs'|[^\s"']*test-process-hook\.cjs)(?=\s|$)/g;
+/** NODE_OPTIONS with exactly one test-process hook, this copy's (pure). */
+export function withOwnHook(opts, hook = HOOK) {
+  const rest = String(opts || '').replace(FOREIGN_HOOK, ' ').replace(/\s+/g, ' ').trim();
+  return `${rest} --require "${hook}"`.trim();
 }
 // Forward slashes: NODE_OPTIONS reads a backslash inside quotes as an escape.
 export const HOOK = fileURLToPath(new URL('./test-process-hook.cjs', import.meta.url)).replace(/\\/g, '/');
@@ -243,11 +207,49 @@ const privateTmpOn = (env) => env.ORCH_TEST_PRIVATE_TMP !== '0';
 const hookOn = (env) => env.ORCH_TEST_HOOK !== '0' && !/\s/.test(HOOK) && fs.existsSync(HOOK);
 /** Pids noted by the hook (pure on the file's text). */
 export const notedPids = (text) => [...new Set(String(text || '').split(/\r?\n/).map(l => Number(l.split(' ')[0])).filter(n => Number.isInteger(n) && n > 0))];
+/**
+ * Pids noted by the hook WITH the time they were noted (« pid ppid ms », pure):
+ * a line without its time proves nothing and is skipped. → [{pid, at}]
+ */
+export function notedRoots(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const [pid, , at] = line.split('\t')[0].trim().split(' ').map(Number);
+    if (Number.isInteger(pid) && pid > 0 && Number.isFinite(at) && at > 0) out.push({ pid, at });
+  }
+  return out;
+}
+/** « pid ms » written by the runner for the command it spawned (pure). → {pid, at} | null */
+export function parsePidFile(text) {
+  const [pid, at] = String(text || '').trim().split(/\s+/).map(Number);
+  return Number.isInteger(pid) && pid > 0 && Number.isFinite(at) ? { pid, at } : null;
+}
+// The final listing decides what is left behind: an unreadable table (busy WMI)
+// would leave every leftover alive and unnamed, so it is read again before giving up.
+const FINAL_LIST_TRIES = 4;
+const FINAL_LIST_PAUSE_MS = 1500;
+function finalListSync() {
+  for (let i = 0; i < FINAL_LIST_TRIES; i++) {
+    const procs = listProcesses();
+    if (procs) return procs;
+    sleepSync(FINAL_LIST_PAUSE_MS);
+  }
+  return null;
+}
+async function finalListAsync() {
+  for (let i = 0; i < FINAL_LIST_TRIES; i++) {
+    const procs = await listProcessesAsync({ after: Date.now() });
+    if (procs) return procs;
+    await new Promise(r => setTimeout(r, FINAL_LIST_PAUSE_MS));
+  }
+  return null;
+}
+const unreadNote = '\n[orchestrateur] table des processus illisible à la fin des tests : processus restés ouverts non vérifiés\n';
 function addNoted(tracker, file) {
   if (!tracker || !file) return;
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
-  for (const pid of notedPids(text)) tracker.addRoot(pid);
+  for (const r of notedRoots(text)) tracker.addRoot(r.pid, r.at);
 }
 function removeDir(dir) {
   for (let i = 0; i < 3; i++) {
@@ -309,7 +311,7 @@ const RUNNER = `(()=>{const cp=require('node:child_process'),fs=require('node:fs
 let out='';const add=d=>{out+=d;if(out.length>400000)out=out.slice(-200000)};let done=false,exitCode=null;
 const fin=(r)=>{if(done)return;done=true;fs.writeFileSync(s.file+'.tmp',JSON.stringify({...r,out:out.slice(-s.keep)}));fs.renameSync(s.file+'.tmp',s.file);setTimeout(()=>process.exit(0),s.linger)};
 let c;try{c=cp.spawn(s.cmd,s.args||[],{shell:s.shell,windowsHide:true,env:process.env,stdio:['ignore','pipe','pipe']})}catch(e){out+=String(e.message);fin({code:127});return}
-try{if(c.pid)fs.writeFileSync(s.file+'.pid',String(c.pid))}catch(e){}
+try{if(c.pid)fs.writeFileSync(s.file+'.pid',c.pid+' '+Date.now())}catch(e){}
 c.stdout.on('data',add);c.stderr.on('data',add);c.on('error',e=>{out+='\\n'+e.message;fin({code:127})});
 setTimeout(()=>fin({code:null,timedOut:true}),s.to);
 c.on('exit',(code,sig)=>{exitCode=code==null?(sig?1:null):code;setTimeout(()=>fin({code:exitCode,heldOpen:true}),s.grace)});
@@ -333,13 +335,17 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   const pids = tmp && hookOn(env) ? path.join(dir, 'pids.log') : null;
   const prep = prepareBrowsers(cwd, env, track ? dir : null);
   const child = spawn(process.execPath, ['-e', RUNNER, spec], { cwd, env: { ...(tmp ? privateTempEnv(env, tmp, pids) : env), ...prep.env }, stdio: 'ignore', windowsHide: true });
+  const spawnedAt = Date.now();
   child.on('error', () => {});
   child.unref();
-  const tracker = track ? createTracker(child.pid, { marker: tmp || '', since: new Date(t0 - 2000).toISOString() }) : null;
+  const tracker = track ? createTracker(child.pid, { marker: tmp || '', since: new Date(t0 - 2000).toISOString(), rootUpTo: spawnedAt }) : null;
   let nextTick = t0 + tickMs, nextSample = t0 + Math.min(1000, sampleMs), res = null, cmdPid = null;
   const alive = () => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
+  const readCmdPid = () => {
+    try { const r = parsePidFile(fs.readFileSync(`${file}.pid`, 'utf8')); if (r) { cmdPid = r.pid; tracker.addRoot(r.pid, r.at); } } catch { /* not yet */ }
+  };
   for (;;) {
-    if (tracker && !cmdPid) { try { cmdPid = Number(fs.readFileSync(`${file}.pid`, 'utf8')) || null; if (cmdPid) tracker.addRoot(cmdPid); } catch { /* not yet */ } }
+    if (tracker && !cmdPid) readCmdPid();
     if (fs.existsSync(file)) { try { res = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* being renamed */ } if (res) break; }
     if (!alive() && !fs.existsSync(file)) break;
     // Net under the runner's own timeout (a frozen runner).
@@ -348,21 +354,22 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
     if (onTick && Date.now() >= nextTick) { nextTick += tickMs; try { onTick(Date.now() - t0); } catch { /* never breaks the run */ } }
     sleepSync(pollMs);
   }
-  let leftovers = [];
+  let leftovers = [], unread = false;
   if (tracker) {
-    if (!cmdPid) { try { cmdPid = Number(fs.readFileSync(`${file}.pid`, 'utf8')) || null; if (cmdPid) tracker.addRoot(cmdPid); } catch { /* never started */ } }
+    if (!cmdPid) readCmdPid();
     addNoted(tracker, pids);
-    const procs = listProcesses();
+    const procs = finalListSync();
+    unread = !procs;
     const members = tracker.observe(procs);
     leftovers = describeLeftovers(members, tracker.known(), { exclude: [child.pid] });
     killMembers(members, procs);
   } else if (alive()) {
-    try { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); else child.kill('SIGKILL'); } catch { /* gone */ }
+    try { killProvenTree(child.pid, { notAfter: spawnedAt }); } catch { /* gone */ }
   }
   const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
   removeDir(dir);
   if (!res) res = { code: null, out: 'le processus de test s’est arrêté sans bilan', timedOut: false };
-  const out = String(res.out || '') + (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + br.note;
+  const out = String(res.out || '') + (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + (unread ? unreadNote : '') + br.note;
   return { ok: res.code === 0 && !res.timedOut && !ruleRed(br.verdict), code: res.code, out: out.slice(-keep), ms: Date.now() - t0, timedOut: !!res.timedOut, heldOpen: !!res.heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict };
 }
 
@@ -394,14 +401,16 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
       c = spawn(shell ? command : (command === 'node' ? process.execPath : command), shell ? [] : args,
         { cwd, env: { ...(tmp ? privateTempEnv(env, tmp, pids) : env), ...prep.env }, shell, windowsHide: true, stdio: stdio != null ? ['ignore', stdio, stdio] : ['ignore', 'pipe', 'pipe'] });
     } catch (e) { prep.shared?.close(); if (base) removeDir(base); resolve({ ok: false, code: 127, out: String(e.message), ms: 0, timedOut: false, heldOpen: false, leftovers: [], leftoverText: '' }); return; }
+    const spawnedAt = Date.now();
     onSpawn?.(c);
     if (stdio == null) { c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; }); }
-    const tracker = track ? createTracker(c.pid, { marker: tmp || '', since: new Date(t0 - 2000).toISOString() }) : null;
+    const tracker = track ? createTracker(c.pid, { marker: tmp || '', since: new Date(t0 - 2000).toISOString(), rootUpTo: spawnedAt }) : null;
     let sampling = false;
     const sampler = tracker ? setInterval(() => {
       if (sampling) return;
       sampling = true;
-      listProcessesAsync({ after: Date.now() - sampleMs / 2 }).then(p => { addNoted(tracker, pids); tracker.observe(p); }).finally(() => { sampling = false; });
+      addNoted(tracker, pids);
+      listProcessesAsync({ after: Date.now() - sampleMs / 2 }).then(p => { tracker.observe(p); }).finally(() => { sampling = false; });
     }, sampleMs) : null;
     if (tracker) listProcessesAsync({ after: Date.now() }).then(p => tracker.observe(p));
     let done = false, exitCode = null, timedOut = false, heldOpen = false;
@@ -410,19 +419,21 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
       done = true;
       clearTimeout(timer);
       if (sampler) clearInterval(sampler);
-      let leftovers = [];
+      let leftovers = [], unread = false;
       if (tracker) {
-        const procs = await listProcessesAsync({ after: Date.now() });
+        // Notes read BEFORE the listing: a pid noted after it began waits for a later one.
         addNoted(tracker, pids);
+        const procs = await finalListAsync();
+        unread = !procs;
         const members = tracker.observe(procs);
         leftovers = describeLeftovers(members, tracker.known(), { exclude: timedOut ? [] : [c.pid] });
         killMembers(members, procs);
       } else if (timedOut) {
-        try { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); else c.kill('SIGKILL'); } catch { /* gone */ }
+        try { killProvenTree(c.pid, { notAfter: spawnedAt }); } catch { /* gone */ }
       }
       const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
       if (base) removeDir(base);
-      const note = (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + br.note;
+      const note = (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + (unread ? unreadNote : '') + br.note;
       if (note && stdio != null) { try { fs.writeSync(stdio, note); } catch { /* closed */ } }
       const text = stdio != null ? '' : `${out}${note}`;
       resolve({ ok: exitCode === 0 && !timedOut && !ruleRed(br.verdict), code: timedOut ? null : exitCode, out: Number.isFinite(keep) ? text.slice(-keep) : text, ms: Date.now() - t0, timedOut, heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict });

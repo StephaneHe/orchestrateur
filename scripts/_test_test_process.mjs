@@ -84,6 +84,16 @@ try {
     const reused = [{ pid: 103, ppid: 1, created: '2026-11-23T11:00:00.0Z', name: 'notepad.exe', cmd: '' }, { pid: 300, ppid: 103, created: '2026-11-23T11:00:01.0Z', name: 'x.exe', cmd: '' }];
     const m2 = TP.treeOf(reused, 100, tr.known());
     ok(!m2.has(103) && !m2.has(300), 'pid réutilisé (autre heure de création) : ni lui ni ses enfants ne sont touchés');
+    // A pid noted by the hook after a listing began is judged on a later listing,
+    // never taken as "gone before any sample" on that one (missed leftovers, 2026-11-26).
+    const at = Date.parse('2026-11-23T10:00:05.0Z');
+    const late = TP.createTracker(100, { since: '2026-11-23T09:59:00.0Z' });
+    late.addRoot(500, at);
+    const before = Object.assign([procs[0]], { takenAt: at - 1000 });
+    late.observe(before);
+    const det = { pid: 500, ppid: 102, created: '2026-11-23T10:00:04.9Z', name: 'node.exe', cmd: 'node -e x' };
+    const after = Object.assign([procs[0], det], { takenAt: at + 1000 });
+    ok(late.observe(after).has(500), 'pid noté après le début d’un relevé : jugé sur le relevé suivant, reconnu');
     const marker = TP.createTracker(999, { marker: 'C:\\Temp\\orch-cmd-x\\tmp' });
     ok(marker.observe([{ pid: 400, ppid: 77, created: '2026-11-23T10:00:00Z', name: 'chrome.exe', cmd: 'chrome --user-data-dir=C:/Temp/orch-cmd-x/tmp/prof' }]).has(400), 'orphelin jamais vu : reconnu par le dossier temporaire privé de la commande');
     const left = TP.describeLeftovers(new Map([[103, procs[3]], [101, procs[1]]]), new Map(procs.map(p => [p.pid, p])));
@@ -96,6 +106,8 @@ try {
     ok(TP.notedPids('12 5\n12 5\n40 12\nx\n').join() === '12,40', 'pids notés par le crochet des processus node de la commande');
     const he = TP.privateTempEnv({ NODE_OPTIONS: '--max-old-space-size=4096' }, 'B', 'P');
     ok(he.ORCH_TEST_PIDS === 'P' && he.NODE_OPTIONS.startsWith('--max-old-space-size=4096 --require') && TP.privateTempEnv(he, 'C', 'Q').NODE_OPTIONS === he.NODE_OPTIONS, 'crochet ajouté aux options de node, une seule fois, options existantes gardées');
+    const foreign = TP.withOwnHook('--max-old-space-size=4096 --require "I:/orchestrateur/scripts/test-process-hook.cjs" -r C:/x/test-process-hook.cjs --trace-warnings', 'D:/dev/scripts/test-process-hook.cjs');
+    ok(foreign === '--max-old-space-size=4096 --trace-warnings --require "D:/dev/scripts/test-process-hook.cjs"', 'crochet d’une autre copie (vérification lancée par la prod) remplacé par celui-ci, autres options gardées', foreign);
     ok(TP.parseProcessList('12|4|2026-11-23T10:00:00.0000000Z|chrome.exe|chrome --headless\n', { platform: 'win32' })[0].name === 'chrome.exe', 'lecture de la table des processus (Windows)');
   }
 
@@ -108,6 +120,18 @@ try {
     ok(r.ok && r.code === 0 && Date.now() - t0 < 30_000, `sortie gardée ouverte par un processus détaché : la commande finit quand même (${Date.now() - t0} ms), son code gardé`, r);
     ok(r.heldOpen && r.leftovers.some(l => l.headless) && /fermés/.test(r.out), `processus resté ouvert nommé dans la sortie (${r.leftoverText})`, r.out);
     ok(!alive(readPid(p1)), 'il a été fermé');
+
+    // An outer launcher from another copy (the production verify-job running these
+    // tests, 2026-11-26) already put ITS hook in NODE_OPTIONS: an older format that
+    // claims the process and notes pids without their time. Leftovers must still be found.
+    const oldHookDir = path.join(T, 'other-copy');
+    fs.mkdirSync(oldHookDir, { recursive: true });
+    const oldHook = path.join(oldHookDir, 'test-process-hook.cjs').replace(/\\/g, '/');
+    fs.writeFileSync(oldHook, `const f=process.env.ORCH_TEST_PIDS;if(f&&!global.__orchTestPidsHook){global.__orchTestPidsHook=true;const cp=require('child_process'),fs=require('fs');const o=cp.spawn;cp.spawn=function(...a){const c=o.apply(this,a);try{fs.appendFileSync(f,c.pid+' '+process.pid+'\\n')}catch{}return c};try{require('module').syncBuiltinESMExports()}catch{}}`);
+    const p1b = path.join(T, 'p1b.pid');
+    const rb = TP.runTestCommandSync({ cwd: T, command: process.execPath, args: [leakScript(p1b)], shell: false, timeoutMs: 120_000, sampleMs: 1000,
+      env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require "${oldHook}"`.trim(), ORCH_TEST_PIDS: path.join(T, 'outer-pids.log') } });
+    ok(rb.leftovers.some(l => l.headless) && !alive(readPid(p1b)), `crochet ancien d’une autre copie déjà chargé : le processus resté ouvert est quand même trouvé et fermé (${rb.leftoverText})`, rb);
 
     const p2 = path.join(T, 'p2.pid');
     t0 = Date.now();

@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { killProvenTree } from './proc-tree.mjs';
 import './no-window.cjs'; // no console window for child processes
 import { pathToFileURL } from 'node:url';
 import { imageSize } from './media-check.mjs';
@@ -184,7 +185,8 @@ function freePort() {
 }
 function killTree(pid) {
   if (!pid) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' });
+  // 0.217.1: proven descendants only, never `/T` (stale parent ids reach strangers).
+  if (process.platform === 'win32') killProvenTree(pid);
   else { try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } }
 }
 async function waitForUrl(url, ms, child) {

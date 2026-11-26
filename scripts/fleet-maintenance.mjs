@@ -43,11 +43,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { holderAlive } from './process-identity.mjs';
+import { killProvenTree } from './proc-tree.mjs';
 import { gitSync } from './git-run.mjs';
 import { checkSurvival, survivalText } from './restart-survival-check.mjs';
 import { reconcileTasks, reconcileText } from './task-reconcile.mjs';
@@ -212,7 +212,8 @@ export function processesNaming(procs, dirs, { self = process.pid } = {}) {
   return procs.filter(p => p.pid !== self && keys.some(k => String(p.cmd || '').toLowerCase().includes(k)));
 }
 
-const killTree = (pid) => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+// 0.217.1: the process (same identity as in the listing) and its proven descendants, never `/T`.
+const killTree = (pid, proc, procs) => killProvenTree(pid, { procs, created: proc?.created || null });
 
 export async function cleanTestLeftovers({ dryRun = false, tmp = os.tmpdir(), listProcesses = null, kill = killTree } = {}) {
   const res = { browsers: [], processes: [], dirs: [] };
@@ -226,7 +227,7 @@ export async function cleanTestLeftovers({ dryRun = false, tmp = os.tmpdir(), li
   const named = processesNaming(procs, stale.map(s => s.dir));
   for (const p of named) {
     res.processes.push({ pid: p.pid, name: p.name });
-    if (!dryRun) kill(p.pid);
+    if (!dryRun) kill(p.pid, p, procs);
   }
   for (const s of stale) {
     res.dirs.push(path.basename(s.dir));

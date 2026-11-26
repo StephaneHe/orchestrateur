@@ -5145,6 +5145,29 @@ les », « Puis fait affiner » (65 lignes de `dispatch.mjs` : toutes les suites
   rattrape).
 - Redémarrage inutile. Recette : `_test_coverage_refine.mjs`.
 
+## Un nettoyage ne tue que ce qui est prouvé à nous ; jamais `taskkill /T` (0.217.1)
+
+Incident (2026-11-26) : « Je viens de revenir tous les navigateurs étaient fermés. Regardes
+pouquoi. » La fin du contrôle de mise en prod de v0.215.0 a fermé les Chrome de l'utilisateur, dont
+le Chrome KDP d'un autre projet (`logs/browser-rule.ndjson` : `kdp_browser_profile`, « seen: tree »).
+
+- **`scripts/proc-tree.mjs`, seule règle d'appartenance et seule mise à mort** des nettoyages de tests
+  et de navigateurs : table des processus (`listProcesses`, horodatée), `provenChild` (enfant créé
+  après son parent ET pendant que ce pid était encore le sien : parent vivant dans le même relevé, ou
+  enfant né avant la dernière fois où le parent a été vu et avant tout nouveau détenteur du pid),
+  `provenTree`, `killExact` (pids exacts), `killProvenTree(pid, {notAfter|created})` (identité de la
+  racine vérifiée : un pid réutilisé plus tard n'est jamais touché).
+- **Jamais `taskkill /T`** dans un module qui importe `proc-tree.mjs` (contrôlé par la recette) :
+  `/T` suit des `ParentProcessId` périmés sans vérifier les heures de création. Jamais par nom
+  d'exécutable, jamais « apparu pendant les tests ».
+- Suivi d'une commande de tests (`test-process.mjs`, `createTracker`) : racines = ce que le lanceur a
+  lancé et ce que le crochet a noté, **avec l'heure** (`pid ppid ms`) ; un pid sans heure ne prouve
+  rien ; un processus nommant le dossier temporaire privé de la commande reste à elle.
+- Restent avec `/T` (hors nettoyage de tests) : `kill-stalled.mjs`, `server-instance.mjs`,
+  `dispatch.mjs`, `_regression_sandbox.mjs`, `remote-browser.mjs`.
+- Redémarrage inutile (lanceurs, crochet, gardiens actifs tout de suite).
+- Recette : `_test_cleanup_proven_tree.mjs`.
+
 ## Une suite de tests = un seul navigateur, une seule session (0.196.0)
 
 Règle utilisateur (2026-11-23) : « des tests qui n'utilisent qu'un seul navigateur et une seule

@@ -12,9 +12,9 @@
 // ============================================================================
 
 import fs from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { holderAlive } from './process-identity.mjs';
+import { killProvenTree } from './proc-tree.mjs';
 import { removeProfile } from './headless-browser.mjs';
 
 const file = process.argv[2];
@@ -35,7 +35,8 @@ const timer = setInterval(() => {
     return;
   }
   if (holderAlive({ pid: e.ownerPid, since: e.since })) return;
-  spawnSync('taskkill', ['/PID', String(e.browserPid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  // 0.217.1: never `/T`, never a later holder of a reused pid (the browser was ours at `since`).
+  try { killProvenTree(e.browserPid, { notAfter: Date.parse(e.since || '') }); } catch { /* gone */ }
   if (e.profile) removeProfile(e.profile);
   try { fs.unlinkSync(file); } catch { /* gone */ }
   clearInterval(timer);

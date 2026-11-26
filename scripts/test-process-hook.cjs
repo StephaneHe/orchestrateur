@@ -4,7 +4,7 @@
 // browser started by a test file that ends) is still known as the command's.
 // 0.196.0 (browser rule, browser-rule.mjs): a child that is a browser is noted
 // with its executable, profile, headless flag and the test file that started it
-// (« pid ppid\tB\texe\tprofile\t0|1\towner »), so the launches are counted even
+// (« pid ppid ms\tB\texe\tprofile\t0|1\towner »), so the launches are counted even
 // when the browser lives shorter than a tree sample.
 // Never changes what the call does; any error is swallowed.
 'use strict';
@@ -38,7 +38,9 @@ if (file && !global.__orchTestPidsHook) {
       if (c && c.pid) {
         let extra = '';
         try { extra = browserNote(f, args); } catch { /* plain note */ }
-        fs.appendFileSync(file, `${c.pid} ${process.pid}${extra}\n`);
+        // The time it was noted (0.217.1): the child was ours at that time, so a
+        // later process that reuses its pid is never taken for it.
+        fs.appendFileSync(file, `${c.pid} ${process.pid} ${Date.now()}${extra}\n`);
       }
     } catch { /* never breaks the test */ }
     return c;

@@ -76,8 +76,24 @@ const REPO = path.join(T, 'repo');
 const git = (...a) => spawnSync('git', ['-C', REPO, ...a], { encoding: 'utf8', windowsHide: true });
 fs.mkdirSync(path.join(REPO, 'scripts'), { recursive: true });
 fs.mkdirSync(path.join(REPO, 'docs'), { recursive: true });
-for (const f of ['regression.mjs', '_regression_sandbox.mjs', 'regression-targets.mjs', 'delivery-gate.mjs', 'suite-runner.mjs', 'stale-run.mjs', 'regression-live.mjs', 'atomic-file.mjs', 'prod-guard.mjs', 'git-run.mjs', 'no-window.cjs', 'test-process.mjs', 'test-process-hook.cjs', 'browser-rule.mjs'])
-  fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(REPO, 'scripts', f));
+// The runner's static imports (and theirs) follow it into the copy: a fixed
+// list broke every time a new module was imported by the runner.
+const copyWithImports = (seeds) => {
+  const seen = new Set();
+  const todo = [...seeds];
+  while (todo.length) {
+    const f = todo.pop();
+    if (seen.has(f)) continue;
+    const src = path.join(ROOT, 'scripts', f);
+    if (!fs.existsSync(src)) continue;
+    seen.add(f);
+    const text = fs.readFileSync(src, 'utf8');
+    for (const m of text.matchAll(/(?:^|\n)\s*import\s+(?:[^'"\n]*?\sfrom\s+)?['"]\.\/([\w.-]+\.(?:mjs|cjs))['"]/g)) todo.push(m[1]);
+    for (const m of text.matchAll(/require\(\s*['"]\.\/([\w.-]+\.cjs)['"]\s*\)/g)) todo.push(m[1]);
+  }
+  for (const f of seen) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(REPO, 'scripts', f));
+};
+copyWithImports(['regression.mjs', '_regression_sandbox.mjs', 'regression-targets.mjs', 'delivery-gate.mjs', 'suite-runner.mjs', 'stale-run.mjs', 'regression-live.mjs', 'atomic-file.mjs', 'prod-guard.mjs', 'git-run.mjs', 'no-window.cjs', 'test-process.mjs', 'test-process-hook.cjs', 'browser-rule.mjs']);
 const PIDFILE = path.join(T, 'suite.pid');
 fs.writeFileSync(path.join(REPO, 'scripts', '_test_slow.mjs'),
   `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(PIDFILE)}, String(process.pid));\nsetTimeout(() => { console.log('1 ok, 0 KO'); }, 120000);\n`);

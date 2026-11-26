@@ -20,6 +20,7 @@
 // ============================================================================
 
 import { spawnSync } from 'node:child_process';
+import { killProvenTree } from './proc-tree.mjs';
 import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
 
@@ -72,9 +73,9 @@ export function staleMessage({ paths = [], more = 0 } = {}) {
     `Arrêt immédiat de CE lancement (ses suites et son instance de test seulement) — relancez-la sur le contenu final.`;
 }
 
-/** Kill a process tree this run started itself (Windows: taskkill /T). */
+/** Kill a process tree this run started itself: its proven descendants only (0.217.1, never `/T`). */
 export function killOwnTree(pid) {
   if (!pid) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  if (process.platform === 'win32') killProvenTree(pid);
   else { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
 }

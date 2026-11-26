@@ -354,6 +354,10 @@ export function serverEnv(root, port) {
     // Queue held by a lingering process (0.82.0): seconds instead of minutes.
     ORCH_QUEUE_HOLD_SWEEP_MS: '1000',
     ORCH_QUEUE_HOLD_ALERT_MS: '2000',
+    // Chef wakes (0.217.1): the HTTP walks wake the chef far more than 6 times
+    // within the hour; the production ceiling would starve the later walks. The
+    // 1 min floor between two wakes and the batching are kept as in production.
+    ORCH_WAKE_MAX_PER_HOUR: '1000',
     // Chef alerts (0.138.0): one sweep per second.
     ORCH_CHEF_ALERTS_SWEEP_MS: '1000',
     // Claude limit marker check (0.177.0): one sweep per second.

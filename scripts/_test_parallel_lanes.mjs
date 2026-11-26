@@ -95,12 +95,27 @@ const norm = (p) => path.resolve(String(p || '')).toLowerCase();
 const initCwd = (evs) => evs.find(e => e.type === 'system' && e.subtype === 'init')?.cwd;
 const SLOW = { FAKE_CLAUDE_LATENCY_MS: '400', FAKE_CLAUDE_TOOL_USES: '4' };
 const lanesFree = (p) => { try { return !fs.readdirSync(path.join(LOGS, 'lanes', p)).some(f => /\.(turnlock|task\.json)$/.test(f)); } catch { return true; } };
+// Starts a turn that must OCCUPY the main copy, and resolves once it really does
+// (its turn lock taken, its prompt in the main log). A fixed 700 ms delay was not
+// enough under load (production release check of v0.215.0, 2026-11-26): the next
+// task took the main copy first, no lane 2 was ever created, the suite crashed.
+const holdMain = async (p, args, env) => {
+  const n0 = mainLog(p).length;
+  const text = args[1];
+  const turn = run(args, env);
+  let done = false;
+  turn.then(() => { done = true; });
+  for (const t1 = Date.now() + 90_000; Date.now() < t1 && !done;) {
+    if (fs.existsSync(path.join(LOGS, `${p}.turnlock`)) && mainLog(p).slice(n0).some(e => e.type === 'user_prompt' && String(e.text ?? e.prompt ?? '').includes(text))) return { turn };
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error(`le tour « ${text} » n’a pas pris la copie principale de ${p} (90 s)`);
+};
 
 // ---------------------------------------------------------------------------
 section('1. Deux tâches d’un même musicien tournent en même temps, chacune dans sa copie git');
 {
-  const a = run(['P', 'Dialogue direct, lent'], { ...SLOW });
-  await new Promise(r => setTimeout(r, 700));
+  const a = (await holdMain('P', ['P', 'Dialogue direct, lent'], { ...SLOW })).turn;
   const b = run(['P', 'Tâche B du Routage', '--source', 'chef'], { ...SLOW, FAKE_CLAUDE_WRITE: 'changelog.d/b.md' });
   const c = run(['P', 'Tâche C du Routage', '--source', 'chef'], { ...SLOW, FAKE_CLAUDE_WRITE: 'changelog.d/c.md' });
   const [ra, rb, rc] = await Promise.all([a, b, c]);
@@ -109,7 +124,7 @@ section('1. Deux tâches d’un même musicien tournent en même temps, chacune 
   const cw = [initCwd(mainLog('P')), initCwd(l1), initCwd(l2)].map(norm);
   ok(cw[0] === norm(dirOf('P')) && new Set(cw).size === 3 && [cw[1], cw[2]].sort().join('|') === [norm(laneDir('P', 1)), norm(laneDir('P', 2))].join('|'),
     `trois dossiers distincts : copie principale, worktrees 1 et 2 (${cw.map(x => path.basename(x)).join(', ')})`, cw.join(' | '));
-  for (const k of [1, 2]) ok(g(laneDir('P', k), 'rev-parse', '--git-common-dir').stdout.trim() && fs.existsSync(path.join(laneDir('P', k), '.git')) && fs.statSync(path.join(laneDir('P', k), '.git')).isFile(), `couloir ${k} : un git worktree du dépôt (fichier .git)`);
+  for (const k of [1, 2]) ok(fs.existsSync(laneDir('P', k)) && String(g(laneDir('P', k), 'rev-parse', '--git-common-dir').stdout || '').trim() &&fs.existsSync(path.join(laneDir('P', k), '.git')) && fs.statSync(path.join(laneDir('P', k), '.git')).isFile(), `couloir ${k} : un git worktree du dépôt (fichier .git)`);
   const overlap = Math.min(rb.t1, rc.t1) > Math.max(rb.t0, rc.t0) && Math.min(ra.t1, rb.t1) > Math.max(ra.t0, rb.t0);
   ok(overlap && !/attente|en série/.test(rb.out + rc.out), 'B et C (et A) se recouvrent dans le temps, aucun n’a attendu', `${rb.out}\n${rc.out}`);
   const ids = (evs) => new Set(evs.map(e => e.orch_turn).filter(Boolean));
@@ -169,8 +184,7 @@ section('2. Cas d’exception (port fixe partagé) : retour en file avec sa just
 section('3. Projet sans git : reste en série, justifié (règle no-git)');
 {
   const n0 = mainLog('N').length;
-  const a = run(['N', 'Première tâche', '--source', 'chef'], { ...SLOW });
-  await new Promise(r => setTimeout(r, 700));
+  const a = (await holdMain('N', ['N', 'Première tâche', '--source', 'chef'], { ...SLOW })).turn;
   const b = await run(['N', 'Seconde tâche', '--source', 'chef', '--no-queue-if-busy'], {});
   const ra = await a;
   const ex = mainLog('N').slice(n0).find(x => x.subtype === 'lane_exclusive');
@@ -181,8 +195,7 @@ section('3. Projet sans git : reste en série, justifié (règle no-git)');
 // ---------------------------------------------------------------------------
 section('4. maxParallel = 1 : exactement le comportement 0.67.0');
 {
-  const a = run(['S', 'Premier tour, lent'], { ...SLOW });
-  await new Promise(r => setTimeout(r, 700));
+  const a = (await holdMain('S', ['S', 'Premier tour, lent'], { ...SLOW })).turn;
   const b = await run(['S', 'Second tour', '--source', 'chef', '--no-queue-if-busy'], {});
   const ra = await a;
   ok(ra.code === 0 && b.code === 0 && /attente de sa fin/.test(b.out) && !/couloir/.test(b.out), 'le second attend le verrou de tour, aucun couloir', b.out);
@@ -192,8 +205,7 @@ section('4. maxParallel = 1 : exactement le comportement 0.67.0');
 // ---------------------------------------------------------------------------
 section('5. Une question posée dans un couloir le garde ; la réponse le reprend');
 {
-  const a = run(['X', 'Dialogue direct pendant ce temps'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' });
-  await new Promise(r => setTimeout(r, 700));
+  const a = (await holdMain('X', ['X', 'Dialogue direct pendant ce temps'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' })).turn;
   const q = await run(['X', 'Ajoute une option', '--source', 'chef'], { FAKE_CLAUDE_WRITE: 'notes/option.txt', FAKE_CLAUDE_REPLY: 'J’ai préparé deux variantes.\n\nNEEDS_USER_INPUT: variante A ou B ?' });
   const t = JSON.parse(fs.readFileSync(path.join(LOGS, 'lanes', 'X', '1.task.json'), 'utf8'));
   ok(q.code === 0 && t.state === 'input' && /attente d'une réponse \(--lane 1\)/.test(q.out), 'tour fini sur une question : le couloir 1 reste réservé à la tâche', q.out);
@@ -205,8 +217,7 @@ section('5. Une question posée dans un couloir le garde ; la réponse le repren
   await a;
   // Review of 2026-11-12/13: a report that only QUOTES the sentinel inside a
   // sentence asks nothing (same rule as the panels): the lane is not kept.
-  const b = run(['X', 'Second dialogue direct pendant ce temps'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' });
-  await new Promise(r => setTimeout(r, 700));
+  const b = (await holdMain('X', ['X', 'Second dialogue direct pendant ce temps'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' })).turn;
   const cite = await run(['X', 'Documente le protocole', '--source', 'chef'], { FAKE_CLAUDE_WRITE: 'notes/protocole.txt', FAKE_CLAUDE_REPLY: 'J’ai documenté la ligne « NEEDS_USER_INPUT: <question> » du protocole. Terminé.' });
   ok(cite.code === 0 && /intégrée/.test(cite.out) && !/attente d'une réponse/.test(cite.out),
     'un compte rendu qui cite la sentinelle dans une phrase ne retient pas le couloir : la tâche est intégrée', cite.out);
@@ -220,8 +231,7 @@ section('5. Une question posée dans un couloir le garde ; la réponse le repren
 section('6. Conflit à l’intégration : pause, branche gardée, rien d’écrasé');
 {
   // Lane 0 busy; two lane tasks create the same file with different contents.
-  const hold = run(['P', 'Occupe la copie principale'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' });
-  await new Promise(r => setTimeout(r, 700));
+  const hold = (await holdMain('P', ['P', 'Occupe la copie principale'], { ...SLOW, FAKE_CLAUDE_TOOL_USES: '6' })).turn;
   const env = (m) => ({ ...SLOW, FAKE_CLAUDE_ECHO_MODEL: '1', FAKE_CLAUDE_WRITE: 'notes/commun.txt' });
   const [rb, rc] = await Promise.all([
     run(['P', 'Écris le fichier commun (haiku)', '--source', 'chef', '--model', 'claude-haiku-5-5'], env()),
@@ -249,8 +259,7 @@ section('7. Couloir dont le processus est mort : repris, travail gardé, tour cl
   g(dir, 'checkout', '-q', '-B', 'lane/1/t-mort', 'master');
   fs.writeFileSync(path.join(dir, 'travail-perdu.txt'), 'en cours\n');
   fs.writeFileSync(path.join(LOGS, 'lanes', 'X', '1.task.json'), JSON.stringify({ task: 't-mort', turn: 't-mort', branch: 'lane/1/t-mort', base: g(dir, 'rev-parse', 'HEAD').stdout.trim(), state: 'running', pid: 999999, lane: 1 }));
-  const hold = run(['X', 'Occupe la copie principale'], { ...SLOW });
-  await new Promise(r => setTimeout(r, 700));
+  const hold = (await holdMain('X', ['X', 'Occupe la copie principale'], { ...SLOW })).turn;
   const r = await run(['X', 'Tâche après un crash', '--source', 'chef'], {});
   await hold;
   const evs = laneLog('X', 1);
@@ -297,8 +306,7 @@ section('9. Branches de tâches terminées : supprimées après une semaine, jam
   ok(L.readRetained(LOGS, 'P').map(e => e.branch).join() === moved, 'le registre ne garde que ce qui reste à surveiller');
   // End to end: a new lane task prunes what is due (retention forced to 0 for the test).
   const due = L.readRetained(LOGS, 'X').map(e => e.branch);
-  const hold = run(['X', 'Occupe la copie principale'], { ...SLOW });
-  await new Promise(r => setTimeout(r, 700));
+  const hold = (await holdMain('X', ['X', 'Occupe la copie principale'], { ...SLOW })).turn;
   const r = await run(['X', 'Tâche qui déclenche le nettoyage', '--source', 'chef'], { ORCH_LANE_BRANCH_RETENTION_MS: '0', FAKE_CLAUDE_WRITE: 'notes/nettoyage.txt' });
   await hold;
   const pr = mainLog('X').filter(e => e.subtype === 'lane_branches_pruned').pop();

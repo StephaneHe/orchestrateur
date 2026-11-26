@@ -29,13 +29,17 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { holderAlive } from './process-identity.mjs';
+import { killProvenTree } from './proc-tree.mjs';
 
 const GUARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'browser-guard.mjs');
 
 export const guardDir = () => process.env.ORCH_BROWSER_GUARD_DIR || path.join(os.tmpdir(), 'orchestrateur-browser-guard');
 
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-const killTree = (pid) => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+// 0.217.1: the browser and what is proven to descend from it, never `/T` (stale
+// parent ids reached the user's Chrome), never a later holder of a reused pid
+// (`since`: the browser was ours at that time).
+const killTree = (pid, since) => { try { killProvenTree(pid, { notAfter: Date.parse(since || '') }); } catch { /* gone */ } };
 
 /** --user-data-dir of a running process (read once, from its command line). */
 export function profileOf(pid) {
@@ -75,7 +79,7 @@ export function reapOrphanBrowsers({ dir = guardDir(), ownerAlive = holderAlive,
     let e; try { e = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
     if (ownerAlive({ pid: e.ownerPid, since: e.since })) continue;
     const alive = browserAlive(e);
-    if (alive) kill(e.browserPid);
+    if (alive) kill(e.browserPid, e.since);
     const removed = e.profile ? remove(e.profile) : false;
     try { fs.unlinkSync(file); } catch { /* already gone */ }
     out.push({ file, browserPid: e.browserPid, profile: e.profile || null, killed: alive, removed });
@@ -102,7 +106,7 @@ export async function launchHeadless(chromium, opts = {}, { guard = true, log = 
   }
   let closed = false;
   const finish = () => {
-    if (pid && pidAlive(pid)) killTree(pid);
+    if (pid && pidAlive(pid)) killTree(pid, entry.since);
     if (profile) removeProfile(profile);
     try { fs.unlinkSync(entryFile); } catch { /* gone */ }
   };

@@ -53,6 +53,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { killProvenTree } from './proc-tree.mjs';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { withExclusiveLock, writeFileAtomic } from './atomic-file.mjs';
@@ -668,7 +669,8 @@ export function launchRunner(step, { root = OWN_ROOT, env = process.env } = {}) 
 
 export function killTree(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+  // 0.217.1: proven descendants only, never `/T` (stale parent ids reach strangers).
+  if (process.platform === 'win32') killProvenTree(pid);
   else { try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } } }
 }
 

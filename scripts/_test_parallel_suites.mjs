@@ -109,7 +109,7 @@ console.log('\\n1 ok, 0 KO');
   for (const [s, ms] of Object.entries(SUITE_TIMEOUT_MS))
     ok(ms > 300_000 && SERIAL_SUITES.has(s) && fs.existsSync(path.join(ROOT, 'scripts', s)), `${s} : délai propre ${ms / 1000} s, en série, suite existante`);
   const runnerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'suite-runner.mjs'), 'utf8');
-  ok(/runNode\(file, cwd, timeoutMs \?\? SUITE_TIMEOUT_MS\[path\.basename\(file\)\]\)/.test(runnerSrc), 'runSuite applique ce délai propre (sinon 300 s)');
+  ok(/runNode\(file, cwd, timeoutMs \?\? SUITE_TIMEOUT_MS\[path\.basename\(file\)\](?:, \w+)?\)/.test(runnerSrc),'runSuite applique ce délai propre (sinon 300 s)');
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
 }

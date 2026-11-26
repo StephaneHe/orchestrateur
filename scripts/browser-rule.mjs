@@ -47,6 +47,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { gitSync } from './git-run.mjs';
+import { killProvenTree } from './proc-tree.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -159,10 +160,9 @@ export function findBrowserExe(env = process.env, declared = null) {
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-const killTree = (pid) => {
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 30_000 });
-  else { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
-};
+// 0.217.1: the pid and what is proven to descend from it, never `/T` (stale parent
+// ids), never a later process that reuses the pid (`notAfter`: it was ours then).
+const killTree = (pid, notAfter) => { try { killProvenTree(pid, { notAfter }); } catch { /* gone */ } };
 
 /**
  * Starts the shared headless browser of one test command (synchronous: both
@@ -185,9 +185,12 @@ export function startSharedBrowser({ exe, profile, timeoutMs = 20_000, guard = t
   // Edge's msedge.exe may hand over to a new browser process and exit at once:
   // the browser is found by its profile (its own folder), never by the first pid.
   const launcher = child.pid;
+  const launchedAt = Date.now();
   let releases = [];
   const close = () => {
-    for (const p of [launcher, ...pidsByProfile(profile)]) if (p && pidAlive(p)) killTree(p);
+    if (launcher && pidAlive(launcher)) killTree(launcher, launchedAt);
+    const seenAt = Date.now();
+    for (const p of pidsByProfile(profile)) if (pidAlive(p)) killTree(p, seenAt);
     for (const r of releases) r();
     releases = [];
   };

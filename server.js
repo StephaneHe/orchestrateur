@@ -570,7 +570,10 @@ function conductorName() { return config.conductor || 'chef'; }
 const WAKE_COALESCE_MS    = 10_000;   // quiet window after the last result
 const WAKE_LOT_MAX_MS     = 90_000;   // hard cap on how long a batch may gather
 const WAKE_MIN_INTERVAL_MS = 60_000;  // floor between two wakes
-const WAKE_MAX_PER_HOUR   = 6;
+// ORCH_WAKE_MAX_PER_HOUR: raised by the regression sandbox only, where dozens of
+// HTTP walks wake the chef within the hour (the walk that ran after the 6th could
+// never see its wake: pipeline-pause-wake, 2026-11-26). Production keeps 6.
+const WAKE_MAX_PER_HOUR   = Math.max(1, Number(process.env.ORCH_WAKE_MAX_PER_HOUR) || 6);
 // user → wake 1 → wake 2 → wake 3 (assez pour crash → fix → feature → push),
 // puis un DERNIER réveil en mode « rapport seul » (voir wakeIsReportOnly).
 // Au-delà de cette borne on ne coupe plus la chaîne en silence : jusqu'à 0.23.0

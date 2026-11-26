@@ -179,6 +179,21 @@ try {
   ok(html.includes('id="verify-band"') && html.includes('verify-queue.js'), 'bande présente dans la page');
   ok(/app\.get\('\/api\/verify-jobs'/.test(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8')), 'route GET /api/verify-jobs servie');
 
+  section('5b. mode « jamais la complète » du tour transmis à la commande (2026-11-26, 60 min de complète)');
+  {
+    const seen = [];
+    const runCommand = (o) => { seen.push(o.env.ORCH_UNIT_DELIVERY || null); return { ok: true, code: 0, ms: 1, out: '' }; };
+    const deps = { lock: (fn) => fn({}), runCommand, wake: async () => ({ ok: true, how: 'test' }) };
+    const u = V.launchJob(root, { ...p, commit: null, wake: 'none' }, { start, env: { ORCH_UNIT_DELIVERY: '1' } });
+    const n = V.launchJob(root, { ...p, commit: null, wake: 'none' }, { start, env: {} });
+    const f = V.launchJob(root, { ...p, commit: null, wake: 'none', full: true }, { start, env: { ORCH_UNIT_DELIVERY: '1' } });
+    const saved = process.env.ORCH_UNIT_DELIVERY; delete process.env.ORCH_UNIT_DELIVERY;
+    try { for (const j of [u, n, f]) await V.runJob(root, j.job.id, deps); } finally { if (saved !== undefined) process.env.ORCH_UNIT_DELIVERY = saved; }
+    ok(u.job.unitDelivery === true && seen[0] === '1', 'tour en mode unitaire : la commande reçoit ORCH_UNIT_DELIVERY=1 (le lanceur détaché n’hérite pas de l’environnement du tour)', JSON.stringify(seen));
+    ok(n.job.unitDelivery === false && seen[1] === null, 'tour sans ce mode : rien de posé');
+    ok(f.job.unitDelivery === false && seen[2] === null, '--full : jamais le mode unitaire');
+  }
+
   section('6. projet décrit avec « path » seul (config.json réel : aucun champ cwd)');
   const root2 = path.join(TMP, 'orch-path');
   fs.mkdirSync(path.join(root2, 'logs'), { recursive: true });

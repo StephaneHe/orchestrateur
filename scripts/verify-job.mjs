@@ -327,6 +327,7 @@ export function launchJob(root, opts, { env = process.env, now = Date.now(), sta
     // Without --callback, the launching turn's own one (2026-11-26).
     wake: opts.wake, callback: opts.callback || env.ORCH_TURN_CALLBACK || null, full: !!opts.full, timeoutMin: opts.timeoutMin,
     launcher: { turn: env.ORCH_TURN_ID || null, project: env.ORCH_TURN_PROJECT || null },
+    unitDelivery: env.ORCH_UNIT_DELIVERY === '1' && !opts.full,
     fingerprint: fp || null, state: 'queued', createdAt: new Date(now).toISOString(), logFile: jobLog(root, id),
   });
   const s = start(root, id, { env });
@@ -368,7 +369,10 @@ export async function runJob(root, id, deps = {}) {
       // the test list meanwhile (2026-11-26: v0.215.0 refused as stale after 95 min of waiting).
       const fpStart = job.commit ? fingerprint(job.cwd) : null;
       save({ state: 'running', startedAt: new Date().toISOString(), waitingFor: null, ...(job.commit ? { fingerprintAtStart: fpStart } : {}) });
-      const env = { ...process.env, ...(heldKey ? { ORCH_SUITE_LOCK_HELD: heldKey } : {}), ORCH_REGRESS_LAUNCHER: `verify-job ${job.project}` };
+      // The runner starts through Win32_Process Create: it never inherits the launching turn's env,
+      // so the turn's « targeted never falls back to the full run » (0.142.0) is carried by the job.
+      const env = { ...process.env, ...(heldKey ? { ORCH_SUITE_LOCK_HELD: heldKey } : {}), ORCH_REGRESS_LAUNCHER: `verify-job ${job.project}`,
+        ...(job.unitDelivery ? { ORCH_UNIT_DELIVERY: '1' } : {}) };
       const res = runCommand({ cwd: job.cwd, command: job.command, shell: true, env, timeoutMs: job.timeoutMin * 60_000, keep: 200_000 });
       return { ok: !!res.ok, code: res.code ?? null, ms: res.ms || 0, timedOut: !!res.timedOut, out: String(res.out || '') };
     });
