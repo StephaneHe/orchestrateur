@@ -5113,6 +5113,28 @@ Seulement quand la complète tourne a posteriori pour le projet (`idleRegression
   commande de tests, ciblée comprise.
 - Redémarrage inutile (moteur, livraison). Recette : `_test_lean_test_volume.mjs`.
 
+## Sélection ciblée affinée par la carte de couverture (0.213.0)
+
+Demande utilisateur (2026-11-26) : « Je vois qu'il y a 139 tests en cours. Est-ce que le developpement
+qui a été fait a vraiment besoin d'autant ? », « Il reste 90 tests à faire, c'est trop long. Arrête
+les », « Puis fait affiner » (65 lignes de `dispatch.mjs` : toutes les suites qui NOMMENT dispatch.mjs).
+
+- **Carte** (`scripts/coverage-map.mjs`, seul lecteur et écrivain de `.regress/coverage-map.json` de la
+  copie principale, couloirs compris) : par suite réussie, les lignes de chaque fichier de code du dépôt
+  réellement exécutées (couverture V8 de tous ses processus node, `NODE_V8_COVERAGE`), avec le blob git
+  du fichier. Écrite par `regression.mjs --coverage-map`, passé par la complète a posteriori
+  (`idleRegression.full`). Une copie d'un fichier lancée hors du dépôt compte pour lui (chemin relatif).
+- **Finesse**, seulement là où la complète a posteriori existe (lean du moteur, `--no-full` de la
+  ciblée ; jamais `--no-cap`) : une suite liée à un fichier de code modifié reste si la carte montre
+  qu'elle exécute une ligne modifiée (diff traduit vers la version vue par la carte). **Tout doute garde
+  la suite** et le dit : carte absente, suite modifiée depuis, lignes modifiées depuis la carte, version
+  introuvable, fichier non code ou nouveau, aucune exécution relevée (processus tué de force : aucune
+  couverture écrite). Jamais vidée par la finesse. Sortie : « n retenue(s) sur N », chaque suite écartée
+  avec sa raison (`refined` de `pipeline_suite_targeted`, `selection.dropped`).
+- Limite connue : un appel ajouté depuis la carte n'est vu qu'à son rafraîchissement (la complète le
+  rattrape).
+- Redémarrage inutile. Recette : `_test_coverage_refine.mjs`.
+
 ## Une suite de tests = un seul navigateur, une seule session (0.196.0)
 
 Règle utilisateur (2026-11-23) : « des tests qui n'utilisent qu'un seul navigateur et une seule

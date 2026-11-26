@@ -31,6 +31,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
+import { refineLinks } from './coverage-map.mjs';
 
 /** Fast suites always run in targeted mode (a few seconds in total). */
 export const BASE_SUITES = ['_test_repo_hygiene.mjs', '_test_user_requirements.mjs', '_test_delivery_gate.mjs', '_test_targeted_regression.mjs', '_test_regression_perimeters.mjs'];
@@ -208,13 +209,14 @@ export function versionOnlyPackageChange(repo, since = 'HEAD') {
  *   | { full: true, reason }
  * With `noFull` (0.142.0): never `full`; `deferred: [{file, reason}]` instead.
  */
-export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles(repo), noFull = false, cap = true } = {}) {
+export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles(repo), noFull = false, cap = true, refine = refineLinks } = {}) {
   const graph = referenceGraph(repo, files);
   const suites = files.filter(f => /^scripts\/_test_[^/]+\.mjs$/.test(f));
   const coverage = new Map(suites.map(s => [s, coverageOf(graph, s)]));
   const httpCover = new Set(HTTP_ROOTS.filter(f => files.includes(f)).flatMap(r => [...coverageOf(graph, r), ...importClosure(graph, [r])]));
   const picked = new Map();
   const rank = new Map();
+  const coverLinks = new Map();   // suite path → changed files it covers (for the coverage-map refinement)
   const add = (s, why) => { const k = path.posix.basename(s); if (!picked.has(k)) picked.set(k, new Set()); picked.get(k).add(why); };
   for (const b of BASE_SUITES) if (suites.some(s => s.endsWith(`/${b}`))) add(b, 'socle (toujours exécuté)');
   let http = false, browser = false;
@@ -239,6 +241,8 @@ export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles
       // A modified suite runs itself and is never capped: otherwise the pass stays green on a test it never played.
       if (s === f) { add(s, `suite modifiée : ${f}`); continue; }
       add(s, `couvre ${f}`);
+      if (!coverLinks.has(s)) coverLinks.set(s, new Set());
+      coverLinks.get(s).add(f);
       const k = path.posix.basename(s), c = closeness(k, f, new Set([...graph.get(s).mentions, ...graph.get(s).imports]));
       rank.set(k, Math.min(rank.get(k) ?? 9, c));
     }
@@ -247,13 +251,33 @@ export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles
     if (!covered) { const r = fullOr(f, `${f} n'est couvert par aucune suite ni aucun étage : non-régression complète`); if (r) return r; }
   }
   const weight = (k) => { const n = graph.get(suites.find(x => x.endsWith(`/${k}`))); return n ? new Set([...n.mentions, ...n.imports]).size : 0; };
+  // 2026-11-26 (« Puis fait affiner »), under `noFull` only (the full run after the fact covers
+  // the rest), and never with `cap: false`: a suite chosen only because it covers changed code
+  // stays only if the coverage map shows it executes a changed line (coverage-map.mjs).
+  let refined = null;
+  const refineDropped = [];
+  if (noFull && cap && refine) {
+    const links = new Map();
+    for (const [s, set] of coverLinks) {
+      const why = picked.get(path.posix.basename(s));
+      if (why && [...why].every(w => w.startsWith('couvre '))) links.set(s, new Set([...set].filter(f => CODE_RE.test(f))));
+    }
+    for (const [s, set] of links) if (!set.size) links.delete(s);
+    const before = picked.size;
+    const r = refine({ repo, since, links });
+    if (r.dropped.length < links.size || !links.size) {
+      for (const d of r.dropped) { picked.delete(path.posix.basename(d.test)); refineDropped.push({ file: path.posix.basename(d.test), reason: `${d.reason} — reportée à la non-régression complète a posteriori` }); }
+    }
+    refined = { used: r.used && refineDropped.length > 0, before, kept: picked.size, mapAt: r.map?.at || null, files: r.files, dropped: refineDropped.length };
+  }
   // 0.211.0: `cap: false` (--no-cap, the production jump's run): never the full run, nothing dropped either.
-  const dropped = noFull && cap ? capSuites(picked, rank, weight) : [];
+  const dropped = [...refineDropped, ...(noFull && cap ? capSuites(picked, rank, weight) : [])];
   return {
     full: false,
     dropped,
     suites: [...picked].map(([file, why]) => ({ file, reasons: [...why] })).sort((a, b) => a.file.localeCompare(b.file)),
     http, browser, reasons: { http: [...httpWhy], browser: [...browserWhy] }, docsOnly, outOfScope,
     ...(noFull ? { deferred } : {}),
+    ...(refined ? { refined } : {}),
   };
 }

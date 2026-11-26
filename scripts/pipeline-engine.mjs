@@ -795,6 +795,15 @@ const proofSuite = (ctx) => runSuite({ ...ctx, requireExecution: true });
 /** Only for targeted commands: a full suite must not hand the demand down to its own tests. */
 const withProofEnv = (ctx) => (ctx.requireExecution ? { ...ctx, testEnv: { ...ctx.testEnv, ORCH_REQUIRE_EXECUTION: '1' } } : ctx);
 
+/** What the coverage-map refinement did, for the step's text (2026-11-26, « Puis fait affiner »): never silent. */
+export function refinedText(r) {
+  if (!r) return '';
+  const rough = (r.files || []).filter(f => !f.precise);
+  const roughText = rough.length ? ` ; sans finesse : ${rough.slice(0, 3).map(f => `${f.file} (${f.why})`).join(', ')}${rough.length > 3 ? '…' : ''}` : '';
+  if (!r.used) return ` ; finesse non appliquée${r.why ? ` (${r.why})` : ''}${roughText}`;
+  return ` ; finesse par la carte de couverture${r.mapAt ? ` du ${String(r.mapAt).slice(0, 10)}` : ''} : ${r.kept} retenu(s) sur ${r.before}, ${r.dropped.length} n’exécutant aucune ligne modifiée laissé(s) à la complète a posteriori${roughText}`;
+}
+
 function runSuite(ctx) {
   const { cwd, cfg } = ctx;
   // The full suite is only deferred when the after-the-fact (idle) regression is on for the project:
@@ -4451,7 +4460,8 @@ async function runPipelineInner(o) {
     state.targetedRuns = (state.targetedRuns || 0) + 1;
     writeEvent({ type: 'system', subtype: 'pipeline_suite_targeted', pipeline: { run, step: current?.id || ctx.suiteStep || null }, files: sel.files, requirement: sel.requirement, total: sel.total, ...(sel.why ? { why: sel.why } : {}),
       ...(sel.deferred?.length ? { deferred: sel.deferred } : {}),
-      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length} atteint(s) seulement par imports indirects, laissé(s) à la suite complète` : ''} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
+      ...(sel.refined ? { refined: { used: sel.refined.used, before: sel.refined.before, kept: sel.refined.kept, mapAt: sel.refined.mapAt, dropped: sel.refined.dropped.slice(0, 200), files: sel.refined.files, ...(sel.refined.why ? { why: sel.refined.why } : {}) } } : {}),
+      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length} atteint(s) seulement par imports indirects, laissé(s) à la suite complète` : ''}${refinedText(sel.refined)} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
   };
   // 0.142.0 (idle-regression.mjs), frozen in run.json at the start: the test
   // command's targeted run never falls back to the full one (done later, while idle).

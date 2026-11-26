@@ -1025,6 +1025,7 @@
         "scripts/pipeline-discussion-bench.mjs",
         "tests/pipeline-corpus/cases.json",
         "scripts/pipeline-speed.mjs",
+        "scripts/coverage-map.mjs",
         "scripts/pipeline-speed-bench.mjs",
         "tests/speed-bench-cases.json",
         "scripts/suite-lock.mjs",
@@ -1120,6 +1121,7 @@
         "_test_interface.mjs",
         "_test_pipeline_corpus.mjs",
         "_test_pipeline_speed.mjs",
+        "_test_coverage_refine.mjs",
         "_test_suite_lock.mjs",
         "_test_suite_lock_pid_reuse.mjs",
         "_test_git_hang.mjs",
@@ -1155,6 +1157,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_coverage_refine.mjs",
             "_test_aside_rework.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
@@ -1334,6 +1337,7 @@
         {
           "perimeter": "outillage",
           "suites": [
+            "_test_coverage_refine.mjs",
             "_test_chef_alerts.mjs",
             "_test_dev_instance_pipelines.mjs",
             "_test_git_hang.mjs",
@@ -1425,6 +1429,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_coverage_refine.mjs",
             "_test_aside_rework.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
