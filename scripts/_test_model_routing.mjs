@@ -82,7 +82,11 @@ console.log('\n── 2. Catalogue et capacités');
   const nv = c.providers.nvidia.models;
   t('NVIDIA : la cascade du failover en tête', nv[0].id === 'moonshotai/kimi-k3' && nv[0].cascade === 1);
   t('NVIDIA : model de la cascade absent du catalogue signalé', nv.some(m => m.cascade && m.missing));
-  t('NVIDIA : embeddings écartés, vision et vidéo déduites du nom', !nv.some(m => /embed/.test(m.id)) && nv.find(m => m.id === 'nvidia/vila').caps.includes('vision') && nv.find(m => m.id === 'nvidia/cosmos-reason2-8b').caps.includes('video-in'));
+  // 2026-11-26 : générateurs d'images NVIDIA (hors /v1/models), vérifiés par un appel réel.
+  const klein = nv.find(m => m.id === 'black-forest-labs/flux.2-klein-4b');
+  t('NVIDIA : générateur d’images vérifié ajouté (image-gen, point d’accès genai, pas de texte)', !!klein && klein.caps.join() === 'image-gen' && /^https:\/\/ai\.api\.nvidia\.com\/v1\/genai\//.test(klein.endpoint) && nv.filter(m => m.id === klein.id).length === 1);
+  t('NVIDIA : générateur d’images accepté sur Images › Génération', mr.setAssignment('images.produire.generation', { provider: 'nvidia', model: 'black-forest-labs/flux.2-klein-4b' }).ok && !mr.setAssignment('dev.vert', { provider: 'nvidia', model: 'black-forest-labs/flux.2-klein-4b' }).ok);
+  t('NVIDIA : embeddings écartés, vision et vidéo déduites du nom',!nv.some(m => /embed/.test(m.id)) && nv.find(m => m.id === 'nvidia/vila').caps.includes('vision') && nv.find(m => m.id === 'nvidia/cosmos-reason2-8b').caps.includes('video-in'));
   const or = c.providers.openrouter.models;
   t('OpenRouter : texte seulement avec outils', or.find(m => m.id === 'qwen/qwen3-coder').caps.includes('text') && !or.some(m => m.id === 'x/no-tools'));
   t('OpenRouter : génération d’image et TTS détectés', or.find(m => m.id === 'google/gemini-3-pro-image').caps.includes('image-gen') && or.find(m => m.id === 'openai/gpt-audio').caps.includes('audio-out'));
@@ -98,6 +102,9 @@ console.log('\n── 2. Catalogue et capacités');
   fs.writeFileSync(path.join(dir, 'cache.json'), JSON.stringify({ providers: { anthropic: { models: [] } } }));
   const c3 = await make(dir).getCatalog();
   t('ancien cache (sans capacités) reconstruit', c3.schema === 2 && c3.providers.local);
+  fs.writeFileSync(path.join(dir, 'cache.json'), JSON.stringify({ ...c, providers: { ...c.providers, nvidia: { ...c.providers.nvidia, models: c.providers.nvidia.models.filter(m => !m.endpoint) } } }));
+  const c4 = await make(dir).getCatalog();
+  t('cache sans le générateur NVIDIA vérifié reconstruit', c4.providers.nvidia.models.some(m => m.id === 'black-forest-labs/flux.2-klein-4b'));
 }
 
 console.log('\n── 3. Compatibilité étape ↔ model');

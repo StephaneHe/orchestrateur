@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.215.0] - 2026-11-26
+
+User request, 2026-11-26 (« Commences par rajouter les modèles nvidia qui manquent. Puis fais moi un tableau récapitulatif avec prix »): the model catalogue only read integrate.api.nvidia.com/v1/models, which lists chat models; NVIDIA's image and video generators (ai.api.nvidia.com/v1/genai) appeared nowhere.
+
+### Added
+- (server) `NVIDIA_GENAI_VERIFIED` in `scripts/model-routing.mjs`: NVIDIA generators that answered a real minimal call with our key on 2026-11-26, added to the NVIDIA list with their capability (`image-gen`), endpoint and limits, so the Models page offers them on Images › Génération. Only `black-forest-labs/flux.2-klein-4b` answered (3 to 12 s per image, 512 to 1568 px per side). Refused that day, and why, are written next to the list (FLUX.1 schnell / dev: 504 after 5 min; Kontext: example images only; Stable Diffusion, Bria, ConsiStory, SANA, Stable Video Diffusion, Cosmos Predict: 404, not offered to this account). No NVIDIA video generator is reachable.
+
+### Changed
+- (server) A model catalogue cache that lacks a verified NVIDIA generator is rebuilt on first read (no manual refresh after the update).
+
+### Known limits
+- (server) Catalogue only: no pipeline step calls an image-generation endpoint yet (an NVIDIA or OpenRouter image model chosen on Images › Génération is not executed by the engine).
+
 ## [0.214.0] - 2026-11-26
 
 User questions, 2026-11-26 (« pourquoi tout était inactif au moment où je t'ai posé la question ? » then « Tu as mis en route une correction pour être réveillé ? »): a detached verification launched by a « callback chef » turn woke the musician without the callback; the end of that turn only gave the chef a plain notification, and the musician stayed idle for 2 h 30 while the chef had work waiting for it.
@@ -9700,6 +9713,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.215.0]: ./
 [0.214.0]: ./
 [0.213.0]: ./
 [0.212.0]: ./
