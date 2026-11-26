@@ -572,7 +572,7 @@ export function pausedPipelineRuns(logsDir, projectName, { max = 300, reclaim = 
     } else if (!lane0Seen) {
       lane0Seen = true;
       if (s.status === 'running' && reclaim?.(r)) s.status = 'paused';
-      if (s.status === 'paused') out.push({ run: r, lane: 0, pausedLimit: s.pausedLimit || null, held: true });
+      if (s.status === 'paused') out.push({ run: r, lane: 0, pausedLimit: s.pausedLimit || null, orphanedAt: s.orphaned?.at || null, held: true });
     }
   }
   return out;

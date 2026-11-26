@@ -2372,6 +2372,10 @@ Suite de la demande du 2026-10-09. Plan : `docs/PLAN-pipeline-enforcement.md`.
     ni drain ni réveil), reprise à l'étape interrompue. Appliqué par
     `--pipeline-resume`, « continuer » et le départ d'une nouvelle exécution
     (fini `interrupted` sans reprise). Recette : `_test_orphaned_run.mjs`.
+    Orpheline depuis plus de 24 h ⇒ ne retient plus la file (`staleOrphan`
+    de `queue-requeue.mjs`, 0.217.2) ; exécution d'un couloir libéré : jamais
+    relancée par `infra-retry.mjs` (`laneReleased`), close par `close-run.mjs`
+    sans toucher à git. Recette : `_test_orphan_hold_release.mjs`.
   - **Message joint à une reprise** (0.114.2, « Corriger la cause ») : le
     texte d'une reprise (`--pipeline-resume <run> "<texte>"`, `[CHEF_ANSWER]`,
     « continuer … »), sauf simple décision (`resumeMessage`), va tel quel dans

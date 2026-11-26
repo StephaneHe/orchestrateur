@@ -89,6 +89,18 @@ export function holdForRetry(logsDir, { run, project, cause, step = null, until 
 }
 
 /**
+ * A run paused in a lane k ≥ 1 that its lane no longer holds (task file gone or
+ * another task): same rule as dispatch.mjs --pipeline-resume. Pure apart from
+ * reading the lane's task file.
+ */
+export function laneReleased(logsDir, st) {
+  const k = Number(st?.lane?.k) || 0;
+  if (k < 1) return false;
+  const t = readJson(path.join(logsDir, 'lanes', String(st.project), `${k}.task.json`));
+  return !(t && t.task === st.lane.task && t.state === 'input');
+}
+
+/**
  * Runs to relaunch now. An entry whose run is no longer paused on « infra »
  * (resumed by hand, closed) is dropped. Pure apart from reading the files.
  */
@@ -98,6 +110,10 @@ export function dueRetries(logsDir, { now = Date.now(), env = process.env } = {}
   for (const e of readRetries(logsDir)) {
     const st = readJson(path.join(logsDir, 'runs', e.run, 'run.json'));
     if (!st || st.status !== 'paused' || !['infra', 'launch'].includes(st.pausedLimit)) { stale.push(e.run); continue; }
+    // 2026-11-26: a lane run whose lane no longer holds it cannot be resumed
+    // (dispatch.mjs refuses it, 65): relaunching it every 30 min was a silent
+    // endless loop (111 relaunches of p-20261124T113524-bd8710).
+    if (laneReleased(logsDir, st)) { stale.push(e.run); continue; }
     if (e.cause === 'auth') {
       const m = mtimeOf(credentialsFile(env));
       if (m != null && (e.credentialsMtime == null || m > e.credentialsMtime)) due.push({ ...e, why: 'connexion Claude renouvelée' });

@@ -30,6 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_RE, reclaimOrphanedRun, unfoldBatch, foldText } from './pipeline-engine.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
+import { laneReleased } from './infra-retry.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.DISPATCH_ROOT_FOR_TESTS ? path.resolve(process.env.DISPATCH_ROOT_FOR_TESTS) : path.resolve(here, '..');
@@ -61,14 +62,18 @@ if (state.status !== 'paused') {
   console.log(`[close-run] ${run} (${state.project}) est déjà terminée (${state.status}) : rien à faire.`);
   process.exit(2);
 }
-if (Number(state.lane?.k) >= 1) {
+// 2026-11-26: a lane run its lane no longer holds can no longer be answered
+// (« abandonner » --lane k is refused, 65): close it here, its work stays on
+// its branch and nothing in git is touched.
+const laneGone = laneReleased(LOGS, state);
+if (Number(state.lane?.k) >= 1 && !laneGone) {
   console.error(`[close-run] ${run} attend dans le couloir ${state.lane.k} de ${state.project} : réponds « abandonner » avec --lane ${state.lane.k} (dispatch.mjs ${state.project} "abandonner" --lane ${state.lane.k}), ce qui libère le couloir.`);
   process.exit(64);
 }
 
 // Grouped Review (0.143.0): unreviewed provisional commits of the run go back to the work tree.
 let unfolded = false;
-if (state.batch?.seq?.length) {
+if (state.batch?.seq?.length && !laneGone) {
   let proj = null;
   try { proj = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).projects.find(p => p.name === state.project); } catch {}
   // 0.185.3: never when another turn committed on top during the pause.
@@ -89,7 +94,7 @@ const log = path.join(LOGS, `${state.project}.jsonl`);
 const ev = (e) => JSON.stringify({ ...e, timestamp: at });
 fs.appendFileSync(log, [
   ev({ type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' }, closed: state.closed,
-    text: `${what} — rien n'est annulé dans le projet, ce qui est déjà livré reste livré${unfolded ? ` — ${foldText(unfolded)}` : ''}` }),
+    text: `${what} — rien n'est annulé dans le projet, ce qui est déjà livré reste livré${laneGone ? ` — couloir ${state.lane.k} déjà libéré, travail laissé sur la branche ${state.lane.branch || '?'}` : ''}${unfolded ? ` — ${foldText(unfolded)}` : ''}` }),
   ev({ type: 'notification', subtype: 'question_resolved', question, note: what, by, run }),
 ].join('\n') + '\n');
 

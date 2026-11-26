@@ -687,6 +687,7 @@
         "_test_queue_edit.mjs",
         "_test_queue_held.mjs",
         "_test_queue_requeue.mjs",
+        "_test_orphan_hold_release.mjs",
         "_test_explicit_model.mjs",
         "_test_claude_limit_lift.mjs",
         "_test_dual_model.mjs",
@@ -737,6 +738,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_busy_never_ready.mjs",
             "_test_claude_limit_lift.mjs",
@@ -794,6 +796,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_busy_never_ready.mjs",
             "_test_claude_limit_lift.mjs",
@@ -837,6 +840,7 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",
@@ -886,6 +890,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",

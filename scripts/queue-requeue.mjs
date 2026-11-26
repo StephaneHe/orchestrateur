@@ -43,6 +43,20 @@ export const RETRY_MS = Object.freeze({ dirty: 10 * 60_000, capacity: 60_000 });
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const one = (s, n = 400) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
+// 2026-11-26: an orphaned run (its process died, nobody resumed it) stops
+// holding the queue after this long — p-20261126T071231-6088ed held 13 tasks.
+export const ORPHAN_HOLD_MAX_MS = 24 * 60 * 60_000;
+
+/**
+ * Is this paused run an orphan older than ORPHAN_HOLD_MAX_MS? Accepts a run.json
+ * state or a pausedPipelineRuns entry ({pausedLimit, orphanedAt}). Pure.
+ */
+export function staleOrphan(run, now = Date.now()) {
+  if (!run || run.pausedLimit !== 'orphaned') return false;
+  const at = Date.parse(run.orphanedAt || run.orphaned?.at || '');
+  return Number.isFinite(at) && now - at > ORPHAN_HOLD_MAX_MS;
+}
+
 /**
  * Why a NEW pipeline run cannot start in this lane, or null.
  *   lane0Run: the latest main-checkout run of the project if paused ({run, ...}) — lanes.pausedPipelineRuns
@@ -52,7 +66,8 @@ const one = (s, n = 400) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0,
  * (request 1); a dirty tree nobody explains holds only a pipeline that needs
  * it clean, and is durable.
  */
-export function startBlocker({ pausedRun = null, dirty = [], needsClean = null, lane = 0 }) {
+export function startBlocker({ pausedRun = null, dirty = [], needsClean = null, lane = 0, now = Date.now() }) {
+  if (staleOrphan(pausedRun, now)) pausedRun = null;
   // 0.148.0: a paused run holds its lane even when the tree is clean — its last
   // item may be committed (provisional commit of a grouped review, or already
   // delivered) and its answer resumes it right there; a new run started on top
@@ -106,6 +121,7 @@ export function heldBlocks(entry, { logsDir, now = Date.now(), reason = 'sweep',
   if (!h) return { blocked: false };
   if (h.kind === 'paused-run') {
     const s = readJson(path.join(logsDir, 'runs', h.run, 'run.json'));
+    if (s?.status === 'paused' && staleOrphan(s, now)) return { blocked: false, released: `exécution ${h.run} orpheline depuis plus de 24 h` };
     return s?.status === 'paused' ? { blocked: true, why: h.why || `exécution ${h.run} en pause` } : { blocked: false, released: `exécution ${h.run} ${s?.status || 'introuvable'}` };
   }
   if (h.kind === 'budget') {

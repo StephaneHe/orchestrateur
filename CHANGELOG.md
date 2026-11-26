@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.217.2] - 2026-11-26
+
+Chef's direct task, 2026-11-26: the queue of orchestrateur-dev (13 tasks) did not start although the musician was free and its main copy clean; three runs of 2026-11-24 were « relancées automatiquement (fin de la limite) » in a loop. Demand: « une exécution orpheline de plus de 24 h ne doit jamais retenir la file ni être relancée en boucle ».
+
+### Fixed
+- (server) An orphaned run (its process died, nobody resumed it) stops holding its lane's queue 24 h after it was orphaned (`staleOrphan`, `ORPHAN_HOLD_MAX_MS` of `queue-requeue.mjs`): a held head is released (`heldBlocks`) and a new run never waits behind it (`startBlocker`; `pausedPipelineRuns` now gives `orphanedAt`). The head of the queue was held by p-20261126T071231-6088ed, orphaned in the main copy; a recent orphan still holds, as before.
+- (server) `infra-retry.mjs` drops a lane run its lane no longer holds (`laneReleased`, same rule as `dispatch.mjs --pipeline-resume`) instead of relaunching it every 30 min: each relaunch was refused (exit 65, unseen: detached, no output), 111 times for p-20261124T113524-bd8710.
+- (server) `close-run.mjs` closes a lane run its lane released (« abandonner » --lane k is refused for it): status abandoned, its work stays on its branch, nothing in git is touched and provisional commits are never unfolded. A run its lane still holds is still refused (64).
+
 ## [0.217.1] - 2026-11-26
 
 User report, 2026-11-26: « Je viens de revenir tous les navigateurs étaient fermés. Regardes pouquoi. » At 14:05Z, the end of the production release check of v0.215.0, the cleanup of its test command killed the user's own Chrome windows, including the KDP Chrome of another project (`logs/browser-rule.ndjson`: chrome.exe, `kdp_browser_profile`, non-headless, counted « seen: tree »).
@@ -9761,6 +9770,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.217.2]: ./
 [0.217.1]: ./
 [0.217.0]: ./
 [0.216.0]: ./
