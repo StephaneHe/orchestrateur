@@ -22,8 +22,10 @@
 //    real server.js with the real restart-orchestrateur.mjs: the turn keeps
 //    running while the server is down and ends; a callback sent meanwhile is
 //    spooled; the new server takes the turn back (card to the chef, queued task
-//    launched, spooled message delivered) — exactly once, even after one more
-//    restart.
+//    launched, spooled message delivered and the chef woken with it, 0.219.0)
+//    — exactly once, even after one more restart. The sandbox env carries no
+//    ORCH_TURN_* of the launching turn (0.219.5): same result from a turn and
+//    from the release check.
 //
 //   node scripts/_test_turn_survival.mjs
 // ============================================================================
@@ -169,6 +171,12 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 const mainLog = path.join(logs, `${P}.jsonl`), chefLog = path.join(logs, 'chef.jsonl');
 const promptsOf = (t) => events(mainLog).filter(e => e.type === 'user_prompt' && String(e.text || '').includes(t));
 const cardsFor = () => events(chefLog).filter(e => e.type === 'notification' && e.subtype === 'musician_done' && e.source === P);
+// The report itself (written by deliverNotify, source = the musician) and, apart, the
+// wake of the chef that carries it (0.219.0, scripts/report-wake.mjs): a notify.mjs
+// run outside any awaited turn wakes the chef. Each must happen exactly once.
+const REPORT = 'COMPTE-RENDU-PENDANT-ARRET';
+const reportCopies = () => events(chefLog).filter(e => e.type === 'user_prompt' && e.source === P && String(e.text || '').includes(REPORT)).length;
+const reportWakes = () => events(chefLog).filter(e => e.type === 'user_prompt' && e.source !== P && String(e.text || '').includes(REPORT)).length;
 const turnPids = new Set();
 const out = () => { try { return fs.readFileSync(path.join(logs, 'server.out'), 'utf8').slice(-2500); } catch { return ''; } };
 try {
@@ -201,7 +209,8 @@ try {
   ok(r.status === 0, 'redémarrage', `${r.stdout}${r.stderr}`);
   ok(await until(() => cardsFor().length === cardsBefore + 1, 60_000), 'le nouveau serveur a repris la fin du tour : carte au chef', out());
   ok(await until(() => promptsOf('TACHE-EN-FILE').length === 1, 90_000), 'la tâche en file est lancée par la reprise de cette fin de tour', out());
-  ok(await until(() => events(chefLog).filter(e => String(e.text || '').includes('COMPTE-RENDU-PENDANT-ARRET')).length === 1 && !listSpool(logs).length, 30_000), 'le compte rendu mis en attente est livré au chef', out());
+  ok(await until(() => reportCopies() === 1 && !listSpool(logs).length, 30_000), 'le compte rendu mis en attente est livré au chef', out());
+  ok(await until(() => reportWakes() === 1, 60_000), 'compte rendu d’un processus que le chef n’attend pas : le chef est réveillé avec lui', out());
   ok(fs.existsSync(path.join(logs, 'pump-cursor.json')), 'la position des journaux est tenue sur le disque');
   try { turnPids.add(Number(fs.readFileSync(path.join(logs, `${P}.pid`), 'utf8'))); } catch { /* already over */ }
   // Let the queued task end, then one more restart: nothing is processed twice.
@@ -213,7 +222,8 @@ try {
   ok(r.status === 0, 'second redémarrage, rien en cours', `${r.stdout}${r.stderr}`);
   await sleep(8000);
   ok(cardsFor().length === cardsBefore + 2, `aucune fin de tour traitée deux fois (${cardsFor().length - cardsBefore} cartes pour 2 tours)`);
-  ok(events(chefLog).filter(e => String(e.text || '').includes('COMPTE-RENDU-PENDANT-ARRET')).length === 1, 'le compte rendu n’est pas livré deux fois');
+  ok(reportCopies() === 1, `le compte rendu n’est pas livré deux fois (${reportCopies()})`);
+  ok(reportWakes() === 1, `le chef n’est pas réveillé deux fois pour lui (${reportWakes()})`);
   ok(promptsOf('TACHE-EN-FILE').length === 1 && promptsOf('TOUR-QUI-SURVIT').length === 1, 'aucun tour relancé deux fois');
 } finally {
   for (const pid of turnPids) if (alive(pid)) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });

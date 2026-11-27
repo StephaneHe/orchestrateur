@@ -334,6 +334,12 @@ export function serverEnv(root, port) {
   delete env.ORCH_TURN_PROJECT;
   delete env.ORCH_TURN_STEP;
   delete env.ORCH_STEP_TOKEN;
+  // 0.219.5: also the awaited callback and lane of the launching turn — notify.mjs
+  // sends them (0.219.0) and they decide whether a report wakes the chef, so a
+  // recipe run from a turn and one run by the release check behaved differently.
+  delete env.ORCH_TURN_ID;
+  delete env.ORCH_TURN_CALLBACK;
+  delete env.ORCH_TURN_LANE;
   Object.assign(env, {
     CLAUDE_BIN: path.join(root, 'tests', 'fake_claude', 'fake_claude.mjs'),
     CODEX_BIN: path.join(root, 'tests', 'fake_claude', 'fake_claude.mjs'),
