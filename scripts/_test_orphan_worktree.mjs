@@ -13,9 +13,18 @@
 //   1. removeWorktree also removes a locked entry (folder present or not);
 //      addCleanWorktree then succeeds on the same path.
 //   2. Code 70 (no test run) = unusable attempt: no red, no bisect, no alert,
-//      no fix.
+//      no fix. A test command that itself exits 70 without a report is a real
+//      red, not a preparation failure.
 //   3. Stop on resumed activity: the parent cleans the killed run's worktree.
 //   4. One worktree path per run, and orphan entries are cleaned up.
+//   5. A removal refused by git (unlock, remove, prune) is logged with the
+//      worktree path, or the repository path for a prune alone.
+//   6. Unusable attempt: the last green full run stays intact and the journal
+//      gets an « unusable » event, neither « red » nor « green »; a code 70
+//      with failed tests (KO) is still a red.
+//   7. After an unusable attempt, the project's full run is not relaunched
+//      before 60 min (hence no new infrastructure notice, one being sent at
+//      the end of each launch), then it is relaunched on the same commit.
 // ============================================================================
 
 import fs from 'node:fs';
