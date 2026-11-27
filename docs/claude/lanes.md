@@ -90,6 +90,15 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
   réutilisé tant que l'arbre de la release (donc branche et dev) et la commande sont les mêmes ; jamais
   un rouge ; commit de version refusé après réutilisation ⇒ relancé une fois pour de bon.
   Recette : `_test_lane_release_check_wait.mjs`.
+- **dev qui avance pendant l'intégration : refaire sur la nouvelle tête, avec une limite** (2026-11-27,
+  tâche t-20261127T125645-f29edd61 en pause « branche d'intégration en mouvement constant » : le
+  couloir 0 commitait pendant chaque contrôle de release, la boucle abandonnait au 3ᵉ essai et la prod
+  restait bloquée). `finishTask` : une branche d'intégration qui a bougé (avance rapide refusée ou
+  attente de copie propre) n'est pas un échec : nouvelle fusion sur sa tête, après la fin du tour en
+  cours du couloir 0 (`waitLane0Idle`, au plus `waitMs`), tracée `lane_integration_moved` ; au plus
+  `integrateMaxMoves()` fois (10, `ORCH_LANE_INTEGRATE_MAX_MOVES`), puis pause `retries` qui le dit.
+  Les attentes « copie principale modifiée » ont leur propre compte (3). Recette :
+  `_test_lane_integration_moving.mjs`.
 - **Tâche de couloir au processus disparu : close d'elle-même** (0.200.0, question
   « Pourquoi [projet] a toujours un processus perdu d'affiché ? » : tâche tuée par
   le chef, restée « running » jusqu'à la reprise de CE couloir, alerte à chaque tour).

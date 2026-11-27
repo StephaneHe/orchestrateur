@@ -900,6 +900,17 @@ export function turnAsks(text) {
  * outcome: 'input' (question: lane kept for the answer) | 'nothing' |
  *          'integrated' | 'paused'
  */
+/** How many times an integration merges again on a moved integration branch before pausing. */
+export function integrateMaxMoves(env = process.env) {
+  const n = Number(env.ORCH_LANE_INTEGRATE_MAX_MOVES);
+  return Number.isInteger(n) && n >= 1 ? n : 10;
+}
+
+function waitLane0Idle(logsDir, name, waitMs) {
+  const w0 = Date.now();
+  while (lockHolder(laneFiles(logsDir, name, 0).lock) && Date.now() - w0 < waitMs) sleepSync(1000);
+}
+
 export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () => {}, waitMs = Number(process.env.ORCH_LANE_INTEGRATE_WAIT_MS) || 30 * 60_000, commitOnInput = true }) {
   const files = laneFiles(logsDir, project.name, k);
   const t = readTask(files.task);
@@ -959,7 +970,19 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
     }
     const versionEdited = !!rule.converted;
     if (rule.converted || rule.generated) log({ type: 'system', subtype: 'lane_version_rule', lane: k, task: t.task, ...(rule.converted ? { converted: rule.converted } : { generated: rule.generated }) });
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    // The integration branch moving (lane 0 committing during a long release
+    // check) is not a failure: merge again on the new head, up to maxMoves times, after
+    // lane 0's running turn has ended so the next attempt sees a stable head.
+    const maxMoves = integrateMaxMoves();
+    let moves = 0, dirtyWaits = 0;
+    const onMoved = () => {
+      moves++;
+      if (moves > maxMoves) return false;
+      log({ type: 'system', subtype: 'lane_integration_moved', lane: k, task: t.task, moves, maxMoves });
+      waitLane0Idle(logsDir, project.name, waitMs);
+      return true;
+    };
+    for (;;) {
       if (currentBranch(project.path) !== t.integration) {
         return finish('paused', { reason: 'integration-branch-changed', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
           why: `la copie principale n'est plus sur ${t.integration}` });
@@ -994,7 +1017,7 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
       if (wait.waitedMs || !wait.clean) log({ type: 'system', subtype: 'lane_main_dirty_wait', lane: k, task: t.task, files: wait.files, waitedMs: wait.waitedMs, clean: wait.clean, ...(wait.moved ? { moved: true } : {}) });
       if (!wait.clean) {
         git(dir, ['reset', '-q', '--hard']);
-        if (wait.moved) continue;                                    // the integration branch moved: merge again
+        if (wait.moved) { if (onMoved()) continue; break; }           // the integration branch moved: merge again
         return finish('paused', { reason: 'main-dirty', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
           why: `la copie principale a des modifications locales sur les fichiers de la tâche (${wait.files.slice(0, 8).join(', ')}) ; rien n'est écrasé, contrôle de release non lancé` });
       }
@@ -1032,17 +1055,16 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
       // The integration branch moved meanwhile: merge again. The main checkout has
       // local changes on files the task touched: wait for lane 0's turn, never stash.
       const moved = git(project.path, ['rev-parse', t.integration]).out !== mb;
-      if (!moved) {
-        const holder = lockHolder(laneFiles(logsDir, project.name, 0).lock);
-        if (!holder || attempt === 3) {
-          return finish('paused', { reason: 'main-dirty', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
-            why: `la copie principale a des modifications locales sur les fichiers de la tâche (${ff.err.slice(0, 200)}) ; rien n'est écrasé` });
-        }
-        const w0 = Date.now();
-        while (lockHolder(laneFiles(logsDir, project.name, 0).lock) && Date.now() - w0 < waitMs) sleepSync(1000);
+      if (moved) { if (onMoved()) continue; break; }
+      dirtyWaits++;
+      if (!lockHolder(laneFiles(logsDir, project.name, 0).lock) || dirtyWaits >= 3) {
+        return finish('paused', { reason: 'main-dirty', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
+          why: `la copie principale a des modifications locales sur les fichiers de la tâche (${ff.err.slice(0, 200)}) ; rien n'est écrasé` });
       }
+      waitLane0Idle(logsDir, project.name, waitMs);
     }
-    return finish('paused', { reason: 'retries', diff: archiveLane(logsDir, project.name, dir, t.task, t.base), why: 'la branche d’intégration bouge sans cesse' });
+    return finish('paused', { reason: 'retries', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
+      why: `la branche d’intégration a encore bougé après ${maxMoves} nouvelles fusions sur sa nouvelle tête ; rien n'est intégré, relancer l'intégration de ${t.branch}` });
   } finally { releaseLock(lockF); }
 }
 
