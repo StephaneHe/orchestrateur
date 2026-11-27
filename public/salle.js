@@ -299,6 +299,10 @@
     if (lim && lim > Date.now()) {
       banners.push({ kind: "limited", text: limitBannerText(lim, snap?.claudeLimit) });
     }
+    // 0.218.1 — production more than 6 h behind its dev instance (text built by the server).
+    if (snap?.prodLag?.late && snap.prodLag.text) {
+      banners.push({ kind: "prod-late", text: snap.prodLag.text });
+    }
     if (App._sseUp === false) {
       banners.push({
         kind: "stale",

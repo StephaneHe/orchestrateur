@@ -73,6 +73,7 @@ import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scri
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { createSweepRunner } from './scripts/sweep-worker.mjs';
 import * as BgProcesses from './scripts/bg-processes.mjs';
+import * as ProdLag from './scripts/prod-lag.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
 import { createStateWriter } from './scripts/state-writer.mjs';
@@ -2922,7 +2923,7 @@ app.get('/api/version', (req, res) => {
   // « another process answers » (scripts/typed-operations.mjs).
   // 0.199.0: this server spawns its turns detached — a restart keeps them alive
   // and the next server takes them back, so prod-jump-restart need not wait for idle.
-  res.json({ ...restartInfo(), pid: process.pid, [SURVIVAL_CAPABILITY]: true });
+  res.json({ ...restartInfo(), pid: process.pid, [SURVIVAL_CAPABILITY]: true, prodLag: prodLagState });
 });
 
 // 0.183.0: version of the APK published on /downloads (read inside the APK,
@@ -4073,6 +4074,7 @@ app.get('/api/pupitre', (req, res) => {
     // qui attendent la fin d'une autre (visibles au lieu de dormir en silence).
     ...restartInfo(),
     routagePending: routagePendingView(),
+    prodLag: prodLagState,   // 0.218.1: production behind its dev instance (banner when late)
   });
 });
 
@@ -6242,6 +6244,19 @@ async function sweepBackgroundProcesses(why) {
 }
 setTimeout(() => { sweepBackgroundProcesses('démarrage'); }, 4000).unref?.();
 setInterval(() => { sweepBackgroundProcesses('balayage'); }, Number(process.env.ORCH_BG_SWEEP_MS) || 30_000).unref?.();
+
+// 0.218.1 — production behind its dev instance by more than 6 h is shown (system banner, from
+// the pupitre snapshot). Chef's request 2026-11-27: v0.216.0..v0.217.2 were refused for 12 h unseen.
+// Two short git calls every 5 min (never per request); null = no dev instance or unreadable.
+let prodLagState = null;
+function refreshProdLag() {
+  try {
+    const v = ProdLag.prodLag({ root: __dirname, dirs: (config.projects || []).map(p => p?.path).filter(Boolean) });
+    prodLagState = v ? { ...v, text: ProdLag.lagText(v) } : null;
+  } catch (e) { debugLog(`[prod-lag] ${e.message}`); }
+}
+setTimeout(refreshProdLag, 20_000).unref?.();
+setInterval(refreshProdLag, Number(process.env.ORCH_PROD_LAG_MS) || 5 * 60_000).unref?.();
 
 // 0.212.0 — queue posts a dispatch.mjs could not hand to the server (restarting,
 // or answering an error: scripts/queue-spool.mjs). Delivered through the server's

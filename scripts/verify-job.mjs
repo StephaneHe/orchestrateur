@@ -43,6 +43,7 @@ import { gitSync } from './git-run.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { contentFingerprint, lockedSuiteRun } from './suite-lock.mjs';
 import { runTestCommandSync } from './test-process.mjs';
+import { refreshTestList } from './test-catalog.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ORCH_ROOT = path.resolve(HERE, '..');
@@ -367,6 +368,10 @@ export async function runJob(root, id, deps = {}) {
       // The content tested is the one found when the command really starts, not at launch: the
       // job may wait a long time for the suite lock, and the launching turn's end may regenerate
       // the test list meanwhile (2026-11-26: v0.215.0 refused as stale after 95 min of waiting).
+      // The test list is regenerated BEFORE the command: a check that reads it (_test_test_catalog.mjs)
+      // must never go red only because a new suite was not listed yet; `git add -A` commits it.
+      // Only for a job that commits: a job without --commit never writes into the copy.
+      if (job.commit) (deps.refreshList || refreshTestList)(job.cwd);
       const fpStart = job.commit ? fingerprint(job.cwd) : null;
       save({ state: 'running', startedAt: new Date().toISOString(), waitingFor: null, ...(job.commit ? { fingerprintAtStart: fpStart } : {}) });
       // The runner starts through Win32_Process Create: it never inherits the launching turn's env,

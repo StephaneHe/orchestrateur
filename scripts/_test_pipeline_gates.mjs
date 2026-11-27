@@ -22,6 +22,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import * as E from './pipeline-engine.mjs';
+import { killProvenTree } from './proc-tree.mjs';
 import { deriveState } from './fleet-status-core.mjs';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';   // fast fixture runs (0.73.3), same checks
 
@@ -83,11 +84,20 @@ const baseEnv = { ...process.env, DISPATCH_ROOT_FOR_TESTS: T, CLAUDE_BIN: FAKE, 
   FAKE_CLAUDE_LATENCY_MS: '5', FAKE_CLAUDE_TOOL_USES: '0', ORCH_PERM_DISABLE: '1', ORCH_PORT: String(srv.address().port), ORCH_PIPE_PROGRESS_MS: '200' };
 for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ORCH_OBS_ID', 'DISPATCH_SLOT', 'ORCH_TEST_LABEL', 'FAKE_PIPE_BAD', 'FAKE_PIPE_REVIEW', 'FAKE_PIPE_ITEMS', 'FAKE_PIPE_BIG', 'FAKE_PIPE_REFACTOR']) delete baseEnv[k];
 // Asynchrone : l'écouteur des notifications tourne dans CE processus.
+// Everything a dispatch launched (test runner, process listing, test command) is
+// closed with it: on its timeout, and when this suite ends, failure included.
+// `c.kill()` alone killed dispatch.mjs and left its children running.
+const running = new Map();   // pid → spawn time of the dispatches still running (confined state)
+const closeTree = (pid, at) => { try { killProvenTree(pid, { notAfter: at }); } catch { /* gone */ } };
+process.on('exit', () => { for (const [pid, at] of running) closeTree(pid, at); try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* busy */ } });
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => { console.error(e); process.exit(1); });
 const dispatch = (args, env = {}) => new Promise((resolve) => {
   const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', ...args], { env: { ...baseEnv, ...env }, windowsHide: true });
+  const at = Date.now();
+  running.set(c.pid, at);
   let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
-  const t = setTimeout(() => c.kill(), 240_000);
-  c.on('exit', code => { clearTimeout(t); resolve({ code, out }); });
+  const t = setTimeout(() => { out += '\n[test] dispatch stopped at its 240 s timeout\n'; closeTree(c.pid, at); c.kill(); }, 240_000);
+  c.on('exit', code => { clearTimeout(t); running.delete(c.pid); resolve({ code, out }); });
 });
 const logOf = () => { try { return fs.readFileSync(path.join(T, 'logs', 'P.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 const runState = (run) => JSON.parse(fs.readFileSync(path.join(T, 'logs', 'runs', run, 'run.json'), 'utf8'));

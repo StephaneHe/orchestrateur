@@ -75,6 +75,7 @@ import { diagnosePause, diagnoseWithModel, smartMenu, fixMenu, menuQuestion, men
 import { routePause, pauseSignature, decisionText, codeDecision, codeDecisionText } from './process-pause.mjs';
 import { editableTests, editableTestsLine } from './test-scope.mjs';
 import { launchPauseAnswer, decidedByWord } from './pause-timeout.mjs';
+import { refreshTestList } from './test-catalog.mjs';
 import { releasePlan, parseDeliveryText, deliverRelease, deliverCommit, staleVersionHints, staleText, versionMentions, realVersionFiles, isVersionDocument } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { hasVersionLinks, missingVersionLink } from './changelog-links.mjs';
@@ -450,6 +451,11 @@ const RUNS_PREFIX = '.orchestrateur/runs/';
 export function isLocalOnly(f) {
   const p = String(f).replace(/^"|"$/g, '').split('\\').join('/');
   return p.startsWith(RUNS_PREFIX) || p === '.claude' || p === '.claude/' || p.startsWith('.claude/');
+}
+
+/** Regenerates an EXISTING docs/TESTS.md before a delivery commit or check (never created; test roots untouched). */
+function freshTestList(cwd) {
+  try { return refreshTestList(cwd); } catch { return null; }
 }
 
 /** Preconditions of a pipeline (and mode): `clean` = a new run refuses an uncommitted tree. */
@@ -5075,6 +5081,9 @@ async function runPipelineInner(o) {
     const dualBlocks = info.second ? Object.fromEntries(placed.map(e => [e.position, SlotPrompts.slotPromptBlock(e)])) : null;
     const text = stepPrompt(ctx, step, extra) + (info.second ? '' : SlotPrompts.slotPromptBlock(SlotPrompts.promptFor(placed, 'principal')));
     const slotTrace = SlotPrompts.traceOf(placed);
+    // Livrer by the model: the list of tests is regenerated first, so its commit (git add -A)
+    // carries it and the delivery's suite never goes red on a list missing a new suite.
+    if (step.id === 'livrer' || step.crit === 'livrer') freshTestList(cwd);
     const taken = snapshot(cwd);
     // Resumed after a tooling error: « before » is the state without the kept code, or the red proof would run with it.
     const kept = step.id === 'rouge-vert' && state.keptStep && state.keptStep.item === ctx.item?.n && !isWalkSnapshot(taken) ? state.keptStep : null;
@@ -5367,6 +5376,7 @@ async function runPipelineInner(o) {
   const deliverGroup = (g) => {
     foldTo(cwd, state.lastDelivered || base);
     state.checkpoints = 0;
+    freshTestList(cwd);   // the item's commit carries the list of tests with its new suites
     const c = commitWork(cwd, itemCommitMessage({ group: g, text: groupText(g), run, cases: groupCases(readItems(), g).length }));
     if (!c.ok || c.empty) return c;
     state.lastDelivered = c.commit;
@@ -5406,6 +5416,7 @@ async function runPipelineInner(o) {
     // Folded at a pause: their work is in the tree again, committed with this one.
     const gs = b.folded ? [...new Set([...b.groups, ...groups])] : groups;
     const g0 = groups[0];
+    freshTestList(cwd);
     const c = commitWork(cwd, message || itemCommitMessage({ group: g0, text: groupText(g0), run, cases: groupCases(readItems(), g0).length }).replace('delivered item by item.', 'provisional commit, delivered after its grouped review.'));
     if (!c.ok) return c;
     const sha = c.empty ? headOf(cwd) : c.commit;

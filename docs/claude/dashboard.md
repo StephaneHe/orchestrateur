@@ -729,3 +729,7 @@ wrong type. They ride the `videoPaths` channel (by path, never an image block):
 Read ») for Claude and codex. Android 1.12.0: `data/AttachTypes.kt` (mirror).
 Recettes : `_test_attach_documents.mjs`, HTTP et navigateur `attach-documents`, JVM
 `AttachTypesTest`.
+
+- **Bandeau système « prod en retard »** (0.218.1) : kind `prod-late` de `renderSysBanner`
+  (`public/salle.js`), texte construit par le serveur (`snap.prodLag.text`, `scripts/prod-lag.mjs`),
+  affiché tant que la prod a plus de 6 h de retard sur la dev. Détail : [dev-prod.md](dev-prod.md).

@@ -497,6 +497,11 @@ part ».
   principale (`armTurnRefresh` de `dispatch.mjs` : commit de ce fichier seul).
   Jamais sous `DISPATCH_ROOT_FOR_TESTS` (sauf `ORCH_TEST_LIST=1`) ni dans
   l'instance de test (`ORCH_TEST_LIST=0`).
+  **Régénérée AVANT tout contrôle qui la lit** (0.218.1, « il faut faire en sorte que ça
+  n'arrive plus […] en renforçant le code ou le pipeline ») : `verify-job.mjs` avec `--commit`
+  (avant la commande et l'empreinte), moteur (avant chaque commit d'item et l'étape Livrer du
+  model), `deliverRelease` et intégration des couloirs (avant le contrôle de release) ; elle
+  entre dans le commit. Le contrôle reste `_test_test_catalog.mjs`.
 - Tableau de bord : onglet « Tests » du volet d'un projet, `GET
   /api/project/:name/tests` (le fichier, ou la liste calculée sans écrire).
   Redémarrage nécessaire (route) ; `dispatch.mjs` et la livraison sont actifs tout
@@ -729,3 +734,9 @@ couverts » (commits de tests seuls).
   processus : le chef peut choisir « changer d'approche », jamais « réparé ».
 - Redémarrage inutile (moteur, lanceur). Recettes : `_test_new_suite_selected.mjs`,
   `_test_launcher_execution_proof.mjs`, `_test_rouge_execution_proof.mjs`.
+
+- **Rejouer des parcours précis** (0.218.1) : `node scripts/regression.mjs --only-checks
+  http:<id>,navigateur:<id> --no-suites` (mode « partial »), pour les parcours rouges d'un refus
+  de mise en prod. Un parcours rejoué (0.211.0) doit être un vrai 2ᵉ essai : identifiants propres
+  à l'essai (`toolUseId`), aucune demande laissée en attente par le 1ᵉʳ ; ses délais tiennent sur
+  une machine chargée (contrôle de release, ~440 suites), sans changer ce qu'il vérifie.

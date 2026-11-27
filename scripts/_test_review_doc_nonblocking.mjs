@@ -65,7 +65,8 @@ test('program delivery (release mode) tells the model about the doc notes', asyn
   const copy = path.join(tmp, 'engine.mjs');
   const abs = (rel) => pathToFileURL(path.resolve(here, rel)).href;
   const src = fs.readFileSync(path.join(here, 'pipeline-engine.mjs'), 'utf8')
-    .replace(/(\bfrom\s*|\bimport\s*\(\s*)(['"])(\.{1,2}\/[^'"]+)\2/g, (_m, pre, q, rel) => `${pre}${q}${abs(rel)}${q}`);
+    // Bare side-effect imports too (`import './no-window.cjs'`), or the copy cannot load.
+    .replace(/(\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)(['"])(\.{1,2}\/[^'"]+)\2/gm, (_m, pre, q, rel) => `${pre}${q}${abs(rel)}${q}`);
   fs.writeFileSync(copy, `${src}
 export { stepPrompt as __stepPrompt };
 `);

@@ -210,6 +210,16 @@ if (opt('--only-suites')) {
   selection = { kind: 'only', since: null, changed: [], full: false, suites: list.map(file => ({ file, reasons: ['--only-suites'] })), http: false, browser: false };
   console.log(`\n=== Non-régression PARTIELLE — suites : ${list.join(', ')}`);
 }
+// Only some HTTP / browser checks (0.218.1): replay the red walks of a refused release
+// (`--only-checks http:auto-answer,navigateur:permission-card`), no suite. Mode « partial ».
+if (opt('--only-checks')) {
+  if (selection) { console.error('--only-checks est exclusif avec --targeted, --perimeters et --only-suites'); process.exit(64); }
+  const ids = String(opt('--only-checks')).split(',').map(x => x.trim()).filter(x => /^(http|navigateur):[\w.-]+$/.test(x));
+  if (!ids.length) { console.error('--only-checks : liste de parcours http:<id> ou navigateur:<id> séparés par des virgules'); process.exit(64); }
+  selection = { kind: 'only', since: null, changed: [], full: false, suites: [], checks: ids.map(id => ({ id })),
+    http: ids.some(id => id.startsWith('http:')), browser: ids.some(id => id.startsWith('navigateur:')) };
+  console.log(`\n=== Non-régression PARTIELLE — parcours : ${ids.join(', ')}`);
+}
 const results = [];
 // Visible while it runs (0.119.0): progress in .regress/live/, read by the dashboard.
 let live = null;
@@ -223,7 +233,7 @@ function record(stage, id, name, status, detail = '', extra = null) {
 class NotApplicable extends Error {}
 const NA = (why) => { throw new NotApplicable(why); };
 // Express lane (0.185.0): only the HTTP and browser checks that cover the changed files.
-const onlyChecks = selection?.kind === 'express' ? new Set(selection.checks.map(c => c.id)) : null;
+const onlyChecks = selection?.checks && (selection.kind === 'express' || selection.kind === 'only') ? new Set(selection.checks.map(c => c.id)) : null;
 // 0.211.0 (user decision 2026-11-25): a failing HTTP or browser check is replayed once;
 // green the second time = OK marked `flaky` (listed by flaky-tests.mjs, never blocking);
 // red twice = KO, both errors kept.
@@ -411,6 +421,16 @@ async function apiChecks(sb) {
     const v = await json('/api/version');
     assert(v.version === pkgVersion, `${v.version} ≠ ${pkgVersion}`);
     return `v${v.version}`;
+  });
+  // 0.218.1 — production behind its dev instance (chef, 2026-11-27: « tant que la prod est en retard
+  // de plus de 6 h sur la dev, le tableau de bord doit l'afficher »). The sandbox has no dev instance.
+  await check(S, 'prod-lag', 'Retard de la prod sur la dev : champ prodLag dans /api/version et l’instantané du pupitre (bandeau au-delà de 6 h)', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'scripts', 'prod-lag.mjs'))) NA('retard de la prod absent de cet état du code');
+    const v = await json('/api/version');
+    const snap = await json('/api/pupitre');
+    assert('prodLag' in v && 'prodLag' in snap, `champ absent : version ${JSON.stringify(Object.keys(v))}, instantané ${'prodLag' in snap}`);
+    assert(!snap.prodLag?.late, `bac à sable sans instance de dev, et pourtant en retard : ${JSON.stringify(snap.prodLag)}`);
+    return `prodLag = ${JSON.stringify(snap.prodLag)}`;
   });
   // 0.130.0 — Routage v3 phase 2: the postcondition of the chef's `restart` is « another pid answers ».
   await check(S, 'version-pid', '/api/version donne le pid du serveur (postcondition de l’action typée « restart » du chef)', async () => {
@@ -1630,27 +1650,29 @@ async function apiChecks(sb) {
     const frames = () => decodeFrames(all);
     const send = (o) => ws.send(JSON.stringify(o));
     try {
-      await until(async () => /ARGS /.test(all) || null, 15_000);
+      // Waits sized for a loaded machine: on the release check (~440 suites) the classifier's
+      // answer missed 8 s and the terminal's start missed 15 s (v0.217.2 refused, 2026-11-27).
+      await until(async () => /ARGS /.test(all) || null, 45_000);
       const args = /ARGS (\[.*?\])\r\n/.exec(all)?.[1] || '';
       assert(/--permission-mode","plan"/.test(args) && /Edit,Write/.test(args), `terminal pas en Discussion lecture seule : ${args}`);
       send({ type: 'input', data: 'Pourquoi la suite de tests passe ?\r' });
-      assert(await until(async () => /RECU:Pourquoi la suite de tests passe \?/.test(all) || null, 8000), 'ligne de discussion non transmise');
+      assert(await until(async () => /RECU:Pourquoi la suite de tests passe \?/.test(all) || null, 30_000), 'ligne de discussion non transmise');
       const before = new Set((await runsOf()).map(x => x.run));
       send({ type: 'input', data: '@omega ajoute une fonction moitie qui divise par deux\r' });
-      const conf = await until(async () => frames().find(f => f.type === 'route-confirm' && !f.shell) || null, 8000);
+      const conf = await until(async () => frames().find(f => f.type === 'route-confirm' && !f.shell) || null, 30_000);
       assert(conf?.target === 'omega' && conf.pipeline === 'dev' && !/RECU:@omega/.test(all), `ligne d’action non retenue : ${JSON.stringify(conf)}`);
       send({ type: 'route', id: conf.id, action: 'run' });
-      const doneF = await until(async () => frames().find(f => f.type === 'route-done' && f.id === conf.id) || null, 8000);
+      const doneF = await until(async () => frames().find(f => f.type === 'route-done' && f.id === conf.id) || null, 30_000);
       assert(doneF?.ok && doneF.result?.project === 'omega' && /EFFACE/.test(all), `confirmation : ${JSON.stringify(doneF)}`);
       // 240 s: a slow spell of the machine tripled this run once (2026-11-14); left
       // unfinished, it was then interrupted by the next check, which failed too.
       const run = await waitNewRun(before, 240_000);
       assert(run?.pipeline === 'dev' && /moitie/.test(runFile(run.run).request || ''), `aucune exécution lancée depuis le terminal : ${JSON.stringify(run)}`);
       send({ type: 'input', data: '!del src\\pipe.mjs\r' });
-      const sh = await until(async () => frames().find(f => f.type === 'route-confirm' && f.shell) || null, 8000);
+      const sh = await until(async () => frames().find(f => f.type === 'route-confirm' && f.shell) || null, 30_000);
       assert(sh && !sh.actions.includes('discuss'), `commande shell : ${JSON.stringify(sh)}`);
       send({ type: 'route', id: sh.id, action: 'discuss' });
-      const shDone = await until(async () => frames().find(f => f.type === 'route-done' && f.id === sh.id) || null, 8000);
+      const shDone = await until(async () => frames().find(f => f.type === 'route-done' && f.id === sh.id) || null, 30_000);
       assert(shDone?.action === 'cancel' && !/RECU:!del/.test(all), `commande shell transmise : ${JSON.stringify(shDone)}`);
       return `discussion transmise, action retenue puis exécution ${run.run} (dev), « !… » annulée d’office`;
     } finally {
@@ -2875,8 +2897,11 @@ async function apiChecks(sb) {
     const readLog = (n) => { try { return fs.readFileSync(path.join(logs, `${n}.jsonl`), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }); } catch { return []; } };
     const BROWSER = { ...H, 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (regression)' };
     const settings = (b) => post('/api/auto-answer/settings', b);
+    // One id per attempt: a replay (0.211.0) with the same toolUseId got the 1st attempt's
+    // decision back (« demande actif : 200 decided », v0.217.2 refused, 2026-11-27).
+    const attempt = Date.now().toString(36);
     const ask = async (tag) => {
-      const r = await post('/api/permission/request', { project: 'kappa', tool: 'Bash', input: { command: `echo recette-${tag}` }, toolUseId: `toolu_auto_${tag}`, timeoutMs: 30 * 60_000 });
+      const r = await post('/api/permission/request', { project: 'kappa', tool: 'Bash', input: { command: `echo recette-${tag}` }, toolUseId: `toolu_auto_${tag}_${attempt}`, timeoutMs: 30 * 60_000 });
       const j = await r.json();
       assert(r.ok && j.status === 'pending', `demande ${tag} : ${r.status} ${JSON.stringify(j)}`);
       return j.id;
@@ -2894,8 +2919,10 @@ async function apiChecks(sb) {
       const before = (await json('/api/auto-answer')).activity.lastAt;
       await post('/api/user-activity', { kind: 'clic' });   // node: a script, not the user
       assert((await json('/api/auto-answer')).activity.lastAt === before, 'un appel de script compté comme activité de l’utilisateur');
-      // User active (a gesture every second) ⇒ nothing, even with the switch on.
-      assert((await settings({ enabled: true, idleMin: 0.05, waitMin: 0.01, projects: ['kappa'] })).ok, 'activation refusée');
+      // User active (a gesture every second) ⇒ nothing, even with the switch on. Threshold
+      // 12 s, not 3 s: on a loaded machine (release check, ~440 suites) one gesture served
+      // 2 s late made the « active » user idle (v0.217.2 refused, 2026-11-27).
+      assert((await settings({ enabled: true, idleMin: 0.2, waitMin: 0.01, projects: ['kappa'] })).ok, 'activation refusée');
       // The user is there when the request is born (0.123.0: a wait born before
       // the user's return is backlog, never answered automatically).
       await fetch(`${sb.url}/api/user-activity`, { method: 'POST', headers: BROWSER, body: JSON.stringify({ kind: 'clic' }) });
@@ -2905,7 +2932,7 @@ async function apiChecks(sb) {
       v = await json('/api/auto-answer');
       assert(v.activity.last?.kind === 'clic' && !v.activity.idle, `activité du navigateur non enregistrée : ${JSON.stringify(v.activity)}`);
       // Inactive ⇒ Opus decides (fake claude, model checked), marked everywhere.
-      const done = await until(async () => { const s = await status(a); return s.status === 'decided' ? s : null; }, 25_000, 500);
+      const done = await until(async () => { const s = await status(a); return s.status === 'decided' ? s : null; }, 60_000, 500);
       assert(done && done.decision?.by === 'réponse automatique' && done.decision.decision === 'allow_once', `décision : ${JSON.stringify(done)}`);
       v = await json('/api/auto-answer');
       const rec = v.decisions.find(d => d.permissionId === a);
@@ -2937,8 +2964,9 @@ async function apiChecks(sb) {
     const BROWSER = { ...H, 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (regression)' };
     const settings = (b) => post('/api/auto-answer/settings', b);
     const beat = (kind = 'présence') => fetch(`${sb.url}/api/user-activity`, { method: 'POST', headers: BROWSER, body: JSON.stringify({ kind }) });
+    const attempt = Date.now().toString(36);   // one id per attempt (see auto-answer)
     const ask = async (tag) => {
-      const r = await post('/api/permission/request', { project: 'kappa', tool: 'Bash', input: { command: `echo presence-${tag}` }, toolUseId: `toolu_presence_${tag}`, timeoutMs: 30 * 60_000 });
+      const r = await post('/api/permission/request', { project: 'kappa', tool: 'Bash', input: { command: `echo presence-${tag}` }, toolUseId: `toolu_presence_${tag}_${attempt}`, timeoutMs: 30 * 60_000 });
       const j = await r.json();
       assert(r.ok && j.status === 'pending', `demande ${tag} : ${r.status} ${JSON.stringify(j)}`);
       return j.id;
@@ -2950,7 +2978,7 @@ async function apiChecks(sb) {
       assert((await settings({ enabled: false })).ok, 'coupure refusée');
       const old = await ask('arriere'); ids.push(old);
       await sleep(300);
-      assert((await settings({ enabled: true, idleMin: 0.05, waitMin: 0.01, projects: ['kappa'] })).ok, 'activation refusée');
+      assert((await settings({ enabled: true, idleMin: 0.2, waitMin: 0.01, projects: ['kappa'] })).ok, 'activation refusée');   // 12 s: see auto-answer
       let v = await json('/api/auto-answer');
       assert(v.settings.activatedAt, `activation non datée : ${JSON.stringify(v.settings)}`);
       // 2. A reader: heartbeats only (no gesture) while a new request waits.
@@ -2961,7 +2989,7 @@ async function apiChecks(sb) {
       v = await json('/api/auto-answer');
       assert(v.activity.last?.kind === 'présence' && !v.activity.idle, `battement non compté : ${JSON.stringify(v.activity)}`);
       // 3. The reader leaves: the new request is answered, the backlog never.
-      const done = await until(async () => { const s = await status(read); return s.status === 'decided' ? s : null; }, 25_000, 500);
+      const done = await until(async () => { const s = await status(read); return s.status === 'decided' ? s : null; }, 60_000, 500);
       assert(done && done.decision?.by === 'réponse automatique', `décision : ${JSON.stringify(done)}`);
       await sleep(3000);
       assert((await status(old)).status === 'pending', 'arriéré (né avant l’activation) traité automatiquement');

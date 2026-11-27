@@ -26,7 +26,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
-import { releaseCommits, ensureTags, devInstance, armFromHook, rollout, watchThenRollout, defaultJump, refusalText, mainCheckout } from './auto-release.mjs';
+import { releaseCommits, ensureTags, devInstance, armFromHook, rollout, watchThenRollout, defaultJump, defaultWake, watchClosure, refusalText, mainCheckout } from './auto-release.mjs';
+import { readEntries, audience, deliverNotices } from './bg-processes.mjs';
 import { defaultFrom, devCopies } from './prod-jump.mjs';
 import { waitIdleThenRestart } from './prod-jump-restart.mjs';
 import { deliveryServices, dueRollouts, servedFromBody, excludedProjects, restartWhenIdle, sweep, readState, projectVersion } from './service-rollout.mjs';
@@ -80,6 +81,9 @@ const notes = [];
 const jumpEnv = { ...ENV0, FAKE_OUT: OUT, ORCH_PROD_JUMP_SYNC: '1', ORCH_PROD_JUMP_WAITER_ARGS: JSON.stringify(['--interval-ms', '20', '--version-url', 'none', '--no-notify']) };
 const jump = (a) => defaultJump({ ...a, script: path.join(ROOT, 'scripts', 'prod-jump.mjs'), env: jumpEnv });
 const notify = ({ text }) => { notes.push(text); return true; };
+// 0.218.1: a refusal wakes the chef (end notice in the serving register); notify is the fallback.
+const wakes = [];
+const wake = (a) => { wakes.push(a); return `b-wake-${wakes.length}`; };
 
 try {
   section('1. Releases et tags : chaque release depuis la prod reçoit son tag, aucun tag déplacé');
@@ -125,27 +129,44 @@ try {
   // The history (a lane report) is green: it no longer decides (0.211.0); the run on the tag is red.
   report(L, 'report-green.json', V120, [res('_test_a.mjs', 'OK')]);
   jumpEnv.FAKE_RELEASE_RESULTS = JSON.stringify([res('_test_a.mjs', 'KO')]);
-  let r = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {} });
+  let r = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, wake, log: () => {} });
   ok(r.status === 'refused' && r.tag === 'v1.2.0' && sha(P, 'HEAD') === V100, 'ciblée sur le tag rouge (historique vert) ⇒ refus, prod intacte', JSON.stringify({ status: r.status, out: r.out }));
-  ok(notes.length === 1 && /REFUSÉE/.test(notes[0]) && /_test_a\.mjs/.test(notes[0]) && /rien n'a été forcé/.test(notes[0]), 'refus envoyé au chef avec sa cause', notes[0]);
+  ok(wakes.length === 1 && notes.length === 0 && r.woken === 'b-wake-1' && wakes[0].tag === 'v1.2.0' && wakes[0].prod === P && /REFUSÉE/.test(wakes[0].text) && /_test_a\.mjs/.test(wakes[0].text) && /rien n'a été forcé/.test(wakes[0].text),
+    'refus : le chef est RÉVEILLÉ (avis de fin), avec sa cause — pas une simple notification', JSON.stringify(wakes[0]?.text));
   ok(sha(D, 'v1.1.0^{commit}') === V110 && sha(D, 'v1.2.0^{commit}') === V120, 'les tags des releases depuis la prod sont posés même si la mise en prod est refusée');
-  ok(rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {} }).status === 'done-before' && notes.length === 1, 'une seule tentative par tag (pas de boucle de refus)');
+  ok(rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, wake, log: () => {} }).status === 'done-before' && wakes.length === 1, 'une seule tentative par tag (pas de boucle de refus)');
+  const rf = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump: () => ({ code: 1, out: '  - rouge' }), notify, wake: () => null, log: () => {}, retry: true });
+  ok(rf.status === 'refused' && rf.woken === null && notes.length === 1 && /REFUSÉE/.test(notes[0]), 'registre impossible à écrire ⇒ repli : notification au chef (jamais le silence)', JSON.stringify({ s: rf.status, notes }));
   jumpEnv.FAKE_RELEASE_RESULTS = JSON.stringify([res('_test_a.mjs', 'OK')]);
-  r = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {}, retry: true });
+  r = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, wake, log: () => {}, retry: true });
   ok(r.status === 'jumped' && sha(P, 'HEAD') === V120 && sha(P, 'prod-before-v1.2.0^{commit}') === V100, 'tests verts ⇒ prod avancée sur la release la plus récente, point de retour posé', `${r.status}\n${r.out}`);
   ok(fs.existsSync(path.join(OUT, 'restarted')), 'redémarrage par l’attente de prod-jump quand la flotte est au repos');
   ok(g(D, ['remote']).stdout.trim() === '' && !/['"]push['"]/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'auto-release.mjs'), 'utf8') + fs.readFileSync(path.join(ROOT, 'scripts', 'service-rollout.mjs'), 'utf8')), 'aucun push : le code de mise en prod n’appelle jamais git push');
-  ok(rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, log: () => {} }).status === 'in-prod', 'release déjà en prod : rien');
+  ok(rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump, notify, wake, log: () => {} }).status === 'in-prod', 'release déjà en prod : rien');
   ok(rollout({ main: D, prod: P, env: { ...ENV0, ORCH_AUTO_RELEASE: '0' }, jump, notify }).status === 'disabled', 'coupé par ORCH_AUTO_RELEASE=0');
   ok(/rollout --retry/.test(refusalText({ tag: 'v9', code: 1, out: '  - x' })), 'le message de refus dit comment relancer');
 
+  section('3b. Refus : réveil du chef par le registre des processus de fond de la prod (0.218.1)');
+  // Chef's request (2026-11-27): « un REFUS de mise en prod doit réveiller le chef (CALLBACK_WAKE /
+  // registre de fin de la 0.217.0), pas seulement notify.mjs » — v0.216.0..v0.217.2 refused for 12 h, unseen.
+  const id = defaultWake({ prod: P, main: D, tag: 'v9.9.9', text: 'Mise en prod automatique de v9.9.9 REFUSÉE\n  - _test_x.mjs', code: 1 });
+  const ent = id && readEntries(P).find(e => e.id === id);
+  ok(ent && ent.state === 'closed' && ent.closure.outcome === 'refused' && ent.delivery?.pending && ent.closure.chefWakeKey === 'release-refused:v9.9.9' && /_test_x\.mjs/.test(ent.notice.text),
+    'le refus est inscrit et clos « refusé » dans le registre de la prod (avis en attente, clé de réveil par tag, cause complète)', JSON.stringify(ent));
+  const aud = ent && audience(ent, ent.closure, { conductor: 'chef' });
+  ok(aud?.user === true && aud?.chef === true, 'son avis va au fil de l’utilisateur ET réveille le chef', JSON.stringify(aud));
+  const woke = [];
+  await deliverNotices(P, { conductor: 'chef', userLine: () => {}, wakeChef: (it) => woke.push(it), wakeMusician: () => {}, musicianLine: () => {} }, { entries: [ent] });
+  ok(woke.length === 1 && woke[0].key === 'release-refused:v9.9.9' && woke[0].outcome === 'failed', 'livré par le serveur : un réveil du chef (CALLBACK_WAKE), une fois par tag', JSON.stringify(woke));
+  ok(watchClosure({ status: 'refused', tag: 'v9.9.9', woken: id }, '9.9.9').quiet === true && watchClosure({ status: 'refused', tag: 'v9.9.9', code: 1, out: 'x' }, '9.9.9').quiet !== true,
+    'le veilleur ne réveille pas une 2ᵉ fois pour le même refus (sauf si le réveil n’a pas pu être inscrit)');
   section('4. Veilleur : attend que la version arrive sur dev ; commit annulé ⇒ rien');
   let clock = 0;
   const lines = [];
-  const wt = await watchThenRollout({ main: D, prod: P, version: '9.9.9', timeoutMs: 60_000, intervalMs: 15_000, sleep: async (ms) => { clock += ms; }, now: () => clock, env: ENV0, jump: () => { throw new Error('no jump'); }, notify, log: (l) => lines.push(l) });
+  const wt = await watchThenRollout({ main: D, prod: P, version: '9.9.9', timeoutMs: 60_000, intervalMs: 15_000, sleep: async (ms) => { clock += ms; }, now: () => clock, env: ENV0, jump: () => { throw new Error('no jump'); }, notify, wake, log: (l) => lines.push(l) });
   ok(wt.status === 'timeout' && /jamais arrivée/.test(lines.join()), 'version jamais arrivée (commit de couloir annulé) ⇒ abandon sans rien faire');
   version('1.3.0'); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'release 1.3.0']);
-  const wr = await watchThenRollout({ main: D, prod: P, version: '1.3.0', sleep: async () => {}, env: ENV0, jump, notify, log: () => {} });
+  const wr = await watchThenRollout({ main: D, prod: P, version: '1.3.0', sleep: async () => {}, env: ENV0, jump, notify, wake, log: () => {} });
   ok(wr.status === 'jumped' && sha(P, 'HEAD') === sha(D, 'HEAD') && sha(D, 'v1.3.0^{commit}') === sha(D, 'HEAD'), 'version arrivée sur dev ⇒ tag puis mise en prod', JSON.stringify({ s: wr.status, out: wr.out }));
 
   section('5. Attente de redémarrage remplacée par une release plus récente');

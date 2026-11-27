@@ -80,6 +80,7 @@
 }
 .sysbanner[data-kind="lost"]    { background: color-mix(in srgb, var(--st-error) 14%, var(--bg-1)); color: var(--st-error); }
 .sysbanner[data-kind="limited"] { background: color-mix(in srgb, var(--st-input) 12%, var(--bg-1)); color: var(--st-input); }
+.sysbanner[data-kind="prod-late"] { background: color-mix(in srgb, var(--st-error) 10%, var(--bg-1)); color: var(--st-error); }
 .sysbanner[data-kind="stale"]   { background: color-mix(in srgb, var(--st-input) 8%, var(--bg-1));  color: var(--fg-1); }
 .sysbanner .sb-more { margin-left: auto; color: var(--fg-3); font-size: 0.625rem; }
 .sysbanner .sb-action {

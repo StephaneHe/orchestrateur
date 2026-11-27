@@ -86,8 +86,10 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   (couloir : après l'avance rapide ; commit annulé : abandon au bout de 3 h),
   chaque release depuis la prod sans tag reçoit `vX.Y.Z` (jamais déplacé), puis
   la plus récente passe par `prod-jump.mjs --from <copie principale de la dev>
-  --apply --restart-when-idle` (condition unique inchangée). Refus = message au
-  chef avec la cause, jamais forcé, une tentative par tag (`logs/auto-release/<tag>.json`,
+  --apply --restart-when-idle` (condition unique inchangée). Refus = **réveil du chef** avec la cause
+  (0.218.1 : avis de fin « refusé » inscrit dans le registre des processus de fond de la prod,
+  clé `release-refused:<tag>`, livré par son serveur : carte dans le fil + CALLBACK_WAKE ;
+  notify.mjs seulement en repli), jamais forcé, une tentative par tag (`logs/auto-release/<tag>.json`,
   `rollout --retry` après correction). `prod-jump --from` vaut désormais la
   copie principale de la dev ; ses derniers tests de dev lisent aussi les
   rapports des couloirs (`devCopies`) ; une attente de redémarrage dont la prod a
@@ -130,3 +132,9 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   `_test_dev_instance_pipelines.mjs`.
 - Supprimer la dev : retirer l'entrée de config.json, `forgetWorkspace()`,
   supprimer le dossier. La prod n'est pas touchée.
+
+- **Prod en retard** (0.218.1, demande du chef 2026-11-27, après 12 h de refus que personne
+  n'a vus) : au-delà de 6 h entre la plus ancienne release de la dev pas en service et
+  maintenant, bandeau système « ⚠ prod en retard de N h sur la dev » (`scripts/prod-lag.mjs`,
+  champ `prodLag` de `/api/pupitre` et `/api/version`, recalculé toutes les 5 min ; la prod
+  trouve sa dev parmi les dossiers des projets). Test `_test_prod_lag.mjs`, HTTP `prod-lag`.

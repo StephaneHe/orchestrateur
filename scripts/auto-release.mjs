@@ -19,8 +19,9 @@
 //      `vX.Y.Z` (annotated, never moved: a tag on another commit is reported);
 //      then the NEWEST release is jumped by prod-jump.mjs
 //      `--from <dev main checkout> --apply --restart-when-idle`, whose single
-//      condition (RELEASE_TESTS_RULE since 0.211.0: one targeted run on the tag).  A refusal is sent to the chef
-//      (notify.mjs), never forced. Once per tag (logs/auto-release/<tag>.json).
+//      condition (RELEASE_TESTS_RULE since 0.211.0: one targeted run on the tag).  A refusal WAKES the chef
+//      (an end notice « refusé » in the serving register, 0.218.1; notify.mjs only as fallback),
+//      never forced. Once per tag (logs/auto-release/<tag>.json).
 //
 // Never pushes anything (GitHub push stays the user's decision). Disabled by
 // ORCH_AUTO_RELEASE=0 (set by suite-runner for every suite) and under
@@ -36,7 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
-import { launchDetached, reportEnd, projectForDir } from './bg-processes.mjs';
+import { launchDetached, reportEnd, projectForDir, registerProcess, closeProcess } from './bg-processes.mjs';
 import { fileURLToPath } from 'node:url';
 import { gitSync } from './git-run.mjs';
 
@@ -143,6 +144,23 @@ export function defaultNotify({ prod, text }) {
   return r.status === 0;
 }
 
+/**
+ * 0.218.1 — a refusal WAKES the chef: it is recorded and closed at once (outcome « refusé »)
+ * in the register of background processes of the serving orchestrator, whose server delivers
+ * it (line in the user's thread + CALLBACK_WAKE of the chef). notify.mjs alone only wrote a
+ * line: v0.216.0 to v0.217.2 were refused for 12 h and nobody saw it (2026-11-27).
+ * Whoever calls rollout (the watcher, `rollout --retry` by hand) gets the same wake; the key
+ * `release-refused:<tag>` keeps it to one per tag. → the entry id, or null (fall back to notify).
+ */
+export function defaultWake({ prod, main, tag, text, code }) {
+  try {
+    const e = registerProcess(prod, { kind: 'auto-release', project: projectForDir(prod, main, path.basename(main)), label: `refus de mise en prod de ${tag}`, ref: tag, pid: process.pid, chefWakeKey: `release-refused:${tag}` });
+    const c = closeProcess(prod, e.id, { outcome: 'refused', cause: `${tag} refusée par prod-jump (code ${code ?? '?'}) : la prod reste où elle est, rien n'a été forcé`,
+      next: 'corriger la cause, puis node I:\\Dev\\orchestrateur-dev\\scripts\\auto-release.mjs rollout --retry (jamais forcé)', details: text, chefWakeKey: `release-refused:${tag}` }, { by: 'auto-release' });
+    return c?.state === 'closed' ? e.id : null;
+  } catch { return null; }
+}
+
 /** Text sent to the chef when the automatic jump is refused (the cause, then what to do). */
 export function refusalText({ tag, code, out }) {
   const reasons = String(out || '').split('\n').filter(l => /^\s+- |REFUSÉE|échec|ÉCHEC/.test(l)).slice(0, 8).join('\n') || String(out || '').slice(-800);
@@ -155,7 +173,7 @@ export function refusalText({ tag, code, out }) {
  * Tags the branch, then jumps its newest release once. Effects injected for
  * the tests. → { status: 'disabled'|'no-release'|'in-prod'|'done-before'|'jumped'|'refused', tag?, … }
  */
-export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, log = (l) => journal(main, l) }) {
+export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, wake = defaultWake, log = (l) => journal(main, l) }) {
   const off = disabledReason(env);
   if (off) return { status: 'disabled', why: off };
   const ref = `refs/heads/${branch}`;
@@ -176,10 +194,13 @@ export function rollout({ main, prod, branch = 'dev', retry = false, env = proce
   const record = { tag, commit: newest.commit, startedAt: readJson(claim)?.startedAt, endedAt: stamp(), code: r.code, out: String(r.out || '').slice(-4000) };
   fs.writeFileSync(claim, JSON.stringify(record, null, 2));
   if (r.code === 0) { log(`${tag} : prod avancée, redémarrage confié à l'attente détachée de prod-jump (elle prévient le chef avec la version servie)`); return { status: 'jumped', tag, tags, out: r.out }; }
-  log(`${tag} : REFUSÉ (code ${r.code}) — chef prévenu`);
-  const sent = notify({ prod, text: refusalText({ tag, code: r.code, out: r.out }) });
-  if (!sent) log(`${tag} : notification au chef impossible`);
-  return { status: 'refused', tag, tags, code: r.code, out: r.out, notified: !!sent };
+  const text = refusalText({ tag, code: r.code, out: r.out });
+  const woken = wake({ prod, main, tag, text, code: r.code });
+  if (woken) { log(`${tag} : REFUSÉ (code ${r.code}) — chef réveillé (avis de fin ${woken})`); return { status: 'refused', tag, tags, code: r.code, out: r.out, notified: true, woken }; }
+  // Fallback only (register unwritable): a line for the chef, without a wake.
+  const sent = notify({ prod, text });
+  log(`${tag} : REFUSÉ (code ${r.code}) — ${sent ? 'chef prévenu par notification (réveil impossible)' : 'notification au chef impossible'}`);
+  return { status: 'refused', tag, tags, code: r.code, out: r.out, notified: !!sent, woken: null };
 }
 
 /** Waits until `version` is on the dev branch, then rolls out. */
@@ -200,6 +221,8 @@ export async function watchThenRollout({ main, prod, branch = 'dev', version, ti
 export function watchClosure(r, version) {
   const tag = r.tag || `v${version}`;
   if (r.status === 'jumped') return { outcome: 'ok', cause: `${tag} : prod avancée sur la release ; son redémarrage est confié à l’attente de redémarrage (suivie à part, avec son propre avis de fin)`, next: 'attendre l’avis de fin du redémarrage de la prod (version servie)' };
+  // The refusal already woke the chef (its own end notice): the watcher's closure stays quiet.
+  if (r.status === 'refused' && r.woken) return { outcome: 'refused', quiet: true, cause: `${tag} refusée : avis de fin ${r.woken} (chef réveillé)` };
   if (r.status === 'refused') return { outcome: 'refused', cause: `${tag} refusée par prod-jump (code ${r.code ?? '?'}) : ${String(r.out || '').split(/\r?\n/).filter(Boolean).slice(-3).join(' | ').slice(0, 400)}`, next: 'corriger la cause, puis node scripts/auto-release.mjs rollout --retry (jamais forcé)' };
   if (r.status === 'timeout') return { outcome: 'abandoned', cause: `v${version} jamais arrivée sur la branche de dev en ${Math.round(WATCH_TIMEOUT_MS / 60_000)} min (commit de version annulé ?)`, next: 'vérifier le commit de version ; rien n’a été fait sur la prod' };
   return { outcome: 'ok', quiet: true, cause: `rien à faire (${r.status}${r.tag ? ` ${r.tag}` : ''})` };

@@ -168,9 +168,9 @@
             "_test_idle_regression.mjs",
             "_test_no_prod_regression.mjs",
             "_test_prod_jump_release.mjs",
-            "_test_release_check.mjs",
             "_test_regression_files.mjs",
             "_test_regression_live.mjs",
+            "_test_release_check.mjs",
             "_test_stale_run.mjs",
             "_test_todo_untracked.mjs"
           ]
@@ -187,7 +187,6 @@
             "_test_auto_release.mjs",
             "_test_idle_regression.mjs",
             "_test_prod_jump_release.mjs",
-            "_test_release_check.mjs",
             "_test_regression_live.mjs",
             "_test_stale_run.mjs"
           ]
@@ -213,10 +212,10 @@
             "_test_no_prod_regression.mjs",
             "_test_parallel_suites.mjs",
             "_test_prod_jump_release.mjs",
-            "_test_release_check.mjs",
             "_test_ref_snapshot.mjs",
             "_test_regression_files.mjs",
             "_test_regression_live.mjs",
+            "_test_release_check.mjs",
             "_test_stale_run.mjs",
             "_test_todo_untracked.mjs"
           ]
@@ -236,7 +235,6 @@
           "suites": [
             "_test_auto_release.mjs",
             "_test_prod_jump_release.mjs",
-            "_test_release_check.mjs",
             "_test_ref_snapshot.mjs",
             "_test_regression_live.mjs"
           ]
@@ -284,10 +282,12 @@
         "scripts/server-instance.mjs",
         "scripts/turn-survival.mjs",
         "scripts/server-log.mjs",
-        "scripts/state-writer.mjs"
+        "scripts/state-writer.mjs",
+        "scripts/prod-lag.mjs"
       ],
       "suites": [
         "_test_network_guard.mjs",
+        "_test_prod_lag.mjs",
         "_test_config_reload.mjs",
         "_test_review_decisions.mjs",
         "_test_watchdog_frozen.mjs",
@@ -336,6 +336,7 @@
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
             "_test_permission_prompt.mjs",
+            "_test_prod_lag.mjs",
             "_test_review_decisions.mjs"
           ]
         },
@@ -357,22 +358,22 @@
             "_test_phase2_5_integrated.mjs",
             "_test_pool_chef_dispatch.mjs",
             "_test_pool_p0a.mjs",
+            "_test_prod_lag.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs"
+            "_test_turn_survival.mjs"
           ]
         },
         {
           "perimeter": "kg",
           "suites": [
-            "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs"
+            "_test_turn_survival.mjs"
           ]
         },
         {
@@ -393,17 +394,16 @@
             "_test_phase2_5_integrated.mjs",
             "_test_pool_chef_dispatch.mjs",
             "_test_pool_p0a.mjs",
+            "_test_prod_lag.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs",
-            "_test_watchdog_frozen.mjs",
-            "_test_watchdog_heartbeat.mjs"
+            "_test_turn_survival.mjs"
           ]
         },
         {
@@ -412,9 +412,9 @@
             "_test_media_route.mjs",
             "_test_permission_prompt.mjs",
             "_test_phase2_5_integrated.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_server_single_instance.mjs",
-            "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs"
+            "_test_turn_survival.mjs"
           ]
         },
         {
@@ -435,15 +435,16 @@
             "_test_phase2_5_integrated.mjs",
             "_test_pool_chef_dispatch.mjs",
             "_test_pool_p0a.mjs",
+            "_test_prod_lag.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs"
+            "_test_turn_survival.mjs"
           ]
         },
         {
@@ -464,16 +465,17 @@
             "_test_phase2_5_integrated.mjs",
             "_test_pool_chef_dispatch.mjs",
             "_test_pool_p0a.mjs",
+            "_test_prod_lag.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_review_decisions.mjs",
             "_test_server_log_guard.mjs",
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs",
             "_test_watchdog_frozen.mjs",
             "_test_watchdog_heartbeat.mjs"
           ]
@@ -496,15 +498,16 @@
             "_test_phase2_5_integrated.mjs",
             "_test_pool_chef_dispatch.mjs",
             "_test_pool_p0a.mjs",
+            "_test_prod_lag.mjs",
             "_test_queue_api.mjs",
             "_test_queue_sidecar_sweep.mjs",
             "_test_responses_shim.mjs",
+            "_test_restart_no_loss.mjs",
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
-            "_test_turn_survival.mjs",
-            "_test_restart_no_loss.mjs"
+            "_test_turn_survival.mjs"
           ]
         }
       ],
@@ -740,13 +743,11 @@
         {
           "perimeter": "noyau",
           "suites": [
-            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_busy_never_ready.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_code_principles.mjs",
             "_test_context_calibration.mjs",
-            "_test_step_session_reuse.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
             "_test_dev_pipeline_lanes.mjs",
@@ -758,28 +759,29 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
             "_test_less_interruptions.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
+            "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
-            "_test_wake_report_only.mjs",
-            "_test_limit_pause_signal.mjs"
+            "_test_wake_report_only.mjs"
           ]
         },
         {
@@ -789,22 +791,20 @@
             "_test_copy_setup.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_queue_drain.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_order.mjs",
-            "_test_test_catalog.mjs",
-            "_test_limit_pause_signal.mjs"
+            "_test_test_catalog.mjs"
           ]
         },
         {
           "perimeter": "panneaux",
           "suites": [
-            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_busy_never_ready.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_code_principles.mjs",
             "_test_context_calibration.mjs",
-            "_test_step_session_reuse.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
             "_test_dev_pipeline_lanes.mjs",
@@ -815,42 +815,42 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
             "_test_less_interruptions.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
+            "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
-            "_test_wake_report_only.mjs",
-            "_test_limit_pause_signal.mjs"
+            "_test_wake_report_only.mjs"
           ]
         },
         {
           "perimeter": "pipelines",
           "suites": [
-            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",
             "_test_claude_limit_lift.mjs",
+            "_test_claude_md_index.mjs",
             "_test_clean_copy_check.mjs",
             "_test_code_principles.mjs",
             "_test_context_calibration.mjs",
-            "_test_step_session_reuse.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
             "_test_dev_pipeline_lanes.mjs",
@@ -862,22 +862,25 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
+            "_test_lane_release_check_wait.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
             "_test_less_interruptions.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
+            "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
             "_test_test_catalog.mjs",
@@ -885,15 +888,12 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs",
-            "_test_limit_pause_signal.mjs",
-            "_test_claude_md_index.mjs"
+            "_test_workspace_trust.mjs"
           ]
         },
         {
           "perimeter": "routage",
           "suites": [
-            "_test_orphan_hold_release.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",
@@ -901,7 +901,6 @@
             "_test_clean_copy_check.mjs",
             "_test_code_principles.mjs",
             "_test_context_calibration.mjs",
-            "_test_step_session_reuse.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
             "_test_dev_pipeline_lanes.mjs",
@@ -913,22 +912,24 @@
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_release_check_wait.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
             "_test_language.mjs",
             "_test_launch_refused.mjs",
             "_test_less_interruptions.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
+            "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
+            "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
             "_test_test_catalog.mjs",
@@ -936,8 +937,7 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs",
-            "_test_limit_pause_signal.mjs"
+            "_test_workspace_trust.mjs"
           ]
         },
         {
@@ -954,6 +954,7 @@
             "_test_lane_end_wake.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_less_interruptions.mjs",
+            "_test_limit_pause_signal.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
             "_test_question_full.mjs",
@@ -965,8 +966,7 @@
             "_test_tools_resolution.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs",
-            "_test_limit_pause_signal.mjs"
+            "_test_workspace_trust.mjs"
           ]
         }
       ],

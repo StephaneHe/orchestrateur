@@ -3337,6 +3337,9 @@ export async function browserChecks(sb, t) {
     const readOmega = () => { try { return fs.readFileSync(path.join(sb.root, 'logs', 'omega.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }); } catch { return []; } };
     await check(B, 'permission-card', 'Autorisation en attente : carte 🔐 (projet, outil, risque, compte à rebours), clic → overlay avec l\'entrée COMPLÈTE en diff, secrets masqués, raison, dernier message ; « Toujours » avec portée → règle listée et révocable ; « Autoriser une fois » sur la carte', async () => {
       if (!(await pp.locator('#perm-band').count())) NA('demandes interactives absentes de cet état du code');
+      // A replay (0.211.0) starts clean: the 1st attempt may leave its 2nd card pending, which
+      // the replay then read as « carte incomplète » (v0.217.1 refused, 2026-11-26).
+      await clearPerms(pp);
       await pp.bringToFront();
       await setHash(pp, '#/');
       const SECRET = 'sk-ant-api03-NAVIGATEURSECRET123456';
@@ -3346,7 +3349,7 @@ export async function browserChecks(sb, t) {
       const card = await pp.textContent('#perm-band .perm-card');
       assert(/omega/.test(card) && /Write/.test(card) && /écriture/.test(card) && /\d:\d\d/.test(card), `carte incomplète : ${card}`);
       const t1 = await pp.textContent('#perm-band .pc-left');
-      const t2 = await until(async () => { const x = await pp.textContent('#perm-band .pc-left'); return x !== t1 ? x : null; }, 4000);
+      const t2 = await until(async () => { const x = await pp.textContent('#perm-band .pc-left'); return x !== t1 ? x : null; }, 10_000);   // 1 s tick; 4 s was too short on a loaded machine
       assert(t2, `compte à rebours figé sur ${t1}`);
       await shot(pp, 'permission-carte');
       await clk(pp, '#perm-band .pc-main');
