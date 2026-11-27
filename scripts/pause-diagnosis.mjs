@@ -31,7 +31,7 @@
 
 import path from 'node:path';
 import { parseTestOutput, expectedActualText } from './test-failures.mjs';
-import { leftoverText } from './test-process.mjs';
+import { leftoverText, cutAtDeadline } from './test-process.mjs';
 import { gateOptions } from './video-montage.mjs';
 import { gateOptions as interfaceGateOptions, GATE_LIMIT as INTERFACE_GATE } from './interface.mjs';
 
@@ -386,6 +386,13 @@ export function diagnosePause(input = {}) {
   // 0.194.0: the suite did not end by itself, no test failing, and the orchestrator found (and
   // closed) the processes it left open — that is the cause, named; never a blind replay.
   const lg = Array.isArray(input.test?.leftovers) ? input.test.leftovers : [];
+  // 0.219.4: the test command itself still running at its deadline means the processes
+  // closed were the tests in progress, not left open — a timeout, never « fix the closing »
+  // (run p-20261127T131756-bcc958: 126 suites cut at 30 min, no test leaking anything).
+  if (cutAtDeadline(input.test) && !['code_wrong', 'test_wrong'].includes(t?.kind)) {
+    ev.push({ source: 'processus', text: `encore en cours au délai (la commande de tests tournait toujours), arrêtés par l’orchestrateur : ${leftoverText(lg)}` });
+    return suiteTimeoutOut(input, out, motif);
+  }
   if (lg.length && (input.test.timedOut || input.test.heldOpen) && !['code_wrong', 'test_wrong'].includes(t?.kind)) {
     const names = leftoverText(lg);
     const owners = [...new Set(lg.map(l => l.owner).filter(Boolean))];
@@ -404,17 +411,10 @@ export function diagnosePause(input = {}) {
     if (t.kind === 'no_failure' && (input.limit === 'green' || /la suite échoue/i.test(motif))) {
       const ts = input.test || {};
       const timedOut = !!ts.timedOut || (ts.code === null && /code null/.test(motif)) || /arrêtée à son délai/.test(motif);
-      // The duration always said (0.197.0): from the run, else from the reason (« après N min »).
-      const said = /après (\d+) min/.exec(motif);
-      const mins = ts.ms ? ` (arrêtée après ${Math.max(1, Math.round(ts.ms / 60_000))} min)` : said ? ` (arrêtée après ${said[1]} min)` : '';
       ev.push({ source: 'sortie des tests', text: timedOut ? 'délai dépassé, aucun test en échec dans la sortie' : `aucun test en échec dans la sortie${t.reason ? ` (${t.reason})` : ''}` });
       // 0.185.2 (run p-20261118T133405-3870a4): a timeout without failure is its own cause — the
       // suite is too long or stuck; nothing to « fix », and never a blind change of approach.
-      if (timedOut) {
-        const scope = ts.targeted ? 'les tests ciblés de l’étape' : 'la suite de tests';
-        return withRepeat(out('suite_timeout', `Suite trop longue / délai dépassé — ${scope} n’${ts.targeted ? 'ont' : 'a'} pas fini dans le délai${mins} : arrêté${ts.targeted ? 's' : 'e'} sans qu’aucun test soit en échec dans la sortie. Il n’y a donc pas d’échec précis à corriger : ${ts.targeted ? 'un test qui ne se termine pas, ou un processus resté ouvert' : 'la suite est trop longue pour ce délai, ou un test ne se termine pas'} — c’est ce qu’il faut trouver, pas « faire passer » un test.`,
-          { failure: null, timedOut: true, targeted: !!ts.targeted, timeoutFactor: ts.timeoutFactor || 1 }), input);
-      }
+      if (timedOut) return suiteTimeoutOut(input, out, motif);
       // 0.209.1: the raw end of the output is the only clue left — always quoted, never a bare « code 1 ».
       const tail = rawTail(t.tail);
       return withRepeat(out('no_failure', `La suite de tests s’est terminée en erreur (code ${ts.code ?? '?'}) sans nommer aucun test en échec (aucune ligne ✖, « not ok » ni FAIL dans sa sortie)${t.reason ? ` : ${clean(t.reason, 160)}` : ''}. Il n’y a donc pas d’échec précis à corriger ; il faut d’abord établir pourquoi la commande échoue.${tail ? ` Fin de la sortie : ${tail}` : ''}`,
@@ -472,6 +472,21 @@ export function diagnosePause(input = {}) {
   return withRepeat(out('unknown', `Cause non établie automatiquement : l’étape « ${step} » s’est arrêtée sur un message que l’orchestrateur ne sait pas interpréter — « ${clean(motif || input.limit || 'aucun motif enregistré', 240)} ».`), input);
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * A test run stopped at its timeout with no failing test (0.185.2, run
+ * p-20261118T133405-3870a4): its own cause — too long or stuck; nothing to « fix ».
+ * `out` is diagnosePause's builder (it carries the evidence gathered so far).
+ */
+function suiteTimeoutOut(input, out, motif) {
+  const ts = input.test || {};
+  // The duration always said (0.197.0): from the run, else from the reason (« après N min »).
+  const said = /après (\d+) min/.exec(motif);
+  const mins = ts.ms ? ` (arrêtée après ${Math.max(1, Math.round(ts.ms / 60_000))} min)` : said ? ` (arrêtée après ${said[1]} min)` : '';
+  const scope = ts.targeted ? 'les tests ciblés de l’étape' : 'la suite de tests';
+  return withRepeat(out('suite_timeout', `Suite trop longue / délai dépassé — ${scope} n’${ts.targeted ? 'ont' : 'a'} pas fini dans le délai${mins} : arrêté${ts.targeted ? 's' : 'e'} sans qu’aucun test soit en échec dans la sortie. Il n’y a donc pas d’échec précis à corriger : ${ts.targeted ? 'un test qui ne se termine pas, ou un processus resté ouvert' : 'la suite est trop longue pour ce délai, ou un test ne se termine pas'} — c’est ce qu’il faut trouver, pas « faire passer » un test.`,
+    { failure: null, timedOut: true, targeted: !!ts.targeted, timeoutFactor: ts.timeoutFactor || 1 }), input);
+}
 
 /** Same refusal on the last two attempts: noted (the menu offers another approach). */
 function withRepeat(d, input) {

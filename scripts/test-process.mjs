@@ -141,11 +141,35 @@ export function ownerOf(p, known) {
   return null;
 }
 
-/** Leftovers in reading order (pure): browsers first, then the rest; console hosts dropped. */
-export function describeLeftovers(alive, known, { exclude = [] } = {}) {
+/**
+ * Leftovers in reading order (pure): browsers first, then the rest; console hosts dropped.
+ * `command`: pid of the test command itself — flagged `command: true` when still alive
+ * (it was cut at its deadline, so its tree is work in progress, not processes left behind).
+ */
+export function describeLeftovers(alive, known, { exclude = [], command = null } = {}) {
   const list = [...alive.values()].filter(p => !exclude.includes(p.pid) && !NOISE.has(String(p.name).toLowerCase()))
-    .map(p => ({ pid: p.pid, name: p.name, browser: isBrowser(p), headless: /--headless\b/.test(p.cmd || ''), owner: ownerOf(p, known), cmd: String(p.cmd || '').slice(0, 200) }));
+    .map(p => ({ pid: p.pid, name: p.name, browser: isBrowser(p), headless: /--headless\b/.test(p.cmd || ''), owner: ownerOf(p, known), cmd: String(p.cmd || '').slice(0, 200),
+      ...(command != null && p.pid === command ? { command: true } : {}) }));
   return [...list.filter(x => x.browser), ...list.filter(x => !x.browser)];
+}
+
+/**
+ * True when a run stopped at its timeout while the test command itself was still
+ * running and no browser is among what was closed (pure): the processes closed are
+ * the tests in progress (a long regression run cut at 30 min, run
+ * p-20261127T131756-bcc958), not processes a finished test left open.
+ */
+export function cutAtDeadline(t) {
+  const lg = t?.leftovers || [];
+  return !!t?.timedOut && lg.some(l => l.command) && !hasBrowser(lg);
+}
+
+/** Line appended to the output when processes were closed (French, discussion language). */
+function closedNote(leftovers, timedOut) {
+  if (!leftovers.length) return '';
+  return cutAtDeadline({ timedOut, leftovers })
+    ? `\n[orchestrateur] délai atteint, commande de tests encore en cours : processus arrêtés : ${leftoverText(leftovers)}\n`
+    : `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n`;
 }
 
 /**
@@ -361,7 +385,7 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
     const procs = finalListSync();
     unread = !procs;
     const members = tracker.observe(procs);
-    leftovers = describeLeftovers(members, tracker.known(), { exclude: [child.pid] });
+    leftovers = describeLeftovers(members, tracker.known(), { exclude: [child.pid], command: cmdPid });
     killMembers(members, procs);
   } else if (alive()) {
     try { killProvenTree(child.pid, { notAfter: spawnedAt }); } catch { /* gone */ }
@@ -369,7 +393,7 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
   removeDir(dir);
   if (!res) res = { code: null, out: 'le processus de test s’est arrêté sans bilan', timedOut: false };
-  const out = String(res.out || '') + (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + (unread ? unreadNote : '') + br.note;
+  const out = String(res.out || '') + closedNote(leftovers, !!res.timedOut) + (unread ? unreadNote : '') + br.note;
   return { ok: res.code === 0 && !res.timedOut && !ruleRed(br.verdict), code: res.code, out: out.slice(-keep), ms: Date.now() - t0, timedOut: !!res.timedOut, heldOpen: !!res.heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict };
 }
 
@@ -426,14 +450,14 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
         const procs = await finalListAsync();
         unread = !procs;
         const members = tracker.observe(procs);
-        leftovers = describeLeftovers(members, tracker.known(), { exclude: timedOut ? [] : [c.pid] });
+        leftovers = describeLeftovers(members, tracker.known(), { exclude: timedOut ? [] : [c.pid], command: c.pid });
         killMembers(members, procs);
       } else if (timedOut) {
         try { killProvenTree(c.pid, { notAfter: spawnedAt }); } catch { /* gone */ }
       }
       const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
       if (base) removeDir(base);
-      const note = (leftovers.length ? `\n[orchestrateur] processus restés ouverts après les tests, fermés : ${leftoverText(leftovers)}\n` : '') + (unread ? unreadNote : '') + br.note;
+      const note = closedNote(leftovers, timedOut) + (unread ? unreadNote : '') + br.note;
       if (note && stdio != null) { try { fs.writeSync(stdio, note); } catch { /* closed */ } }
       const text = stdio != null ? '' : `${out}${note}`;
       resolve({ ok: exitCode === 0 && !timedOut && !ruleRed(br.verdict), code: timedOut ? null : exitCode, out: Number.isFinite(keep) ? text.slice(-keep) : text, ms: Date.now() - t0, timedOut, heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict });

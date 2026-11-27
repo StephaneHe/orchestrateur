@@ -22,7 +22,9 @@
 //      regression.mjs's suite runner the same;
 //   3. every launcher of a test command goes through test-process.mjs;
 //   4. diagnosis: cause « lingering_process », no « relancer l’étape » nor
-//      « allonger le délai »; the chef may settle it;
+//      « allonger le délai »; the chef may settle it; a run cut at its deadline
+//      while the command itself still ran (its tree = work in progress) is a
+//      timeout, never « corriger la fermeture » (0.219.4);
 //   5. real dispatch.mjs + engine: a step whose suite is held open by a leftover
 //      process pauses after ONE attempt (never replayed), the process is dead;
 //   6. targeted command deduced without the script's own globs, for a .venv
@@ -139,6 +141,11 @@ try {
     const h = TP.runTestCommandSync({ cwd: T, command: hang, timeoutMs: 4000, sampleMs: 1000 });
     ok(h.timedOut && !h.ok && Date.now() - t0 < 30_000, `commande bloquée : arrêtée à son délai (${Date.now() - t0} ms)`, h);
     ok(fs.existsSync(p2) && !alive(readPid(p2)) && h.leftovers.length >= 2, `à son délai, tout l’arbre est fermé, pas seulement le shell (${h.leftoverText})`, h);
+    // 0.219.4: the command itself still running at its deadline is flagged — its tree was work
+    // in progress, not processes left behind; a command that exited is never flagged.
+    ok(h.leftovers.filter(l => l.command).length === 1 && TP.cutAtDeadline(h) && /encore en cours/.test(h.out) && !/restés ouverts/.test(h.out),
+      'délai atteint, commande encore en cours : marquée, la sortie dit « encore en cours », jamais « restés ouverts »', h.leftovers);
+    ok(!r.leftovers.some(l => l.command) && !TP.cutAtDeadline(r), 'commande terminée, processus laissé derrière : jamais marqué « en cours »', r.leftovers);
 
     const p3 = path.join(T, 'p3.pid');
     const o = TP.runTestCommandSync({ cwd: T, command: process.execPath, args: [leakScript(p3, { profile: true })], shell: false, timeoutMs: 60_000, sampleMs: 600_000 });
@@ -182,6 +189,23 @@ try {
       `choix : ${keys.join(', ')} — ni relancer, ni allonger le délai`, keys);
     ok(keys.every(k => OPTION_KEYS[k]) && menu.options.find(o => o.key === 'corriger la fermeture')?.effect?.message, 'mot du menu reconnu ; consigne précise transmise à l’étape');
     ok(PROCESS_KINDS.includes('lingering_process') && CHEF_KEYS.includes('corriger la fermeture'), 'pause de processus : le chef peut la trancher');
+
+    // Run p-20261127T131756-bcc958 (2026-11-27): a delivery check of 126 suites cut at 30 min.
+    // The processes closed (cmd.exe ×1, node.exe ×4, git.exe ×1) were the run in progress, the
+    // command itself among them; no test leaked anything. Diagnosed as a timeout, never
+    // « corriger la fermeture » of a test that does not exist.
+    const inFlight = [{ pid: 10, name: 'cmd.exe', command: true }, { pid: 11, name: 'node.exe', cmd: 'node scripts/regression-files.mjs' },
+      { pid: 12, name: 'node.exe', cmd: 'node scripts/_test_lane_pipeline.mjs' }, { pid: 13, name: 'git.exe', cmd: 'git worktree add' }];
+    const cut = { ok: false, code: null, timedOut: true, ms: 1_801_184, out: '  ok  [suite] _test_lane_end_wake.mjs — 51 ok, 0 échec(s) (13 s, exit 0)\n', leftovers: inFlight };
+    ok(TP.cutAtDeadline(cut) && !TP.cutAtDeadline({ ...cut, leftovers: [...inFlight, leftovers[0]] }) && !TP.cutAtDeadline({ ...cut, timedOut: false, heldOpen: true }),
+      'coupée au délai = délai + commande encore en cours, sans navigateur ; un navigateur ou une sortie gardée ouverte restent des processus restés ouverts');
+    const whyCut = E.suiteFailWhy('la suite échoue après la livraison', 'node scripts/regression-files.mjs', cut);
+    ok(/encore à son délai/.test(whyCut) && !/restés ouverts/.test(whyCut), 'motif : commande encore en cours à son délai, pas « restés ouverts »', whyCut);
+    const dc = diagnosePause({ limit: 'criteria', step: { id: 'livrer' }, why: whyCut, testOutput: cut.out, test: { code: null, timedOut: true, ms: cut.ms, leftovers: inFlight } });
+    ok(dc.kind === 'suite_timeout' && /30 min/.test(dc.cause) && dc.evidence.some(e => /encore en cours au délai/.test(e.text) && /git\.exe/.test(e.text)),
+      `cause « délai dépassé » (${dc.kind}), processus en cours cités en preuve`, dc);
+    const mc = fixMenu(dc, smartMenu(dc, { step: { id: 'livrer' } }));
+    ok(!checkMenu(dc, mc).length && !mc.options.some(o => o.key === 'corriger la fermeture'), `choix sans « corriger la fermeture » : ${mc.options.map(o => o.key).join(', ')}`);
   }
 
   // ---------------------------------------------------------------------------

@@ -620,6 +620,14 @@ shell tué, l'étape rejouée pendant des heures).
   cause `lingering_process`, choix « corriger la fermeture » / « abandonner », jamais « relancer
   l'étape » ni « allonger le délai » ; pause de processus (chef). Restes fermés :
   `system/pipeline_leftover_processes`.
+- **Coupée au délai ≠ processus restés ouverts** (0.219.4, exécution p-20261127T131756-bcc958 : livraison
+  de 126 suites arrêtée à 30 min, « cmd.exe ×1, node.exe ×4, git.exe ×1 » pris pour une fuite alors que
+  c'était la vérification en cours ; aucune suite ne fuyait). Le reste qui est la commande de tests
+  elle-même porte `command: true` ; `cutAtDeadline(t)` = délai + commande encore vivante + aucun
+  navigateur. Alors la sortie dit « délai atteint, commande de tests encore en cours », `suiteFailWhy` ne
+  parle pas de processus restés ouverts et `diagnosePause` donne `suite_timeout` (processus en cours en
+  preuve), jamais `lingering_process`. Un navigateur parmi les restes, ou une sortie tenue après la fin de
+  la commande (`heldOpen`), restent `lingering_process`.
 - **Tests ciblés** : la déduction ne garde plus les chemins ou motifs du script (`optionsOnly`), et couvre
   pytest de tout interpréteur, vitest / jest / mocha (`npx`), Gradle suivi d'options. Les
   autres : `node scripts/targeted-tests.mjs report` (toute la flotte, commande proposée) puis

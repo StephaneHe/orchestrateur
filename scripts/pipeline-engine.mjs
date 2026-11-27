@@ -40,7 +40,7 @@ import { derivedToken } from './local-secret.mjs';
 import { relayLaneNote } from './limit-signal.mjs';
 import { renameRetry, writeFileAtomic } from './atomic-file.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
-import { runTestCommandSync, suiteStuck, leftoverText, hasBrowser } from './test-process.mjs';
+import { runTestCommandSync, suiteStuck, leftoverText, hasBrowser, cutAtDeadline } from './test-process.mjs';
 import { notificationReportText } from './turn-report.mjs';
 import { readBranchLog } from './dual-run.mjs';
 import { languageFor, languageGate, localize, workingLanguage } from './language.mjs';
@@ -700,7 +700,9 @@ export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
   // Tests green, red only by the enforced browser rule (0.196.0): that is the thing to fix.
   if (t?.browserRule?.enforced && !t.browserRule.ok && t.code === 0 && !t.timedOut) return [first, `tests verts, mais ${t.browserRule.text}`].join('\n');
   const left = t?.leftovers?.length ? leftoverText(t.leftovers) : '';
-  const none = left && (t.timedOut || t.heldOpen)
+  const none = cutAtDeadline(t)
+    ? `aucun test en échec dans la sortie : la commande de tests tournait encore à son délai (processus en cours, arrêtés : ${left}) — suite trop longue pour ce délai, ou un test qui ne se termine pas. Il n’y a pas d’échec précis à corriger.`
+    : left && (t.timedOut || t.heldOpen)
     ? `aucun test en échec dans la sortie : la suite ne se terminait pas parce que des processus qu’elle a lancés sont restés ouverts — ${left}${hasBrowser(t.leftovers) ? ' (navigateur headless jamais fermé)' : ''}. L’orchestrateur les a fermés. Le test qui les lance doit les fermer à sa fin ; relancer la suite telle quelle finirait de la même façon.`
     : t?.timedOut
     ? 'aucun test en échec dans la sortie : la suite n’a pas fini dans son délai (un test qui ne se termine pas, un processus resté ouvert, une suite trop lente). Il n’y a pas d’échec précis à corriger.'
@@ -4502,7 +4504,9 @@ async function runPipelineInner(o) {
   // Processes a test command left open, closed by the orchestrator (0.194.0): said in the log.
   leftoverHook = (t) => writeEvent({ type: 'system', subtype: 'pipeline_leftover_processes', pipeline: { run, step: current?.id || null },
     command: t.command, timedOut: !!t.timedOut, heldOpen: !!t.heldOpen, leftovers: t.leftovers.slice(0, 30),
-    text: `🧹 processus restés ouverts après les tests, fermés par l’orchestrateur : ${t.leftoverText}${t.heldOpen ? ' — ils gardaient la sortie des tests ouverte (la commande ne se serait jamais terminée)' : t.timedOut ? ' — tests arrêtés à leur délai' : ''}` });
+    text: cutAtDeadline(t)
+      ? `⏱ délai atteint, commande de tests encore en cours : processus arrêtés par l’orchestrateur : ${t.leftoverText}`
+      : `🧹 processus restés ouverts après les tests, fermés par l’orchestrateur : ${t.leftoverText}${t.heldOpen ? ' — ils gardaient la sortie des tests ouverte (la commande ne se serait jamais terminée)' : t.timedOut ? ' — tests arrêtés à leur délai' : ''}` });
   // Browser rule (0.196.0): more than one browser launched by one test command.
   browserRuleHook = (t) => writeEvent({ type: 'system', subtype: 'pipeline_browser_rule', pipeline: { run, step: current?.id || null },
     command: t.command, launches: t.browserRule.launches, enforced: t.browserRule.enforced, shared: t.browserRule.shared,
@@ -6054,7 +6058,7 @@ async function runPipelineInner(o) {
       if (stuck) {
         writeEvent({ type: 'system', subtype: 'pipeline_suite_stuck', pipeline: { run, step: step.id, key: r.rec.key, attempt },
           timedOut: !!r.crit.test.timedOut, heldOpen: !!r.crit.test.heldOpen, leftovers: (r.crit.test.leftovers || []).slice(0, 30),
-          text: `⛔ tests non terminés sans échec (${r.crit.test.timedOut ? 'arrêtés à leur délai' : 'sortie gardée ouverte'})${r.crit.test.leftovers?.length ? ` — processus restés ouverts : ${leftoverText(r.crit.test.leftovers)}` : ''} : l’étape n’est pas rejouée telle quelle, pause avec le diagnostic` });
+          text: `⛔ tests non terminés sans échec (${r.crit.test.timedOut ? 'arrêtés à leur délai' : 'sortie gardée ouverte'})${r.crit.test.leftovers?.length ? ` — ${cutAtDeadline(r.crit.test) ? 'processus encore en cours au délai' : 'processus restés ouverts'} : ${leftoverText(r.crit.test.leftovers)}` : ''} : l’étape n’est pas rejouée telle quelle, pause avec le diagnostic` });
         return pauseForLimit({ limit: step.id === 'vert' ? 'green' : 'criteria', value: attempt, step, why: r.rec.why, lastOutput: r.crit?.test?.out, lastTest: r.crit?.test || null, codeDelivery: r.rec.codeDelivery || null });
       }
       // Lever methodChange (lot 4): a step that cannot succeed pauses at once with a direct
