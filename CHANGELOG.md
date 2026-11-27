@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.218.2] - 2026-11-27
+
+### Fixed
+- (rog) `docs/rog/setup-rog.ps1` no longer cuts an SSH access that existed before it: its `ListenAddress <Tailscale IP>:22` had made the user's `Port 4977` ineffective and `AllowUsers orchestrateur` refused the `sshtmp` account (incident 2026-11-27, setup of 2026-11-11). Every `Port N` already in `sshd_config` is now kept (its own `ListenAddress` on the Tailscale address, firewall rule from 100.64.0.0/10 only); new `-KeepPort` / `-KeepUser` options keep a port or an account, recorded in `state.json` so a re-run keeps them (`-ResetKeep` forgets them). The tunnel limits stay in `Match User orchestrateur` only; no password is enabled. The final check shows each expected listen (OK / MANQUE), the allowed accounts, and the accounts holding an SSH key that sshd now refuses.
+- (rog) A re-run of `setup-rog.ps1` no longer adds a blank line to `sshd_config` each time.
+
+### Changed
+- (docs) `docs/rog/MODE-EMPLOI.md`: new section « Garder un SSH existant », with the exact steps to restore `sshtmp` on rog.
+
 ## [0.218.1] - 2026-11-27
 
 Two parts. (1) Chef's urgent task, 2026-11-27: production stayed on 0.212.0 for 12 h, the automatic jumps of v0.216.0, v0.217.0, v0.217.1 and v0.217.2 were all refused by the targeted run on the tag and nobody noticed (the refusal only went through notify.mjs); v0.218.0 then went through on its own at 08:15 UTC. The red items of those refusals are fixed below without weakening any test; a refusal now wakes the chef, and the dashboard shows a production more than 6 h behind dev. (2) The set-aside work of the abandoned run p-20261127T020847-d69c31, re-applied: it resumes the abandoned run p-20261126T050519-84ec95. User, 2026-11-26: « je vois beaucoup de ce genre de messages : Le test échouait parce que la liste des tests n'avait pas été mise à jour avec la nouvelle suite — il faut faire en sorte que ça n'arrive plus, ça fait perdre du temps pour rien, pas en enlevant le test, mais en renforçant le code ou le pipeline », then « pas besoin de rajouter un test, manifestement il y en a déjà un ». The existing check (`_test_test_catalog.mjs`) stays as it is; no test added.
@@ -9809,6 +9818,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.218.2]: ./
 [0.218.1]: ./
 [0.218.0]: ./
 [0.217.2]: ./
