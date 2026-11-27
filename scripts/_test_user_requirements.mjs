@@ -152,6 +152,8 @@ ok(['veille', 'la veille du jalon', 'Veille : fait', 'projet « veille »', 'l�
 // Decomposed form (NFD): the accent is a combining mark after the letter, written as an
 // escape so that no editor can silently recompose it.
 ok(leaks('le chef se réveille')?.length === 0, 'nom privé : « réveille » en forme décomposée (NFD) accepté');
+ok(['Veille', 'VEILLE', 'le projet VEILLE est prêt', 'projet « Veille »']
+  .every(t => leaks(t)?.join() === 'veille'), 'nom privé : « Veille » ou « VEILLE » isolé refusé (casse ignorée)');
 const cfgPath = path.join(ROOT, 'config.json');
 if (fs.existsSync(cfgPath)) {
   // The orchestrator's own dev instance (`devOf: orchestrateur`, 0.68.0) is
