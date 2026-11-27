@@ -400,6 +400,18 @@ export function laneEndMarker({ lane, r, end, run = null, question = null, wakeG
 }
 
 /**
+ * The main-log marker of the end of a lane TURN, written BEFORE the integration
+ * (0.219.0, scripts/report-wake.mjs): the chef awaiting the task is woken with
+ * the turn's report at once, not 20–60 min later at the integration's end. Pure.
+ */
+export function laneTurnEndMarker({ lane, end, report = '', callback = null, turnId = null, limitHeld = false, wakeGen = 0 }) {
+  return { type: 'system', subtype: 'lane_turn_end', lane: lane.k, task: lane.task, branch: lane.branch, title: lane.title,
+    turnEnd: end, ...(lane.integration ? { integration: lane.integration } : {}), ...(callback ? { callback } : {}),
+    ...(turnId ? { turnId } : {}), ...(limitHeld ? { limitHeld: true } : {}), ...(Number(wakeGen) > 0 ? { wakeGen: Number(wakeGen) } : {}),
+    report: String(report || '').slice(-12000) };
+}
+
+/**
  * The main-log marker of a lane task closed as interrupted (dispatch, reap,
  * recover). 0.205.0: it carries what the chef's wake needs (lane-end-wake.mjs):
  * title, integration branch, archived diff, cause, wake generation. Pure.

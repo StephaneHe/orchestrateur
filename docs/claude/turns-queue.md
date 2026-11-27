@@ -261,6 +261,9 @@ suivantes ».
 
 ## Callback par fichier, résumés longs (0.37.2)
 
+(Voir aussi « Un compte rendu ne reste jamais silencieux (0.219.0) » ci-dessous : notify.mjs réveille
+désormais le chef.)
+
 - **Consigne de callback** (`dispatch.mjs`, bloc `if (callbackProject)`) :
   1. le musicien écrit son résumé avec l'outil **Write** dans
      `<projet>/.orchestrateur-callback.md` (dans son dossier, donc toujours
@@ -284,6 +287,35 @@ suivantes ».
   injectée avec `--callback`) et parcours HTTP `notify-long` : 20 Ko
   accentué avec tableau livré en un envoi, texte intact, fichier supprimé ;
   600 Ko → 413.
+
+## Un compte rendu ne reste jamais silencieux (0.219.0)
+
+Plainte de l'utilisateur (2026-11-27) : « Tu ne me l'as pas dit donc j'attendais. Il faut corriger ce
+problème de communication ». Une tâche du couloir 1 avait fini son tour à 09:41 avec des étapes à faire
+par l'utilisateur ; le chef n'a été réveillé qu'à la fin de l'INTÉGRATION (contrôle de release, 20–60
+min), et le compte rendu du musicien, passé par notify.mjs, ne réveillait personne.
+
+Règles (pures) dans `scripts/report-wake.mjs`, appliquées par `server.js` (`scheduleConductorWake`) :
+- **Fin du TOUR d'un couloir** : `dispatch.mjs` `finishLane` écrit `system/lane_turn_end`
+  (`lanes.mjs` `laneTurnEndMarker` : compte rendu du tour, rappel attendu, couloir) dans le journal
+  principal AVANT `finishTask` (intégration). Le serveur en fait aussitôt un réveil du chef qui attend la
+  tâche (`--callback`, `laneTurnWakeItem`) ; pas de réveil pour une tâche que personne n'attend ni pour
+  un tour retenu par une limite. L'intégration garde son propre avis de fin (registre des processus de
+  fond, 0.217.0) et, sans intégration, le réveil de 0.205.0 : deux avis séparés.
+- **Compte rendu par notify.mjs** (`deliverNotify`, donc route `/api/notify` et file d'attente) : un
+  message d'un musicien de la flotte au chef réveille le chef (`notifyWakeItem`), SAUF quand la fin du
+  tour qui l'envoie le fera déjà : tour de couloir attendu, ou tour de la copie principale attendu qui
+  ne demande rien à l'utilisateur. notify.mjs transmet `turnCallback` (`ORCH_TURN_CALLBACK`) et `lane`
+  (`ORCH_TURN_LANE`, posé par dispatch.mjs pour un couloir ≥ 1). Un processus détaché (lancé par
+  `Win32_Process Create`, sans ces variables) réveille donc le chef, de même que `verify-job --wake chef`.
+  Les avis système (source qui n'est pas un projet de la flotte) et le chef lui-même ne réveillent pas.
+- **Action attendue de l'utilisateur** (`userActionOf`) : `NEEDS_USER_INPUT:` (lu par
+  `TurnCore.questionOf`) ou une ligne `ACTION_UTILISATEUR: <étape>` (sentinelle, annoncée dans la
+  consigne de callback ; jamais devinée à partir des mots). Le réveil porte « ⚠ ACTION ATTENDUE DE
+  L'UTILISATEUR … dis-le-lui explicitement » et la ligne du lot « ⚠ action attendue de l'utilisateur ».
+- Redémarrage nécessaire (server.js) ; dispatch.mjs et notify.mjs sont actifs tout de suite.
+- Recette : `_test_report_wake.mjs` (vrai tour en couloir 1 avec un contrôle de release qui constate que
+  la fin du tour est déjà écrite pendant l'intégration).
 
 ## Vérifications longues détachées : pas de boucle d'attente (0.204.0)
 

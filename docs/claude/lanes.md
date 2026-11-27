@@ -226,5 +226,8 @@ au contrôle de release, seulement inscrit dans `unintegrated.json` ; l'autre co
 - **Tout marqueur de fin de couloir passe par `laneEndMarker` / `interruptedMarker` de `lanes.mjs`**
   (titre, branche d'intégration, diff, chaîne de réveils `wakeGen` gardée dans la tâche).
 - Hors champ : un tour de la copie principale (couloir 0) mort sans `result`.
+- 0.219.0 : la fin du TOUR (avant l'intégration) réveille déjà le chef qui attend la tâche, avec le compte
+  rendu (`system/lane_turn_end`, `laneTurnEndMarker`, `scripts/report-wake.mjs`) : voir
+  [turns-queue.md](turns-queue.md), « Un compte rendu ne reste jamais silencieux ».
 - Redémarrage nécessaire (lecture des journaux du serveur) ; les marqueurs sont écrits tout de suite.
 - Recette : `_test_lane_end_wake.mjs`.

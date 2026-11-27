@@ -138,6 +138,7 @@ import { relayLaneNote } from './limit-signal.mjs';
 import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFromEvents } from './claude-limit.mjs';
 import { recordUsage } from './usage-budget.mjs';
 import { newSpoolId, shouldSpool, spoolQueuePost } from './queue-spool.mjs';
+import { USER_ACTION_SENTINEL } from './report-wake.mjs';
 
 // Scientific database keys (0.187.0): out of this process's env from the start,
 // so no child (model turn, one-shot call, tests) can inherit them; our modules
@@ -2426,7 +2427,7 @@ if (callbackProject) {
   const notifyPath = path.join(ROOT, 'scripts', 'notify.mjs').replace(/\\/g, '/');
   // In a lane, the file goes in the lane's folder (always writable, never committed).
   const cbFile = path.join(WORK_DIR, '.orchestrateur-callback.md').replace(/\\/g, '/');
-  prompt = prompt + `\n\n---\nUne fois ta tâche terminée — ou si tu as un point important à signaler en cours de route — envoie un résumé au projet « ${callbackProject} » en DEUX étapes, sans variable shell, heredoc, printf ni pipe (le CLI refuse ces commandes) :\n\n  1. Écris le résumé complet (markdown, tableaux et accents permis, pas de limite de taille gênante) avec l'outil Write dans le fichier :\n     ${cbFile}\n  2. Lance exactement cette commande Bash :\n     node "${notifyPath}" ${callbackProject} --file "${cbFile}" --source ${projectName}\n\nnotify.mjs supprime le fichier après l'envoi (ne le commite pas). Adapte le contenu au contexte : ce que tu as accompli, découvert, ou la question que tu poses.`;
+  prompt = prompt + `\n\n---\nUne fois ta tâche terminée — ou si tu as un point important à signaler en cours de route — envoie un résumé au projet « ${callbackProject} » en DEUX étapes, sans variable shell, heredoc, printf ni pipe (le CLI refuse ces commandes) :\n\n  1. Écris le résumé complet (markdown, tableaux et accents permis, pas de limite de taille gênante) avec l'outil Write dans le fichier :\n     ${cbFile}\n  2. Lance exactement cette commande Bash :\n     node "${notifyPath}" ${callbackProject} --file "${cbFile}" --source ${projectName}\n\nnotify.mjs supprime le fichier après l'envoi (ne le commite pas). Adapte le contenu au contexte : ce que tu as accompli, découvert, ou la question que tu poses. Si l'utilisateur doit faire lui-même quelque chose (étapes manuelles, vérification, réglage), écris pour chaque étape une ligne qui commence par « ${USER_ACTION_SENTINEL} » : le chef est alors prévenu qu'une action de l'utilisateur est attendue.`;
 }
 // Seul `prompt` (ce que reçoit claude) porte la règle ; `promptForLog` reste le
 // texte d'origine, donc le fil et le panneau n'affichent pas ce bloc.
@@ -2508,6 +2509,8 @@ env.ORCH_TURN_PROJECT = projectName;
 // the end of the chain still wakes the chef — never one from another turn.
 const handedCallback = callbackProject || (PIPE_STEP || DUAL_BRANCH ? TURN_CALLBACK : null);
 if (handedCallback) env.ORCH_TURN_CALLBACK = handedCallback; else delete env.ORCH_TURN_CALLBACK;
+// 0.219.0: notify.mjs tells the server a report comes from a lane turn (its end wakes the chef anyway).
+if (LANE && LANE.k >= 1) env.ORCH_TURN_LANE = String(LANE.k); else delete env.ORCH_TURN_LANE;
 // 0.142.0: the targeted run of this turn never falls back to the full one.
 if (UNIT_DELIVERY) env.ORCH_UNIT_DELIVERY = '1'; else delete env.ORCH_UNIT_DELIVERY;
 if (PIPE_STEP || STEP_GRANT) env.ORCH_TURN_STEP = PIPE_STEP ? `${PIPE_STEP.run}:${PIPE_STEP.key}` : `${STEP_GRANT.run}:${STEP_GRANT.key}`;
@@ -2594,6 +2597,10 @@ async function finishLane(code, opts = {}) {
   const limitHeld = pipelinePaused && !!res.limit_hold;
   const end = opts.end || (asked || limitHeld ? 'input' : !res || res.is_error || code !== 0 ? 'error' : 'done');
   const laneLog = (ev) => { try { fs.appendFileSync(logPath, JSON.stringify({ orch_turn: TURN_ID, ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
+  // 0.219.0: the end of the TURN is told before the integration (release check, 20–60 min):
+  // the server wakes the awaiting chef with this report now (scripts/report-wake.mjs).
+  laneMainLog(lanesMod.laneTurnEndMarker({ lane: LANE, end, report: text, callback: callbackProject, turnId: TURN_ID, limitHeld,
+    wakeGen: Number(process.env.DISPATCH_WAKE_GEN) || 0 }));
   const r = lanesMod.finishTask({ logsDir: LOGS, project, k: LANE.k, dir: LANE.dir, turnEnd: end, title: LANE.title, log: laneLog, commitOnInput: !pipelinePaused });
   const marker = lanesMod.laneEndMarker({ lane: LANE, r, end, run: res?.pipeline?.run, question: end === 'input' && !limitHeld ? text.slice(-600) : null,
     wakeGen: Number(process.env.DISPATCH_WAKE_GEN) || 0 });
