@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.219.3] - 2026-11-27
+
+### Fixed
+
+- (server) A pipeline run no longer takes a lane release out of the branch history. Run p-20261127T085653-7aa0d6, working in the main checkout of orchestrateur-dev, folded back to its base (soft reset) over the lane release v0.218.2 (c6e30ba) fast-forwarded into dev meanwhile, and recommitted its content as its own (38c66d8): production, on c6e30ba, could no longer fast-forward and every later release was refused. `safeSoftReset` (scripts/run-head-guard.mjs) now stops the fold on the newest commit another ref holds (lane branch, tag, remote branch; `foreignTip` / `foreignCommits`, refs passed through stdin); a refused step attempt (`restoreFiles` of the engine) keeps the content such a commit brought instead of putting back the pre-release files. Suite `_test_fold_keeps_lane_history.mjs`.
+- (history) c6e30ba (v0.218.2) merged back into the history with the `ours` strategy, tree unchanged, so production can fast-forward again.
+
+### Fixed
+
+- (server) A lane integration no longer gives up because the integration branch moves. When dev advanced during the integration (lane 0 committing during a long release check, so the fast-forward is refused), `finishTask` (scripts/lanes.mjs) merges again on the new head and reruns its release check, after lane 0's running turn has ended, up to `integrateMaxMoves()` times (10, `ORCH_LANE_INTEGRATE_MAX_MOVES`); only then the « retries » pause, which names the limit. Waits for a dirty main checkout keep their own count of 3. Seen on 2026-11-27: task t-20261127T125645-f29edd61, the merge production needed, paused after three attempts. Suite `_test_lane_integration_moving.mjs`.
+
 ## [0.219.2] - 2026-11-27
 
 Chef's task, 2026-11-27: the automatic production jump of v0.218.1 was refused (two reds on the tag). Both causes fixed, no test weakened.
@@ -9848,6 +9859,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.219.3]: ./
 [0.219.2]: ./
 [0.219.1]: ./
 [0.219.0]: ./
