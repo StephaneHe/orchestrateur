@@ -627,6 +627,7 @@
         "scripts/claude-limit.mjs",
         "scripts/lanes.mjs",
         "scripts/test-catalog.mjs",
+        "scripts/claude-md-index.mjs",
         "scripts/lane-rules.mjs",
         "scripts/lane-capacity.mjs",
         "scripts/swarm.mjs",
@@ -667,6 +668,7 @@
       ],
       "suites": [
         "_test_test_catalog.mjs",
+        "_test_claude_md_index.mjs",
         "_test_parallel_lanes.mjs",
         "_test_lane_rules.mjs",
         "_test_lane_changelog_rule.mjs",
@@ -884,7 +886,8 @@
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
             "_test_workspace_trust.mjs",
-            "_test_limit_pause_signal.mjs"
+            "_test_limit_pause_signal.mjs",
+            "_test_claude_md_index.mjs"
           ]
         },
         {

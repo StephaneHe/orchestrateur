@@ -1,0 +1,370 @@
+# Turns, logs, queue, questions, callbacks, Claude limit
+
+Page of the orchestrator's development notes, split out of `CLAUDE.md` (2026-11-26). Read it when touching dispatch.mjs turn lifecycle, logs, the per-musician queue, questions or callbacks. `CLAUDE.md` keeps the rules that apply to every turn and the index of these pages.
+
+The sections below were moved verbatim from `CLAUDE.md`, in their original language and order; each heading keeps the version that introduced it.
+
+## Toutes les logs : identifiant de tour, stderr, un tour à la fois (0.67.0)
+
+Demande utilisateur : « Je veux qu'il y ai toutes les logs » (entrées « Demande
+non visible » du journal d'activité).
+
+- **`orch_turn`** : `dispatch.mjs` (`TURN_ID`, `tagTurnLines`, `musicianLog`)
+  pose le même identifiant sur chaque ligne d'un tour. Le moteur de pipeline et
+  `dual-run.mjs` le lisent dans `process.env.ORCH_TURN_ID`. La relecture du
+  mode double hérite de celui du parent. Tout autre dispatch, y compris lancé
+  depuis l'outil Bash d'un tour, a le sien.
+- **Journal** (`turn-core.js`, `createJournal`) : il route chaque ligne vers
+  son tour (`byId`). Pour les anciens logs : `adopt()` (demande sourcée en
+  attente, sinon suite du tour précédent), et continuation après
+  `failover` / `task_notification`. Le serveur charge ce fichier au démarrage :
+  redémarrage nécessaire.
+- **stderr** : `stderrSink` le transforme en `system/stderr {origin, text}`,
+  pour claude comme pour codex. Plus jamais d'octets bruts dans le JSONL.
+- **Verrou de tour** `logs/<p>.turnlock` (création exclusive, libéré à la
+  sortie, repris si le PID est mort) :
+  - un seul tour par musicien, le chef excepté (pool) ;
+  - un dispatch qui le trouve tenu attend, ou se met en file avec
+    `--queue-if-busy` ;
+  - `ORCH_TURN_LOCK_WAIT_MS` (4 h par défaut, puis départ avec un
+    avertissement) et `ORCH_TURN_LOCK_POLL_MS`.
+- Recette : `_test_turn_logs.mjs`.
+
+## Limite Claude enregistrée : vérifiée avant de bloquer (0.177.0)
+
+Incident (2026-11-12) : « Tu etais bloque a cause de
+I:\orchestrateur\logs\claude-limited.until, alors que j'avais reinitialise le
+quota. Tu refusais mes messages en les laissant en queue. Trouves un moyen pour
+que ca n'arrive plus ».
+
+- `scripts/claude-limit.mjs`, **seul module** qui lit, lève et vérifie le
+  marqueur (`readLimit`, `clearLimit`, `verifyLimit`, `detectClaudeLimit`).
+  Avant que le marqueur refuse, mette en file ou fasse basculer quoi que ce soit,
+  UN appel minimal (`[LIMIT_PROBE]`, `--max-turns 1`) vérifie le compte, au plus
+  une fois par 5 min pour toute la machine (`ORCH_CLAUDE_PROBE_MS`, état
+  `logs/claude-limit.json` + verrou). Quota disponible ⇒ levé ; message de limite
+  ⇒ gardé ; réponse douteuse ⇒ gardé (jamais levé sur un doute).
+- Appelants : `dispatch.mjs` (au départ du tour, avec le model du tour) ; le
+  balayage du serveur (`sweepClaudeLimit`, 30 s, `ORCH_CLAUDE_LIMIT_SWEEP_MS`,
+  seulement si quelque chose attend : file du chef, réveil, file d'un musicien).
+  Tout tour Claude réussi lève aussi le marqueur.
+- Levée, d'où qu'elle vienne (vérification, tour réussi, bouton) : le serveur
+  relance aussitôt file du chef, réveil, files des musiciens libres
+  (`onClaudeLimitLifted`) ; les exécutions retenues sur une limite repartent
+  (`infra-retry.mjs`, `lastLiftAt`). Journal `logs/claude-limit.ndjson`.
+- « ✓ Quota rétabli » : bandeau système du dashboard (`salle.js`) et de l'app
+  (1.9.0), `POST /api/claude-limit/clear` (`sameOriginOnly`), `GET
+  /api/claude-limit`, `/api/pupitre.claudeLimit`. Redémarrage nécessaire
+  (balayage, routes) ; `dispatch.mjs` est actif tout de suite.
+- Recettes : `_test_claude_limit_lift.mjs`, `_test_explicit_model.mjs`, HTTP
+  `claude-limit`.
+
+## Fin de tour, file par musicien, results fantômes (0.24.1)
+
+- **Un tour `claude -p` s'arrête à son `result`, et ses tâches d'arrière-plan
+  meurent avec lui** (`system/task_notification` status `stopped`).
+  `dispatch.mjs` ajoute donc à tout prompt de musicien (pas au chef) une
+  « RÈGLE DE FIN DE TOUR » : ne jamais finir un tour en comptant sur un process
+  d'arrière-plan. Il faut soit l'exécuter en avant-plan, soit le lancer
+  réellement détaché (`Win32_Process Create`) avec un `notify.mjs` vers le chef
+  à la fin. La consigne va dans le prompt envoyé à claude, pas dans
+  `promptForLog` : le fil ne l'affiche pas.
+- **Result fantôme.** Au `--resume` suivant, le CLI rejoue la notification de
+  la tâche tuée sous forme d'un mini-tour vide, au milieu du nouveau tour :
+  `result` avec `num_turns: 0`, `duration_api_ms: 0`, `stop_reason: null` et le
+  même coût. `isPhantomResult()` (`scripts/fleet-status-core.mjs`) le reconnaît
+  partout où un result est interprété :
+  - le pump (aucun réveil, aucune notification, aucun drain, le ticket du chef
+    n'est pas clos, et l'attente `--callback` du tour n'est pas consommée) ;
+  - `scanProjectState`, `fleet-status` et `/api/pupitre` ;
+  - `/api/conductor-chat` et `/api/project/:name/events` ;
+  - le relais `NEEDS_CHEF_INPUT` ;
+  - le client.
+
+  Chaque fantôme ignoré est journalisé dans `logs/server-debug.log`
+  (`[result-fantôme]`).
+- **File par musicien.** Le drain part au `result`, mais attend que le
+  processus du tour qui finit soit mort avant de lancer la tête avec
+  `--no-queue-if-busy`. Sans cette attente, le fils voyait encore le PID et se
+  re-postait en fin de file, sans fin. Le drain a lieu aussi quand le tour
+  finit en `input` : la question reste affichée. Un balayage toutes les 30 s
+  draine une file non vide devant un musicien libre, sans processus, depuis
+  au moins 60 s (après un redémarrage, un result manqué…), jamais sous limite
+  Claude. Il est journalisé `[queue-sweep]`. La file se gère avec
+  `scripts/queue.mjs`, jamais en éditant `logs/queue/*.json`.
+- **Tâche de file jamais perdue au lancement** (0.144.0, défaut vu en prod :
+  deux tâches refusées « modifications non commitées » pendant la pause d'une
+  exécution, disparues de la file). `scripts/queue-requeue.mjs` : une nouvelle
+  exécution lancée par la file (ou `--queue-if-busy`) dans une copie qu'une
+  exécution en pause a laissée non propre revient **en tête** de file
+  (`heldBy {kind: 'paused-run', run}`), avant toute écriture dans le journal
+  (sauf `notification/queue_entry_held`) et avant le classement ; le serveur
+  ne lance pas une tête retenue tant que l'exécution est en pause (fin ou
+  `close-run.mjs` = libérée). Copie non propre sans exécution en pause :
+  `dirty`, durable, alerte `queue` de chefAlerts ; aucun couloir libre :
+  `capacity`. Nouvel essai sur un result ou après le délai
+  (`ORCH_QUEUE_HELD_RETRY_MS`). Une réponse à la pause n'est jamais retenue.
+  Redémarrage nécessaire (route, drain, alertes) ; `dispatch.mjs` est actif
+  tout de suite. Recette : `_test_queue_requeue.mjs`.
+  **Copie propre comprise, réponses de pause prioritaires** (0.148.0, défaut
+  vu en prod sur [projet] : pause de processus avec le dernier item commité,
+  copie propre, tête de file lancée par-dessus, réponse du chef mise en fin de
+  file) : une exécution en pause retient la file de son couloir même copie
+  propre ; une réponse à une pause mise en file (`pauseReply` : relais du chef,
+  `--pipeline-resume`, mot du menu) passe après les réponses déjà en attente,
+  avant une tête retenue et les tâches ordinaires (`queueInsertIndex`). Jamais
+  pour une tâche ordinaire ni une réponse du chef à une question ordinaire.
+  Redémarrage nécessaire (file du serveur). Recette : `_test_queue_requeue.mjs` §7.
+- **Détail d'une entrée de file** (0.80.0, demande « Les éléments de la file
+  d'attente doivent être clickable pour voir leurs détails ») : dans le volet
+  d'un musicien, chaque `.dq-item` (clic, Entrée, Espace) ouvre
+  `#queue-overlay`, en lecture seule, avec l'entrée complète (`text` intégral
+  de `GET /api/queue/:projet`, champs, position suivie en direct). Fermeture
+  par ✕, Échap (capture : le volet reste ouvert), clic hors zone. L'édition et
+  le glisser-déposer s'ajouteront par `Salle.registerQueueAction({id, label,
+  when?, run(entry, {project, close, reload})})`. Recettes : HTTP
+  `queue-detail`, navigateur `queue-item-detail`.
+- **Glisser-déposer de la file** (0.86.0, demande « il faut pouvoir drag &
+  drop les éléments de la file d'attente, et que celà ai un impacte sur
+  l'ordre de traitement ») : souris sur la ligne (seuil 6 px), doigt sur la
+  poignée `.dq-grip` (44 px sur mobile), Alt+↑/↓. `POST
+  /api/queue/:projet/order {ids}` (`sameOriginOnly`) réordonne la file en
+  **mémoire** puis réécrit le fichier : le drain lance la tête, donc l'ordre
+  déposé **est** l'ordre d'exécution. Concurrence (`reorderQueue` de
+  `scripts/queue-order.mjs`) : un élément parti est ignoré (`missing`), un
+  arrivé reste après (`appended`), sans perte ni doublon. Délais du balayage
+  réglables pour les tests seulement (`ORCH_QUEUE_SWEEP_MS`,
+  `ORCH_QUEUE_STALL_MS`). Recettes : `_test_queue_order.mjs` (instance
+  privée : les tours partent dans l'ordre déposé ; suite en série), HTTP
+  `queue-order`, navigateur `queue-drag`.
+- **Modifier une entrée en attente** (0.89.0, même demande, « tant qu'ils ne
+  sont pas traités ils sont éditables ») : « Modifier la demande… » dans le
+  détail (Enregistrer / Ctrl+Entrée, Annuler / Échap). `POST
+  /api/queue/:projet/:id {text}` (`sameOriginOnly`, `editQueueEntry` de
+  `scripts/queue-order.mjs`) remplace le **texte seul** dans la file en
+  mémoire puis réécrit le fichier ; c'est ce texte qui est lancé. Le drain
+  retire la tête de façon synchrone : une entrée partie ou retirée donne
+  **409** (`alreadyStarted`), l'interface la montre non modifiable et garde le
+  texte saisi. Recettes : `_test_queue_edit.mjs` (instance privée, suite en
+  série), HTTP `queue-edit`, navigateur `queue-edit`.
+
+## Questions acquittées sans relancer le musicien (0.25.0)
+
+L'état `input` (question `NEEDS_USER_INPUT` du dernier tour) ne s'efface
+normalement qu'au tour suivant du musicien. Quand l'utilisateur répond via le
+chef, ou que la question devient sans objet, on l'**acquitte** sans rien
+relancer :
+
+- `POST /api/question/:project/resolve {note?, by?}` (token-gated) ajoute au
+  log du musicien un événement `notification/question_resolved` (question,
+  note, auteur, horodatage). La route renvoie 409 si aucune question n'est
+  ouverte, avec `alreadyHandled: true` et l'état réel : le client masque alors
+  la carte, sans erreur. Depuis 0.57.1, un tour en cours ne bloque plus
+  l'acquittement.
+- CLI : `node scripts/resolve-question.mjs <projet> [--note "…"]`. Codes de
+  sortie : 0 acquittée, 2 rien à acquitter, 3 serveur < 0.25.0.
+- UI : bouton « ✓ Marquer comme répondue » sur la bulle de question du fil, la
+  ligne de la bande d'attention et l'état du panneau. Une bulle acquittée est
+  grisée « ✓ marquée répondue » avec la note.
+
+Pourquoi un événement de log et pas un sidecar : tous les réducteurs
+(`reduceMusician`, `scanProjectState`, `deriveState` via `isQuestionResolved`,
+le client) lisent déjà le log dans l'ordre. La règle est unique : seul `input`
+passe à `idle`. Un nouveau tour qui démarre reprend donc naturellement la
+main, l'acquittement survit au redémarrage, part au dashboard par le SSE et
+reste lisible dans le journal du panneau. `scanProject` ne remonte plus
+`needsInput` hors de l'état `input` (fleet-status n'affiche plus « needs: … »
+pour une question acquittée ou dépassée).
+
+**Ouverture de tour : une seule règle (0.57.1).** Elle est définie dans
+`TurnCore.isTurnStart` et `TurnCore.stateAtTurnStart`, utilisées par les quatre
+réducteurs.
+- Un tour s'ouvre sur un `user_prompt` sans source, un `system/init`, un
+  `system/pipeline_start` ou un `system/dual_start`. Une exécution de pipeline
+  lancée par le chef n'écrit qu'un `user_prompt` sourcé, sans `init`.
+- À l'ouverture, `idle`, `unread`, `input` et `error` passent à `live`, et le
+  dernier texte assistant est oublié : un `result` sans texte assistant ne
+  relit jamais la question du tour précédent.
+- Recette : `scripts/_test_examine_after_chef.mjs`.
+
+**Processus vivant après le `result` = « En cours », jamais « Prêt » (0.78.1).**
+Signalement : « toute tâche qui tourne attachée à un musicien fait que le
+musicien est En cours, ou en Reflexion, en tout cas,pas Prêt ». Le CLI garde
+le processus du tour vivant après son `result` tant qu'une tâche qu'il a
+lancée en arrière-plan tourne ; le serveur retient alors la file
+(`dispatchPidAlive`). Même signal pour l'affichage :
+- `scanProject` (`/api/pupitre`, fleet-status, app Android) : `state: 'live'`
+  si le log dit idle/unread et que `logs/<p>.pid` (moins de 12 h) vit ;
+  `logState` = ce que dit le log seul ; `lingering {pid, sinceMs,
+  background}` (tâches `system/task_started` en arrière-plan sans
+  `task_notification`) ; activité « ⏳ tour terminé, processus encore actif… ».
+  Pas de `stalled`, aucune alarme, rien n'est tué.
+- `/api/config` : `currentState: 'live'` + `heldState`.
+- Client : `TurnCore.reconcileBusy(state, held, lingering)` appliqué à chaque
+  instantané `/api/pupitre` (`applyPupitreToCards`) ; l'état du log revient
+  quand le processus s'arrête. Une question ou un échec gardent leur état.
+- Recettes : `_test_busy_never_ready.mjs`, HTTP et navigateur `busy-not-ready`.
+- **File retenue** (0.82.0, partie 2/2) : ce processus retient aussi la file
+  (à raison). `scripts/queue-hold.mjs` : `scanProject` pose `queueHeld {pid,
+  sinceMs, queueLength, background}` si la file sur disque n'est pas vide ;
+  pastille « ⏸ n retenue » du cadre, bandeau de la file, note `FILE RETENUE`
+  de fleet-status et `--held` (exit 2). Le balayage `sweepQueueHolds`
+  (30 s) écrit `notification/queue_held` dans le log du musicien et un
+  message `queue-held` au chef après `queueHoldAlertMin` (projet, puis
+  `defaults`, 5 min), rappel tous les `queueHoldRepeatMin` (30, 0 = jamais),
+  puis `queue_hold_released`. **Rien n'est tué automatiquement** ; actions
+  proposées : attendre, `kill-stalled.mjs <p> --by utilisateur`, retirer.
+  Tests : `ORCH_QUEUE_HOLD_SWEEP_MS`, `ORCH_QUEUE_HOLD_ALERT_MS`,
+  `ORCH_QUEUE_HOLD_REPEAT_MS`. Recettes : `_test_queue_held.mjs`, HTTP et
+  navigateur `queue-held`.
+- **Couloirs** (0.162.2, « Rien ne tourne. orchestrateur-dev fait ce que tu lui demandes ? ») :
+  `scanLanes` (`fleet-status-core.mjs`) lit `logs/lanes/<p>/<k>.jsonl` et `<k>.pid`
+  (k ≥ 1). Un couloir qui tourne (pid vivant, ou log en cours sans pid mort) rend
+  le musicien `live` même si la copie principale est inactive ; `lanes
+  [{lane, state, stalled, silentMs, sinceMs, activity}]` dans `scanProject`,
+  activité « couloir 1 · étape … · depuis 4m00 », `stalled` si un couloir est muet
+  depuis `STALL_SILENCE_MS` (donc `fleet-status --stalled`), sauf attente
+  d'autorisation (la demande d'un couloir est écrite dans le log PRINCIPAL) ou
+  battement de fournisseur frais, comme pour la copie principale ; processus
+  mort sous un log en cours ⇒ `deadInFlight` (projet et couloir). `silentMs` du
+  projet reste celui de la copie principale : le silence d'un couloir est dans
+  `lanes[].silentMs` (le texte de l'alerte `chef-alerts` n'en tient pas compte :
+  limite connue). Client : `reconcileBusy` reçoit aussi `lanes.length > 0`
+  (dashboard) ; l'app Android adopte `live` via `snapshotState` au 2ᵉ relevé
+  consécutif, pas aussitôt. Recette :
+  `_test_lane_busy_state.mjs`. Redémarrage nécessaire (`/api/pupitre`).
+
+## Une question à l'utilisateur : entière, et compréhensible seule (0.165.0)
+
+Remarque utilisateur (2026-11-05) sur une question affichée sur une carte : « Ta
+question n'est pas claire et incomplete, corrige la, et fais attention pour les
+suivantes ».
+
+- **Lecture unique** : `TurnCore.questionOf` (`public/turn-core.js`), tout le texte
+  après la sentinelle, toutes les lignes. **Jamais de regex à une ligne ni de
+  `slice` sur une question** (`needsInput`, `lastLine` en état `input`, journal,
+  registre) : l'affichage décide de la longueur, pas la donnée.
+- **Affichage** : `Salle.questionHtml(texte, {name, max})` donne l'extrait arrêté
+  entre deux mots et « lire la suite » (`[data-q-more]`, écouteur en capture : le
+  cadre ou la ligne qui le contient ne s'ouvre pas) → `#question-overlay` (✕, Échap
+  en capture, clic hors zone, « Répondre via le chef »). Résumé sur une ligne :
+  `Salle.questionShort` (avec « … »). **Toute nouvelle surface passe par eux.**
+- **Citation** : `TurnCore.answerPrefix` ; partielle, elle dit « extrait, n
+  caractères sur N ». Le chef lit la question complète dans le journal du musicien.
+- **Règle injectée** : `data/question-rule.md` (source unique), `questionRule()` de
+  `scripts/question-rule.mjs`, ajoutée par `dispatch.mjs` hors de `stepRules` : tours
+  des musiciens, étapes de pipeline, branches et relecture du mode double, tous
+  fournisseurs ; jamais le chef ni ses slots.
+- **L'app Android** (1.10.0) applique la même règle : `data/QuestionText.kt`.
+- Redémarrage nécessaire (`server.js`, `turn-core.js` servi).
+- Recettes : `_test_question_full.mjs`, HTTP et navigateur `question-full`.
+
+## Callback par fichier, résumés longs (0.37.2)
+
+- **Consigne de callback** (`dispatch.mjs`, bloc `if (callbackProject)`) :
+  1. le musicien écrit son résumé avec l'outil **Write** dans
+     `<projet>/.orchestrateur-callback.md` (dans son dossier, donc toujours
+     autorisé) ;
+  2. il lance `node "<orchestrateur>/scripts/notify.mjs" chef --file
+     "<ce fichier>" --source <projet>`.
+
+  notify.mjs supprime le fichier après l'envoi (`--keep` pour le garder).
+  L'ancienne forme (`RESUME="…"` multi-ligne puis `printf | node notify.mjs
+  --stdin`) était refusée par l'analyse de sécurité du CLI. `--stdin` et le
+  texte en argument restent acceptés.
+- **Erreurs 500 de notify** : `/api/notify` limitait le corps à **2 Ko**
+  (`express.json({limit:'2kb'})`). « entity too large » tombait dans le
+  gestionnaire d'erreurs global, qui renvoyait 500. La limite est maintenant
+  `NOTIFY_MAX_BODY = '512kb'`, et le gestionnaire global renvoie **413** pour
+  un corps trop gros et **400** pour un JSON illisible.
+- Repli côté notify.mjs (serveur pas encore redémarré) : sur 413 ou 500 avec
+  un corps de plus de 1 900 octets, le texte est envoyé en parties numérotées
+  « [partie i/n] », coupées aux paragraphes.
+- Recettes : `_test_user_requirements.mjs` (section 1b : consigne réellement
+  injectée avec `--callback`) et parcours HTTP `notify-long` : 20 Ko
+  accentué avec tableau livré en un envoi, texte intact, fichier supprimé ;
+  600 Ko → 413.
+
+## Vérifications longues détachées : pas de boucle d'attente (0.204.0)
+
+Décision utilisateur (2026-11-24) : « je retiens tout sauf le changement de modèle. a moins preuve du
+contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » (étude de la lenteur :
+638 min de boucles sleep/Monitor en deux jours chez orchestrateur-dev). Lot 1 « Ne plus attendre en boucle ».
+
+- `scripts/verify-job.mjs`, **seul écrivain** de `logs/verify-jobs/<v-…>.json` (et `.log`) : `launch
+  <projet> [--label] [--commit "msg"] [--wake musician|chef|none] [--callback p] [--full] [--timeout-min N]
+  -- <commande>` inscrit la tâche, lance le lanceur détaché (`Win32_Process Create`) et rend la main : le
+  tour se termine. Projet de config.json seulement, sa copie ou un de ses couloirs ; jamais le chef.
+- Lanceur (`run <id>`, jamais à la main) : verrou de suite du projet (une vérification lourde à la fois ;
+  `--full` prend aussi un créneau global), commande par `test-process.mjs`, puis :
+  - verte + `--commit`, contenu inchangé depuis le lancement (`contentFingerprint`), copie principale ⇒
+    `git add -A` + `git commit` (hooks, jamais `--no-verify`) ; **jamais dans un couloir** (la fin du tour
+    intègre la branche : `--commit` y est refusé, 64) ;
+  - réveil : le musicien (`dispatch.mjs --source verification --resume-session --queue-if-busy`, rappel du
+    tour lanceur, `--hors-pipeline` seulement si le projet est en service), ou le chef (`/api/notify`, mis
+    en attente si le serveur est arrêté), ou personne.
+- **Contenu testé = celui du départ réel** (0.216.0, défaut du 2026-11-26 : v0.215.0 verte refusée « périmée »
+  après 95 min d'attente du verrou, la liste des tests régénérée entre-temps) : l'empreinte comparée est prise
+  quand la commande démarre (`fingerprintAtStart`), pas au lancement. Verte mais commit refusé ⇒ le musicien est
+  AUSSI réveillé (`wakeTargets`, `commitStuck`) avec la cause : sa copie modifiée retient la file. Une liste des
+  tests régénérée PENDANT la commande périme encore le résultat (le hook de livraison refuserait l'arbre).
+- File visible : `queueView` (par projet : en cours, puis en attente par arrivée ; début / fin prévus
+  enchaînés depuis la médiane des 5 dernières durées de la même commande, sinon « inconnue ») ; `GET
+  /api/verify-jobs[?project=]` (lecture seule), bande `#verify-band` (`public/verify-queue.js`),
+  `verify-job.mjs list`. Lanceur mort sans bilan : affiché interrompu. 40 tâches finies gardées.
+- **Consigne des musiciens** (`backgroundRule` de `dispatch.mjs`) : jamais de boucle d'attente ; une
+  vérification longue passe par `verify-job.mjs`, puis fin du tour.
+- L'app Android ne montre pas encore la file (le réveil, lui, y arrive comme un tour).
+- Redémarrage nécessaire (route, bande servie) ; `verify-job.mjs` et la consigne sont actifs tout de suite.
+- Recettes : `_test_verify_jobs.mjs`, HTTP `verify-jobs`.
+
+## Rapprochement du matin : tâches du chef sans compte rendu ni livraison (0.206.0)
+
+Même décision (2026-11-24, « oui ») : filet de sécurité quotidien derrière le réveil de 0.205.0.
+
+- `scripts/task-reconcile.mjs` (lecture seule, aucun model), appelé par la maintenance quotidienne
+  (`fleet-maintenance.mjs`, désormais **une fois par jour local à partir de 6 h**, `MORNING_HOUR`) :
+  chaque tâche du registre des demandes (archive comprise) lancée avec `--callback chef` il y a 12 h à
+  7 jours (`DELAY_MS`, `LOOKBACK_MS`) est jugée sur les faits (`judgeTask`) :
+  - **livrée** : résultat du tour lu (réussite ou échec, « abandonner » compris ; relu dans les journaux,
+    le registre ne suit plus les tâches d'une demande close), ou tâche de couloir intégrée (marqueur avec
+    commit) — sauf si le couloir dit le contraire (`unintegrated.json`, marqueur interrompu ou en pause) ;
+  - **compte rendu** : message du projet dans le journal du chef APRÈS le problème (fin du couloir, sinon
+    lancement) ; un compte rendu n'étant lié à aucune tâche, **chacun ne vaut que pour UNE tâche**, dans
+    l'ordre des lancements (limite connue : il peut couvrir une autre tâche du même projet) ;
+  - écartées : annulée volontairement, en attente d'une pause ou d'une question, encore en cours (tour
+    vivant), arrêtée volontairement (`stopped_by`), déjà signalée (`logs/task-reconcile.json`).
+- Le reste va dans le rapport de la maintenance au chef (liste courte, 20 au plus) : projet, extrait,
+  dernier état connu, branche et diff s'il y en a, commits du projet depuis le lancement.
+- Seul : `node scripts/task-reconcile.mjs --dry-run [--json]`. Redémarrage inutile (la maintenance est
+  lancée détachée ; le serveur vérifie déjà `isDue` toutes les heures).
+- Recette : `_test_task_reconcile.mjs`.
+
+## Tout processus de fond finit par un avis de fin : passage obligé (0.217.0)
+
+Demande utilisateur (2026-11-26) : « Il faut absoluement que tout pipeline qui se termine prévienne le
+musicien et l'utilisateur. […] Il faut que ce soit une structure de l'orchestrateur qui le force, pas
+seulement une revue du code actuel. Il faut que ce soit un passage obligé ».
+
+- **`scripts/bg-processes.mjs`, registre unique** (`logs/bg-processes/<b-…>.json`, historique
+  `ledger.ndjson` ; ce module seul les écrit, **jamais à la main**). `KINDS` : vérification détachée,
+  exécution de pipeline (chaque segment : départ ou réponse à une pause), intégration de couloir, mise en
+  prod automatique, redémarrage de la prod, non-régression d'inactivité, action différée du chef.
+- **Un seul lancement** : `launchDetached` (inscrit, puis `scripts/bg-run.mjs` en Win32_Process Create,
+  qui lance le script, attache son pid et clôt l'inscription quoi qu'il arrive). Dans le tour même :
+  `withRecordedProcess` (pipelines) ou `registerProcess` / `closeProcess` (intégration de couloir).
+- **Une seule clôture, un seul avis** : `closeProcess` → `endNotice` (issue, cause en une phrase, reste à
+  faire). Le script la précise par `reportEnd` (seul son enfant direct peut l'écrire) ; sinon le code de
+  sortie (« terminé sans compte rendu »).
+- **Livraison par le serveur seul** (`deliverNotices`, balayage 30 s, `ORCH_BG_SWEEP_MS`) : carte dans le
+  fil de l'utilisateur, **réveil** du chef (`scheduleConductorWake`), musicien (tour de réveil si son tour
+  lanceur est fini, sinon ligne dans son journal). Silencieux, par décision : arrêt prévu, attente
+  silencieuse d'une limite, Routage du chef, renvoi au chef réussi.
+- **Gardien** (travail `bg` du travailleur de balayage) : inscrit mort, jamais démarré (3 min) ou en
+  retard ⇒ clôture synthétique, même diffusion ; rien n'est tué.
+- **Garde statique** (`_test_bg_registry_static.mjs`) : un script de `KINDS` lancé hors de
+  `launchDetached`, ou un NOUVEAU `detached: true` / Win32_Process Create absent de `NOT_RECORDED` (avec
+  sa raison), fait échouer la suite. **Tout nouveau processus de fond passe par `launchDetached`.**
+- Hors registre : les tours ordinaires (leur fin est lue par la lecture de fond), la réponse automatique.
+- Redémarrage nécessaire (livraison, gardien) ; les lanceurs et `dispatch.mjs` écrivent tout de suite.
+- Recettes : `_test_bg_processes.mjs`, `_test_bg_registry_static.mjs`.

@@ -43,6 +43,7 @@ import { lockedSuiteRun } from './suite-lock.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { autoTrailer } from './run-head-guard.mjs';
 import { gitSync } from './git-run.mjs';
+import { indexedPages } from './claude-md-index.mjs';
 
 const ORCH_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TEST_LIST_FILE = 'docs/TESTS.md';
@@ -312,6 +313,16 @@ export function claudeHeadings(text, names) {
   return new Map([...any, ...recipe]);
 }
 
+/**
+ * CLAUDE.md followed by the local pages its index links to (2026-11-26: the
+ * sections moved to docs/claude/*.md still describe the tests they cite).
+ */
+export function claudeNotes(root) {
+  const claude = read(path.join(root, 'CLAUDE.md')) || '';
+  const inside = (rel) => { const p = path.resolve(root, rel); return p.startsWith(path.resolve(root) + path.sep) ? p : null; };
+  return [claude, ...indexedPages(claude).map(inside).filter(Boolean).map(p => read(p) || '')].join('\n');
+}
+
 // ---------- discovery --------------------------------------------------------
 
 const isOrchestrator = (root) => fs.existsSync(path.join(root, 'scripts', 'regression.mjs')) && fs.existsSync(path.join(root, 'scripts', '_regression_browser.mjs'));
@@ -458,7 +469,7 @@ export function buildCatalog(root, { name = path.basename(root), results = null,
   const found = discoverTests(root, { lang });
   const rows = parseRegistry(read(path.join(root, 'docs', 'USER_REQUIREMENTS.md')) || '');
   const all = found.groups.flatMap(g => g.tests);
-  const headings = claudeHeadings(read(path.join(root, 'CLAUDE.md')) || '', all.filter(t => t.file).map(t => t.name));
+  const headings = claudeHeadings(claudeNotes(root), all.filter(t => t.file).map(t => t.name));
   const groups = found.groups.map(g => ({ ...g, tests: g.tests.map(t => {
     const reqs = requirementsOf(t, rows);
     const d = describeTest(t, { heading: headings.get(t.name) || null, reqs, lang });
