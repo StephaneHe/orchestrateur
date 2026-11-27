@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.219.2] - 2026-11-27
+
+Chef's task, 2026-11-27: the automatic production jump of v0.218.1 was refused (two reds on the tag). Both causes fixed, no test weakened.
+
+### Fixed
+- (server) A version commit always records the list of its own tests: the `pre-commit` hook (`delivery-gate.mjs`) regenerates `docs/TESTS.md` from exactly the staged content (`test-catalog.mjs` `syncStagedTestList`: the index is exported into a throw-away repository, so an unstaged or untracked file never enters the list) and adds it to the commit, whatever the delivery path (verify-job `--commit`, the engine's Livrer, a lane integration, a manual commit). The report of the content as tested still counts when the only change since is that list. The production check keeps verifying the tag as it is (nothing on its path regenerates the list). Cause of the refusal: the tag's list predated a rewritten line of the requirements register, and the delivery's targeted run did not select `_test_test_catalog.mjs`. Test `_test_test_catalog.mjs` §10.
+- (server) Permission rules dialog: closed (Échap, ✕) while a revoke was on its way, it reopened at the answer, over the page — the 🔐 card's « Autoriser une fois » could no longer be clicked (`navigateur:permission-card` red twice on the v0.218.1 tag, first error « clic … Timeout »). A late answer now only refreshes a list still open. The browser check reproduces the race (revoke held, Échap, answer released: the list stays closed); its cleanup also waits until the page has dropped the cards it decided, so a replay never reads the previous attempt's card (« carte incomplète » on the second try).
+- (tests) `regression.mjs --only-checks` with browser checks only (`navigateur:<id>`) no longer skips the test instance, hence the browser stage, silently (0 OK · 0 KO, « AUTORISÉE »): the instance starts as soon as the browser stage is asked, and a check asked by `--only-checks` that never ran counts KO. Found replaying the v0.218.1 refusal. Test `_test_targeted_regression.mjs`.
+
 ## [0.219.1] - 2026-11-27
 
 ### Fixed
@@ -9839,6 +9848,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.219.2]: ./
 [0.219.1]: ./
 [0.219.0]: ./
 [0.218.2]: ./

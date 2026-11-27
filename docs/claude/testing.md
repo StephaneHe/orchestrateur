@@ -231,7 +231,15 @@ d'autoriser un lancement de non régression »).
   `requirementsRuleText(true)` (plus de « avant / après »). **Plus de tag
   « avant » ni de complète « avant / après » pour ce projet non plus.**
 - **Livraison** : le hook `pre-commit` exige toujours un rapport vert sur
-  l'arbre exact (une ciblée suffit, comme avant). **Mise en prod** :
+  l'arbre exact (une ciblée suffit, comme avant). **Depuis 0.219.2** (v0.218.1
+  refusée : la liste du tag était périmée), le hook d'un commit de version
+  régénère `docs/TESTS.md` sur le contenu **indexé** (`syncStagedTestList` de
+  `test-catalog.mjs` : index exporté dans un dépôt jetable, jamais un fichier
+  non indexé) et l'ajoute au commit, quel que soit le chemin (verify-job
+  `--commit`, Livrer, couloir, commit à la main) ; le rapport de l'arbre d'avant
+  reste valable quand seule cette liste a changé. Le contrôle de mise en prod
+  vérifie la liste du tag telle quelle (rien ne la régénère sur ce chemin).
+  Recette : `_test_test_catalog.mjs` §10. **Mise en prod** :
   `prod-jump.mjs` (interrupteur lu dans la prod, jamais écrit, ou `--unit`)
   accepte un rapport vert de tout mode sur l'arbre du tag (pas un essai
   `report-idle-*` partiel) ; l'état des complètes a posteriori est affiché,

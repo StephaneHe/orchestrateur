@@ -30,6 +30,9 @@
 //      project is read by its column headers (A2); before docs/TESTS.md is
 //      committed by the orchestrator, the project's tests that read its docs
 //      run, and red means no commit, list put back, chef told (A3).
+//   8. (0.219.1) a version commit, whatever its path, records the list of
+//      exactly its staged content (pre-commit hook, delivery-gate.mjs); the
+//      production check verifies the tag's list as it is.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -296,6 +299,46 @@ try {
     const lanes = fs.readFileSync(path.join(ROOT, 'scripts', 'lanes.mjs'), 'utf8');
     ok(/if \(refreshTestList\(dir\)\.changed\) \{\s*\n\s*const listCheck = guardTestList\(dir\)/.test(lanes), 'release d’un couloir : même contrôle avant son commit');
     delete process.env.ORCH_SUITE_LOCK_DIR;
+  }
+
+  // -------------------------------------------------------------------------
+  // 0.219.1 — chef's task (2026-11-27): v0.218.1 refused at its production check, the
+  // tag's docs/TESTS.md was stale (regenerated only by verify-job and the engine). Every
+  // version commit, whatever its path, records the list of exactly its staged content;
+  // the production check verifies the tag as it is.
+  section('10. Commit de version : la liste du contenu indexé va dans le commit, quel que soit le chemin');
+  {
+    const C = repo('caisse');
+    C.put('package.json', '{"name":"caisse","version":"1.0.0"}\n');
+    C.put('tests/sum.test.mjs', '// The sum of a basket is right.\nimport test from "node:test";\ntest("sum", () => {});\n');
+    C.g('init', '-q'); C.g('add', '-A'); C.g('commit', '-q', '-m', 'init');
+    refreshTestList(C.R, { create: true });
+    C.g('add', '-A'); C.g('commit', '-q', '-m', 'list');
+    const gate = path.join(ROOT, 'scripts', 'delivery-gate.mjs').replace(/\\/g, '/');
+    fs.writeFileSync(path.join(C.R, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\nexec node "${gate}" pre-commit --repo "$(git rev-parse --show-toplevel)"\n`, { mode: 0o755 });
+    // Staged: a new test and the version; NOT staged: a draft test, which the list must ignore.
+    C.put('tests/change.test.mjs', '// The change given back is right to the cent.\nimport test from "node:test";\ntest("change", () => {});\n');
+    C.put('package.json', '{"name":"caisse","version":"1.0.1"}\n');
+    C.g('add', '-A');
+    C.put('tests/draft.test.mjs', '// Draft, never staged.\nimport test from "node:test";\ntest("draft", () => {});\n');
+    const staleTree = C.g('write-tree').stdout.trim();
+    fs.mkdirSync(path.join(C.R, '.regress'), { recursive: true });
+    fs.writeFileSync(path.join(C.R, '.regress', 'report-t.json'), JSON.stringify({ label: 'worktree', at: 'x', tree: staleTree, results: [{ id: 'suite:a', stage: 'suite', status: 'OK' }] }));
+    fs.writeFileSync(path.join(C.R, '.git', 'info', 'exclude'), '.regress/\n');
+    const c = C.g('commit', '-q', '-m', 'release 1.0.1');
+    const inCommit = C.g('show', `HEAD:${TEST_LIST_FILE}`).stdout;
+    ok(c.status === 0 && /régénérée sur le contenu indexé/.test(c.stderr) && /LIVRAISON AUTORISÉE/.test(c.stderr), `commit de version accepté, liste régénérée (${c.stderr.trim().slice(0, 400)})`);
+    ok(/change\.test\.mjs/.test(inCommit) && !/draft\.test\.mjs/.test(inCommit) && /^# Non-regression tests — caisse/.test(inCommit), 'le commit contient la liste à jour du contenu indexé (nouveau test listé, brouillon non indexé absent, nom du projet)');
+    ok(C.g('status', '--porcelain', '--', TEST_LIST_FILE).stdout.trim() === '' && fs.readFileSync(path.join(C.R, TEST_LIST_FILE), 'utf8') === inCommit, 'copie de travail identique au commit (aucun changement inverse)');
+    // A report made on another content still refuses the commit.
+    C.put('package.json', '{"name":"caisse","version":"1.0.2"}\n');
+    C.put('tests/tax.test.mjs', '// The tax is right.\nimport test from "node:test";\ntest("tax", () => {});\n');
+    C.g('add', '-A');
+    const c2 = C.g('commit', '-q', '-m', 'release 1.0.2');
+    ok(c2.status !== 0 && /pas été fait sur ce contenu/.test(c2.stderr), 'rapport d’un autre contenu : toujours refusé', c2.stderr);
+    // The production check verifies the tag as it is: nothing on that path regenerates the list.
+    const src = (f) => fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8');
+    ok(['release-check.mjs', 'prod-jump.mjs', 'auto-release.mjs', 'regression.mjs'].every(f => !/refreshTestList|syncStagedTestList|test-catalog\.mjs/.test(src(f))), 'contrôle de mise en prod : la liste du tag est vérifiée telle quelle (aucune régénération)');
   }
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
