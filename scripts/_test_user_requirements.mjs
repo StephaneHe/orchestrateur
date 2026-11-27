@@ -154,6 +154,9 @@ ok(['veille', 'la veille du jalon', 'Veille : fait', 'projet « veille »', 'l�
 ok(leaks('le chef se réveille')?.length === 0, 'nom privé : « réveille » en forme décomposée (NFD) accepté');
 ok(['Veille', 'VEILLE', 'le projet VEILLE est prêt', 'projet « Veille »']
   .every(t => leaks(t)?.join() === 'veille'), 'nom privé : « Veille » ou « VEILLE » isolé refusé (casse ignorée)');
+// A digit or « _ » glued to the name continues the word, as with the former `\b`.
+ok(['veille2', 'veille_x', '2veille', 'x_veille', 'le dossier veille_x', 'la version veille2.']
+  .every(t => leaks(t)?.length === 0), 'nom privé : « veille2 », « veille_x » acceptés (un chiffre ou « _ » continue le mot)');
 const cfgPath = path.join(ROOT, 'config.json');
 if (fs.existsSync(cfgPath)) {
   // The orchestrator's own dev instance (`devOf: orchestrateur`, 0.68.0) is
