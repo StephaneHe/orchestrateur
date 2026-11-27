@@ -176,6 +176,12 @@ if (fs.existsSync(cfgPath)) {
   ok(leaked.length === 0, `aucun nom de projet privé dans le registre${leaked.length ? ' — ' + leaked.join(', ') : ''}`);
 }
 
+// 2026-11-26 accented-letters requirement: its row quotes the request with « [projet] » in place of the
+// private name, and passes the same detector. Checked without config.json, which a fresh clone lacks.
+const accentRows = rows.filter((l) => /lettres accentuées/i.test(l) && l.includes('`suite:_test_user_requirements.mjs`'));
+ok(accentRows.length === 1 && accentRows[0].includes('« [projet] »') && leaks(accentRows[0])?.length === 0,
+  'registre des exigences : la ligne des lettres accentuées figure avec « [projet] » à la place du nom privé');
+
 // 2026-10-26 anti-loop requirement (idle-regression.mjs): the row must exist and point at the suite that
 // replays the Ayor sequence. Asserted here because this suite always runs, even in a capped targeted pass.
 ok(reg.split('\n').some(l => /anti-boucle/i.test(l) && l.includes('`suite:_test_idle_regression.mjs`')),
