@@ -265,7 +265,7 @@ try {
   ok(!/^[^#]*--remote-debugging-address/m.test(pilot.replace(/<#[\s\S]*?#>/, '')) && !/0\.0\.0\.0/.test(pilot), 'Chrome piloté : DevTools jamais lié hors de 127.0.0.1');
   ok(!/remote-allow-origins=\*/.test(pilot.replace(/<#[\s\S]*?#>/, '')), 'Chrome piloté : pas d\'origine web autorisée (--remote-allow-origins absent)');
   ok(/notmatch '--type='/.test(pilot) && /\/PID \$p\.ProcessId \/T/.test(pilot), 'arrêt : seulement le processus du profil dédié et ses enfants');
-  ok(/PasswordAuthentication no/.test(setup) && /AuthenticationMethods publickey/.test(setup) && /AllowUsers \$sshUser/.test(setup), 'sshd : clé seulement, comptes limités');
+  ok(/PasswordAuthentication no/.test(setup) && /AuthenticationMethods publickey/.test(setup) && /"AllowUsers \$\(\$users -join ' '\)"/.test(setup), 'sshd : clé seulement, comptes limités');
   ok(/ListenAddress \$\{TailscaleIp\}/.test(setup) && /-RemoteAddress '100\.64\.0\.0\/10'/.test(setup), 'sshd : adresse Tailscale seulement, pare-feu limité à 100.64.0.0/10');
   ok(/restrict,port-forwarding,permitopen=/.test(setup) && /PermitOpen 127\.0\.0\.1:\$ChromePort/.test(setup), 'clé limitée au tunnel vers le port Chrome par défaut');
   // First real try on rog (2026-11-11): "restrict" let `ssh … whoami` run; sshd -T -C printed nothing
@@ -278,7 +278,7 @@ try {
   ok(/-T -C [^\n]*2>\$null/.test(finalCheck) && /\$LASTEXITCODE -eq 0/.test(finalCheck) && /& \$SshdExe -T 2>\$null/.test(finalCheck),
     'contrôle final : échec de sshd -T -C détecté, repli sur les réglages globaux (jamais des valeurs vides muettes)');
   ok(/'listenaddress', 'port',/.test(finalCheck) && /'forcecommand'/.test(finalCheck) && /\(non affiche\)/.test(finalCheck), 'contrôle final : écoute, port et ForceCommand affichés, valeur absente dite');
-  ok(/Port : sans effet, notre ListenAddress porte son port/.test(finalCheck), 'contrôle final : un ancien « Port » expliqué (sans effet sur l\'écoute)');
+  ok(/Port : garde, une ListenAddress sur l adresse Tailscale lui est ajoutee/.test(finalCheck), 'contrôle final : un ancien « Port » expliqué (gardé, écoute Tailscale ajoutée)');
   ok(RB.DEFAULTS.localPort !== RB.DEFAULTS.remotePort && RB.DEFAULTS.localPort === 9334, 'port local par défaut 9334, distinct du port Chrome de rog (9333 pris sur stephane)');
   ok(/Chrome pilote \(orchestrateur\)/.test(fs.readFileSync(path.join(REPO, 'scripts', 'remote-browser.mjs'), 'utf8')), 'message d\'erreur : nom exact du raccourci de rog');
   ok(/administrators_authorized_keys/.test(setup) && /\*S-1-5-32-544:F/.test(setup) && /\*S-1-5-18:F/.test(setup), 'compte administrateur : administrators_authorized_keys, droits Administrateurs et SYSTEM');
@@ -292,6 +292,87 @@ try {
     ['orchestrateur-rog (setup', "orchestrateur-rog*", 'blocs de sshd_config'],
     ['-Install', '-Uninstall', 'raccourci Chrome piloté'],
   ]) ok(setup.includes(made) && remove.includes(undone), `retrait : ${what} défait`);
+
+  // -------------------------------------------------------------------------
+  // User request (2026-11-27): « L'accès sshtmp n'était pas sensé être temporaire, comment le
+  // remettre en place ? » The 2026-11-11 setup had cut it: its "ListenAddress <ts>:22" made the
+  // existing "Port 4977" ineffective and "AllowUsers orchestrateur" excluded sshtmp.
+  section('7. Un accès SSH existant n\'est jamais coupé (faux sshd_config)');
+  const region = /#region sshd-plan[\s\S]*?#endregion sshd-plan/.exec(setup);
+  ok(!!region, 'setup-rog.ps1 : région sshd-plan (sans entrée-sortie) présente');
+  ok(/-KeepPort \$keepP -KeepUser \$keepU/.test(setup) && /Get-RogSshdPlan -Lines @\(Get-Content \$SshdConfig\)/.test(setup), 'setup-rog.ps1 écrit sshd_config avec ce plan (même code que le test)');
+  ok(/\$state\.keptPorts = @\(\$plan\.KeptPorts\); \$state\.keptUsers = @\(\$plan\.KeptUsers\)/.test(setup) && /if \(-not \$ResetKeep\)/.test(setup),
+    'les accès gardés sont enregistrés : une relance sans option les garde (-ResetKeep les oublie)');
+  ok(/-LocalPort @\(\$plan\.Ports/.test(setup) && /-RemoteAddress '100\.64\.0\.0\/10'/.test(setup), 'pare-feu : les ports gardés aussi, depuis Tailscale seulement');
+  ok(/'\^\[A-Za-z0-9\._-\]\{1,20\}\$'/.test(setup), '-KeepUser : nom de compte simple seulement (rien qui élargisse AllowUsers)');
+  ok(/Ecoute attendue/.test(finalCheck) && /Comptes autorises/.test(finalCheck) && /-KeepUser <compte>/.test(finalCheck),
+    'contrôle final : chaque écoute attendue (OK/MANQUE), comptes autorisés, comptes à clé refusés signalés');
+  if (process.platform === 'win32' && region) {
+    const PT = fs.mkdtempSync(path.join(os.tmpdir(), 'rog-plan-'));
+    try {
+      const TS = '100.122.186.12';
+      const BT = '# >>> orchestrateur-rog (setup-rog.ps1; remove-rog.ps1 deletes this block)';
+      const BM = '# >>> orchestrateur-rog-match (setup-rog.ps1; remove-rog.ps1 deletes this block)';
+      // rog as left by the 2026-11-11 setup: the user's "Port 4977" below our old blocks.
+      const rogNow = [
+        BT, `ListenAddress ${TS}:22`, 'PubkeyAuthentication yes', 'PasswordAuthentication no', 'PermitEmptyPasswords no',
+        'AuthenticationMethods publickey', 'AllowUsers orchestrateur', 'AllowAgentForwarding no', 'GatewayPorts no', '# <<< orchestrateur-rog',
+        '# This is the sshd server system-wide configuration file.', '#Port 22', 'Port 4977', '#ListenAddress 0.0.0.0',
+        'AuthorizedKeysFile\t.ssh/authorized_keys', 'Subsystem\tsftp\tsftp-server.exe', '',
+        'Match Group administrators', '       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys', '', '',
+        BM, 'Match User orchestrateur', '    AuthorizedKeysFile __PROGRAMDATA__/ssh/orchestrateur_authorized_keys',
+        '    AllowTcpForwarding local', '    PermitOpen 127.0.0.1:9333', '    PermitTTY no', '    X11Forwarding no', '    ForceCommand exit 1',
+        '# <<< orchestrateur-rog-match',
+      ];
+      const plain = ['#Port 22', 'Subsystem\tsftp\tsftp-server.exe', '', 'Match Group administrators', '       AuthorizedKeysFile x'];
+      const plan = (name, lines, keepPort, keepUser) => {
+        const cfg = path.join(PT, `${name}.cfg`);
+        fs.writeFileSync(cfg, lines.join('\r\n') + '\r\n');
+        const kp = keepPort.length ? `@(${keepPort.join(',')})` : '@()';
+        const ku = keepUser.length ? `@(${keepUser.map((u) => `'${u}'`).join(',')})` : '@()';
+        const script = path.join(PT, `${name}.ps1`);
+        fs.writeFileSync(script, `${region[0]}\r\n$p = Get-RogSshdPlan -Lines @(Get-Content -LiteralPath '${cfg}') -TailscaleIp '${TS}' -SshPort 22 -SshUser 'orchestrateur' -Mode 'Dedicated' -ChromePort 9333 -AllowShell $false -KeepPort ${kp} -KeepUser ${ku}\r\n$p | ConvertTo-Json -Depth 4 -Compress\r\n`);
+        const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8' });
+        try { const j = JSON.parse(r.stdout.trim()); return { ...j, Lines: [].concat(j.Lines), Users: [].concat(j.Users), Ports: [].concat(j.Ports), KeptUsers: [].concat(j.KeptUsers || []), KeptPorts: [].concat(j.KeptPorts || []) }; }
+        catch { return { error: r.stdout + r.stderr, Lines: [], Users: [], Ports: [], KeptUsers: [], KeptPorts: [] }; }
+      };
+      const blockOf = (lines) => {
+        const a = lines.indexOf(BT), b = lines.indexOf('# <<< orchestrateur-rog');
+        return a >= 0 && b > a ? lines.slice(a + 1, b) : [];
+      };
+      // Each directive with the Match line that governs it (null = global).
+      const scoped = (lines) => { let m = null; return lines.map((l) => { if (/^\s*Match\s/.test(l)) m = l.trim(); return { l: l.trim(), m }; }); };
+
+      const a = plan('rog', rogNow, [], ['sshtmp']);
+      ok(!a.error, 'rog aujourd\'hui + -KeepUser sshtmp : plan calculé', a.error);
+      const top = blockOf(a.Lines);
+      ok(top.includes(`ListenAddress ${TS}:22`) && top.includes(`ListenAddress ${TS}:4977`), 'le « Port 4977 » existant est gardé : écoute sur l\'adresse Tailscale:4977 en plus de :22', top.join(' | '));
+      ok(a.Lines.filter((l) => /^\s*ListenAddress\s/.test(l)).length === 2 && !a.Lines.some((l) => /^\s*ListenAddress\s+(0\.0\.0\.0|::|\[::\])/.test(l)), 'aucune écoute hors Tailscale');
+      ok(top.includes('AllowUsers orchestrateur sshtmp'), 'sshtmp reste autorisé (AllowUsers orchestrateur sshtmp)', top.join(' | '));
+      ok(top.includes('PasswordAuthentication no') && top.includes('AuthenticationMethods publickey') && !a.Lines.some((l) => /^\s*PasswordAuthentication\s+yes/i.test(l)), 'aucun mot de passe activé : clé seulement, pour sshtmp aussi');
+      const firstMatch = a.Lines.findIndex((l) => /^\s*Match\s/.test(l));
+      ok(a.Lines.indexOf('# <<< orchestrateur-rog') < firstMatch, 'réglages globaux avant le premier Match (sshd garde la première valeur)');
+      const sc = scoped(a.Lines);
+      const limits = sc.filter((x) => /^(ForceCommand|PermitOpen|AllowTcpForwarding|PermitTTY)\b/.test(x.l));
+      ok(limits.length === 4 && limits.every((x) => x.m === 'Match User orchestrateur'), 'ForceCommand / PermitOpen / AllowTcpForwarding / PermitTTY : seulement dans Match User orchestrateur, jamais globaux ni pour sshtmp', JSON.stringify(limits));
+      ok(a.Lines.filter((l) => l === BT).length === 1 && a.Lines.filter((l) => l === BM).length === 1, 'relance : un seul bloc de chaque sorte (anciens blocs remplacés)');
+      ok(a.Lines.includes('Port 4977') && a.Lines.includes('Match Group administrators') && a.Lines.includes('Subsystem\tsftp\tsftp-server.exe'), 'le reste du fichier est laissé tel quel (Port 4977, Match Group administrators, sftp)');
+      ok(JSON.stringify(a.KeptPorts) === '[4977]' && JSON.stringify(a.KeptUsers) === '["sshtmp"]', 'accès gardés renvoyés pour l\'état (port 4977, compte sshtmp)', JSON.stringify([a.KeptPorts, a.KeptUsers]));
+      ok(a.Others.some((l) => /^Port 4977/.test(l)), 'le « Port 4977 » est signalé dans le contrôle final');
+
+      const again = plan('again', a.Lines, [], ['sshtmp']);
+      ok(JSON.stringify(again.Lines) === JSON.stringify(a.Lines), 'idempotent : une seconde relance donne exactement le même fichier (pas de lignes vides en plus)');
+
+      const c = plan('plain', plain, [], []);
+      const ctop = blockOf(c.Lines);
+      ok(ctop.filter((l) => /^ListenAddress/.test(l)).join() === `ListenAddress ${TS}:22` && ctop.includes('AllowUsers orchestrateur'), 'sans ancien SSH : comportement d\'origine (:22, AllowUsers orchestrateur)', ctop.join(' | '));
+
+      const d = plan('explicit', plain, [4977, 22, 4977], ['SSHTMP', 'orchestrateur']);
+      const dtop = blockOf(d.Lines);
+      ok(dtop.includes(`ListenAddress ${TS}:4977`) && dtop.filter((l) => /^ListenAddress/.test(l)).length === 2 && dtop.includes('AllowUsers orchestrateur sshtmp'),
+        '-KeepPort 4977 -KeepUser SSHTMP sans ligne Port : écoute ajoutée, nom en minuscules, sans doublon', dtop.join(' | '));
+    } finally { try { fs.rmSync(PT, { recursive: true, force: true }); } catch {} }
+  }
 } finally {
   try { await cli(['close', 'rog']); } catch {}
   devtools.close(); sshd.close();

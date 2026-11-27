@@ -56,6 +56,12 @@ seulement : **rien n'est lancé sur rog par un musicien** ; l'utilisateur y lanc
 - `sshd -T -C user=…` échoue hors SYSTEM (« ga_init, unable to resolve user ») : le
   contrôle final de `setup-rog.ps1` le dit et retombe sur `sshd -T` ; seule la
   connexion depuis stephane fait foi. Premier essai réussi le 2026-11-11.
+- Un SSH déjà en place sur rog n'est jamais coupé (incident 2026-11-27 : la
+  `ListenAddress <ts>:22` du 11/11 annulait `Port 4977`, `AllowUsers orchestrateur`
+  refusait `sshtmp`) : les `Port N` existants sont gardés d'office, `-KeepPort` /
+  `-KeepUser`, choix dans `state.json` (`-ResetKeep`). Le plan de `sshd_config` est la
+  région `sshd-plan` de `setup-rog.ps1` (sans entrée-sortie), jouée par le test sur un
+  faux `sshd_config`.
 - Recette : `_test_remote_browser.mjs` (faux DevTools et faux sshd locaux,
   `tests/fake_ssh`, `ORCH_REMOTE_BROWSER_*`).
 

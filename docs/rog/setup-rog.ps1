@@ -11,7 +11,7 @@
       SSH port only from 100.64.0.0/10 (Tailscale) and the broad default rule
       "OpenSSH-Server-In-TCP" is disabled (re-enabled by the removal);
    3. key only: PasswordAuthentication no, AuthenticationMethods publickey,
-      AllowUsers limited to the orchestrator account;
+      AllowUsers limited to the orchestrator account (plus the -KeepUser accounts);
    4. installs stephane's public key, RESTRICTED by default to one thing:
       forwarding to 127.0.0.1:<ChromePort> (no shell, no other port);
    5. creates the "Chrome pilote (orchestrateur)" shortcut (chrome-pilote.ps1).
@@ -39,12 +39,33 @@
      (AllowUsers names in lower case; administrators_authorized_keys ACL:
       Administrators and SYSTEM only)
 
+  An SSH access that existed before (another port, another account) is never cut:
+   - every "Port N" line already in sshd_config (outside our blocks) is kept
+     automatically: our ListenAddress lines carry their own port, which makes a bare
+     "Port" ineffective, so each kept port gets its own "ListenAddress <Tailscale IP>:N"
+     and the firewall rule covers it (Tailscale only, like port 22);
+   - -KeepUser adds existing accounts to AllowUsers (key only, like the rest; the
+     tunnel limits stay in "Match User <orchestrator account>" only);
+   - both lists are recorded in state.json, so a later run without the options keeps
+     them (-ResetKeep forgets them). Incident 2026-11-27: the 2026-11-11 setup had cut
+     the user's own access (port 4977, account sshtmp).
+
 .PARAMETER PublicKey
   stephane's public key: the "ssh-ed25519 AAAA... orchestrateur@stephane" line,
   or the path of the .pub file.
 
+.PARAMETER KeepPort
+  Extra SSH ports to keep listening on (Tailscale address only), on top of the
+  "Port" lines found in sshd_config.
+
+.PARAMETER KeepUser
+  Existing local accounts that keep their SSH access (added to AllowUsers).
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\setup-rog.ps1 -PublicKey .\id_ed25519.pub
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\setup-rog.ps1 -PublicKey .\id_ed25519.pub -KeepPort 4977 -KeepUser sshtmp
 #>
 [CmdletBinding()]
 param(
@@ -56,11 +77,21 @@ param(
   [int] $ChromePort = 9333,
   [string] $TailscaleIp,
   [switch] $AllowShell,
-  [switch] $NoShortcut
+  [switch] $NoShortcut,
+  [int[]] $KeepPort = @(),
+  [string[]] $KeepUser = @(),
+  [switch] $ResetKeep
 )
 $ErrorActionPreference = 'Stop'
-# Microsoft limits: New-LocalUser -Description 48 chars, -Name 20 chars (_test_rog_scripts.mjs checks them).
+# Microsoft limits: New-LocalUser -Description 48 chars, -Name 20 chars (_test_remote_browser.mjs checks them).
 if ($DedicatedUser.Length -gt 20) { throw '-DedicatedUser : 20 caracteres au plus (limite des comptes locaux Windows).' }
+foreach ($u in $KeepUser) {
+  # A space or a pattern character would widen or break AllowUsers.
+  if ("$u" -notmatch '^[A-Za-z0-9._-]{1,20}$') { throw "-KeepUser '$u' : nom de compte local attendu (lettres, chiffres, . _ -, 20 caracteres au plus)." }
+}
+foreach ($p in $KeepPort) {
+  if ($p -lt 1 -or $p -gt 65535) { throw "-KeepPort $p : port entre 1 et 65535 attendu." }
+}
 
 $StateDir = Join-Path $env:ProgramData 'orchestrateur-rog'
 $StateFile = Join-Path $StateDir 'state.json'
@@ -69,10 +100,64 @@ $SshdConfig = Join-Path $SshDir 'sshd_config'
 $SshdExe = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
 $RuleName = 'Orchestrateur-rog-SSH-Tailscale'
 $DefaultRule = 'OpenSSH-Server-In-TCP'
+
+#region sshd-plan (no I/O: _test_remote_browser.mjs runs this region on a fake sshd_config)
 $BlockTop = '# >>> orchestrateur-rog (setup-rog.ps1; remove-rog.ps1 deletes this block)'
 $BlockTopEnd = '# <<< orchestrateur-rog'
 $BlockMatch = '# >>> orchestrateur-rog-match (setup-rog.ps1; remove-rog.ps1 deletes this block)'
 $BlockMatchEnd = '# <<< orchestrateur-rog-match'
+
+# Returns the new sshd_config lines and what they open; never changes its inputs.
+function Get-RogSshdPlan {
+  param(
+    [string[]] $Lines, [string] $TailscaleIp, [int] $SshPort, [string] $SshUser, [string] $Mode,
+    [int] $ChromePort, [bool] $AllowShell, [int[]] $KeepPort = @(), [string[]] $KeepUser = @()
+  )
+  $rest = @(); $skip = $false
+  foreach ($l in @($Lines)) {
+    if ($l -eq $BlockTop -or $l -eq $BlockMatch) { $skip = $true; continue }
+    if ($skip -and ($l -eq $BlockTopEnd -or $l -eq $BlockMatchEnd)) { $skip = $false; continue }
+    if (-not $skip) { $rest += $l }
+  }
+  # Trailing blank lines left by a previous run (one is re-added before the Match block).
+  $n = $rest.Count
+  while ($n -gt 0 -and "$($rest[$n - 1])".Trim() -eq '') { $n-- }
+  $rest = $(if ($n -gt 0) { @($rest[0..($n - 1)]) } else { @() })
+  # A bare "Port" is ineffective once a ListenAddress carries a port: keep each one explicitly.
+  $detected = @($rest | ForEach-Object { if ($_ -match '^\s*Port\s+(\d+)\s*(#.*)?$') { [int]$Matches[1] } })
+  $extra = @(@($KeepPort) + @($detected) | Where-Object { $_ -and $_ -ne $SshPort } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
+  $ports = @($SshPort) + @($extra)
+  $users = @(@($SshUser) + @($KeepUser | ForEach-Object { "$_".ToLowerInvariant() }) | Where-Object { $_ } | Select-Object -Unique)
+  # Settings outside our blocks that also allow access are reported, never changed.
+  $others = @($rest | Where-Object { $_ -match '^\s*(Port|ListenAddress|AllowUsers|AllowGroups|PasswordAuthentication)\s' })
+  # Global settings must come before the first Match block: sshd keeps the first value.
+  $top = @($BlockTop) + @($ports | ForEach-Object { "ListenAddress ${TailscaleIp}:$_" }) + @(
+    'PubkeyAuthentication yes',
+    'PasswordAuthentication no',
+    'PermitEmptyPasswords no',
+    'AuthenticationMethods publickey',
+    "AllowUsers $($users -join ' ')",
+    'AllowAgentForwarding no',
+    'GatewayPorts no',
+    $BlockTopEnd
+  )
+  # The tunnel limits apply to the orchestrator account only, never to a kept account.
+  $match = @($BlockMatch, "Match User $SshUser")
+  if ($Mode -eq 'Dedicated') { $match += '    AuthorizedKeysFile __PROGRAMDATA__/ssh/orchestrateur_authorized_keys' }
+  if (-not $AllowShell) {
+    # ForceCommand also covers exec and subsystems (sftp); the tunnel (ssh -N) opens no session.
+    $match += @('    AllowTcpForwarding local', "    PermitOpen 127.0.0.1:$ChromePort", '    PermitTTY no', '    X11Forwarding no',
+      '    ForceCommand exit 1')
+  }
+  $match += $BlockMatchEnd
+  return [pscustomobject]@{
+    Lines = @($top) + @($rest) + @('') + @($match)
+    Ports = $ports; KeptPorts = $extra; DetectedPorts = $detected
+    Users = $users; KeptUsers = @($users | Where-Object { $_ -ne $SshUser })
+    Others = $others
+  }
+}
+#endregion sshd-plan
 
 function Say($t) { Write-Host "[setup-rog] $t" }
 
@@ -166,49 +251,29 @@ Say ("Cle de stephane installee dans $keysFile" + $(if ($AllowShell) { ' (sans r
 # --- 4. sshd_config (managed blocks only) ---------------------------------------
 if (-not (Test-Path "$SshdConfig.orchestrateur-bak")) { Copy-Item $SshdConfig "$SshdConfig.orchestrateur-bak" }
 $state.sshdBackup = "$SshdConfig.orchestrateur-bak"
-$lines = @(Get-Content $SshdConfig)
-function Strip-Block($ls, $start, $end) {
-  $out = @(); $skip = $false
-  foreach ($l in $ls) {
-    if ($l -eq $start) { $skip = $true; continue }
-    if ($skip -and $l -eq $end) { $skip = $false; continue }
-    if (-not $skip) { $out += $l }
-  }
-  return $out
+$keepP = @($KeepPort); $keepU = @($KeepUser)
+if (-not $ResetKeep) {
+  # What earlier runs kept stays kept: a re-run never cuts an access again.
+  if ($state.ContainsKey('keptPorts')) { $keepP += @($state.keptPorts | ForEach-Object { [int]$_ }) }
+  if ($state.ContainsKey('keptUsers')) { $keepU += @($state.keptUsers | ForEach-Object { "$_" }) }
 }
-$lines = Strip-Block (Strip-Block $lines $BlockTop $BlockTopEnd) $BlockMatch $BlockMatchEnd
-# Settings outside our blocks that also allow access are reported, never changed.
-$others = @($lines | Where-Object { $_ -match '^\s*(Port|ListenAddress|AllowUsers|AllowGroups|PasswordAuthentication)\s' })
-# Global settings must come before the first Match block: sshd keeps the first value.
-$top = @(
-  $BlockTop,
-  "ListenAddress ${TailscaleIp}:$SshPort",
-  'PubkeyAuthentication yes',
-  'PasswordAuthentication no',
-  'PermitEmptyPasswords no',
-  'AuthenticationMethods publickey',
-  "AllowUsers $sshUser",
-  'AllowAgentForwarding no',
-  'GatewayPorts no',
-  $BlockTopEnd
-)
-$match = @($BlockMatch, "Match User $sshUser")
-if ($Mode -eq 'Dedicated') { $match += '    AuthorizedKeysFile __PROGRAMDATA__/ssh/orchestrateur_authorized_keys' }
-if (-not $AllowShell) {
-  # ForceCommand also covers exec and subsystems (sftp); the tunnel (ssh -N) opens no session.
-  $match += @('    AllowTcpForwarding local', "    PermitOpen 127.0.0.1:$ChromePort", '    PermitTTY no', '    X11Forwarding no',
-    '    ForceCommand exit 1')
+foreach ($u in $keepU) {
+  if (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue)) { Say "ATTENTION : -KeepUser $u : aucun compte local de ce nom (garde quand meme dans AllowUsers)." }
 }
-$match += $BlockMatchEnd
-$new = @($top) + @($lines) + @('') + @($match)
+$plan = Get-RogSshdPlan -Lines @(Get-Content $SshdConfig) -TailscaleIp $TailscaleIp -SshPort $SshPort -SshUser $sshUser `
+  -Mode $Mode -ChromePort $ChromePort -AllowShell ([bool]$AllowShell) -KeepPort $keepP -KeepUser $keepU
+$others = $plan.Others
 $tmp = "$SshdConfig.orchestrateur-tmp"
-Set-Content -Path $tmp -Value $new -Encoding ascii
+Set-Content -Path $tmp -Value $plan.Lines -Encoding ascii
 & $SshdExe -t -f $tmp
 if ($LASTEXITCODE -ne 0) { Remove-Item $tmp; throw 'sshd refuse la configuration : rien n a ete change (voir le message ci-dessus).' }
 Move-Item -Force $tmp $SshdConfig
 $state.sshdConfigured = $true
+$state.keptPorts = @($plan.KeptPorts); $state.keptUsers = @($plan.KeptUsers)
 Save-State
-Say "sshd_config : ecoute sur ${TailscaleIp}:$SshPort seulement, cle seulement, AllowUsers $sshUser"
+Say "sshd_config : ecoute sur $(($plan.Ports | ForEach-Object { "${TailscaleIp}:$_" }) -join ', ') seulement, cle seulement, AllowUsers $($plan.Users -join ' ')"
+$found = @($plan.DetectedPorts | Where-Object { $_ -ne $SshPort } | Sort-Object -Unique)
+if ($found.Count) { Say "Port(s) deja present(s) dans sshd_config, garde(s) : $($found -join ', ')" }
 
 # --- 5. firewall ----------------------------------------------------------------
 $def = Get-NetFirewallRule -Name $DefaultRule -ErrorAction SilentlyContinue
@@ -218,10 +283,10 @@ if ($def) {
 }
 if (Get-NetFirewallRule -Name $RuleName -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $RuleName }
 New-NetFirewallRule -Name $RuleName -DisplayName 'Orchestrateur : SSH depuis Tailscale seulement' -Direction Inbound `
-  -Protocol TCP -LocalPort $SshPort -LocalAddress $TailscaleIp -RemoteAddress '100.64.0.0/10' -Action Allow -Profile Any | Out-Null
+  -Protocol TCP -LocalPort @($plan.Ports | ForEach-Object { "$_" }) -LocalAddress $TailscaleIp -RemoteAddress '100.64.0.0/10' -Action Allow -Profile Any | Out-Null
 $state.firewallRule = $RuleName
 Save-State
-Say "Pare-feu : port $SshPort ouvert depuis 100.64.0.0/10 seulement ; regle par defaut $DefaultRule desactivee"
+Say "Pare-feu : port(s) $($plan.Ports -join ', ') ouvert(s) depuis 100.64.0.0/10 seulement ; regle par defaut $DefaultRule desactivee"
 
 # --- 6. service: delayed start (Tailscale must be up), restart on failure ---------
 & sc.exe config sshd start= delayed-auto | Out-Null
@@ -244,8 +309,27 @@ Write-Host '================ CONTROLE FINAL ================'
 $svc = Get-Service sshd
 Write-Host "Service sshd           : $($svc.Status) ($((Get-CimInstance Win32_Service -Filter "Name='sshd'").StartMode))"
 $sshdPid = (Get-CimInstance Win32_Service -Filter "Name='sshd'").ProcessId
-Get-NetTCPConnection -State Listen -OwningProcess $sshdPid -ErrorAction SilentlyContinue | ForEach-Object {
-  Write-Host "sshd ecoute sur        : $($_.LocalAddress):$($_.LocalPort)"
+$listening = @(Get-NetTCPConnection -State Listen -OwningProcess $sshdPid -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" })
+$listening | ForEach-Object { Write-Host "sshd ecoute sur        : $_" }
+foreach ($p in $plan.Ports) {
+  $want = "${TailscaleIp}:$p"
+  $ok = $(if ($listening -contains $want) { 'OK' } else { 'MANQUE (sshd vient-il de redemarrer ? relancer le controle : Get-NetTCPConnection -State Listen)' })
+  Write-Host ("Ecoute attendue        : {0} {1}" -f $want, $ok)
+}
+Write-Host "Comptes autorises      : $($plan.Users -join ', ') (cle seulement)"
+foreach ($u in $plan.KeptUsers) { Write-Host "  $u : acces garde, sans les limites du tunnel (elles visent Match User $sshUser seulement)" }
+# Accounts holding an SSH key that AllowUsers now refuses: say it, with the option that keeps them.
+$refused = @(Get-ChildItem (Join-Path $env:SystemDrive 'Users') -Directory -ErrorAction SilentlyContinue |
+  Where-Object { Test-Path (Join-Path $_.FullName '.ssh\authorized_keys') } |
+  ForEach-Object { $_.Name.ToLowerInvariant() } | Where-Object { $plan.Users -notcontains $_ })
+$adminKeys = Join-Path $SshDir 'administrators_authorized_keys'
+$otherAdminKeys = (Test-Path $adminKeys) -and @(Get-Content $adminKeys | Where-Object { $_.Trim() -and -not $_.Contains($keyBlob) }).Count
+if ($refused.Count -or $otherAdminKeys) {
+  Write-Host ''
+  Write-Host 'A SAVOIR : des cles SSH existent pour des comptes que sshd refuse desormais (AllowUsers) :'
+  $refused | ForEach-Object { Write-Host "    $_ (C:\Users\$_\.ssh\authorized_keys)" }
+  if ($otherAdminKeys) { Write-Host "    un ou plusieurs administrateurs ($adminKeys)" }
+  Write-Host '  Pour garder un de ces acces : relancer ce script avec -KeepUser <compte>.'
 }
 # Per-user view (-C) fails outside SYSTEM on Windows: the default "Match Group administrators"
 # needs a token of the user (seen on rog: "ga_init, unable to resolve user orchestrateur",
@@ -282,9 +366,10 @@ if ($others.Count) {
   Write-Host ''
   Write-Host 'A SAVOIR : sshd_config contient aussi ces reglages, laisses tels quels :'
   $others | ForEach-Object { Write-Host "    $_" }
-  Write-Host '  (AllowUsers s ajoute aux notres ; PasswordAuthentication : le notre, en tete, prime ;'
-  Write-Host '   Port : sans effet, notre ListenAddress porte son port ; une autre ListenAddress, elle, ouvrirait une ecoute de plus.'
-  Write-Host '   L ecoute reelle est celle de la ligne "sshd ecoute sur" ci-dessus.)'
+  Write-Host '  (Port : garde, une ListenAddress sur l adresse Tailscale lui est ajoutee (lignes "Ecoute attendue") ;'
+  Write-Host '   AllowUsers s ajoute aux notres ; PasswordAuthentication : le notre, en tete, prime ;'
+  Write-Host '   une autre ListenAddress, elle, ouvrirait une ecoute de plus.'
+  Write-Host '   L ecoute reelle est celle des lignes "sshd ecoute sur" ci-dessus.)'
 }
 Write-Host ''
 Write-Host "Etape suivante : double-clique sur le raccourci 'Chrome pilote (orchestrateur)' du bureau, puis lance sur stephane :"

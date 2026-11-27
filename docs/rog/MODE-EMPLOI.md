@@ -50,7 +50,8 @@ Le script (relançable sans risque) :
 1. installe et démarre OpenSSH Server (démarrage différé, relancé s'il tombe) ;
 2. le fait écouter **seulement** sur l'adresse Tailscale de rog ; pare-feu : le port
    22 n'est ouvert que depuis `100.64.0.0/10` (Tailscale), la règle Windows par
-   défaut qui l'ouvre à tous est désactivée ;
+   défaut qui l'ouvre à tous est désactivée ; un SSH déjà en place (autre port, autre
+   compte) est gardé, voir « Garder un SSH existant » plus bas ;
 3. clé seulement : `PasswordAuthentication no`, `AuthenticationMethods publickey`,
    `AllowUsers orchestrateur` ;
 4. crée le compte **`orchestrateur`**, non administrateur, caché de l'écran de
@@ -72,9 +73,51 @@ SYSTEM. Depuis 0.176.2 le contrôle le dit, affiche les réglages globaux et le 
 
 S'il signale « sshd_config contient aussi ces réglages » (un ancien SSH sur rog, par
 exemple un port 4977 ou un compte `sshtmp`), ces lignes sont laissées telles quelles :
-lisez-les, et retirez-les vous-même si elles ne servent plus. Un `Port` seul est sans
-effet (notre `ListenAddress` porte son port) ; une autre `ListenAddress` ou un autre
-`AllowUsers` ajouteraient, eux, une écoute ou un compte.
+lisez-les, et retirez-les vous-même si elles ne servent plus. Une autre `ListenAddress`
+ou un autre `AllowUsers` ajoutent, eux, une écoute ou un compte.
+
+### Garder un SSH existant (autre port, autre compte)
+
+**Incident du 2026-11-27.** Avant la correction du 2026-11-27, le script coupait un SSH déjà en place :
+sa ligne `ListenAddress <IP Tailscale>:22` rendait sans effet un `Port 4977` existant
+(dès qu'une `ListenAddress` porte un port, sshd n'écoute plus que là), et
+`AllowUsers orchestrateur` refusait tout autre compte, dont `sshtmp`. Ce n'était pas
+une expiration : c'est notre installation du 11/11 qui a coupé l'accès `sshtmp`.
+
+Depuis cette correction :
+
+- chaque ligne `Port N` déjà présente dans `sshd_config` est **gardée d'office** : le
+  script ajoute `ListenAddress <IP Tailscale>:N` et ouvre N dans sa règle de pare-feu,
+  **depuis Tailscale seulement** (comme le 22). `-KeepPort N` fait de même pour un port
+  sans ligne `Port` ;
+- `-KeepUser <compte>` garde un compte existant dans `AllowUsers`. Il garde son accès
+  par clé ; les limites du tunnel (`ForceCommand exit 1`, `PermitOpen`, pas de
+  terminal) restent dans le seul bloc `Match User orchestrateur` et ne le touchent
+  pas. Aucun mot de passe n'est activé (`PasswordAuthentication no` reste global) ;
+- ces choix sont enregistrés (`state.json`) : une relance sans option les garde ;
+  `-ResetKeep` les oublie ;
+- le contrôle final affiche chaque écoute attendue (`OK` ou `MANQUE`), les comptes
+  autorisés, et signale les comptes qui ont une clé SSH mais que sshd refuse (avec
+  l'option qui les garde).
+
+**Remettre `sshtmp` (port 4977) sur rog.** Depuis stephane, dans
+`I:\Dev\orchestrateur-dev` (une fois cette version intégrée) :
+
+    tailscale file cp docs\rog\setup-rog.ps1 rog:
+
+puis sur rog, dans un PowerShell « Exécuter en tant qu'administrateur » :
+
+    tailscale file get --conflict=overwrite C:\orchestrateur-rog
+    cd C:\orchestrateur-rog
+    Unblock-File .\setup-rog.ps1
+    powershell -ExecutionPolicy Bypass -File .\setup-rog.ps1 -PublicKey .\id_ed25519.pub -KeepPort 4977 -KeepUser sshtmp
+
+Attendu dans le CONTRÔLE FINAL : `Ecoute attendue : <IP Tailscale>:22 OK` et
+`…:4977 OK`, `Comptes autorises : orchestrateur, sshtmp`, et le bloc
+`Match User orchestrateur` avec `ForceCommand exit 1`. Le redémarrage de sshd ferme
+un tunnel Chrome ouvert : il se rouvre à la tâche suivante (`remote-browser.mjs open rog`).
+Si `id_ed25519.pub` n'est plus dans `C:\orchestrateur-rog`, recopiez-le avec le script
+(étape 1).
 
 **Variante compte administrateur** (déconseillée) : `-Mode Admin -AdminUser <votre
 compte>`. La clé va alors dans `C:\ProgramData\ssh\administrators_authorized_keys`

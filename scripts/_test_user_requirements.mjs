@@ -139,13 +139,23 @@ for (const row of rows) {
 ok(missing.length === 0, `chaque demande a un test, et les ${refs} références existent${missing.length ? ' — manquants : ' + missing.join(', ') : ''}`);
 ok(rows.every(r => /\| 0\.\d+\.\d+ \|$/.test(r)), 'version de livraison renseignée pour chaque demande');
 // Dépôt public : aucun nom de projet privé (lu dans le config.json local, s'il existe).
+// Word boundaries must treat every Unicode letter as a letter: the ASCII-only `\b` read
+// « réveille » as « r » + « veille » and raised a false alarm (twice on 2026-11-26).
+const { leakedNames } = await import('./private-names.mjs').catch((e) => {
+  ok(false, `scripts/private-names.mjs (leakedNames) importable — ${e.code || e.message}`);
+  return {};
+});
+const leaks = (text) => (leakedNames ? leakedNames(text, ['veille']) : null);
+ok(leaks('le chef se réveille')?.length === 0, 'nom privé : « réveille » accepté (une lettre accentuée est une lettre)');
+ok(['veille', 'la veille du jalon', 'Veille : fait', 'projet « veille »', 'l’état de veille.']
+  .every(t => leaks(t)?.join() === 'veille'), 'nom privé : « veille » isolé refusé');
 const cfgPath = path.join(ROOT, 'config.json');
 if (fs.existsSync(cfgPath)) {
   // The orchestrator's own dev instance (`devOf: orchestrateur`, 0.68.0) is
   // this public repository too, not a private project.
   const names = JSON.parse(fs.readFileSync(cfgPath, 'utf8')).projects
     .filter(p => !['chef', 'orchestrateur'].includes(p.name) && p.devOf !== 'orchestrateur').map(p => p.name);
-  const leaked = names.filter(n => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(reg));
+  const leaked = leakedNames ? leakedNames(reg, names) : ['(contrôle impossible)'];
   ok(leaked.length === 0, `aucun nom de projet privé dans le registre${leaked.length ? ' — ' + leaked.join(', ') : ''}`);
 }
 

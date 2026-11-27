@@ -123,7 +123,8 @@
         "scripts/idle-regression-runner.mjs",
         "scripts/regression-files.mjs",
         "scripts/release-check.mjs",
-        "scripts/flaky-tests.mjs"
+        "scripts/flaky-tests.mjs",
+        "scripts/private-names.mjs"
       ],
       "suites": [
         "_test_delivery_gate.mjs",
