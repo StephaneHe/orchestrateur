@@ -27,7 +27,13 @@
 //   4. a test command stopped at its time limit with no failing test is
 //      « suite trop longue / délai dépassé » with its duration, never a failure
 //      with no test named;
-//   5. one heavy check at a time per project: a second one waits for the lock.
+//   5. one heavy check at a time per project: a second one waits for the lock;
+//   6. (2026-11-27, user, verbatim: « orchestrateur-dev est reparti sur une non
+//      regression de 115 points ») an ordinary delivery — small code change,
+//      version bump, CHANGELOG entry, requirement line — runs the tests of the
+//      changed code plus the tests that really READ the upkeep files, never the
+//      zone's whole suite: a test that writes, reads or configures a file of that
+//      name in its own temporary project, or only quotes it, is not a reader.
 //
 //   node scripts/_test_lean_test_volume.mjs
 // ============================================================================
@@ -170,6 +176,55 @@ console.log(JSON.stringify({ waited: Date.now() - t0 })); l.release();`;
   ok(waited >= 1000, `la seconde vérification (ciblée comprise) attend son tour (${waited} ms)`, out);
   if (prevDir === undefined) delete process.env.ORCH_SUITE_LOCK_DIR; else process.env.ORCH_SUITE_LOCK_DIR = prevDir;
   if (prevHeld !== undefined) process.env.ORCH_SUITE_LOCK_HELD = prevHeld;
+}
+
+// ---------------------------------------------------------------------------
+section('6. Livraison ordinaire : les fichiers de tenue ne font jamais lancer la zone entière');
+{
+  // Replay of run p-20261127T085653-7aa0d6: a small code change + version bump + CHANGELOG entry +
+  // requirement line. 127 suites « read » those files because they write a fixture of that name in
+  // their temporary project, read that fixture, set it as a config value or quote it.
+  w('src/names.mjs', 'export const clean = (s) => s.trim();\n');
+  w('tests/names.test.mjs', "import test from 'node:test';\nimport { clean } from '../src/names.mjs';\ntest('clean', () => { clean(' a '); });\n");
+  const NOISE = [];
+  const kinds = [
+    "fs.writeFileSync(path.join(P, 'CHANGELOG.md'), '# Changelog\\n');\nfs.writeFileSync(path.join(P, 'package.json'), '{}');",
+    "const version = () => JSON.parse(fs.readFileSync(path.join(P, 'package.json'), 'utf8')).version;\nversion();",
+    "const cfg = { versionFiles: ['package.json'], changelog: 'CHANGELOG.md', requirements: 'docs/USER_REQUIREMENTS.md' };",
+    "const files = ['package.json', 'CHANGELOG.md'];\nif (!files.includes('docs/USER_REQUIREMENTS.md')) files.push('x');",
+    "fs.readFileSync(path.join(P, 'docs', 'USER_REQUIREMENTS.md'), 'utf8');",
+    "const msg = 'the CHANGELOG.md and package.json of the project';",
+  ];
+  for (let i = 1; i <= 30; i++) {
+    const f = `tests/noise-${String(i).padStart(2, '0')}.test.mjs`;
+    NOISE.push(f);
+    w(f, `import test from 'node:test';\nimport fs from 'node:fs';\nimport os from 'node:os';\nimport path from 'node:path';\ntest('fixture ${i}', () => {\nconst P = fs.mkdtempSync(path.join(os.tmpdir(), 'n-'));\n${kinds[i % kinds.length]}\n});\n`);
+  }
+  // Real checkers of the upkeep files, beside version.test / registry.test: anchored at the root, through a constant.
+  w('tests/root-registry.test.mjs', "import test from 'node:test';\nimport fs from 'node:fs';\nimport path from 'node:path';\nconst ROOT = process.cwd();\ntest('registry', () => { fs.readFileSync(path.join(ROOT, 'docs', 'USER_REQUIREMENTS.md'), 'utf8'); });\n");
+  w('tests/const-changelog.test.mjs', "import test from 'node:test';\nimport fs from 'node:fs';\nconst CL = 'CHANGELOG.md';\ntest('changelog', () => { fs.readFileSync(CL, 'utf8'); });\n");
+  g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'noise');
+  const REAL = ['tests/const-changelog.test.mjs', 'tests/registry.test.mjs', 'tests/root-registry.test.mjs', 'tests/version.test.mjs'];
+  const changed = ['src/names.mjs', 'package.json', 'CHANGELOG.md', 'docs/USER_REQUIREMENTS.md'];
+  for (const lean of [true, false]) {
+    const sel = Speed.selectForChanged({ cwd: repo, cfg, changed, isTest, lean });
+    ok(sel.targeted && !/suite entière/.test(sel.why || ''), `${lean ? 'a posteriori' : 'sans a posteriori'} : sélection ciblée, pas la zone entière`, sel.why || sel);
+    ok(sel.targeted && JSON.stringify(sel.files) === JSON.stringify(['tests/names.test.mjs', ...REAL].sort()), `le test du code + les seuls vrais lecteurs des fichiers de tenue (${sel.files?.length})`, sel.files);
+    ok(!(sel.files || []).some(f => NOISE.includes(f)), 'aucune suite qui ne fait que créer, citer ou configurer un fichier de ce nom', (sel.files || []).filter(f => NOISE.includes(f)));
+  }
+  const plan = releaseCheckPlan(repo, cfg, ['CHANGELOG.md', 'package.json', 'docs/USER_REQUIREMENTS.md'], { lean: true });
+  ok(plan.length === 1 && !plan[0].full && JSON.stringify(plan[0].files) === JSON.stringify(REAL), `contrôle de livraison : les ${REAL.length} vrais lecteurs seulement (${plan[0]?.files?.length})`, plan);
+  const strictPlan = releaseCheckPlan(repo, cfg, ['CHANGELOG.md', 'package.json', 'docs/USER_REQUIREMENTS.md']);
+  ok(strictPlan.length === 1 && !strictPlan[0].full, 'même sans a posteriori : jamais la suite entière à cause de ces fichiers', strictPlan);
+  // The rule itself, case by case.
+  const R = Speed.readsProjectFile;
+  ok(R("fs.readFileSync('CHANGELOG.md', 'utf8')", 'CHANGELOG.md') && R("fs.readFileSync(new URL('../docs/USER_REQUIREMENTS.md', import.meta.url))", 'docs/USER_REQUIREMENTS.md')
+    && R("read(path.join(ROOT, 'docs', 'USER_REQUIREMENTS.md'))", 'docs/USER_REQUIREMENTS.md') && R("path.join(HERE, '..', 'package.json')", 'package.json')
+    && R('changelog = (ROOT / "CHANGELOG.md").read_text()', 'CHANGELOG.md') && R('with open("CHANGELOG.md") as f:', 'CHANGELOG.md'), 'lectures réelles reconnues (JS, Python)');
+  ok(!R("fs.writeFileSync(path.join(P, 'CHANGELOG.md'), x)", 'CHANGELOG.md') && !R("fs.readFileSync(path.join(dir, 'package.json'))", 'package.json')
+    && !R("const cfg = { changelog: 'CHANGELOG.md' }", 'CHANGELOG.md') && !R("files.includes('package.json')", 'package.json')
+    && !R("w('CHANGELOG.md', '# c')", 'CHANGELOG.md') && !R("read(path.join(ROOT, 'templates', 'docs', 'USER_REQUIREMENTS.md'))", 'docs/USER_REQUIREMENTS.md')
+    && !R("test('reads package.json', () => {})", 'package.json') && !R("(tmp_path / 'CHANGELOG.md').write_text('x')", 'CHANGELOG.md'), 'simples mentions écartées (fixture, config, liste, titre, autre dossier)');
 }
 
 console.log(`\n${pass} OK, ${fail} KO`);

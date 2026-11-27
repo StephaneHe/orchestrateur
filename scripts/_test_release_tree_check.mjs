@@ -167,12 +167,15 @@ section('4. Sélection');
   const P = makeRepo({ files: { 'test/release.test.mjs': releaseTest('x'), 'test/other.test.mjs': OTHER_TEST('y') } });
   const plan = releaseCheckPlan(P.path, CFG, ['CHANGELOG.md']);
   ok(plan.length === 1 && plan[0].command === 'node --test test/release.test.mjs' && !plan[0].full, `seul le lecteur : ${plan[0]?.command}`, plan);
-  const pkg = makeRepo({ files: { 'test/pkg.test.mjs': "import { test } from 'node:test';\ntest('reads package.json', () => {});\n" } });
+  // 2026-11-27: a reader opens the project's file; a test title that names it is not one.
+  const pkg = makeRepo({ files: { 'test/pkg.test.mjs': "import { test } from 'node:test';\nimport fs from 'node:fs';\ntest('version', () => { JSON.parse(fs.readFileSync('package.json', 'utf8')); });\n" } });
   ok(releaseCheckPlan(pkg.path, CFG, [])[0]?.files.join() === 'test/pkg.test.mjs', 'package.json compte même si seul le CHANGELOG a changé');
+  const title = makeRepo({ files: { 'test/pkg.test.mjs': "import { test } from 'node:test';\ntest('reads package.json', () => {});\n" } });
+  ok(!releaseCheckPlan(title.path, CFG, ['CHANGELOG.md']).length, 'un titre de test qui nomme package.json n’en fait pas un lecteur', releaseCheckPlan(title.path, CFG, ['CHANGELOG.md']));
   const none = makeRepo({ files: { 'test/other.test.mjs': OTHER_TEST('y') } });
   const c = runReleaseTreeCheck(none.path, CFG, { root: T });
   ok(!releaseCheckPlan(none.path, CFG, ['CHANGELOG.md']).length && !c.ran && c.ok, 'aucun test ne lit la release : rien n’est lancé');
-  const V = makeRepo({ files: { 'src/server/release.test.ts': "import { it } from 'vitest';\nit('reads CHANGELOG.md', () => {});\n", 'package.json': JSON.stringify({ version: '1.15.2', scripts: { test: 'vitest run' } }) } });
+  const V = makeRepo({ files: { 'src/server/release.test.ts': "import { it } from 'vitest';\nimport fs from 'node:fs';\nit('changelog', () => { fs.readFileSync('CHANGELOG.md', 'utf8'); });\n", 'package.json': JSON.stringify({ version: '1.15.2', scripts: { test: 'vitest run' } }) } });
   const vc = { ...CFG, testCommand: 'npm test', testGlobs: ['**/*.test.*'] };
   ok(releaseCheckPlan(V.path, vc, ['CHANGELOG.md'])[0]?.command === 'npx vitest run src/server/release.test.ts', 'projet vitest (« npm test ») : le seul fichier', releaseCheckPlan(V.path, vc, ['CHANGELOG.md']));
   const U = makeRepo({ files: { 'test/release.test.mjs': releaseTest('x') } });

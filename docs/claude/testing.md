@@ -620,6 +620,18 @@ Seulement quand la complète tourne a posteriori pour le projet (`idleRegression
   distance d'import). Sans a posteriori : toute la clôture d'imports, comme avant.
 - **Commentaire ≠ lecture** : `readersOf` ne cherche que dans le code (`codeOnly` : blocs `/* */`,
   lignes `//`, `#`, ` * ` retirés).
+- **Fichiers de tenue : lecture réelle seulement** (toujours, 2026-11-27, « orchestrateur-dev est
+  reparti sur une non regression de 115 points ») : pour `package.json`, les fichiers de version, le
+  CHANGELOG, le registre et la doc (`isUpkeep`), `readersOf(…, {strict})` passe par
+  `readsProjectFile` : une chaîne qui porte exactement le chemin, premier argument d'un appel de
+  lecture (`readFileSync('CHANGELOG.md'`, `new URL('../docs/X.md', …)`, `open("…")`), fin d'un chemin
+  construit depuis une racine du projet (`ROOT`, `REPO…`, `HERE`, `__dirname`, `process.cwd()`,
+  `Path(__file__).parent`), ou constante ensuite lue. Écartés : fixture d'un projet temporaire
+  (`path.join(P, 'package.json')`, `w('CHANGELOG.md', …)`), valeur de config, liste, `.includes`,
+  titre ou message. Sur ce dépôt : 127 faux lecteurs sur 272 suites → 15 vrais ; avant, chaque
+  livraison dépassait `citedTestsMax` (suite entière de la zone) ou lançait ~115 suites au contrôle
+  de l'arbre final. Les autres fichiers (code d'une autre zone, .html lu par un pytest) gardent la
+  recherche par nom. Test : `_test_lean_test_volume.mjs` §6.
 - **Livraison** : `runReleaseTreeCheck(…, {lean})` (via `finalTreeCheck`) ne lance jamais la suite
   entière : les lecteurs de ce que la livraison écrit, quel que soit leur nombre, sinon reportés
   (`deferred`).

@@ -118,6 +118,16 @@ function isNeutral(f, cfg) {
   if ((cfg.versionFiles || []).includes(p)) return true;
   return [cfg.changelog || 'CHANGELOG.md', cfg.requirements].filter(Boolean).includes(p);
 }
+/**
+ * Upkeep files every delivery writes by rule (version files, root package.json,
+ * changelog, requirements registry, docs): their readers are searched strictly
+ * (readsProjectFile), never by a mere mention of their name.
+ */
+export function isUpkeep(f, cfg = {}) {
+  const p = posix(f);
+  if (p === 'package.json' || isNeutral(p, cfg)) return true;
+  return (Array.isArray(cfg.areas) ? cfg.areas : []).some(a => (a?.versionFiles || []).map(posix).includes(p));
+}
 function resolveImport(cwd, fromFile, spec) {
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(posix(fromFile)), spec));
   if (base.startsWith('..')) return null;
@@ -277,7 +287,7 @@ export function readTexts(cwd, tests) {
  * pytest that opens a .kt or an .html, a release test that reads CHANGELOG.md:
  * imports never see these. Bounded textual search. → Map test → reason
  */
-export function readersOf(tests, texts, files) {
+export function readersOf(tests, texts, files, { strict = () => false } = {}) {
   const out = new Map();
   // A file named only in a comment is not read (0.197.0, psyAI: 50 requirement tests whose header
   // says « Requirement of … (docs/USER_REQUIREMENTS.md) » counted as readers of the registry).
@@ -285,12 +295,59 @@ export function readersOf(tests, texts, files) {
   for (const f of [...new Set(files.map(posix))].slice(0, MAX_SEARCHED)) {
     const base = path.posix.basename(f);
     if (!base) continue;
-    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // the name must stand alone: « theme.html » does not cite « dark_theme.html »
-    const re = new RegExp(`(?:^|[^\\w.-])(?:${esc(f)}|${esc(base)})(?![\\w-])`);
-    for (const t of tests) if (t !== f && !out.has(t) && re.test(code.get(t))) out.set(t, `lit ${f}`);
+    const re = new RegExp(`(?:^|[^\\w.-])(?:${escRe(f)}|${escRe(base)})(?![\\w-])`);
+    const reads = strict(f) ? (s) => readsProjectFile(s, f) : (s) => re.test(s);
+    for (const t of tests) if (t !== f && !out.has(t) && reads(code.get(t))) out.set(t, `lit ${f}`);
   }
   return out;
+}
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// A call that WRITES the file it is given (a fixture of the test's own temporary project).
+const WRITE_CALL_RE = /(?:\b(?:write\w*|put|wr?|append\w*|copyFile\w*|cpSync|rename\w*|commit)|\.write_text|\.write_bytes)\s*\(/i;
+// A call that opens the file it is given (« .includes('package.json') » is not one).
+const READ_CALL_RE = /(?:read|open|load|exists|stat|resolve|require|import|^file$|^path$|^url$)/i;
+// A path anchored at the project (« path.join(ROOT, 'docs', 'X.md') », « path.join(HERE, '..', 'X') »,
+// « ROOT / "X" » in Python), never at a temporary project (« path.join(P, 'package.json') »).
+const ANCHORED_RE = /([\w$.]+(?:\(\))?)\s*((?:[,/]\s*(?:'[^'\n]*'|"[^"\n]*"|`[^`$\n]*`)\s*)*)[,/]\s*$/;
+// Named as the project's root (a temporary project is « P », « dir », « repo »…).
+const isProjectAnchor = (a) => /root|__dirname|__file__|dirname|parent|cwd\(\)/i.test(a) || /^(?:REPO|HERE|BASE|PROJECT|DIR)[A-Z_]*$/.test(a);
+const relPath = (segs) => segs.flatMap(s => s.split(/[/\\]+/)).filter(s => s && s !== '.').join('/').replace(/^(?:\.\.\/)+/, '');
+/**
+ * Does this code (comments removed) read the project's own file `f`? (2026-11-27,
+ * orchestrateur-dev: 127 of 272 suites « read » package.json, CHANGELOG.md or the
+ * registry because they write or read a file of that name in their temporary
+ * project, pass it in a list or quote it in a message — every delivery ran the
+ * whole suite.) Pure. A read is a string literal holding the file's path that is
+ * either the first argument of a call (« readFileSync('CHANGELOG.md' »,
+ * « new URL('../docs/X.md', import.meta.url) », « open("CHANGELOG.md") ») or the
+ * end of a path built from a project anchor (ROOT, REPO, HERE, __dirname,
+ * process.cwd()…), never on a line that writes it.
+ */
+export function readsProjectFile(code, f) {
+  const want = relPath([posix(f)]);
+  if (!want) return false;
+  const lit = new RegExp(`(['"\`])((?:[^'"\`\\n]*[/\\\\])?${escRe(path.posix.basename(want))})\\1`, 'g');
+  const text = String(code);
+  return text.split('\n').some((raw) => {
+    const line = raw.replace(/\\\\/g, '\\');
+    return [...line.matchAll(lit)].some((m) => {
+      const before = line.slice(0, m.index);
+      if (WRITE_CALL_RE.test(before)) return false;
+      const call = /([\w$]+)\s*\(\s*$/.exec(before);
+      if (call) return READ_CALL_RE.test(call[1]) && relPath([m[2]]) === want;
+      // « const CL = 'CHANGELOG.md' » then « readFileSync(CL) »: the constant is what is read.
+      const named = /(?:^\s*|\b(?:const|let|var)\s+)([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
+      if (named) {
+        const uses = new RegExp(`([\\w$]+)\\s*\\(\\s*${escRe(named[1])}(?![\\w$])`, 'g');
+        return relPath([m[2]]) === want && [...text.matchAll(uses)].some(c => READ_CALL_RE.test(c[1]));
+      }
+      const a = ANCHORED_RE.exec(before);
+      if (!a || !isProjectAnchor(a[1])) return false;
+      const segs = [...a[2].matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`/g)].map(s => s[1] ?? s[2] ?? s[3]);
+      return relPath([...segs, m[2]]) === want;
+    });
+  });
 }
 
 /**
@@ -356,7 +413,7 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   const cache = new Map();
   const texts = readTexts(cwd, tests);
   // Tests that READ a changelog, registry, version or doc file, or a file of another zone (post-mortem A4).
-  const readers = readersOf(tests, texts, [...changed.filter(f => !isTest(f) && isNeutral(f, cfg)), ...others.filter(f => !isTest(f))]);
+  const readers = readersOf(tests, texts, [...changed.filter(f => !isTest(f) && isNeutral(f, cfg)), ...others.filter(f => !isTest(f))], { strict: f => isUpkeep(f, cfg) });
   const uncovered = [];
   const indirect = new Set();
   for (const src of sources) {
@@ -459,7 +516,7 @@ export function selectAreaTests({ cwd, cfg, changed, lean = false }) {
     const anyGlobs = [...(cfg.mainTestGlobs || cfg.testGlobs || []), ...areas.flatMap(a => a.testGlobs || [])];
     const all = runnableTests(cwd, f => anyGlobs.some(g => areaGlob(g).test(posix(f))));
     const texts = readTexts(cwd, all);
-    for (const [t, why] of readersOf(all, texts, files.filter(f => !all.includes(f)))) {
+    for (const [t, why] of readersOf(all, texts, files.filter(f => !all.includes(f)), { strict: f => isUpkeep(f, cfg) })) {
       const a = areas.find(x => inArea(x, t));
       const key = a ? a.name : null;
       if (!readersBy.has(key)) readersBy.set(key, new Map());

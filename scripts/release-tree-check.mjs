@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runTestCommandSync } from './test-process.mjs';
-import { areaGlob, citedTestsMax, readTexts, readersOf, runnableTests, targetedCommand } from './pipeline-speed.mjs';
+import { areaGlob, citedTestsMax, isUpkeep, readTexts, readersOf, runnableTests, targetedCommand } from './pipeline-speed.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
 import { gitSync } from './git-run.mjs';
 
@@ -55,7 +55,9 @@ export function releaseCheckPlan(dir, cfg, changed, { lean = false } = {}) {
   const areas = Array.isArray(cfg.areas) ? cfg.areas : [];
   const globs = [...(cfg.mainTestGlobs || cfg.testGlobs || DEFAULT_TEST_GLOBS), ...areas.flatMap(a => a.testGlobs || [])].map(areaGlob);
   const tests = runnableTests(dir, (f) => globs.some(g => g.test(f)));
-  const readers = [...readersOf(tests, readTexts(dir, tests), releaseFiles(cfg, changed)).keys()].sort();
+  // Upkeep files (version, changelog, registry, docs): only the tests that really read them
+  // (2026-11-27: 115 suites ran at every delivery for fixtures and config values of those names).
+  const readers = [...readersOf(tests, readTexts(dir, tests), releaseFiles(cfg, changed), { strict: f => isUpkeep(f, cfg) }).keys()].sort();
   const areaOf = (t) => areas.find(a => (a.paths || []).some(g => areaGlob(g).test(t))) || null;
   const zones = [...new Set(readers.map(areaOf))];
   // lean (0.197.0, the after-the-fact full run is on): never the whole suite here — the readers
