@@ -109,7 +109,7 @@ ok(T.selectTargets(R, ['package.json']).full, 'package.json : une dépendance ch
 // ---------------------------------------------------------------------------
 section('3. regression.mjs : seulement les suites/étages retenus, mode et sélection dans le rapport');
 const src = fs.readFileSync(path.join(ROOT, 'scripts', 'regression.mjs'), 'utf8');
-ok(/flag\('--targeted'\)/.test(src) && /if \(targeted && !targeted\.has\(f\)\) continue;/.test(src) && /const runHttp = !narrowed \|\| selection\.http;/.test(src) && /const runBrowser = /.test(src),
+ok(/flag\('--targeted'\)/.test(src) && /if \(targeted && !targeted\.has\(f\)\) continue;/.test(src) && /const runHttp = !narrowed \|\| selection\.http( \|\| runBrowser)?;/.test(src) && /const runBrowser = /.test(src),
   'filtre des suites et des étages branché sur la sélection');
 ok(/const mode = narrowed \? 'targeted' : \(flag\('--no-suites'\) \|\| flag\('--no-browser'\)\) \? 'partial' : 'full';/.test(src) && /selection: \{ since: selection\.since/.test(src), 'le rapport porte le mode et la sélection');
 
@@ -206,6 +206,15 @@ for (const opts of [{}, { noFull: true }]) {
   const self = T.selectTargets(ROOT, ['scripts/_test_idle_regression.mjs'], { files, ...opts });
   ok(!self.full && names(self).includes('_test_idle_regression.mjs') && !(self.dropped || []).some(d => /_test_idle_regression/.test(d.file || '')),
     `suite modifiée sélectionnée par elle-même${opts.noFull ? ' (noFull)' : ''}`, JSON.stringify(names(self)));
+}
+
+// 0.219.1: `--only-checks navigateur:permission-card` alone skipped the test instance, hence the
+// browser stage, and reported 0 OK · 0 KO « AUTORISÉE » (found replaying the v0.218.1 refusal).
+section('Parcours navigateur seuls : l’instance démarre, un parcours demandé non joué est KO');
+{
+  const reg = fs.readFileSync(path.join(ROOT, 'scripts', 'regression.mjs'), 'utf8');
+  ok(/const runHttp = !narrowed \|\| selection\.http \|\| runBrowser;/.test(reg) && reg.indexOf('const runBrowser =') < reg.indexOf('const runHttp ='), 'l’instance de test démarre dès que l’étage navigateur est demandé');
+  ok(/selection\?\.kind === 'only' && onlyChecks[\s\S]{0,200}!results\.some\(r => r\.id === id\)[\s\S]{0,200}'KO', 'parcours demandé non joué/.test(reg), 'un parcours demandé par --only-checks et jamais joué compte KO');
 }
 
 fs.rmSync(R, { recursive: true, force: true });

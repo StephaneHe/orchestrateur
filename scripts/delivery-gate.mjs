@@ -72,7 +72,9 @@ export function checkReport(report, { tree, knownKo = [] } = {}) {
   if (!report || !Array.isArray(report.results)) return { ok: false, reasons: ['rapport de non-régression illisible'], accepted: [] };
   if (report.stale) reasons.push(`rapport périmé : le contenu a changé pendant l'exécution (${report.label || '?'}, ${report.at || '?'}) — relancer la non-régression sur le contenu final`);
   if (report.timeout) reasons.push(`rapport incomplet : délai dépassé (${report.timeout.limitMin} min), ${report.timeout.notRun?.length ?? '?'} suite(s) non jouée(s) (${report.label || '?'}, ${report.at || '?'})`);
-  if (tree && report.tree !== tree) reasons.push(`le rapport (${report.label || '?'}, ${report.at || '?'}) n'a pas été fait sur ce contenu (arbre ${String(report.tree || 'absent').slice(0, 10)} ≠ ${String(tree).slice(0, 10)})`);
+  // tree: one tree, or the trees that count as this content (pre-commit: before and after the test list sync).
+  const trees = [].concat(tree || []);
+  if (trees.length && !trees.includes(report.tree)) reasons.push(`le rapport (${report.label || '?'}, ${report.at || '?'}) n'a pas été fait sur ce contenu (arbre ${String(report.tree || 'absent').slice(0, 10)} ≠ ${String(trees[0]).slice(0, 10)})`);
   // An entry without a reason accepts nothing, whoever passes the list.
   const known = new Map(knownKo.filter(k => k && typeof k.reason === 'string' && k.reason.trim()).map(k => [k.id, k]));
   const accepted = [];
@@ -175,14 +177,15 @@ export function findFullReport(repo, tree) {
     .filter(x => x && x.r.tree === tree && x.r.mode === 'full').sort((a, b) => b.m - a.m)[0] || null;
 }
 
-/** The most recent report under .regress/ made on `tree`, or the most recent one. */
+/** The most recent report under .regress/ made on `tree` (one tree or a list of them), or the most recent one. */
 export function findReport(repo, tree) {
   const dir = path.join(repo, '.regress');
   let files = [];
   try { files = fs.readdirSync(dir).filter(f => /^report-.*\.json$/.test(f)).map(f => path.join(dir, f)); } catch { return null; }
   const reports = files.map(f => { try { return { f, r: JSON.parse(fs.readFileSync(f, 'utf8')), m: fs.statSync(f).mtimeMs }; } catch { return null; } })
     .filter(Boolean).sort((a, b) => b.m - a.m);
-  return (reports.find(x => tree && x.r.tree === tree) || reports[0]) || null;
+  const trees = [].concat(tree || []);
+  return (reports.find(x => trees.includes(x.r.tree)) || reports[0]) || null;
 }
 
 /** True when the staged package.json version differs from HEAD's: a delivery commit. */
@@ -218,6 +221,30 @@ async function armAutoRelease(repo) {
   } catch (e) { console.error(`[delivery-gate] mise en prod automatique : ${e.message}`); }
 }
 
+/**
+ * 0.219.1: a version commit records the list of its own tests (docs/TESTS.md of the staged
+ * content, test-catalog.mjs syncStagedTestList), whatever the delivery path (verify-job
+ * --commit, the engine's Livrer, a lane integration, a manual commit): the production check
+ * runs on the tag as it is and never regenerates it. Run as a child (`test-catalog.mjs
+ * sync-staged`, the hook's env passed on, GIT_INDEX_FILE included), only when the list is
+ * staged: this file stays import-free and a repository without the list never needs it.
+ */
+async function syncTestList(repo) {
+  if (!git(repo, ['cat-file', '-e', ':docs/TESTS.md']).ok) return { skipped: 'liste absente' };
+  try {
+    const cli = path.join(ROOT, 'scripts', 'test-catalog.mjs');
+    if (!fs.existsSync(cli)) throw new Error('générateur absent');
+    const p = spawnSync(process.execPath, [cli, 'sync-staged', repo], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 120_000 });
+    const r = JSON.parse(String(p.stdout || '').trim().split('\n').pop() || '{}');
+    if (r.changed) console.error('[delivery-gate] liste des tests (docs/TESTS.md) régénérée sur le contenu indexé et ajoutée au commit de version');
+    else if (r.skipped) console.error(`[delivery-gate] liste des tests non vérifiée : ${r.skipped}`);
+    return r;
+  } catch (e) {
+    console.error(`[delivery-gate] liste des tests non vérifiée : ${e.message}`);
+    return { skipped: e.message };
+  }
+}
+
 const HOOK = '#!/bin/sh\n# Installed by scripts/delivery-gate.mjs install-hook: no delivery commit with a red suite.\nexec node "$(git rev-parse --show-toplevel)/scripts/delivery-gate.mjs" pre-commit\n';
 
 async function cli() {
@@ -234,9 +261,14 @@ async function cli() {
   }
   if (cmd === 'pre-commit') {
     if (!isDeliveryCommit(repo)) return; // not a delivery: docs, intermediate commits…
+    const before = stagedTree(repo);
+    const list = await syncTestList(repo);
     const tree = stagedTree(repo);
-    const found = findReport(repo, tree);
-    const v = found ? checkReport(found.r, { tree, knownKo: readKnownKo(repo) }) : { ok: false, reasons: ['aucun rapport de non-régression dans .regress/'], accepted: [] };
+    // The report of the content as tested is still the right one when the only change since
+    // is the list regenerated from that very content.
+    const trees = list.changed && before !== tree ? [tree, before] : [tree];
+    const found = findReport(repo, trees);
+    const v = found ? checkReport(found.r, { tree: trees, knownKo: readKnownKo(repo) }) : { ok: false, reasons: ['aucun rapport de non-régression dans .regress/'], accepted: [] };
     printVerdict(v, found ? path.basename(found.f) : null);
     if (v.ok) await armAutoRelease(repo);
     process.exit(v.ok ? 0 : 1);

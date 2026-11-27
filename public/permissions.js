@@ -329,12 +329,15 @@
     const o = st.open;
     if (e.target.closest("[data-rule-revoke]")) {
       const b = e.target.closest("[data-rule-revoke]");
+      const shown = st.open;
       b.disabled = true;
       try {
         const r = await fetch("/api/permission-rules", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project: b.dataset.project, rule: b.dataset.ruleRevoke }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
-        openRules();
+        // 0.219.1: closed (Échap, ✕) or replaced while the answer travelled ⇒ never reopened over
+        // the page: it hid the 🔐 band, whose « Autoriser une fois » became unclickable.
+        if (st.open === shown) openRules();
       } catch (err) { b.disabled = false; overlayError(err.message); }
       return;
     }

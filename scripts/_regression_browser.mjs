@@ -3333,6 +3333,10 @@ export async function browserChecks(sb, t) {
       for (const p of (await api('/api/permissions').catch(() => ({}))).pending || []) {
         await fetch(`${sb.url}/api/permission/${p.id}/decide`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'deny' }) });
       }
+      // 0.219.1: the page learns of these decisions by an event or its 15 s poll; until then a card
+      // decided here stays shown, and a replay read it as its own (v0.218.1: « carte incomplète »).
+      await pg.evaluate(() => window.Permissions?.refresh()).catch(() => {});
+      await until(async () => (await pg.locator('#perm-band .perm-card').count()) === 0, 8000);
     };
     const readOmega = () => { try { return fs.readFileSync(path.join(sb.root, 'logs', 'omega.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }); } catch { return []; } };
     await check(B, 'permission-card', 'Autorisation en attente : carte 🔐 (projet, outil, risque, compte à rebours), clic → overlay avec l\'entrée COMPLÈTE en diff, secrets masqués, raison, dernier message ; « Toujours » avec portée → règle listée et révocable ; « Autoriser une fois » sur la carte', async () => {
@@ -3345,8 +3349,9 @@ export async function browserChecks(sb, t) {
       const SECRET = 'sk-ant-api03-NAVIGATEURSECRET123456';
       const content = `const cle = "${SECRET}";\n` + Array.from({ length: 80 }, (_, i) => `ligne ${i + 1}`).join('\n') + '\nDERNIERE-LIGNE';
       const done1 = permDispatch(sb, 'omega', `Write|${JSON.stringify({ file_path: path.join(sb.root, 'projects', 'omega', 'src', 'config.js'), content })}`);
-      assert(await until(async () => visible(pp, '#perm-band .perm-card'), 15_000), 'carte absente');
-      const card = await pp.textContent('#perm-band .perm-card');
+      const wcard = pp.locator('#perm-band .perm-card', { hasText: 'Write' });
+      assert(await until(async () => wcard.isVisible().catch(() => false), 15_000), 'carte absente');
+      const card = await wcard.textContent();
       assert(/omega/.test(card) && /Write/.test(card) && /écriture/.test(card) && /\d:\d\d/.test(card), `carte incomplète : ${card}`);
       const t1 = await pp.textContent('#perm-band .pc-left');
       const t2 = await until(async () => { const x = await pp.textContent('#perm-band .pc-left'); return x !== t1 ? x : null; }, 10_000);   // 1 s tick; 4 s was too short on a loaded machine
@@ -3373,9 +3378,22 @@ export async function browserChecks(sb, t) {
       await clk(pp, '#btn-menu');
       await clk(pp, '#topmenu [data-act="perm-rules"]');
       assert(await until(async () => (await pp.locator('#perm-overlay [data-rule-revoke="Write(src/**)"]').count()) === 1, 5000), 'règle non listée');
-      await clk(pp, '#perm-overlay [data-rule-revoke="Write(src/**)"]');
+      // 0.219.1 (v0.218.1 refused): the list is closed (Échap) while the revoke is still on its
+      // way; its late answer must not reopen it over the page (it hid the next card's buttons).
+      let release = () => {}, sent = false;
+      const held = new Promise(r => { release = r; });
+      const RULES = /\/api\/permission-rules(\?|$)/;
+      const hold = async (route) => { if (route.request().method() === 'DELETE') { sent = true; await held; } await route.continue(); };
+      await pp.route(RULES, hold);
+      try {
+        await clk(pp, '#perm-overlay [data-rule-revoke="Write(src/**)"]');
+        assert(await until(async () => sent, 5000), 'révocation non envoyée');
+        await pp.keyboard.press('Escape');
+        assert(await until(async () => !(await visible(pp, '#perm-overlay .po-dialog')), 3000), 'Échap ne ferme pas la liste des règles');
+      } finally { release(); }
       assert(await until(async () => !(await api('/api/permission-rules')).rules.omega, 5000), 'règle non révoquée');
-      await pp.keyboard.press('Escape');
+      assert(!(await until(async () => visible(pp, '#perm-overlay .po-dialog'), 2000)), 'la liste des règles, fermée, s’est rouverte à la réponse de la révocation');
+      await pp.unroute(RULES, hold);
       // « Autoriser une fois » directement sur la carte
       const done2 = permDispatch(sb, 'omega', `Bash|${JSON.stringify({ command: 'npm install && npm run build' })}`);
       assert(await until(async () => visible(pp, '#perm-band [data-perm-once]'), 15_000), 'carte 2 absente');

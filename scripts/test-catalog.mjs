@@ -33,6 +33,7 @@
 // ============================================================================
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
@@ -44,6 +45,7 @@ import { runTestCommandSync } from './test-process.mjs';
 import { autoTrailer } from './run-head-guard.mjs';
 import { gitSync } from './git-run.mjs';
 import { indexedPages } from './claude-md-index.mjs';
+import { writeFileAtomic } from './atomic-file.mjs';
 
 const ORCH_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TEST_LIST_FILE = 'docs/TESTS.md';
@@ -124,8 +126,8 @@ const MAX_FILES = 3000;
 const CODE_EXT = /\.(m?[jt]sx?|cjs|py|kt|kts|java|go|cs|rs|dart|swift|rb|php)$/i;
 const SKIP_DIR = /(^|\/)(node_modules|vendor|dist|build|out|\.venv|venv|__pycache__|\.gradle|fixtures?|__snapshots__|__fixtures__|testdata|\.git)(\/|$)/i;
 
-function git(cwd, args) {
-  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+function git(cwd, args, input) {
+  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, ...(input !== undefined ? { input } : {}) });
   return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || '').trim() };
 }
 
@@ -597,6 +599,64 @@ export function refreshTestList(root, { create = false, name } = {}) {
   }
 }
 
+// ---------- the list of the STAGED content (0.219.1) ---------------------------
+// v0.218.1 was refused at its production check: the docs/TESTS.md of the tag had been
+// generated before a line of the register was rewritten, and the delivery's targeted run
+// did not select the catalog check. The regeneration before a check only ran in verify-job
+// and the engine; now the pre-commit hook of a version commit (delivery-gate.mjs) puts the
+// list of exactly the staged content into that commit, whatever the delivery path.
+
+/** git outside any hook context: a GIT_DIR / GIT_INDEX_FILE inherited from the hook would point at the project. */
+function cleanGit(cwd, args, input) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k)));
+  const r = gitSync(args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, env, ...(input !== undefined ? { input } : {}) });
+  return { ok: r.status === 0, out: String(r.stdout || '').trim(), err: String(r.stderr || '').trim() };
+}
+
+/**
+ * docs/TESTS.md of the staged content: the index is exported into a throw-away git repo
+ * (tracked-file discovery then sees exactly the staged files, never an untracked or
+ * unstaged one) and the list is rendered there, under the project's name.
+ * → { md, current } | { skipped }
+ */
+export function stagedTestList(repo) {
+  if (process.env.ORCH_TEST_LIST === '0') return { skipped: 'ORCH_TEST_LIST=0' };
+  if (process.env.DISPATCH_ROOT_FOR_TESTS && process.env.ORCH_TEST_LIST !== '1') return { skipped: 'racine de test' };
+  const cur = git(repo, ['show', `:${TEST_LIST_FILE}`]);
+  if (!cur.ok) return { skipped: 'liste absente de l’index' };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-staged-list-'));
+  try {
+    const dir = path.join(tmp, 'p');
+    const exp = git(repo, ['checkout-index', '-a', '-f', `--prefix=${dir.replace(/\\/g, '/')}/`]);
+    if (!exp.ok) return { skipped: `export de l’index impossible : ${exp.err}` };
+    if (!cleanGit(dir, ['init', '-q']).ok || !cleanGit(dir, ['add', '-A', '-f']).ok) return { skipped: 'dépôt temporaire impossible' };
+    const md = renderMarkdown(buildCatalog(dir, { name: projectNameOf(repo) })) + '\n';
+    // `git show :file` is trimmed by git(): compare the trimmed forms.
+    return { md, current: cur.out, same: cur.out === md.trim() };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/**
+ * Puts the list of the staged content into the index (and the working copy, so it shows
+ * no reverse change afterwards). → { changed, count? } | { skipped }
+ */
+export function syncStagedTestList(repo) {
+  try {
+    const s = stagedTestList(repo);
+    if (s.skipped) return s;
+    if (s.same) return { changed: false };
+    const mode = (git(repo, ['ls-files', '-s', '--', TEST_LIST_FILE]).out.split(/\s/)[0]) || '100644';
+    const blob = git(repo, ['hash-object', '-w', '--path', TEST_LIST_FILE, '--stdin'], s.md);
+    if (!blob.ok || !/^[0-9a-f]{40,64}$/.test(blob.out)) return { skipped: `écriture de la liste impossible : ${blob.err}` };
+    const upd = git(repo, ['update-index', '--cacheinfo', `${mode},${blob.out},${TEST_LIST_FILE}`]);
+    if (!upd.ok) return { skipped: `mise à jour de l’index impossible : ${upd.err}` };
+    writeFileAtomic(path.join(repo, TEST_LIST_FILE), s.md);
+    return { changed: true };
+  } catch (e) {
+    return { skipped: `erreur : ${e.message}` };
+  }
+}
+
 /** Project name shown in the list: the folder's name (a lane worktree is named after its project). */
 function projectNameOf(root) {
   const m = /[\\/]lanes[\\/]([^\\/]+)[\\/]\d+[\\/]?$/.exec(root);
@@ -745,6 +805,11 @@ function flag(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i
 
 async function main(argv) {
   const cmd = argv[0];
+  // Run by the pre-commit hook (delivery-gate.mjs) as a child, so the gate stays import-free.
+  if (cmd === 'sync-staged') {
+    console.log(JSON.stringify(syncStagedTestList(path.resolve(argv[1] || '.'))));
+    return 0;
+  }
   if (cmd === 'write') {
     const dir = path.resolve(argv[1] || '.');
     const r = refreshTestList(dir, { create: true, name: flag(argv, '--name') });

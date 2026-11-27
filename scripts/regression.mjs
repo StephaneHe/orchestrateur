@@ -3151,8 +3151,10 @@ async function main() {
   if (!flag('--no-suites')) { console.log('── 1. Suites node'); await runSuites(); }
 
   const narrowed = selection && !selection.full;
-  const runHttp = !narrowed || selection.http;
   const runBrowser = !flag('--no-browser') && (!narrowed || selection.browser);
+  // 0.219.1: the browser stage needs the test instance too. A selection of browser checks only
+  // (`--only-checks navigateur:<id>`) used to skip both, silently: 0 OK · 0 KO, « AUTORISÉE ».
+  const runHttp = !narrowed || selection.http || runBrowser;
   if (!runHttp) console.log('\n── 2. Instance de test : non touchée par cette modification (ciblée)');
   else { console.log('\n── 2. Instance de test (autre port, fixtures, faux claude)'); live?.stage('http'); }
   let sb = null;
@@ -3177,6 +3179,13 @@ async function main() {
     } finally {
       if (!flag('--keep')) await sb.stop();
       else console.log(`   instance conservée : ${sb.url}/?token=${sb.token}`);
+    }
+  }
+  // 0.219.1: a check asked by --only-checks that never ran is a KO, never a silent green.
+  if (selection?.kind === 'only' && onlyChecks) {
+    for (const id of [...onlyChecks].filter(id => !results.some(r => r.id === id))) {
+      const [stage, ...rest] = id.split(':');
+      record(stage, rest.join(':'), id, 'KO', 'parcours demandé non joué (identifiant inconnu de cet état du code, ou étage non lancé)');
     }
   }
 
