@@ -47,12 +47,13 @@ const git = (dir, args) => {
  * Removes a worktree made by addCleanWorktree (linked folders unlinked first, never their target),
  * its entry included even when LOCKED (a run killed during `git worktree add` leaves a locked
  * « initializing » entry that `remove --force` refuses and `prune` skips), folder present or not.
- * Every failure goes to `log`.
+ * Every failure goes to `log`, naming the worktree (the repository when there is none): `prune`
+ * takes no path, so the command alone would not say which one is concerned.
  */
 export function removeWorktree(main, wt, { log = (m) => console.warn(m) } = {}) {
   const run = (args, expected = null) => {
     const r = git(main, args);
-    if (!r.ok && !expected?.test(r.err)) log(`[clean-copy] git ${args.join(' ')} : échec — ${r.err}`);
+    if (!r.ok && !expected?.test(r.err)) log(`[clean-copy] ${wt || main} — git ${args.join(' ')} : échec — ${r.err}`);
   };
   if (wt) {
     for (const rel of PIPELINE_LINKS) {
