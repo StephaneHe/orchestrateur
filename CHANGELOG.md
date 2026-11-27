@@ -11,6 +11,25 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.218.0] - 2026-11-27
+
+### Changed
+- (server) `CLAUDE.md` is now a short core loaded by every turn (fleet rules, hard rules,
+  question protocol, stack, invariants, conventions, a summary of the every-turn rules and
+  mandatory passages, do-nots) plus an index of 17 pages under `docs/claude/`, read on
+  demand (user decision 2026-11-26, « 1 et 2 »). The 137 former sections were moved
+  verbatim, in their original language. Size: 358 877 → ~24 700 characters (≈ 89 700 →
+  ≈ 6 200 estimated tokens); measured input of the first model call of a turn (Haiku,
+  same flags as a musician turn): 195 416 → 39 028 tokens.
+- (server) `test-catalog.mjs` reads `CLAUDE.md` and the pages of its index (`claudeNotes`):
+  `docs/TESTS.md` keeps every description.
+
+### Added
+- (server) `scripts/claude-md-index.mjs`: `check` (every index link exists, every page of
+  `docs/claude/` is listed, every heading of the former file — frozen in
+  `docs/claude/former-sections.json` — still has a home), `verify --baseline <ref>`
+  (verbatim check against the former file), `measure`. Suite `_test_claude_md_index.mjs`.
+
 ## [0.217.2] - 2026-11-26
 
 Chef's direct task, 2026-11-26: the queue of orchestrateur-dev (13 tasks) did not start although the musician was free and its main copy clean; three runs of 2026-11-24 were « relancées automatiquement (fin de la limite) » in a loop. Demand: « une exécution orpheline de plus de 24 h ne doit jamais retenir la file ni être relancée en boucle ».
@@ -9770,6 +9789,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.218.0]: ./
 [0.217.2]: ./
 [0.217.1]: ./
 [0.217.0]: ./
