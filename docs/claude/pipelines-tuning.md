@@ -289,6 +289,14 @@ groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont
   `system/pipeline_head_moved`.
 - **Tout `reset --soft` du moteur passe par `safeSoftReset`** (vers un ancêtre de HEAD seulement) :
   `foldTo`, repli avant Livrer (sinon arrêt dit), annulation d'un essai refusé.
+- **Le repli ne passe jamais un commit qu'une autre référence tient** (0.219.2, incident v0.218.2 :
+  l'exécution p-20261127T085653-7aa0d6 a replié dev sur sa base par-dessus la release de couloir
+  c6e30ba avancée entre-temps, recommitée sans historique ⇒ prod plus ancêtre de dev, toute release
+  refusée). `foreignTip` / `foreignCommits` : le plus récent commit de `cible..HEAD` tenu par une
+  branche autre que la courante, un tag ou une branche distante (références par stdin) ;
+  `safeSoftReset` s'arrête dessus. Un essai refusé (`restoreFiles`) garde le contenu des fichiers
+  qu'un tel commit a apportés (`foreignFiles`, HEAD de la photo dans `SNAP_HEAD`). Suite
+  `_test_fold_keeps_lane_history.mjs`.
 - **Commits automatiques de l'orchestrateur acceptés** (0.185.4, faux positif sur
   p-20261119T082115-fc470c : le rafraîchissement de `docs/TESTS.md` est commité à la fin du tour
   qui a mis en pause, donc après `pausedHead`). `autoCommitKind` : marque `Orchestrator-Auto:
