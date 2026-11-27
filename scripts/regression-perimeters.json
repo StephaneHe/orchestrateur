@@ -1056,6 +1056,7 @@
         "scripts/pipeline-speed.mjs",
         "scripts/coverage-map.mjs",
         "scripts/pipeline-speed-bench.mjs",
+        "scripts/stale-tests.mjs",
         "tests/speed-bench-cases.json",
         "scripts/suite-lock.mjs",
         "scripts/translation.mjs",
@@ -1080,6 +1081,7 @@
         "_test_sci_sources.mjs",
         "_test_run_head_guard.mjs",
         "_test_fold_keeps_lane_history.mjs",
+        "_test_stale_tests.mjs",
         "_test_pipeline_close_preservation.mjs",
         "_test_pipeline_close_truth.mjs",
         "_test_pipeline_covered.mjs",
@@ -1192,6 +1194,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1301,6 +1304,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
@@ -1395,6 +1399,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
@@ -1468,6 +1473,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",

@@ -46,7 +46,7 @@ const incomplete = PIPELINES.flatMap(p => stepsOf(p).filter(s => !s.title || !s.
 t('chaque étape a numéro, titre, quand/quoi et exemple', !incomplete.length, incomplete.join(', '));
 const dev = PIPELINES[0];
 const loop = dev.flow.find(n => n.kind === 'loop');
-t('Développement : 1 → 2 → S → 3 → boucle 4 → 5 → 6 → 7', dev.flow.map(n => n.n).join() === '1,2,S,3,4,5,6,7');
+t('Développement : 1 → 2 → S → 3 → boucle 4 → T (relecture des tests) → 5 → 6 → 7', dev.flow.map(n => n.n).join() === '1,2,S,3,4,T,5,6,7');
 t('boucle TDD 4a → 4b → 4c → retour 4a', loop.steps.map(s => s.n).join() === '4a,4b,4c' && loop.back.from === 'refactor' && loop.back.to === 'rouge');
 t('4c Refactor optionnel, Spike conditionnel', stepsOf(dev).find(s => s.id === 'refactor').optional && stepsOf(dev).find(s => s.id === 'spike').optional);
 t('Revue : retour vers la boucle 4', stepsOf(dev).find(s => s.id === 'revue').returns[0].to === 'tdd');

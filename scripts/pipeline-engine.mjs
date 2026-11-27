@@ -85,6 +85,7 @@ import { parseTestOutput, failureLines } from './test-failures.mjs';
 import * as CodePrinciples from './code-principles.mjs';
 import * as Exploit from './exploitation.mjs';
 import * as Loop from './loop-guard.mjs';
+import * as Stale from './stale-tests.mjs';
 import * as Design from './design.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
 import * as Montage from './video-montage.mjs';
@@ -133,6 +134,7 @@ const PLAIN_STEP = {
   revue: 'relecture', livrer: 'livraison (version, journal des changements, commit)',
   rechercher: 'rechercher', repondre: 'rédiger la réponse', '@loop': 'boucle des tests',
   '@check': 'cocher l’item terminé', '@aside': 'reprendre les items mis de côté',
+  'relecture-tests': 'relire les tests touchés', 'essai-tests': 'essayer les tests touchés', 'corriger-tests': 'corriger les tests périmés',
   // Interface (0.180.0): the same words alone and inside the Development.
   capturer: 'capturer les écrans', maquetter: 'maquetter l’interface', 'capturer-maquette': 'capturer la maquette', 'valider-maquette': 'validation de la maquette',
   'decider-maquette': 'décision sur la maquette à votre place', planifier: 'planifier la réalisation des écrans', realiser: 'réaliser les écrans d’un parcours',
@@ -361,6 +363,10 @@ export function devCatalog({ mode = 'leger', kind = 'simple' } = {}) {
     // Lever redGreen (0.143.0): a small item's test and code in one call, on the case of 4b (it writes the code).
     'rouge-vert': { id: 'rouge-vert', title: '4ab Rouge puis Vert (un appel)', chain: [`dev.vert.${vv}`, 'dev.vert'], group: 'code', artefact: 'rouge-vert.md' },
     refactor: { id: 'refactor', title: '4c Refactor', chain: ['dev.refactor'], group: 'code', artefact: 'refactor.md', optional: true },
+    // Stale tests (2026-11-26): inserted by the code after 4b, only when tests depend on the change.
+    'relecture-tests': { id: 'relecture-tests', title: 'T1 Relecture des tests', chain: ['dev.relecture-tests'], group: 'revue-tests', artefact: Stale.REVIEW_FILE, judge: true, defaultModel: Stale.REVIEW_MODEL },
+    'essai-tests': { id: 'essai-tests', title: 'T2 Essai des tests (par le programme)', chain: ['dev.relecture-tests'], artefact: Stale.TRIAL_FILE, kind: 'code', handler: 'essai-tests' },
+    'corriger-tests': { id: 'corriger-tests', title: 'T3 Correction des tests', chain: [`dev.vert.${vv}`, 'dev.vert'], group: 'code', artefact: Stale.FIX_FILE },
     revue: { id: 'revue', title: '5 Revue', chain: ['dev.revue.code', 'dev.revue'], group: 'revue', artefact: 'revue.json', judge: true },
     livrer: { id: 'livrer', title: '6 Livrer (+ 7 Documenter)', chain: ['dev.livrer.git', 'dev.livrer'], group: 'code', artefact: 'livraison.md', final: true },
   };
@@ -758,7 +764,7 @@ export function incidentStartOutcome(t) {
  */
 export function stepSuiteRule({ pipeline, step, tuning = {}, idleRegression = false }) {
   if (pipeline === 'dev') {
-    const t = Speed.TARGET_STEPS.has(step?.id) || (step?.id === 'livrer' && !!tuning?.targetedTests && idleRegression);
+    const t = Speed.TARGET_STEPS.has(step?.id) || step?.id === 'corriger-tests' || (step?.id === 'livrer' && !!tuning?.targetedTests && idleRegression);
     return { mode: t ? 'targeted' : 'full', fix: false, verifyLean: false };
   }
   const crit = step?.crit || step?.id;
@@ -1106,6 +1112,24 @@ export function stepPrompt(ctx, step, extra) {
       if (ctx.escalated) L.push('La demande a dépassé le périmètre du mode léger : un premier test existe déjà (voir rouge.md) et passe. Mets-le en tête, déjà coché « - [x] », puis les comportements RESTANTS à couvrir.');
       L.push('Ne modifie AUCUN fichier du projet. L’orchestrateur traitera ensuite les cases UNE PAR UNE (4a → 4b → 4c).');
       break;
+    case 'relecture-tests':
+      L.push('Ton rôle : RELECTURE DES TESTS, en lecture seule. Lis le diff du changement en cours (git diff, fichiers nouveaux compris) et les tests qui en dépendent, puis liste les tests probablement INVALIDÉS par ce changement : signature, message ou comportement attendu qui a changé, couverture manquante d’un fichier neuf.');
+      L.push(`Écris ${art(step.artefact)}, et UNIQUEMENT ce JSON : {"invalides": [{"test": "chemin/relatif/du/test", "raison": "…"}]} (liste vide si aucun).`);
+      L.push('Ne modifie AUCUN fichier du projet.');
+      break;
+    case 'corriger-tests': {
+      const review = Stale.parseReview(readArtefact(ctx, Stale.REVIEW_FILE)) || [];
+      const trial = parseJsonArtefact(readArtefact(ctx, Stale.TRIAL_FILE) || '') || {};
+      L.push('Ton rôle : CORRECTION DES TESTS, en UNE seule passe, à partir des deux listes ci-dessous. Adapte les tests au nouveau comportement ; ne touche pas au code de production.');
+      L.push(`Tests signalés par la relecture :\n${review.length ? review.map(x => `- ${x.test} : ${x.raison}`).join('\n') : '- aucun'}`);
+      L.push(`Tests en échec à l’exécution réelle (détail : ${art(Stale.TRIAL_FILE)}) :\n${trial.echecs?.length ? trial.echecs.map(f => `- ${f}`).join('\n') : trial.ok === false ? '- échec sans test nommé : voir « sortie » dans ce fichier' : '- aucun'}`);
+      L.push('Un test ne se supprime QUE si le comportement qu’il protège a été volontairement retiré par la demande, avec la justification écrite.');
+      L.push(`Un test cité dans ${cfg.requirements || 'docs/USER_REQUIREMENTS.md'} n’est JAMAIS supprimé ni assoupli sans l’accord de l’utilisateur (aucune assertion retirée) : le programme le refuse.`);
+      if (ctx.staleAccepted?.length) L.push(`L’utilisateur a autorisé la suppression ou l’allègement de : ${ctx.staleAccepted.join(', ')}.`);
+      L.push(`Après ton tour, l'orchestrateur lance ${T} : elle doit PASSER.`);
+      L.push(`Écris ${art(step.artefact)} avec les sections « ## Corrections » et « ## ${Stale.REMOVED_HEADING} » (« - <fichier> : <raison> », ou « aucun »).`);
+      break;
+    }
     case 'refactor':
       L.push(`Ton rôle : étape 4c REFACTOR, pour l'item « ${ctx.item?.text || ''} » : nettoie le code maintenant que les tests le protègent, SANS changer le comportement (noms, duplication, lisibilité).`);
       L.push('Interdit : modifier les tests. La suite doit rester verte.');
@@ -1196,6 +1220,7 @@ export function stepPrompt(ctx, step, extra) {
       break;
     }
     case 'livrer': {
+      if (ctx.staleRemoved?.length) L.push(staleRemovedLine(ctx));
       if (ctx.deliveryMode === 'release') { deliveryTextPrompt(L, ctx, art, T); break; }
       L.push('Ton rôle : LIVRER et DOCUMENTER (règles de la flotte), dans cet ordre :');
       if (ctx.coveredItems?.length) L.push(`Comportement(s) DÉJÀ assuré(s) par le code existant, sans nouveau code de production (le test ajouté sert de documentation) : ${ctx.coveredItems.map(coveredLabel).join(' ; ')}. Mentionne-le dans l'entrée CHANGELOG et dans ${art('livraison.md')}.`);
@@ -1238,6 +1263,8 @@ export function stepPrompt(ctx, step, extra) {
   return L.join('\n');
 }
 
+const staleRemovedLine = (ctx) => `Test(s) supprimé(s) par cette exécution : ${ctx.lane ? `le fragment ${ctx.lane.fragment}` : 'l’entrée du CHANGELOG'} nomme chacun et dit pourquoi — ${ctx.staleRemoved.map(r => r.why.includes(r.file) ? r.why : `${r.file} : ${r.why}`).join(' ; ')}.`;
+
 /**
  * Livrer done by the program (phase 0 b, decision 9): the model writes only
  * the text of the delivery; version, CHANGELOG, requirement line and commit
@@ -1248,6 +1275,7 @@ function deliveryTextPrompt(L, ctx, art, T) {
   const cl = cfg.changelog || 'CHANGELOG.md';
   L.push('LIVRAISON=texte');
   L.push('MODIFIER=non');
+  if (ctx.staleRemoved?.length) L.push(staleRemovedLine(ctx));
   const does = ctx.lane ? `le fragment ${ctx.lane.fragment}`
     : ctx.prebump ? `l'entrée « ## [${ctx.prebump.to}] » de ${cl} (la version est DÉJÀ incrémentée par un item de cette exécution : ${ctx.prebump.from} → ${ctx.prebump.to})`
       : `la version (${deliveryVersionFiles(ctx).join(', ') || 'aucun fichier de version'}${mentionList(ctx) ? `, mentions : ${mentionList(ctx)}` : ''}) et l'entrée de ${cl}`;
@@ -2186,6 +2214,23 @@ async function interfaceGate({ root, ctx, state, artDir, projectName, run, write
 }
 
 const CODE_STEPS = {
+  // Stale tests, step 2 (no AI): the listed tests and those exercising the modified code, really run.
+  'essai-tests': async ({ ctx, state, artDir, writeEvent, run }) => {
+    const { cwd, cfg } = ctx;
+    const isTest = (f) => isTestFile(f, cfg.testGlobs);
+    const tests = Speed.runnableTests(cwd, isTest);
+    const scope = Stale.staleScope({ cwd, cfg, from: ctx.targetFrom(), isTest });
+    const listed = (Stale.parseReview(readArtefact(ctx, Stale.REVIEW_FILE)) || []).map(x => x.test);
+    const files = [...new Set([...listed, ...scope.direct, ...(state.staleFailing || [])])].filter(f => tests.includes(f)).sort();
+    const targeted = files.length ? Speed.targetedCommand(cwd, cfg, files).command : null;
+    const command = files.length ? targeted || cfg.testCommand : null;
+    const t = command ? runTestCommand(ctx, cwd, command, !targeted) : { ok: true, code: 0, out: '' };
+    const failing = t.ok ? [] : Speed.failingTestFiles(tests, Speed.readTexts(cwd, tests), t.out, t.code ?? 1);
+    fs.writeFileSync(path.join(artDir, Stale.TRIAL_FILE), `${JSON.stringify({ executes: files, echecs: failing, ok: t.ok, commande: command, ...(t.ok ? {} : { sortie: String(t.out).slice(-4000) }) }, null, 2)}\n`);
+    writeEvent({ type: 'system', subtype: 'pipeline_stale_trial', pipeline: { run, step: 'essai-tests' }, files, failing, ok: t.ok,
+      text: files.length ? `essai des tests par le programme : ${files.length} fichier(s) lancé(s), ${failing.length} en échec${failing.length ? ` (${failing.join(', ')})` : ''}` : 'essai des tests par le programme : aucun test n’exerce le code modifié' });
+    return { ok: true };
+  },
   /**
    * Meeting pipeline (0.110.0): the drafts are deleted by the CODE, from the
    * explicit list of suppression.json only (validated again here), never a
@@ -3695,8 +3740,44 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
   const green = proofSuite(ctx);
   const unrunGreen = toolingRefusal(expected, green, changed);
   if (unrunGreen) return unrunGreen;
-  if (!green.ok) return { ok: false, why: suiteFailWhy('la suite échoue avec le code de l’étape', cfg.testCommand, green), changed, test: green };
-  return { ok: true, changed, test: green, red: { code: red.code, ms: red.ms, file: redRef, ...(red.targeted ? { targeted: red.targeted } : {}) }, ...extra };
+  const stale = green.ok ? null : staleTolerated(ctx, green);
+  if (!green.ok && !stale) return { ok: false, why: suiteFailWhy('la suite échoue avec le code de l’étape', cfg.testCommand, green), changed, test: green };
+  return { ok: true, changed, test: green, ...(stale ? { staleFailing: stale } : {}), red: { code: red.code, ms: red.ms, file: redRef, ...(red.targeted ? { targeted: red.targeted } : {}) }, ...extra };
+}
+
+/** Slot of a step; a step with a model of its own keeps it while its case is empty. */
+function slotOf(assignments, step) {
+  const r = resolveCase(assignments, step.chain);
+  return r.source === 'project-default' && step.defaultModel ? { ...r, model: step.defaultModel, provider: 'claude', source: 'step-default' } : r;
+}
+
+/** Red results of 4b that the stale-test pass takes over (Development only), or null. */
+function staleTolerated(ctx, t) {
+  const { cwd, cfg } = ctx;
+  if (ctx.pipeline !== 'dev' || t.timedOut || t.heldOpen || (t.browserRule?.enforced && !t.browserRule.ok)) return null;
+  const isTest = (f) => isTestFile(f, cfg.testGlobs);
+  const scope = Stale.staleScope({ cwd, cfg, from: ctx.targetFrom(), isTest });
+  return Stale.toleratedFailures({ cwd, isTest, out: t.out, code: t.code, tolerable: scope.dependents });
+}
+
+/** Criterion of the single correction pass: scope, requirement guard, justification, green. */
+function checkStaleFix(ctx, step, changed, art) {
+  const { cwd, cfg } = ctx;
+  const isTest = (f) => isTestFile(f, cfg.testGlobs);
+  const removed = Stale.sectionLines(art, Stale.REMOVED_HEADING);
+  if (!removed || !Stale.sectionLines(art, 'Corrections')) return { ok: false, why: `${step.artefact} : il faut les sections « ## Corrections » et « ## ${Stale.REMOVED_HEADING} »`, changed };
+  const code = changed.filter(f => !isTest(f) && Stale.isCodeFile(f));
+  if (code.length) return { ok: false, why: `cette étape ne corrige que les tests ; code de production modifié : ${code.slice(0, 8).join(', ')}`, changed };
+  const accepted = new Set(ctx.staleAccepted || []);
+  const guarded = Stale.weakenedRequirementTests({ cwd, cfg, from: ctx.base, isTest }).filter(x => !accepted.has(x.file));
+  if (guarded.length) return { ok: true, changed, staleGuard: guarded };
+  const gone = Stale.deletedTests({ cwd, from: ctx.targetFrom(), isTest });
+  const lineOf = (f) => removed.find(l => (l.includes(f) || l.includes(path.posix.basename(f))) && /:\s*\S/.test(l));
+  const silent = gone.filter(f => !lineOf(f) && !accepted.has(f));
+  if (silent.length) return { ok: false, why: `test(s) supprimé(s) sans justification dans « ## ${Stale.REMOVED_HEADING} » (« - <fichier> : <comportement volontairement retiré> ») : ${silent.join(', ')}`, changed };
+  const t = runSuite(ctx);
+  if (!t.ok) return { ok: false, why: suiteFailWhy('la suite échoue après la correction des tests', cfg.testCommand, t), changed, test: t };
+  return { ok: true, changed, test: t, staleRemoved: gone.map(f => ({ file: f, why: String(lineOf(f) || 'suppression acceptée par l’utilisateur').replace(/^[-*]\s*/, '').slice(0, 300) })) };
 }
 
 function checkCriteria(ctx, step, before, after) {
@@ -3709,6 +3790,11 @@ function checkCriteria(ctx, step, before, after) {
   const art = readArtefact(ctx, step.artefact);
   const need = (cond, why) => (cond ? null : why);
   const artOk = art != null && art.trim().length >= 20;
+  if (step.id === 'relecture-tests') {
+    if (changed.length) return { ok: false, why: `étape en lecture seule, mais des fichiers du projet ont changé : ${changed.slice(0, 8).join(', ')}`, changed };
+    return Stale.parseReview(art) ? { ok: true, changed } : { ok: false, why: `${step.artefact} : il faut le JSON {"invalides": [{"test": "…", "raison": "…"}]} (liste vide si aucun)`, changed };
+  }
+  if (step.id === 'corriger-tests') return art ? checkStaleFix(ctx, step, changed, art) : { ok: false, why: `artefact ${step.artefact} absent`, changed };
   if (step.judge) {
     const why = need(artOk, `artefact ${step.artefact} absent ou vide`) ||
       need(!changed.length, `étape en lecture seule, mais des fichiers du projet ont changé : ${changed.slice(0, 8).join(', ')}`);
@@ -3824,8 +3910,9 @@ function checkCriteria(ctx, step, before, after) {
     const touched = [...tests.keys()].filter(f => after.get(f) !== tests.get(f));
     if (touched.length) return { ok: false, why: `fichiers de test modifiés (interdit à cette étape) : ${touched.slice(0, 8).join(', ')}`, changed };
     const t = runSuite(ctx);
-    if (!t.ok) return { ok: false, why: suiteFailWhy('la suite échoue encore', cfg.testCommand, t), changed, test: t };
-    return { ok: true, changed, test: t };
+    const stale = t.ok ? null : staleTolerated(ctx, t);
+    if (!t.ok && !stale) return { ok: false, why: suiteFailWhy('la suite échoue encore', cfg.testCommand, t), changed, test: t };
+    return { ok: true, changed, test: t, ...(stale ? { staleFailing: stale } : {}) };
   }
   if (step.id === 'refactor') {
     const nothing = /RIEN_A_REFACTORER/.test(art || '');
@@ -3887,6 +3974,14 @@ function checkCriteria(ctx, step, before, after) {
         if (!txt.includes(`## [${version}]`)) return { ok: false, why: `${cl} : pas d’entrée « ## [${version}] »`, changed };
         if (missingVersionLink(txt, version)) return { ok: false, why: `${cl} : pas de ligne de référence « [${version}]: … » alors que le fichier en tient une par version (même format que la précédente)`, changed };
       }
+    }
+    if (ctx.staleRemoved?.length) {
+      // Only what THIS delivery adds counts: an older entry naming the file says nothing.
+      // In a lane the delivery's text is its fragment (the CHANGELOG is the integrator's).
+      const said = ctx.lane ? ctx.lane.fragment : cl;
+      const added = git(cwd, ['diff', '-U0', `${relBase}..HEAD`, '--', said]).out.split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).join('\n');
+      const unsaid = ctx.staleRemoved.filter(r => !added.includes(path.posix.basename(r.file)));
+      if (unsaid.length) return { ok: false, why: `${said} : la suppression de test(s) doit y être justifiée (fichier nommé) : ${unsaid.map(r => r.file).join(', ')}`, changed };
     }
     const leaked = diffNames.filter(f => isLocalOnly(f));
     if (leaked.length) return { ok: false, why: `fichiers locaux commités (jamais livrés) : ${leaked.slice(0, 6).join(', ')}`, changed };
@@ -4263,7 +4358,12 @@ async function runPipelineInner(o) {
     }
     // Decision 5 (phase 1): « autoriser » at the authorization pause — only the
     // operations that pause listed, and only by this explicit menu word.
-    if (eff.authorize && state.pausedLimit === 'autoriser') {
+    if (eff.authorize && state.pausedLimit === 'autoriser' && state.pendingStale?.length) {
+      state.staleAccepted = [...new Set([...(state.staleAccepted || []), ...state.pendingStale])];
+      writeEvent({ type: 'system', subtype: 'pipeline_stale_authorized', pipeline: { run }, files: state.pendingStale,
+        text: `suppression ou allègement de test(s) d’exigence autorisé(s) par la réponse « autoriser » de l’utilisateur : ${state.pendingStale.join(', ')}` });
+      state.pendingStale = [];
+    } else if (eff.authorize && state.pausedLimit === 'autoriser') {
       state.authorizedOps = [...new Set([...(state.authorizedOps || []), ...(state.pendingAuth || [])])];
       writeEvent({ type: 'system', subtype: 'pipeline_operations_authorized', pipeline: { run }, operations: state.pendingAuth || [],
         text: `opération(s) irréversible(s) autorisée(s) par la réponse « autoriser » de l’utilisateur : n° ${(state.pendingAuth || []).map(i => i + 1).join(', ')}` });
@@ -4428,7 +4528,7 @@ async function runPipelineInner(o) {
   // Frise annoncée : la boucle TDD se lit 4a → 4b → 4c (→ 5 Revue de l'item), répétée par item.
   const loopIds = [...(state.tuning?.redGreen && pipeline === 'dev' ? ['rouge-vert'] : ['rouge', 'vert']), 'refactor', ...(state.itemReview ? ['revue'] : [])];
   const planned = state.plan.flatMap(id => (id === '@loop' ? loopIds.map(x => ({ id: x, loop: true })) : id === '@check' || id === '@aside' ? [] : [{ id }]))
-    .map(p => ({ ...p, title: stepDefs[p.id].title, slot: stepDefs[p.id].kind === 'code' ? { slot: stepDefs[p.id].chain[0], model: null, provider: null, second: null, source: 'code' } : resolveCase(assignments, stepDefs[p.id].chain) }));
+    .map(p => ({ ...p, title: stepDefs[p.id].title, slot: stepDefs[p.id].kind === 'code' ? { slot: stepDefs[p.id].chain[0], model: null, provider: null, second: null, source: 'code' } : slotOf(assignments, stepDefs[p.id]) }));
   writeEvent({
     type: 'user_prompt', text: o.promptForLog ?? prompt,
     pipeline: { run, pipeline, mode: state.mode, kind, resumed: resumed || undefined, ...(state.lane ? { lane: state.lane.k, branch: state.lane.branch } : {}), steps: planned.map(p => ({ id: p.id, title: p.title, loop: p.loop || undefined, slot: p.slot.slot, model: p.slot.model, provider: p.slot.provider, second: p.slot.second, source: p.slot.source })) },
@@ -5040,7 +5140,7 @@ async function runPipelineInner(o) {
   // ── Une étape : un tour, sur le model de sa case, jeton signé ────────────
   const runStep = async (step, attempt, extra) => {
     const choices = readRoutingChoices(root);
-    const info = resolveCase(choices.assignments, step.chain);
+    const info = slotOf(choices.assignments, step);
     // Placement prompts (0.168.0): those of the case that runs, read now — a
     // change on the Models page applies to the next step, without restart.
     const placed = step.kind === 'code' ? [] : SlotPrompts.activeSlotPrompts(choices.slotPrompts, info.slot, info.source === 'pipeline' ? choices.assignments[info.slot] : null);
@@ -5514,6 +5614,15 @@ async function runPipelineInner(o) {
     saveState();
     return true;
   };
+  // Stale tests: a registry test deleted or weakened is the user's decision, never a delivery.
+  const pauseForStaleGuard = (guarded) => {
+    state.pendingStale = guarded.map(x => x.file);
+    saveState();
+    const ops = guarded.map(x => `${x.why === 'supprimé' ? 'la suppression' : 'l’allègement'} du test d’exigence ${x.file}${x.why === 'supprimé' ? '' : ` (${x.why})`}`);
+    return pauseWith({ limit: 'autoriser', notice: `⏸ ${projectName} : un test d’une de vos exigences serait supprimé ou affaibli`,
+      what: `la correction des tests demande ${ops.join(' ; ')}. Un test cité dans le registre de vos exigences n’est jamais supprimé ni affaibli sans votre accord : rien n’a été livré.`,
+      input: { extra: { operations: ops } } });
+  };
   if (pauseOption?.effect?.direct) return directHandoff();
   steps: while (state.index < state.plan.length) {
     const id = state.plan[state.index];
@@ -5852,6 +5961,26 @@ async function runPipelineInner(o) {
       fs.writeFileSync(path.join(artDir, 'conversation.json'), JSON.stringify(conv.messages));
       fs.writeFileSync(path.join(artDir, 'contexte.md'), routingContext(root, { logsDir, chefLog: projectLog, chefDir: cwd }));
     }
+    // Stale tests: nothing predicted and nothing failed → no correction turn.
+    if (id === 'corriger-tests') {
+      const trial = parseJsonArtefact(readArtefact(ctx, Stale.TRIAL_FILE) || '') || {};
+      if (trial.ok !== false && !(Stale.parseReview(readArtefact(ctx, Stale.REVIEW_FILE)) || []).length) {
+        const why = 'aucun test signalé par la relecture et aucun en échec : rien à corriger';
+        const key = `${String(state.steps.length + 1).padStart(2, '0')}-${id}`;
+        state.steps.push({ id, key, title: step.title, status: 'skipped', why, attempt: 1, durationMs: 0 });
+        writeEvent({ type: 'system', subtype: 'pipeline_step_done', pipeline: { run, step: id, key, attempt: 1 }, status: 'skipped', why, durationMs: 0, text: `étape ${step.title} : sautée — ${why}` });
+        state.staleFailing = [];
+        state.index++; saveState(); continue;
+      }
+    }
+    ctx.staleAccepted = state.staleAccepted || [];
+    ctx.staleRemoved = state.staleRemoved || [];
+    if (pipeline === 'dev' && delivering && isGit) {
+      const accepted = new Set(ctx.staleAccepted);
+      const guarded = Stale.weakenedRequirementTests({ cwd, cfg, from: base, isTest: (f) => isTestFile(f, cfg.testGlobs) }).filter(x => !accepted.has(x.file) && !editableSet.has(x.file));
+      if (guarded.length) return pauseForStaleGuard(guarded);
+    }
+    const countsBefore = id === 'corriger-tests' ? countTests(cwd, [...testsNow().keys()]) : null;
     // Étapes exécutées par le CODE (Routage : affecter, dispatcher) — aucun tour de model.
     if (step.kind === 'code') {
       const key = `${String(state.steps.length + 1).padStart(2, '0')}-${id}`;
@@ -6089,6 +6218,14 @@ async function runPipelineInner(o) {
         return pauseForLimit({ limit, value: attempt, step, why: r.rec.why, lastOutput: r.crit?.test?.out, lastTest: r.crit?.test || null, codeDelivery: r.rec.codeDelivery || null });
       }
     }
+    if (last.crit?.staleGuard) return pauseForStaleGuard(last.crit.staleGuard);
+    if (id === 'corriger-tests') {
+      // The corrected tests are the protected print from now on; the item's count follows them.
+      ctx.testPrint = testsNow();
+      state.itemTestBase = ctx.itemTestBase = Stale.shiftedBase(state.itemTestBase, countsBefore, countTests(cwd, [...testsNow().keys()]));
+      state.staleRemoved = [...(state.staleRemoved || []), ...(last.crit?.staleRemoved || [])];
+      state.staleFailing = [];
+    }
     // Exploitation (0.141.0): handed over to the Development, or paused for the user's authorization.
     if (last.crit?.bascule) return basculeToDev(step, last);
     // Traduction (0.193.0): the request needs code — nothing of this run is kept, the split is said.
@@ -6279,6 +6416,19 @@ async function runPipelineInner(o) {
           writeEvent({ type: 'system', subtype: 'pipeline_escalate', pipeline: { run, from: 'leger', to: 'complet' }, scope,
             text: `⇧ périmètre dépassé (${scope.why}) : l'exécution monte en Développement complet — liste de tests, puis un test à la fois, chaque item relu juste après sa boucle` });
         }
+      }
+    }
+    // Stale tests (user decision 2026-11-26): a mandatory pass between the code
+    // and its verification, as soon as tests depend on what the step changed.
+    if (pipeline === 'dev' && isGit && (step.id === 'vert' || step.id === 'rouge-vert') && !last.crit?.covered && state.plan[state.index + 1] !== 'relecture-tests') {
+      state.staleFailing = last.crit?.staleFailing || [];
+      const scope = Stale.staleScope({ cwd, cfg, from: ctx.targetFrom(), isTest: (f) => isTestFile(f, cfg.testGlobs) });
+      // A run that just climbed to the full mode writes the missing tests in its loop: an uncovered new file alone is not enough there.
+      if (state.plan[state.index + 1] === 'liste-tests' ? scope.dependents.length : Stale.needsStalePass(scope)) {
+        state.plan.splice(state.index + 1, 0, ...Stale.STALE_STEP_IDS);
+        const said = [scope.dependents.length && `${scope.dependents.length} test(s) existant(s) dépendent du changement`, scope.uncovered.length && `${scope.uncovered.length} fichier(s) neuf(s) couvert(s) par aucun test`].filter(Boolean).join(' ; ');
+        writeEvent({ type: 'system', subtype: 'pipeline_stale_pass', pipeline: { run, step: step.id }, dependents: scope.dependents.slice(0, 50), uncovered: scope.uncovered.slice(0, 20), failing: state.staleFailing,
+          text: `🧪 tests à vérifier avant la suite (${said}) : relecture, essai par le programme, puis une passe de correction` });
       }
     }
     // 0.65.0: no more « non-testable findings go to Livrer without blocking »

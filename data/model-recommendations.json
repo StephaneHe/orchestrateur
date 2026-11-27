@@ -200,6 +200,7 @@
     "dev.vert.refactoring": "vert-refactoring",
     "dev.vert.migration": "vert-migration",
     "dev.refactor": "refactor",
+    "dev.relecture-tests": { "step": "revue", "principal": { "provider": "anthropic", "model": "claude-sonnet-5-5" }, "extrapolated": "étape ajoutée après le rapport (2026-11-26) : relecture des tests périmés ; model intermédiaire demandé par l'utilisateur" },
     "dev.revue": "revue",
     "dev.revue.code": "revue",
     "dev.revue.securite": "audit",

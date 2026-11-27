@@ -507,6 +507,28 @@ function pipelineStep(text) {
     w(artefact, `${bump}${changelog}${req}## Livré\n\nLa fonction double().\n`);
     return;
   }
+  // Stale tests of the Development pipeline (_test_stale_tests.mjs).
+  // FAKE_PIPE_VERT_WRITES={rel: content}: extra production files changed by 4b.
+  // FAKE_PIPE_STALE=<a,b>: the tests the AI review ("relecture-tests") lists as invalidated.
+  // FAKE_PIPE_FIX_TESTS={rel: content|null}: what the single correction pass
+  // ("corriger-tests") writes (null deletes); FAKE_PIPE_FIX_LOG=<f> records its instructions.
+  const envJson = (k) => { try { return JSON.parse(process.env[k] || '{}'); } catch { return {}; } };
+  if (step === 'vert') for (const [rel, body] of Object.entries(envJson('FAKE_PIPE_VERT_WRITES'))) w(rel, body);
+  if (step === 'relecture-tests') {
+    const stale = String(process.env.FAKE_PIPE_STALE || '').split(',').filter(Boolean);
+    w(artefact, JSON.stringify({ invalides: stale.map(t => ({ test: t, raison: 'le comportement attendu a changé' })) }));
+    return;
+  }
+  if (step === 'corriger-tests') {
+    if (process.env.FAKE_PIPE_FIX_LOG) fs.appendFileSync(process.env.FAKE_PIPE_FIX_LOG, JSON.stringify({ step, prompt: text }) + '\n');
+    const done = [], removed = [];
+    for (const [rel, body] of Object.entries(envJson('FAKE_PIPE_FIX_TESTS'))) {
+      if (body === null) { fs.rmSync(path.join(cwd, rel), { force: true }); removed.push(`- ${rel} : comportement retiré volontairement`); }
+      else { w(rel, body); done.push(`- ${rel} : adapté au nouveau comportement`); }
+    }
+    w(artefact, ['# Correction des tests', '', '## Corrections', '', done.join('\n') || 'aucune', '', '## Tests supprimés', '', removed.join('\n') || 'aucun', ''].join('\n'));
+    return;
+  }
   // Catalog steps (phase 6) carry MODIFIER=… lines: same id as a dev step does not mean same contract.
   if (/^MODIFIER=/m.test(text)) return catalogStep(text, step, artefact, bad, w, once);
   switch (step) {

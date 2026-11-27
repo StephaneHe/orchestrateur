@@ -111,6 +111,9 @@ export const PIPELINES = [
             what: 'Nettoyer le code maintenant que les tests protègent, sans changer le comportement.',
             example: 'Factoriser la construction des menus déroulants une fois les tests verts.' },
         ] },
+      { id: 'relecture-tests', n: 'T', title: 'Relecture des tests', optional: 'conditionnel',
+        what: 'Seulement si des tests existants dépendent du changement : lire le diff et ces tests, lister ceux qui sont probablement périmés. Le programme les exécute ensuite, puis une seule passe les corrige avant la vérification. Case vide : claude-sonnet-5-5.',
+        example: '« test/accueil : attend encore l’ancien message de bienvenue ».' },
       { id: 'revue', n: '5', title: 'Revue', what: 'Relire le changement : défauts, sécurité, second avis.',
         example: 'Relire la route PUT /api/model-routing : validation des entrées, aucune clé exposée.',
         returns: [{ to: 'tdd', label: 'problème trouvé → nouvel item dans la liste → retour à 4' }],
@@ -710,7 +713,7 @@ export const LEGACY_MAP = {
 // models doivent pouvoir agir de manière identique » — tant que l'outillage
 // NVIDIA / OpenRouter n'existe pas, ils sont limités au jugement.
 export const JUDGE_STEPS = new Set([
-  'dev.concevoir', 'dev.liste-tests', 'dev.revue',
+  'dev.concevoir', 'dev.liste-tests', 'dev.relecture-tests', 'dev.revue',
   'discussion.comprendre', 'discussion.repondre',
   'routage.lire', 'routage.classifier', 'routage.decomposer', 'routage.rapporter',
   'kg.extraire', 'kg.juger',

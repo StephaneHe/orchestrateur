@@ -558,3 +558,36 @@ par le model de la case `routage.classifier`.**
   - navigateur `run-tdd-timeline`.
 
   Les recettes de la phase 3 forcent `--mode leger`.
+
+## Tests périmés traités avant la vérification (0.219.0)
+
+Décision utilisateur (« oui ») sur sa propre idée : « une première vérification avec IA (relecture du
+code et des tests) pour repérer les tests qui ne sont plus valides, puis quelques tests sans IA pour
+vérifier que l'IA n'a rien oublié. Puis correction des tests incriminés, ou suppression. Puis
+lancement des tests eux-même. »
+
+Passage obligé du Développement, appliqué par le code, **aucun interrupteur**. Règles déterministes :
+`scripts/stale-tests.mjs` (n'écrit rien).
+
+- **Quand** (`staleScope`, `needsStalePass`) : après 4b (`vert` ou `rouge-vert`, pas un item déjà
+  couvert), les trois étapes sont insérées SEULEMENT si des tests existants et inchangés importent ou
+  nomment un fichier modifié, ou si un fichier de code neuf n'est couvert par aucun test. Juste après une
+  montée léger → complet (étape suivante `liste-tests`), un fichier neuf non couvert ne suffit pas.
+  Sinon, plan inchangé. Trace : `system/pipeline_stale_pass`.
+- 4a / 4b : une suite rouge est acceptée quand CHAQUE échec vient d'un de ces tests dépendants
+  (`toleratedFailures`) ; jamais après un délai, une sortie tenue ou un échec non attribué.
+- `relecture-tests` : relecture IA en lecture seule, case `dev.relecture-tests` (vide ⇒
+  `claude-sonnet-5-5`), `relecture-tests.json` `{"invalides":[{"test","raison"}]}`.
+- `essai-tests` : le programme, sans model, lance les tests signalés, ceux qui exercent directement le
+  code modifié et ceux restés rouges (`essai-tests.json`) ; sans commande ciblée, la `testCommand`.
+- `corriger-tests` : UNE passe (case de 4b), avec les deux listes ; sautée si les deux sont vides.
+  Jamais de code de production ; sections « ## Corrections » et « ## Tests supprimés » ; une
+  suppression sans justification est refusée ; le CHANGELOG (dans un couloir : son fragment `changelog.d/`) doit nommer chaque test supprimé. La suite
+  doit être verte.
+- **Garde-fou** (`weakenedRequirementTests`) : un test cité dans le registre des exigences (lu tel
+  qu'au départ de l'exécution) supprimé ou affaibli (moins d'assertions ou de cas, cas désactivé) met
+  en pause `autoriser` avec la question à l'utilisateur et le nom du fichier ; rien n'est livré. Seul
+  « autoriser » le permet (`pipeline_stale_authorized`), jamais une réponse automatique ni le chef.
+- Moteur actif tout de suite ; la page Models montre la case après redémarrage.
+- Recette : `_test_stale_tests.mjs`.
+
