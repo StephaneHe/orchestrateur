@@ -251,5 +251,27 @@ section('6. Essai inexploitable : dernière verte intacte et événement au jour
   fs.rmSync(L, { recursive: true, force: true });
 }
 
+// ---------------------------------------------------------------------------
+section('7. Après un essai inexploitable : pas de relance immédiate, puis relance une fois le délai passé');
+{
+  const L = tmp('orch-orphan-7-');
+  const h = harness(L);
+  h.window();
+  const failedAt = h.now;
+  h.finish(UNUSABLE);
+  // Each launch ends with its own « infrastructure » notice: no launch, no new notice to the chef.
+  ok(h.launched.length === 1, 'le balayage qui constate l’échec ne relance pas la complète');
+  for (const min of [2, 15, 31, 59]) {
+    h.now = failedAt + min * MIN;
+    IR.sweep(h.deps());
+  }
+  ok(h.launched.length === 1, `balayages suivants dans le délai (60 min), utilisateur inactif : aucune relance (${h.launched.length - 1} relance)`);
+  h.now = failedAt + 60 * MIN;
+  IR.sweep(h.deps());
+  const retry = h.launched[1];
+  ok(h.launched.length === 2 && retry.project === 'P' && retry.kind === 'full' && retry.commit === h.head, 'délai passé : la complète du projet est relancée sur le même commit');
+  fs.rmSync(L, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} OK, ${fail} KO`);
 process.exit(fail ? 1 : 0);
