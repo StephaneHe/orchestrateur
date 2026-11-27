@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.219.5] - 2026-11-27
+
+Chef's task, 2026-11-27: the automatic production jump of v0.219.3 was refused (`suite:_test_turn_survival.mjs` red on the tag, green in every earlier release check). Cause found, no test weakened.
+
+### Fixed
+
+- (tests) The test instance (`serverEnv`, scripts/_regression_sandbox.mjs) no longer inherits `ORCH_TURN_ID`, `ORCH_TURN_CALLBACK` and `ORCH_TURN_LANE` from the turn that launches the run. Since 0.219.0 notify.mjs sends the awaited callback and lane, and they decide whether a report wakes the chef (scripts/report-wake.mjs): run from a turn awaited by the chef (targeted run of a delivery), the sandbox report was « awaited » and woke nobody; run by the release check (detached, no turn), it woke the chef, whose wake prompt repeats the report text, and the suite counted that as the report « delivered twice ». Same content, two results depending on who launched it.
+- (tests) `_test_turn_survival.mjs` §5 now tells the report apart from the chef's wake that carries it: the report is written once (source = the musician), and the chef is woken with it once, never again after one more restart (new check).
+
 ## [0.219.4] - 2026-11-27
 
 ### Fixed
@@ -9866,6 +9875,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.219.5]: ./
 [0.219.4]: ./
 [0.219.3]: ./
 [0.219.2]: ./
