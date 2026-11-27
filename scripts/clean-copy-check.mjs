@@ -49,11 +49,16 @@ const git = (dir, args) => {
  * « initializing » entry that `remove --force` refuses and `prune` skips), folder present or not.
  * Every failure goes to `log`, naming the worktree (the repository when there is none): `prune`
  * takes no path, so the command alone would not say which one is concerned.
+ * `prune` also drops every other entry whose folder is missing (a user's worktree on an unplugged
+ * drive): with a `wt`, only that entry is targeted.
  */
 export function removeWorktree(main, wt, { log = (m) => console.warn(m) } = {}) {
+  /** → true when git did it, or there was nothing to do (`expected`). */
   const run = (args, expected = null) => {
     const r = git(main, args);
-    if (!r.ok && !expected?.test(r.err)) log(`[clean-copy] ${wt || main} — git ${args.join(' ')} : échec — ${r.err}`);
+    const done = r.ok || !!expected?.test(r.err);
+    if (!done) log(`[clean-copy] ${wt || main} — git ${args.join(' ')} : échec — ${r.err}`);
+    return done;
   };
   if (wt) {
     for (const rel of PIPELINE_LINKS) {
@@ -61,8 +66,12 @@ export function removeWorktree(main, wt, { log = (m) => console.warn(m) } = {}) 
       try { if (fs.lstatSync(f).isSymbolicLink()) fs.unlinkSync(f); } catch { /* absent */ }
     }
     run(['worktree', 'unlock', wt], /is not locked|is not a working tree/);
-    run(['worktree', 'remove', '--force', wt], /is not a working tree/);
+    const remove = () => run(['worktree', 'remove', '--force', wt], /is not a working tree/);
+    const removed = remove();
     try { fs.rmSync(wt, { recursive: true, force: true }); } catch (e) { log(`[clean-copy] suppression de ${wt} : échec — ${e.message}`); }
+    // A damaged folder is refused while present; once deleted, the same command drops its entry.
+    if (removed || remove()) return;
+    if (git(main, ['worktree', 'list']).ok) return; // a readable repository is never pruned for one entry
   }
   run(['worktree', 'prune']);
 }

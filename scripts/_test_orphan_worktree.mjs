@@ -25,6 +25,9 @@
 //   7. After an unusable attempt, the project's full run is not relaunched
 //      before 60 min (hence no new infrastructure notice, one being sent at
 //      the end of each launch), then it is relaunched on the same commit.
+//   8. The orphan cleanup only removes trial worktrees under the project's trials
+//      folder: never the running trial's, never a user's worktree elsewhere in
+//      the repository, even one whose folder is temporarily missing.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -280,6 +283,51 @@ section('7. Après un essai inexploitable : pas de relance immédiate, puis rela
   const retry = h.launched[1];
   ok(h.launched.length === 2 && retry.project === 'P' && retry.kind === 'full' && retry.commit === h.head, 'délai passé : la complète du projet est relancée sur le même commit');
   fs.rmSync(L, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------------------
+section('8. Nettoyage des orphelins : seulement sous le dossier des essais du projet');
+{
+  const W = tmp('orch-orphan-8-');
+  const { P, head } = repo(W);
+  const h = harness(path.join(W, 'logs'), P);
+  h.head = head;
+  const add = (wt) => { fs.mkdirSync(path.dirname(wt), { recursive: true }); git(P, 'worktree', 'add', '--detach', wt, head); return wt; };
+  // The user's own worktrees, named like trial ones: elsewhere in the repository, one of them on a
+  // folder that is away for the moment (unplugged drive, renamed folder).
+  const kept = add(path.join(P, 'copies', 'wt-user'));
+  const away = add(path.join(W, 'disque', 'wt-absent-user'));
+  fs.renameSync(path.join(W, 'disque'), path.join(W, 'disque-debranche'));
+
+  h.window();
+  const running = add(h.launched[0].worktree);
+  const trials = path.dirname(running);
+  h.now += 2 * MIN; IR.sweep(h.deps());
+  ok(fs.existsSync(path.join(running, 'a.txt')) && registered(P, running), 'essai en cours : son worktree reste en place au balayage');
+
+  h.finish({ code: 0, ran: true, ko: [] });
+  const orphan = path.join(trials, 'wt-orphelin');
+  leaveLocked(P, orphan, head);
+  const nested = add(path.join(trials, 'garde', 'wt-niche'));
+  const other = add(path.join(path.dirname(trials), 'Q', 'wt-autre-projet'));
+  h.head = 'd'.repeat(40); h.window();
+  ok(!registered(P, orphan), 'orphelin sous le dossier des essais : retiré');
+  ok(registered(P, kept) && fs.existsSync(path.join(kept, 'a.txt')), 'worktree de l’utilisateur dans le dépôt : intact');
+  ok(registered(P, away), 'worktree de l’utilisateur au dossier momentanément absent : entrée conservée');
+  ok(registered(P, other) && fs.existsSync(other), 'worktree du dossier des essais d’un autre projet : intact');
+  ok(registered(P, nested) && fs.existsSync(nested), 'worktree plus profond que les essais : intact');
+
+  // The runner's own preparation and final removal are cleanups too.
+  const mine = path.join(trials, 'wt-suivant');
+  addCleanWorktree(P, mine, head, { setup: false });
+  removeWorktree(P, mine);
+  ok(!registered(P, mine) && registered(P, away), 'préparation puis retrait d’un essai : l’entrée absente de l’utilisateur reste');
+  // A present folder git refuses to remove (its .git file lost): still removed, nothing else pruned.
+  const broken = add(path.join(trials, 'wt-casse'));
+  fs.rmSync(path.join(broken, '.git'));
+  removeWorktree(P, broken, { log: () => {} });
+  ok(!registered(P, broken) && !fs.existsSync(broken) && registered(P, away), 'dossier d’essai abîmé : retiré, sans élaguer les autres entrées');
+  fs.rmSync(W, { recursive: true, force: true });
 }
 
 console.log(`\n${pass} OK, ${fail} KO`);
