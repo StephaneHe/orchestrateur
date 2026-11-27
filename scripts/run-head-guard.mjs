@@ -153,10 +153,64 @@ export function movedText(mv) {
       + (mv.auto?.length ? ` — en plus de ${mv.auto.length} commit(s) automatique(s) de l’orchestrateur, acceptés` : '');
 }
 
-/** Soft reset to `target` only when it is an ancestor of HEAD. → true when HEAD is (now) `target`. */
+/**
+ * Newest commit of `target..head` that another ref holds (a branch other than
+ * the checked-out one, a tag, a remote branch), or null. Such a commit belongs
+ * to someone else's history — typically a lane task fast-forwarded into the main
+ * checkout while a run worked there — and must never leave the branch.
+ *
+ * Incident 2026-11-27 (v0.218.2): run p-20261127T085653-7aa0d6 folded back to
+ * its base over the lane release c6e30ba (tagged, on its lane branch) and
+ * recommitted its content as its own: production, already on c6e30ba, could no
+ * longer fast-forward to any later release.
+ */
+export function foreignTip(cwd, target, head = currentHead(cwd)) {
+  return foreignCommits(cwd, target, head)[0] || null;
+}
+
+/** Commits of `from..to`, newest first, that another ref holds (see foreignTip). */
+export function foreignCommits(cwd, from, to) {
+  if (!from || !to || from === to) return [];
+  const chain = git(cwd, ['rev-list', `${from}..${to}`]).out.split('\n').filter(Boolean);
+  if (!chain.length) return [];
+  const branch = git(cwd, ['symbolic-ref', '-q', 'HEAD']).out;
+  const others = git(cwd, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags', 'refs/remotes']).out
+    .split('\n').filter(r => r && r !== branch && !/\/HEAD$/.test(r));
+  if (!others.length) return [];
+  // Through stdin: hundreds of tags would overflow a Windows command line.
+  const r = gitSync(['-C', cwd, 'rev-list', '--stdin', to, `^${from}`],
+    { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, input: others.map(o => `^${o}`).join('\n') + '\n' });
+  if (r.status !== 0) return chain;                // unknown: treat all as foreign, fold nothing
+  const own = new Set(String(r.stdout || '').split('\n').filter(Boolean));
+  return chain.filter(c => !own.has(c));
+}
+
+/**
+ * Files the foreign commits of `from..to` changed (foreignCommits). A step
+ * attempt undone by file snapshots must not put them back: their content came
+ * with a commit another ref holds (a lane fast-forwarded meanwhile), not from
+ * the attempt.
+ */
+export function foreignFiles(cwd, from, to) {
+  const out = new Set();
+  for (const c of foreignCommits(cwd, from, to)) {
+    for (const f of git(cwd, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-m', c]).out.split('\n')) if (f) out.add(f);
+  }
+  return out;
+}
+
+/**
+ * Soft reset to `target` only when it is an ancestor of HEAD, and never over a
+ * commit another ref holds (`foreignTip`): the fold then stops on that commit —
+ * only the commits above it, the caller's own, go back to the work tree.
+ * → true when HEAD is (now) `target` or that foreign commit; false when
+ * `target` is not an ancestor of HEAD (nothing moved).
+ */
 export function safeSoftReset(cwd, target) {
   const head = currentHead(cwd);
   if (!target || head === target) return true;
   if (!isAncestor(cwd, target, head)) return false;
-  return git(cwd, ['reset', '-q', '--soft', target]).ok;
+  const stop = foreignTip(cwd, target, head) || target;
+  if (stop === head) return true;
+  return git(cwd, ['reset', '-q', '--soft', stop]).ok;
 }

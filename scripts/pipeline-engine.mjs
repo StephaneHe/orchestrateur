@@ -58,7 +58,7 @@ import * as Meeting from './meeting-check.mjs';
 import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
 import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
-import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles } from './run-head-guard.mjs';
+import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles, foreignFiles, isAncestor as headIsAncestor } from './run-head-guard.mjs';
 import { readFragments } from './lanes.mjs';
 import { DECLARED_RESOURCES } from './lane-rules.mjs';
 import * as Swarm from './swarm.mjs';
@@ -516,8 +516,14 @@ export function snapshot(cwd) {
   // A file changed between the two reads keeps the hash of what was written.
   const writtenHashes = toWrite.length ? hashPaths(cwd, toWrite, true) : [];
   const written = new Map(toWrite.map((f, i) => [f, writtenHashes[i]]));
-  return new Map(present.map((f, i) => [f, written.get(f) || hashes[i]]));
+  const snap = new Map(present.map((f, i) => [f, written.get(f) || hashes[i]]));
+  const head = git(cwd, ['rev-parse', '-q', '--verify', 'HEAD']);
+  if (head.ok && head.out) SNAP_HEAD.set(snap, head.out);
+  return snap;
 }
+// HEAD when a git snapshot was taken: restoreFiles tells a commit that came
+// meanwhile from elsewhere (a lane fast-forward) from the attempt's own writes.
+const SNAP_HEAD = new WeakMap();
 export function changedFiles(a, b) {
   const out = [];
   for (const [f, h] of b) if (a.get(f) !== h) out.push(f);
@@ -6749,14 +6755,27 @@ export function lightScope(cwd, base, cfg) {
 function isWalkSnapshot(snap) { return WALK_CONTENT.has(snap); }
 
 /** Annule les modifications d'un essai refusé (fichiers seulement, jamais les artefacts). */
-function restoreFiles(cwd, before, after, resetTo) {
+export function restoreFiles(cwd, before, after, resetTo) {
   // Never undo changes in a folder outside git (0.71.1, n° 18): nothing tells
   // the step's writes from the user's or a musician's — they are reported.
   if (isWalkSnapshot(before)) return;
+  // A commit another ref holds that arrived during the attempt (a lane task
+  // fast-forwarded into this checkout): its files keep that commit's content,
+  // never the content from before the attempt (incident v0.218.2, 2026-11-27).
+  const headBefore = SNAP_HEAD.get(before);
+  const headNow = git(cwd, ['rev-parse', '-q', '--verify', 'HEAD']).out;
+  const foreign = headBefore && headNow && headBefore !== headNow && headIsAncestor(cwd, headBefore, headNow)
+    ? foreignFiles(cwd, headBefore, headNow) : new Set();
   // 0.185.3: back to an ancestor of HEAD only (safeSoftReset refuses otherwise).
   if (resetTo) safeSoftReset(cwd, resetTo);
   for (const f of changedFiles(before, after)) {
     const abs = path.join(cwd, f);
+    if (foreign.has(f)) {
+      const r = gitSync(['-C', cwd, 'cat-file', 'blob', `${headNow}:${f}`], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+      if (r.status === 0) { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, r.stdout); }
+      else { try { fs.rmSync(abs, { force: true }); } catch {} }
+      continue;
+    }
     if (!before.has(f)) { try { fs.rmSync(abs, { force: true }); } catch {} continue; }
     const h = before.get(f);
     // Dossier hors git (chef) : le contenu d'avant a été gardé par l'empreinte.
