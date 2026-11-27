@@ -130,6 +130,7 @@ import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
 import { laneEndWakeItem, mainTurnLostWakeItem } from './scripts/lane-end-wake.mjs';
+import { laneTurnWakeItem, notifyWakeItem } from './scripts/report-wake.mjs';
 import { idleWaitingWake } from './scripts/chef-idle-waiting.mjs';
 import { limitEventOf, limitSignals } from './scripts/limit-signal.mjs';
 import { closeDeadMainTurn, lastTurnEventType } from './scripts/orphan-turn.mjs';
@@ -706,7 +707,7 @@ function buildWakePrompt(items, gen, reportOnly = false) {
     const mark = it.outcome === 'failed' ? '✕' : (it.awaitingChef ? '⇄' : '✓');
     const meta = [fmtWakeAge(it.durationMs), Number.isFinite(it.costUsd) ? `$${it.costUsd.toFixed(2)}` : '']
       .filter(Boolean).join(' · ');
-    const head = `— ${it.source} ${mark}${it.pipelinePause ? ' exécution en pause — attend ta décision (réponds au menu ou relaie la question à l\'utilisateur)' : ''}${meta ? ' ' + meta : ''}`;
+    const head = `— ${it.source} ${mark}${it.userAction ? ' ⚠ action attendue de l’utilisateur' : ''}${it.pipelinePause ? ' exécution en pause — attend ta décision (réponds au menu ou relaie la question à l\'utilisateur)' : ''}${meta ? ' ' + meta : ''}`;
     const body = wakeItemBody(it);
     return body ? `${head}\n${body}` : head;
   }).join('\n');
@@ -6135,7 +6136,7 @@ const NOTIFY_MAX_BODY = '512kb';
  * of messages posted while the server was down, 0.199.0). → { ok } or
  * { ok: false, status, error }.
  */
-function deliverNotify({ project, text, source, about, notifyId } = {}) {
+function deliverNotify({ project, text, source, about, notifyId, turnCallback, lane } = {}) {
   if (typeof project !== 'string' || !project) return { ok: false, status: 400, error: 'missing project' };
   if (typeof text    !== 'string' || !text.trim()) return { ok: false, status: 400, error: 'missing text' };
 
@@ -6165,6 +6166,11 @@ function deliverNotify({ project, text, source, about, notifyId } = {}) {
 
   if (notifyHasCaller(source)) fireDesktopNotification(ev.source, text.trim());
   observeEntry({ entry: 'notify', project, text, caller: notifyHasCaller(source) ? ev.source : undefined });
+  // 0.219.0: a musician's report to the chef never stays silent — it wakes the chef unless
+  // the end of the sending turn will (scripts/report-wake.mjs).
+  const wakeItem = notifyWakeItem({ target: project, text: ev.text, source: ev.source, conductor: conductorName(), fleet: config.projects.map(p => p.name),
+    turnCallback: typeof turnCallback === 'string' ? turnCallback : null, lane: lane ?? null, notifyId: ev.notifyId || null, now: Date.now() });
+  if (wakeItem) scheduleConductorWake(wakeItem);
   return { ok: true };
 }
 
@@ -7643,6 +7649,15 @@ function startBackgroundNotifyWatchers() {
             const item = mainTurnLostWakeItem(ev, { project: name, root: __dirname, conductor: conductorName(), turn: ev.at || String(fileState.offset) });
             if (item) {
               const m = `[tour-perdu] ${name} : ${item.summary} — réveil du chef`;
+              console.log(m); debugLog(m);
+              scheduleConductorWake(item);
+            }
+          }
+          // 0.219.0: the end of a lane TURN wakes the chef that awaits it now, before the integration.
+          if (ev.type === 'system' && ev.subtype === 'lane_turn_end' && name !== conductorName()) {
+            const item = laneTurnWakeItem(ev, { project: name, conductor: conductorName() });
+            if (item) {
+              const m = `[fin-de-tour-couloir] ${name} : ${item.summary} — réveil du chef`;
               console.log(m); debugLog(m);
               scheduleConductorWake(item);
             }

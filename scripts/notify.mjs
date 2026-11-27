@@ -82,9 +82,12 @@ catch { die('could not read .token — is the orchestrateur server running?'); }
 // message; the server delivers it when it is back, never twice
 // (scripts/notify-spool.mjs). An HTTP refusal is still the server's answer.
 const { postNotifyOrSpool } = await import('./notify-spool.mjs');
+// 0.219.0: the sending turn's awaited callback and lane — the server wakes the chef with this report
+// unless the turn's own end will (scripts/report-wake.mjs). A detached process has neither.
+const turnInfo = { ...(process.env.ORCH_TURN_CALLBACK ? { turnCallback: process.env.ORCH_TURN_CALLBACK } : {}), ...(process.env.ORCH_TURN_LANE ? { lane: process.env.ORCH_TURN_LANE } : {}) };
 async function post(payloadText) {
   const r = await postNotifyOrSpool({ root: ROOT, token, port: 7777, timeoutMs: 15_000,
-    payload: { project: projectName, text: payloadText, source: sourceProject, ...(aboutProject ? { about: aboutProject } : {}) } });
+    payload: { project: projectName, text: payloadText, source: sourceProject, ...(aboutProject ? { about: aboutProject } : {}), ...turnInfo } });
   return r.spooled ? { status: 'spooled', data: r.why, file: r.file, bytes: 0 } : { status: r.status, data: r.data ?? r.why ?? '', bytes: r.bytes || 0 };
 }
 

@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.219.0] - 2026-11-27
+
+User complaint, 2026-11-27, verbatim: « Tu ne me l'as pas dit donc j'attendais. Il faut corriger ce problème de communication ». A lane 1 task ended its turn at 09:41 with steps for the user to do; the chef was woken only at the end of the lane's integration (release check, still running 20 min later), and the musician's report went through notify.mjs, which wakes nobody.
+
+### Added
+- (server) The end of a lane TURN wakes the chef at once: `dispatch.mjs` writes `system/lane_turn_end` (`lanes.mjs` `laneTurnEndMarker`: the turn's report, the awaited callback, the lane) in the main log BEFORE the integration starts, and the server turns it into a wake of the chef awaiting the task (`scripts/report-wake.mjs` `laneTurnWakeItem`). The integration keeps its own, separate end notice. Restart needed (server.js). Test `_test_report_wake.mjs`.
+- (server) A report a musician sends to the chef with notify.mjs wakes the chef (`deliverNotify`, so `/api/notify` and the spool), unless the end of the sending turn will: an awaited lane turn, or an awaited main-copy turn that asks the user nothing. notify.mjs now passes the turn's callback and lane (`ORCH_TURN_CALLBACK`, new `ORCH_TURN_LANE`). A detached process and `verify-job --wake chef` therefore wake the chef too; system notices never do.
+- (server) A report that expects something of the user is flagged to the chef: `NEEDS_USER_INPUT:` or a new sentinel line `ACTION_UTILISATEUR: <step>` (announced in the callback instruction of every awaited turn; never guessed from the words). The wake says « ⚠ ACTION ATTENDUE DE L'UTILISATEUR — dis-le-lui explicitement ».
+
 ## [0.218.2] - 2026-11-27
 
 ### Fixed
@@ -9818,6 +9827,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.219.0]: ./
 [0.218.2]: ./
 [0.218.1]: ./
 [0.218.0]: ./

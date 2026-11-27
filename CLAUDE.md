@@ -325,7 +325,9 @@ with `NEEDS_USER_INPUT: <reformulated>` instead of `[ANSWER]`.
   `eventTag` ([dashboard.md](docs/claude/dashboard.md), [routing.md](docs/claude/routing.md)).
 - A CHANGELOG version header → `withVersionLink` (`scripts/changelog-links.mjs`); a file
   rewritten at every release → `REGENERATED_ON_INTEGRATION`; a lane end marker →
-  `laneEndMarker` / `interruptedMarker`; "is this musician free for its queue?" → `laneRoom`;
+  `laneEndMarker` / `interruptedMarker` (end of a lane TURN, before the integration →
+  `laneTurnEndMarker`); "should this report wake the chef?" → `scripts/report-wake.mjs`
+  ([turns-queue.md](docs/claude/turns-queue.md)); "is this musician free for its queue?" → `laneRoom`;
   a new lane exception rule → registry + §3 of the plan + case in `_test_lane_rules.mjs`
   ([lanes.md](docs/claude/lanes.md)).
 - Engine: every pause → `pauseWith`; every `reset --soft` → `safeSoftReset`; an automatic
