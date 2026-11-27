@@ -223,5 +223,33 @@ section('5. Retrait refusé par git : chaque échec est journalisé avec le chem
   fs.rmSync(W, { recursive: true, force: true });
 }
 
+// ---------------------------------------------------------------------------
+section('6. Essai inexploitable : dernière verte intacte et événement au journal ; code 70 avec résultats = rouge');
+{
+  const L = tmp('orch-orphan-6-');
+  const h = harness(L);
+  const events = () => fs.readFileSync(IR.journalFile(L), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  h.window(); h.finish({ code: 0, ran: true, ko: [] });
+  const green = h.project().lastGreen;
+  const tried = 'b'.repeat(40);
+  h.head = tried; h.window();
+  const from = events().length;
+  h.finish(UNUSABLE);
+  const added = events().slice(from);
+  const ev = added.find(e => e.event === 'unusable');
+  ok(!!green && JSON.stringify(h.project().lastGreen) === JSON.stringify(green), 'dernière complète verte intacte (commit, date, rapport)');
+  ok(ev?.project === 'P' && ev.step === 'full' && ev.commit === tried && /infrastructure/.test(ev.why || ''), `journal : événement « inexploitable » avec projet, étape, commit et cause (${ev ? ev.why : 'absent'})`);
+  ok(!added.some(e => e.event === 'red' || e.event === 'green'), 'journal : ni rouge ni vert pour cet essai');
+  // Same exit code, but the run produced test results: a real red.
+  h.head = 'e'.repeat(40); h.now += 60 * MIN; h.window();
+  const before = events().length;
+  h.finish({ code: 70, ko: ['suite:_test_x.mjs'] });
+  const after = events().slice(before);
+  ok(h.project().red?.code === 70 && h.project().red.ko.join() === 'suite:_test_x.mjs', 'code 70 avec résultats de test : projet marqué rouge, KO gardés');
+  ok(after.some(e => e.event === 'red') && !after.some(e => e.event === 'unusable'), 'journal : « red », pas « inexploitable »');
+  ok(h.project().lastGreen?.commit === green?.commit, 'la dernière complète verte reste celle d’avant');
+  fs.rmSync(L, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} OK, ${fail} KO`);
 process.exit(fail ? 1 : 0);
