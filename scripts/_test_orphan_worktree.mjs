@@ -202,5 +202,26 @@ section('3 et 4. Arrêt à la reprise d’activité : nettoyage par le parent ; 
   fs.rmSync(W, { recursive: true, force: true });
 }
 
+// ---------------------------------------------------------------------------
+section('5. Retrait refusé par git : chaque échec est journalisé avec le chemin concerné');
+{
+  const W = tmp('orch-orphan-5-');
+  // Not a repository: git refuses unlock, remove and prune alike.
+  const main = path.join(W, 'pas-un-depot');
+  const wt = path.join(W, 'wt-refuse');
+  fs.mkdirSync(main); fs.mkdirSync(wt);
+  const logged = (target) => {
+    const lines = [];
+    removeWorktree(main, target, { log: (m) => lines.push(m) });
+    return (verb) => lines.find(l => l.includes(`worktree ${verb}`)) || '';
+  };
+  const line = logged(wt);
+  for (const verb of ['unlock', 'remove', 'prune']) {
+    ok(line(verb).includes(wt), `${verb} refusé : journalisé avec le chemin du worktree (${line(verb).split('\n')[0] || 'rien'})`);
+  }
+  ok(logged(null)('prune').includes(main), 'élagage seul refusé : journalisé avec le chemin du dépôt');
+  fs.rmSync(W, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} OK, ${fail} KO`);
 process.exit(fail ? 1 : 0);
