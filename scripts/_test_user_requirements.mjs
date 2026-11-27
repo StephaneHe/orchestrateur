@@ -157,6 +157,15 @@ ok(['Veille', 'VEILLE', 'le projet VEILLE est prêt', 'projet « Veille »']
 // A digit or « _ » glued to the name continues the word, as with the former `\b`.
 ok(['veille2', 'veille_x', '2veille', 'x_veille', 'le dossier veille_x', 'la version veille2.']
   .every(t => leaks(t)?.length === 0), 'nom privé : « veille2 », « veille_x » acceptés (un chiffre ou « _ » continue le mot)');
+// A name is data, never a pattern: regex special characters are searched literally.
+const SPECIAL_NAMES = Object.freeze(['a.b', 'x-y', 'c++', 'n(1)', '[z]', 'p|q', 'k*', '^m$', 'd{2}', 'e?', 'f\\g']);
+const literal = (text) => {
+  try { return leakedNames?.(text, SPECIAL_NAMES).join(' ') ?? null; } catch (e) { return `erreur : ${e.message}`; }
+};
+const notFound = SPECIAL_NAMES.filter((n) => literal(`le projet ${n} est prêt`) !== n);
+ok(notFound.length === 0, `nom privé : un nom à caractère spécial (« a.b », « x-y ») est trouvé littéralement${notFound.length ? ' — manqués : ' + notFound.join(', ') : ''}`);
+ok(['aXb', 'x y', 'xy', 'c', 'cc', 'n1', 'z', 'p', 'q', 'kk', 'm', 'dd', 'e', 'fg']
+  .every((t) => literal(`le projet ${t} est prêt`) === ''), 'nom privé : « aXb » accepté (aucun caractère spécial interprété)');
 const cfgPath = path.join(ROOT, 'config.json');
 if (fs.existsSync(cfgPath)) {
   // The orchestrator's own dev instance (`devOf: orchestrateur`, 0.68.0) is
