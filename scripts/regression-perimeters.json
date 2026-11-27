@@ -672,6 +672,7 @@
         "scripts/task-reconcile.mjs"
       ],
       "suites": [
+        "_test_orphan_worktree.mjs",
         "_test_test_catalog.mjs",
         "_test_claude_md_index.mjs",
         "_test_parallel_lanes.mjs",
@@ -791,6 +792,7 @@
         {
           "perimeter": "outillage",
           "suites": [
+            "_test_orphan_worktree.mjs",
             "_test_clean_copy_check.mjs",
             "_test_copy_setup.mjs",
             "_test_lane_changelog_rule.mjs",
@@ -848,6 +850,7 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_orphan_worktree.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",

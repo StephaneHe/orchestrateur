@@ -295,6 +295,21 @@ d'autoriser un lancement de non régression »).
   Lecture : `node scripts/idle-regression.mjs status`. Redémarrage nécessaire
   pour le balayage ; `dispatch.mjs`, le moteur et `prod-jump.mjs` sont actifs
   tout de suite.
+- **Worktrees d’un essai** (incident p-20261126T163446-63934b) : un chemin par
+  essai (`wt-<id>`). Un essai tué ou mort est nettoyé par son **parent** (le
+  balayage : son propre `finally` n’a pas tourné) et chaque lancement retire les
+  `wt*` laissés par les essais précédents (`removeOrphanWorktrees`).
+  `removeWorktree` retire aussi une entrée **verrouillée** (« initializing »,
+  dossier présent ou non) et journalise tout échec.
+- **Code 70 sans commande lancée** (`isUnusable` : le runner pose `ran` dès que la
+  commande a tourné, qui reste alors un rouge, même sortie en 70 sans rapport) = essai inexploitable,
+  infrastructure : ni rouge, ni verte, ni avancée de la recherche, ni alerte ni
+  correction ; événement `unusable` au journal, avis « infrastructure » du runner
+  par le registre des processus de fond, nouvel essai du projet au plus tôt 60 min
+  après. Pendant cette attente, le balayage ne lance **rien** pour ce projet (filtre
+  `quiet`) : ni complète, ni vérification en copie propre, ni étape suivante de la
+  recherche du commit fautif, ni envoi d’une correction déjà due. Les autres
+  projets ne sont pas retenus. Recette : `_test_orphan_worktree.mjs`.
 - Recette : `_test_idle_regression.mjs`.
 
 ## Verrou de suite : une vérification à la fois par projet (0.158.0)

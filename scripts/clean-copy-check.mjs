@@ -43,16 +43,40 @@ const git = (dir, args) => {
   return { ok: r.status === 0, out: (r.stdout || '').replace(/\s+$/, ''), err: (r.stderr || '').trim() };
 };
 
-/** Removes a worktree made by addCleanWorktree (linked folders unlinked first, never their target). */
-export function removeWorktree(main, wt) {
-  if (!wt || !fs.existsSync(wt)) { git(main, ['worktree', 'prune']); return; }
-  for (const rel of PIPELINE_LINKS) {
-    const f = path.join(wt, rel);
-    try { if (fs.lstatSync(f).isSymbolicLink()) fs.unlinkSync(f); } catch { /* absent */ }
+/**
+ * Removes a worktree made by addCleanWorktree (linked folders unlinked first, never their target),
+ * its entry included even when LOCKED (a run killed during `git worktree add` leaves a locked
+ * « initializing » entry that `remove --force` refuses and `prune` skips), folder present or not.
+ * Every failure goes to `log`.
+ */
+export function removeWorktree(main, wt, { log = (m) => console.warn(m) } = {}) {
+  const run = (args, expected = null) => {
+    const r = git(main, args);
+    if (!r.ok && !expected?.test(r.err)) log(`[clean-copy] git ${args.join(' ')} : échec — ${r.err}`);
+  };
+  if (wt) {
+    for (const rel of PIPELINE_LINKS) {
+      const f = path.join(wt, rel);
+      try { if (fs.lstatSync(f).isSymbolicLink()) fs.unlinkSync(f); } catch { /* absent */ }
+    }
+    run(['worktree', 'unlock', wt], /is not locked|is not a working tree/);
+    run(['worktree', 'remove', '--force', wt], /is not a working tree/);
+    try { fs.rmSync(wt, { recursive: true, force: true }); } catch (e) { log(`[clean-copy] suppression de ${wt} : échec — ${e.message}`); }
   }
-  git(main, ['worktree', 'remove', '--force', wt]);
-  try { fs.rmSync(wt, { recursive: true, force: true }); } catch { /* best effort */ }
-  git(main, ['worktree', 'prune']);
+  run(['worktree', 'prune']);
+}
+
+const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const comparable = (p) => { const s = p.replace(/\\/g, '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
+
+/** Removes every `wt*` worktree of `main` left directly under `dir` by an earlier run. */
+export function removeOrphanWorktrees(main, dir, opts) {
+  const prefix = `${comparable(realPath(dir))}/wt`;
+  const left = git(main, ['worktree', 'list', '--porcelain']).out.split('\n')
+    .filter(l => l.startsWith('worktree ')).map(l => l.slice('worktree '.length).trim())
+    .filter(w => { const c = comparable(w); return c.startsWith(prefix) && !c.slice(prefix.length).includes('/'); });
+  for (const wt of left) removeWorktree(main, wt, opts);
+  return left;
 }
 
 /**
@@ -61,8 +85,8 @@ export function removeWorktree(main, wt) {
  * → {ok, out, provisioned[], setup?} — `setup.ok === false`: the copy is not
  * usable, callers report a `setup` failure instead of running the tests.
  */
-export function addCleanWorktree(main, wt, commit, { setup = true, env = process.env } = {}) {
-  removeWorktree(main, wt);
+export function addCleanWorktree(main, wt, commit, { setup = true, env = process.env, log } = {}) {
+  removeWorktree(main, wt, { log });
   const r = gitSync(['-C', main, 'worktree', 'add', '--detach', wt, commit], { encoding: 'utf8', windowsHide: true });
   let out = `${r.stdout || ''}${r.stderr || ''}`;
   if (r.status !== 0) return { ok: false, out };

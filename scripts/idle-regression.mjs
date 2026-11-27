@@ -58,7 +58,7 @@ import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { withExclusiveLock, writeFileAtomic } from './atomic-file.mjs';
 import { describeFailures, failureLines } from './test-failures.mjs';
-import { declaredCommand, readCleanChecks, recordCleanCheck, cleanCheckNeeded, commandText, summarize } from './clean-copy-check.mjs';
+import { declaredCommand, readCleanChecks, recordCleanCheck, cleanCheckNeeded, commandText, summarize, removeWorktree, removeOrphanWorktrees } from './clean-copy-check.mjs';
 import { gitSync } from './git-run.mjs';
 
 export const DEFAULT_IDLE_MIN = 30;
@@ -442,6 +442,7 @@ export function sweep(deps) {
     if (res) { st.active = null; applyResult(deps, st, a, res, act); justApplied = true; }
     else if (!deps.alive(a.pid)) {
       st.active = null; proj(st, a.project).interrupted++;
+      cleanRunWorktree(deps, a);
       act({ event: 'interrupted', project: a.project, step: a.kind, commit: a.commit, why: 'processus arrêté sans résultat' });
     } else if (now - Date.parse(a.startedAt) > (a.timeoutMs || STEP_TIMEOUT_MS)) {
       stopActive(deps, st, `délai dépassé (${Math.round((a.timeoutMs || STEP_TIMEOUT_MS) / 60_000)} min)`, act);
@@ -458,6 +459,8 @@ export function sweep(deps) {
   // step or check): an idle user is not enough (2026-10-29, full run started
   // 30 s after the last delivery check of a run).
   const quiet = (t) => {
+    const failedAt = Date.parse(st.projects[t.name]?.unusable?.at || '');
+    if (now - failedAt < UNUSABLE_RETRY_MS) return false;
     const at = Number(deps.projectActivityAt?.(t.name, t.path)) || 0;
     return !at || now - at >= settings.idleMin * 60_000;
   };
@@ -523,11 +526,24 @@ export function sweep(deps) {
   return { ...out, nothing: true };
 }
 
+/** A preparation failure: code 70, command never run (no `ran`, no result) — says nothing about the commit. */
+export const isUnusable = (res) => res?.code === 70 && !res.ran && !Array.isArray(res.ko);
+// Delay before the next attempt on that project: a lasting failure must not relaunch (and notify) every sweep.
+const UNUSABLE_RETRY_MS = 60 * 60_000;
+
+/** The runner's own `finally` never ran (killed or dead): its parent removes the worktree. */
+function cleanRunWorktree(deps, a) {
+  if (a.inPlace || !a.worktree || !fs.existsSync(path.join(a.path, '.git'))) return;
+  const log = deps.log || (() => {});
+  try { removeWorktree(a.path, a.worktree, { log }); } catch (e) { log(`[idle-regression] nettoyage de ${a.worktree} : ${e.message}`); }
+}
+
 function stopActive(deps, st, why, act) {
   const a = st.active;
   // A planned stop (the user came back, a turn started): closed quietly in the register before the kill.
   if (a.bgId) { try { closeProcess(path.dirname(deps.logsDir), a.bgId, { outcome: 'stopped', quiet: true, cause: `arrêt prévu : ${why}` }, { by: 'balayage d’inactivité' }); } catch { /* the safety net closes it */ } }
   try { deps.kill(a.pid); } catch { /* already gone */ }
+  cleanRunWorktree(deps, a);
   st.active = null;
   proj(st, a.project).interrupted++;
   act({ event: 'stopped', project: a.project, step: a.kind, commit: a.commit, why });
@@ -548,13 +564,16 @@ function startStep(deps, st, t, { kind, commit, ko = null }, act) {
   const step = {
     id, project: t.name, path: t.path, kind, commit, argv, inPlace, report,
     resultFile: path.join(dir, `${id}.result.json`), logFile: path.join(dir, `${id}.log`),
-    worktree: inPlace ? null : path.join(dir, 'wt'),
+    worktree: inPlace ? null : path.join(dir, `wt-${id}`), // one per run: a leftover never blocks the next ones
     timeoutMs: clean ? (t.test?.timeoutMin ? t.test.timeoutMin * 60_000 * 2 : STEP_TIMEOUT_MS)
       : (t.plan.timeoutMin ? t.plan.timeoutMin * 60_000 * (t.plan.declared ? 1 : 2) : STEP_TIMEOUT_MS),
     ...(clean || (kind === 'full' && !t.plan.declared && tc) ? { testCommand: tc } : {}),
     // declared full run: the areas' commands run after it (runStep); never for a bisect or a clean check
     ...(!clean && !useBisect && t.plan.declared && t.plan.areaCommands?.length ? { areaCommands: t.plan.areaCommands } : {}),
   };
+  if (fs.existsSync(path.join(t.path, '.git'))) {
+    try { removeOrphanWorktrees(t.path, dir, { log: deps.log || (() => {}) }); } catch (e) { deps.log?.(`[idle-regression] nettoyage des worktrees orphelins : ${e.message}`); }
+  }
   fs.writeFileSync(path.join(dir, `${id}.step.json`), JSON.stringify(step, null, 2));
   const { pid, bgId = null } = deps.launch(step);
   st.active = { ...step, pid, ...(bgId ? { bgId } : {}), startedAt: isoNow(deps.now ?? Date.now()), stepFile: path.join(dir, `${id}.step.json`) };
@@ -565,6 +584,14 @@ function applyResult(deps, st, a, res, act) {
   const p = proj(st, a.project);
   const red = res.code !== 0;
   const at = res.endedAt || isoNow(deps.now);
+  // Neither red nor green: no clean-check record, no bisect progress, no alert; retried later.
+  // `p.unusable` is mutated in place: sweep state, confined to one pass, read from disk and rewritten by save().
+  if (isUnusable(res)) {
+    p.unusable = { at, commit: a.commit, kind: a.kind, why: res.why || null };
+    act({ event: 'unusable', project: a.project, step: a.kind, commit: a.commit, why: `infrastructure : ${res.why || `code ${res.code}`}` });
+    return;
+  }
+  delete p.unusable;
   // 0.145.0: every run of the testCommand in a clean copy is recorded (clean-check.json).
   if (a.testCommand) {
     const c = { testCommand: a.testCommand, commit: a.commit, ok: !red, code: res.code, at, failures: res.failures || null, ignored: res.ignored || [], log: a.logFile, by: LAUNCHER };

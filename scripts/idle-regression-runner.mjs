@@ -24,7 +24,7 @@ import { runTestCommandAsync } from './test-process.mjs';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { isProdRoot } from './prod-guard.mjs';
-import { LAUNCHER } from './idle-regression.mjs';
+import { LAUNCHER, isUnusable } from './idle-regression.mjs';
 import { addCleanWorktree, removeWorktree, ignoredHints } from './clean-copy-check.mjs';
 import { parseTestOutput, compactFailures, koIds } from './test-failures.mjs';
 import { setupFailures } from './copy-setup.mjs';
@@ -52,9 +52,9 @@ export async function runStep(step) {
   try {
     if (isProdRoot(step.path)) { write(`[idle-regression] refusé : ${step.path} est une prod\n`); finish({ code: 65, ko: null, refused: true }); return 65; }
     if (!step.inPlace) {
-      const w = addCleanWorktree(step.path, step.worktree, step.commit);
+      const w = addCleanWorktree(step.path, step.worktree, step.commit, { log: (m) => write(`${m}\n`) });
       write(w.out);
-      if (!w.ok) { finish({ code: 70, ko: null, why: 'worktree impossible' }); return 70; }
+      if (!w.ok) { finish({ code: 70, ko: null, why: 'worktree impossible' }); return 70; } // no `ran`: unusable
       // 0.147.0: setup (postinstall / setupCommand) failed — a named failure, the tests are not run.
       if (w.setup && !w.setup.ok) { finish({ code: 71, ko: koIds({ kind: 'setup' }, 71), failures: setupFailures(w.setup), why: 'préparation de la copie propre en échec' }); return 71; }
       cwd = step.worktree;
@@ -98,7 +98,7 @@ export async function runStep(step) {
         if (!step.inPlace) try { ignored = ignoredHints(step.path, step.worktree, output, f); } catch { /* hints only */ }
       }
     }
-    finish({ code, ko, report: reportRel, ...(failures ? { failures } : {}), ...(ignored.length ? { ignored } : {}) });
+    finish({ code, ran: true, ko, report: reportRel, ...(failures ? { failures } : {}), ...(ignored.length ? { ignored } : {}) });
     return code;
   } catch (e) {
     write(`[idle-regression] ${e.stack || e.message}\n`);
@@ -106,7 +106,7 @@ export async function runStep(step) {
     return 2;
   } finally {
     try { lock?.release(undefined); } catch { /* gone */ }
-    if (!step.inPlace) removeWorktree(step.path, step.worktree);
+    if (!step.inPlace) removeWorktree(step.path, step.worktree, { log: (m) => write(`${m}\n`) });
     try { fs.closeSync(logFd); } catch { /* closed */ }
   }
 }
@@ -119,7 +119,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let res = {};
   try { res = JSON.parse(fs.readFileSync(step.resultFile, 'utf8')); } catch { /* no result */ }
   const { reportEnd } = await import('./bg-processes.mjs');
-  reportEnd({
+  reportEnd(isUnusable(res) ? {
+    outcome: 'failed',
+    cause: `infrastructure : essai inexploitable (${step.kind} sur ${String(step.commit || '').slice(0, 7)}), préparation en échec (code ${code}${res.why ? `, ${res.why}` : ''}), aucun test lancé`,
+    next: `rien à corriger dans le projet : nouvel essai plus tard ; si cela se répète, voir ${step.logFile} et « git worktree list » du projet`,
+  } : {
     outcome: code === 0 ? 'ok' : res.refused ? 'refused' : 'failed',
     cause: code === 0 ? `${step.kind} verte sur ${String(step.commit || '').slice(0, 7)}`
       : res.refused ? 'refusée : la cible est une prod'
