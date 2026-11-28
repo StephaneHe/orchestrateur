@@ -169,6 +169,37 @@ test('a really released lane still drops its run from the registry: no task file
   }
 });
 
+// A manual close during that window would orphan the lane: the turn is about to
+// mark it « input », so the answer to give is « abandonner » with its lane.
+test('a manual close of a run whose lane turn still holds it leaves it paused and points to abandoning with the lane (64)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-lane-limit-close-'));
+  const logs = path.join(root, 'logs');
+  const turn = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+  try {
+    const writeJson = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj, null, 2)); };
+    const LANE = 'p-20261124T113441-abcdef';
+    const task = 't-20261124T113441-cf1768c3';
+    const runFile = path.join(logs, 'runs', LANE, 'run.json');
+    writeJson(runFile, { id: LANE, project: 'demo', status: 'paused', pausedLimit: 'infra',
+      lane: { k: 1, task, branch: `lane/1/${task}`, integration: 'dev' } });
+    const files = laneFiles(logs, 'demo', 1);
+    writeJson(files.task, { task, state: 'running', pid: turn.pid, branch: `lane/1/${task}`, integration: 'dev' });
+    writeJson(files.lock, { pid: turn.pid, turn: task });
+    const before = fs.readFileSync(runFile, 'utf8');
+
+    const closed = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'close-run.mjs'), LANE, '--by', 'chef'],
+      { env: { ...process.env, DISPATCH_ROOT_FOR_TESTS: root }, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+
+    assert.equal(closed.status, 64, `refused as a usage error\n${closed.stdout}${closed.stderr}`);
+    assert.match(closed.stderr, /« abandonner » avec --lane 1 \(dispatch\.mjs demo "abandonner" --lane 1\)/, 'points to abandoning with the lane');
+    assert.equal(fs.readFileSync(runFile, 'utf8'), before, 'the run is not closed: still paused, untouched');
+    assert.equal(fs.existsSync(path.join(logs, 'demo.jsonl')), false, 'no summary nor acknowledged question is written');
+  } finally {
+    turn.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- the lane turn itself: REAL dispatch.mjs and engine, fake claude --------
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
