@@ -303,7 +303,9 @@ const FAILED_OUTPUT_DIR = path.join(REGRESS_DIR, 'suite-output', `${safeLabel}-$
 // the fact passes it; the targeted selection reads the map.
 const coverageMap = flag('--coverage-map');
 const CM = coverageMap ? await import('./coverage-map.mjs') : null;
-const coverageEntries = [];
+// Counters of this run's recording (confined mutable state of the run, read once at its end).
+let coverageRecorded = 0;
+const coverageErrors = [];
 function coverageEntry(suite, covDir, codeRoot) {
   try {
     const files = RT.repoFiles(codeRoot);
@@ -346,7 +348,11 @@ async function runSuites() {
   // Parallel suites (0.74.0): runPool keeps the alphabetical order of the
   // results and of the console lines; SERIAL_SUITES run alone, afterwards.
   const tasks = [];
-  for (const f of [...known].sort()) {
+  // --coverage-map: what the map lacks first (CM.refreshOrder), so an interrupted run still extends it.
+  const order = coverageMap
+    ? CM.refreshOrder(CM.readMap(REPO), [...known].sort(), (s) => CM.blobSha(fs.readFileSync(path.join(dir, s))))
+    : [...known].sort();
+  for (const f of order) {
     if (targeted && !targeted.has(f)) continue; // not touched by this change: not run, not reported
     tasks.push({ name: f, run: async () => {
       if (EXCLUDED_SUITES[f]) return { na: `${f} (exclue : ${EXCLUDED_SUITES[f]})` };
@@ -358,7 +364,13 @@ async function runSuites() {
       fs.mkdirSync(covDir, { recursive: true });
       try {
         const r = await runSuite(path.join(dir, f), codeRoot, { failedOutputDir: FAILED_OUTPUT_DIR, env: { NODE_V8_COVERAGE: covDir } });
-        if (r.ok) coverageEntries.push(coverageEntry(f, covDir, codeRoot));
+        // 2026-11-28: recorded at once, not at the end — the full run after the fact is
+        // stopped before its end almost every time, and then recorded nothing at all.
+        const entry = r.ok ? coverageEntry(f, covDir, codeRoot) : null;
+        if (entry) {
+          try { coverageRecorded += CM.recordSuites(REPO, [entry], { ref: opt('--ref') || null }); }
+          catch (e) { coverageErrors.push(`${f} : ${e.message}`); }
+        }
         return r;
       } finally { fs.rmSync(covDir, { recursive: true, force: true }); }
     } });
@@ -379,10 +391,8 @@ async function runSuites() {
     if (r.leftovers) console.log(`       processus laissés ouverts à sa fin, fermés : ${r.leftovers}`);
   } });
   if (coverageMap) {
-    try {
-      const n = CM.recordSuites(REPO, coverageEntries.filter(Boolean), { ref: opt('--ref') || null });
-      console.log(`   carte de couverture : ${n} suite(s) enregistrée(s) dans ${path.relative(REPO, CM.mapPath(REPO)) || CM.mapPath(REPO)}`);
-    } catch (e) { console.log(`   carte de couverture : non enregistrée — ${e.message}`); }
+    console.log(`   carte de couverture : ${coverageRecorded} suite(s) enregistrée(s) au fil de l’eau dans ${path.relative(REPO, CM.mapPath(REPO)) || CM.mapPath(REPO)}`
+      + (coverageErrors.length ? ` — ${coverageErrors.length} non enregistrée(s) : ${coverageErrors.slice(0, 3).join(' ; ')}` : ''));
   }
   const serialRun = tasks.filter(t => SERIAL_SUITES.has(t.name)).length;
   console.log(`   étage des suites : ${Math.round((Date.now() - t0) / 1000)} s — ${tasks.length} suite(s), ${jobs} en parallèle, ${serialRun} en série`);

@@ -186,6 +186,43 @@ export function recordSuites(repo, entries, { at = new Date().toISOString(), ref
   }, { what: 'carte de couverture' });
 }
 
+/**
+ * Order in which a `--coverage-map` run plays its suites (2026-11-28): the full run after
+ * the fact is stopped before its end almost every time (user back, musician busy), so it
+ * starts with what the map lacks — suites absent from it, then suites changed since their
+ * entry (`blobOf(suite)` differs), then the oldest entries; alphabetical inside each group.
+ * Each interrupted run then extends the map instead of replaying the same first suites. Pure.
+ */
+export function refreshOrder(map, suites, blobOf) {
+  const entries = map?.suites || {};
+  const rank = (s) => {
+    const e = entries[`scripts/${s}`];
+    if (!e) return [0, ''];
+    let blob = null; try { blob = blobOf(s); } catch { /* unreadable: treat as changed */ }
+    return blob && e.blob === blob ? [2, e.at || ''] : [1, e.at || ''];
+  };
+  const ranked = suites.map(s => ({ s, r: rank(s) }));
+  return ranked.sort((a, b) => a.r[0] - b.r[0] || a.r[1].localeCompare(b.r[1]) || a.s.localeCompare(b.s)).map(x => x.s);
+}
+
+/** Age of the map in words, for the texts that say why a refinement did or did not apply (pure). */
+export function mapAgeText(map, now = Date.now()) {
+  if (!map) return 'carte de couverture absente : aucune suite enregistrée à ce jour (elle se remplit pendant la non-régression complète a posteriori, suite par suite)';
+  const n = Object.keys(map.suites || {}).length;
+  const at = Date.parse(map.updatedAt || '');
+  if (!Number.isFinite(at)) return `carte de couverture : ${n} suite(s), date inconnue`;
+  const h = Math.max(0, Math.round((now - at) / 3_600_000));
+  return `carte de couverture du ${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC (il y a ${h < 48 ? `${h} h` : `${Math.round(h / 24)} j`}), ${n} suite(s)`;
+}
+
+/** Header line a suite writes to declare that it reads a module's output or a whole file (report, format, schema, registry). */
+export const READS_OUTPUT_RE = /^\s*\/\/\s*reads-output-of:\s*(.+?)\s*$/gm;
+
+/** Modules or files a suite declares it reads as a whole (`// reads-output-of: a, b`). Pure. */
+export function declaredReaders(src) {
+  return [...String(src || '').matchAll(READS_OUTPUT_RE)].flatMap(m => m[1].split(/[,\s]+/)).map(s => s.trim().replace(/\\/g, '/')).filter(Boolean);
+}
+
 /** Writes into the object database the blobs of `absFiles` that are missing there (best effort). */
 export function ensureBlobs(repo, absFiles) {
   for (const f of absFiles) {
@@ -260,7 +297,7 @@ export function refineLinks({ repo, since, links, keep = new Set(), map = readMa
   const files = [...new Set([...links.values()].flatMap(s => [...s]))].sort();
   if (!map) {
     return { used: false, kept: new Set(links.keys()), dropped: [], map: null,
-      files: files.map(f => ({ file: f, precise: false, why: 'carte de couverture absente (elle est faite par la non-régression complète a posteriori)' })) };
+      ageText: mapAgeText(null), files: files.map(f => ({ file: f, precise: false, why: mapAgeText(null) })) };
   }
   const blobCache = new Map();
   const currentBlob = (t) => {
@@ -316,14 +353,14 @@ export function refineLinks({ repo, since, links, keep = new Set(), map = readMa
     if (keepWhy) kept.add(t);
     else dropped.push({ test: t, reason: `n’exécute aucune ligne modifiée de ${notRun.join(', ')} (carte de couverture du ${String(entry.at).slice(0, 10)})` });
   }
-  return { used: true, map: { at: map.updatedAt || null }, kept, dropped, files: fileInfo };
+  return { used: true, map: { at: map.updatedAt || null }, ageText: mapAgeText(map), kept, dropped, files: fileInfo };
 }
 
 /** Console lines of a refinement (never silent). */
 export function refineLines(r, before) {
   if (!r) return [];
   const head = r.used
-    ? `   Finesse (carte de couverture${r.map?.at ? ` du ${String(r.map.at).slice(0, 10)}` : ''}) : ${before - r.dropped.length} suite(s) retenue(s) sur ${before}, ${r.dropped.length} écartée(s) — laissée(s) à la non-régression complète a posteriori`
+    ? `   Finesse (${r.ageText || `carte de couverture${r.map?.at ? ` du ${String(r.map.at).slice(0, 10)}` : ''}`}) : ${before - r.dropped.length} suite(s) retenue(s) sur ${before}, ${r.dropped.length} écartée(s) — laissée(s) à la non-régression complète a posteriori`
     : `   Finesse : non appliquée — ${r.files[0]?.why || 'carte de couverture absente'} ; sélection habituelle`;
   return [head, ...r.files.filter(f => !f.precise).map(f => `     ${f.file} — sans finesse : ${f.why} (sélection habituelle pour ce fichier)`)];
 }

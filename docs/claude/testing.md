@@ -695,6 +695,31 @@ les », « Puis fait affiner » (65 lignes de `dispatch.mjs` : toutes les suites
 - Limite connue : un appel ajouté depuis la carte n'est vu qu'à son rafraîchissement (la complète le
   rattrape).
 - Redémarrage inutile. Recette : `_test_coverage_refine.mjs`.
+- **Carte remplie suite par suite** (2026-11-28, « Pourquoi l'orchestrateur-dev en est à faire 141 tests ? ») :
+  la complète a posteriori est arrêtée avant sa fin presque à chaque fois (utilisateur revenu, musicien en
+  cours) et n'écrivait la carte qu'à la toute fin : la carte n'a jamais existé. Chaque suite réussie est
+  désormais enregistrée aussitôt (`recordSuites` par suite, sous verrou), et sous `--coverage-map` les
+  suites passent dans l'ordre `refreshOrder` : absentes de la carte, puis modifiées depuis leur entrée,
+  puis les plus anciennes. Chaque complète interrompue étend la carte. Âge toujours dit
+  (`mapAgeText` : « carte de couverture du … (il y a N h), n suite(s) » ou « aucune suite enregistrée »),
+  dans la console de la ciblée et le texte de l'étape. Recette : `_test_selection_own_registry.mjs` §3.
+
+## Un test d'exigence ne part que pour SA ligne du registre (2026-11-28)
+
+Question de l'utilisateur : « Pourquoi l'orchestrateur-dev en est à faire 141 tests ? » (étape 4b de
+p-20261128T125647-4de969 : « 141 fichier(s) de test sur 283 (dont 140 d'exigence) »). Rejoué : 97 suites
+liées à un seul fichier central modifié (`pipeline-engine.mjs`), 6 tests Android retenus parce que le
+registre changeait, et « dont N d'exigence » ne comptait que les tests retenus que le registre cite (presque
+toutes les suites), lu à tort comme la cause.
+
+- Étapes (`selectTargetedTests`, avec une base) : un lecteur du registre (`cfg.requirements`) n'est retenu
+  que si une ligne ajoutée ou retirée du registre le nomme (`ownRegistryReaders`, `changedLinesOf`), ou s'il
+  déclare lire tout le registre (`// reads-output-of: docs/USER_REQUIREMENTS.md`, `declaredReaders`, déplacé
+  dans `coverage-map.mjs` et réexporté par `regression-targets.mjs`). Sans base : tous restent (doute). Le
+  contrôle de livraison garde tous les lecteurs. Même principe que les fichiers de tenue (0.219.1).
+- Texte de l'étape : les causes par fichier modifié (`selectionCauses` : « surtout 97 par
+  scripts/pipeline-engine.mjs, … »), puis « N cité(s) au registre des exigences ».
+- Recette : `_test_selection_own_registry.mjs`.
 
 ## Un test qui lit le texte ou la sortie d'un module lui est rattaché (0.223.0)
 
