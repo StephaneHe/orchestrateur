@@ -239,6 +239,32 @@ try {
     ok(BG.KINDS['verify-job'].recover === true && /loadRecover/.test(fs.readFileSync(path.join(HERE, 'sweep-worker.mjs'), 'utf8')), 'le gardien du serveur (travailleur de balayage) applique cette relance');
   }
 
+  section('5d. exécution EN PAUSE dans la copie principale : ses fichiers non commités ne font jamais un faux rouge (défaut du 2026-11-27, 0.219.5)');
+  {
+    // The paused run of the main checkout (its run.json, as the engine writes it) left a deliberately red test.
+    const runId = 'p-20261127T160005-692c51';
+    fs.mkdirSync(path.join(root, 'logs', 'runs', runId), { recursive: true });
+    fs.writeFileSync(path.join(root, 'logs', 'runs', runId, 'run.json'), JSON.stringify({ run: runId, project: 'projA', pipeline: 'dev', status: 'paused', pausedLimit: 'question', createdAt: '2026-11-27T16:00:05Z' }));
+    git(proj, 'add', '-A'); git(proj, 'commit', '-q', '-m', 'avant la pause');
+    fs.writeFileSync(path.join(proj, 'rouge.test.mjs'), 'process.exit(1) // test Rouge volontaire de l’exécution en pause\n');
+    const check = await V.loadPausedCheck(root, 'projA');
+    const atLaunch = V.launchJob(root, { ...p, commit: 'fix: livraison voisine', wake: 'none', command: 'node rouge.test.mjs' }, { start, pausedCheck: check });
+    ok(atLaunch.ok === false && atLaunch.code === 75 && atLaunch.error.includes(runId) && /en pause/.test(atLaunch.error) && /rouge\.test\.mjs/.test(atLaunch.error), 'lancement refusé, la raison nomme l’exécution en pause et ses fichiers', JSON.stringify(atLaunch));
+    // Launched before the pause (clean then), the run paused while the job waited: refused at its real start.
+    const waited = V.launchJob(root, { ...p, commit: 'fix: livraison voisine', wake: 'none', command: 'node rouge.test.mjs' }, { start });
+    const ran = [];
+    await V.runJob(root, waited.job.id, { lock: (fn) => fn({}), runCommand: (o) => { ran.push(o.command); return { ok: false, code: 1, ms: 1, out: 'rouge' }; }, wake: async () => ({ ok: true, how: 'test' }) });
+    const wj = V.readJob(root, waited.job.id);
+    ok(!ran.length && wj.outcome === 'refused' && wj.outcome !== 'ko' && wj.why.includes(runId), 'pause survenue pendant l’attente : refusée au départ réel, commande jamais lancée, jamais « rouge »', JSON.stringify({ outcome: wj.outcome, ran }));
+    ok(wj.commitResult?.ok === false && /refusée/.test(wj.commitResult.why) && git(proj, 'status', '--porcelain').stdout.includes('rouge.test.mjs'), 'rien de commité : les fichiers de l’exécution en pause restent à elle');
+    ok(/NON lancée/.test(V.wakeText({ ...wj, logFile: 'x' })) && /pas un échec de ton travail/.test(V.wakeText({ ...wj, logFile: 'x' })) && V.verifyClosure(wj).outcome === 'refused', 'avis de fin : « refusée », la raison, pas un échec du travail');
+    ok(V.pausedRunRefusal({ pausedRun: { run: runId }, dirty: [] }) === null && V.pausedRunRefusal({ pausedRun: null, dirty: ['?? a'] }) === null, 'copie propre, ou aucune exécution en pause : rien n’est refusé');
+    const inLaneOk = V.launchJob(root, { ...p, cwd: lane, commit: null, wake: 'none' }, { start, env: {}, pausedCheck: () => 'jamais appelé' });
+    ok(inLaneOk.ok === true, 'copie de couloir : non concernée (l’exécution en pause est dans la copie principale)');
+    fs.rmSync(path.join(proj, 'rouge.test.mjs'), { force: true });
+    fs.rmSync(path.join(root, 'logs', 'runs'), { recursive: true, force: true });
+  }
+
   section('6. projet décrit avec « path » seul (config.json réel : aucun champ cwd)');
   const root2 = path.join(TMP, 'orch-path');
   fs.mkdirSync(path.join(root2, 'logs'), { recursive: true });

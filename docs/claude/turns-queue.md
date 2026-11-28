@@ -343,6 +343,13 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
   quand la commande démarre (`fingerprintAtStart`), pas au lancement. Verte mais commit refusé ⇒ le musicien est
   AUSSI réveillé (`wakeTargets`, `commitStuck`) avec la cause : sa copie modifiée retient la file. Une liste des
   tests régénérée PENDANT la commande périme encore le résultat (le hook de livraison refuserait l'arbre).
+- **Exécution en pause dans la copie principale** (défaut du 2026-11-27 : le test Rouge volontaire de
+  p-20261127T160005-692c51, non commité, a fait échouer la vérification de 0.219.5) : une vérification de la
+  copie principale alors que sa dernière exécution y est en pause avec des fichiers non commités est
+  **refusée** avec cette raison (`pausedRunRefusal`, `loadPausedCheck` : `pausedPipelineRuns` + fichiers non
+  commités), au lancement (code 75) et au départ réel de la commande (issue `refused`, commande jamais lancée,
+  rien de commité, avis « refusée » qui dit que ce n'est pas un échec du travail). Jamais un faux rouge.
+  Couloirs non concernés.
 - **Relance d'office** (défaut du 2026-11-27 : le redémarrage de prod de 08:15 a tué v-20261127T072114-1909ed,
   6 s après le début de sa commande, et rien ne l'a relancée) : un lanceur mort sans bilan (tué, redémarrage,
   plantage) est relancé, même identifiant, au plus `MAX_RELAUNCHES` (2) fois (`relaunchDecision`,

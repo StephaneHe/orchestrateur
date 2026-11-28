@@ -44,7 +44,7 @@ import { writeFileAtomic } from './atomic-file.mjs';
 import { contentFingerprint, lockedSuiteRun } from './suite-lock.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { refreshTestList } from './test-catalog.mjs';
-import { laneDir } from './lanes.mjs';
+import { laneDir, pausedPipelineRuns } from './lanes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ORCH_ROOT = path.resolve(HERE, '..');
@@ -171,6 +171,33 @@ export function relaunchDecision(job, { alive = pidAlive } = {}) {
   if (n >= MAX_RELAUNCHES) return { relaunch: false, why: `déjà relancée ${n} fois d’office : plus de relance automatique` };
   return { relaunch: true };
 }
+
+/**
+ * 2026-11-27 (chef): the deliberately red test of the PAUSED run p-20261127T160005-692c51, left
+ * uncommitted in the main checkout, made the verification of 0.219.5 red. A verification of the
+ * main checkout while its latest run is paused there with uncommitted files would test them (and
+ * `git add -A` would commit them): it is refused with that reason, never a false red. Pure.
+ *   pausedRun: lanes.pausedPipelineRuns(…).find(lane 0) | null ; dirty: uncommitted files (porcelain lines)
+ * → null | the reason (French: read by the musician and the chef)
+ */
+export function pausedRunRefusal({ pausedRun, dirty = [] }) {
+  if (!pausedRun?.run || !dirty.length) return null;
+  const names = dirty.slice(0, 5).map(l => String(l).slice(3)).join(', ');
+  return `l’exécution ${pausedRun.run} est en pause dans la copie principale et y laisse ${dirty.length} fichier(s) non commité(s) (${names}${dirty.length > 5 ? '…' : ''}) : ` +
+    'la vérification les testerait (faux rouge) et le commit les emporterait avec ton travail — vérification refusée. ' +
+    'Attends la fin ou la clôture de cette exécution (réponse à sa pause), ou fais ce travail dans un couloir.';
+}
+
+/** Loads the check (async import of the engine), returns it sync: (cwd) → reason | null (reads run.json and git). */
+export async function loadPausedCheck(root, project) {
+  const { uncommittedFiles } = await import('./pipeline-engine.mjs');
+  return (cwd) => {
+    const pausedRun = pausedPipelineRuns(path.join(root, 'logs'), project).find(c => c.lane === 0) || null;
+    return pausedRun ? pausedRunRefusal({ pausedRun, dirty: uncommittedFiles(cwd) }) : null;
+  };
+}
+
+/** Commit after the verification? → {commit, why}. */
 export function decideCommit(job, { ok, fpBefore, fpAfter }) {
   if (!job.commit) return { commit: false, why: 'aucun commit demandé' };
   if (!ok) return { commit: false, why: 'vérification rouge : rien n’est commité' };
@@ -180,7 +207,7 @@ export function decideCommit(job, { ok, fpBefore, fpAfter }) {
   return { commit: true, why: 'vérification verte sur le contenu lancé' };
 }
 
-const OUTCOME_TEXT = { ok: 'VERTE', ko: 'ROUGE', timeout: 'ARRÊTÉE À SON DÉLAI', error: 'EN ERREUR' };
+const OUTCOME_TEXT = { ok: 'VERTE', ko: 'ROUGE', timeout: 'ARRÊTÉE À SON DÉLAI', error: 'EN ERREUR', refused: 'REFUSÉE (non lancée)' };
 
 /** The wake message (French: read by the musician / the chef and shown to the user). */
 export function wakeText(job) {
@@ -194,6 +221,8 @@ export function wakeText(job) {
   lines.push('', `Sortie complète : ${job.logFile}`);
   lines.push(commitStuck(job)
     ? 'Le commit automatique n’a PAS été fait : la copie principale reste modifiée et retient la file du projet. Regarde ce qui a changé depuis le début de la vérification (git status, git diff) ; si c’est anodin, relance seulement les suites concernées puis commite toi-même, sinon relance la vérification.'
+    : job.outcome === 'refused'
+    ? `Vérification NON lancée : ${job.why} Ce n’est pas un échec de ton travail.`
     : job.outcome === 'ok'
     ? (job.commit ? 'Reprends la suite de ta tâche (ne relance pas cette vérification).' : 'Reprends la suite de ta tâche : la vérification est verte, ne la relance pas.')
     : 'Corrige la cause, puis relance la vérification avec verify-job.mjs (jamais une boucle d’attente).');
@@ -220,13 +249,15 @@ export function wakeTargets(job) {
 export function verifyClosure(job) {
   const stuck = commitStuck(job);
   const outcome = stuck ? (/périm/.test(job.commitResult?.why || '') ? 'stale' : 'refused')
-    : job.outcome === 'ok' ? 'ok' : job.outcome === 'timeout' ? 'timeout' : 'failed';
+    : job.outcome === 'ok' ? 'ok' : job.outcome === 'timeout' ? 'timeout' : job.outcome === 'refused' ? 'refused' : 'failed';
   const cause = stuck ? `vérification VERTE mais commit automatique NON fait : ${job.commitResult.why}`
     : job.outcome === 'ok' ? `vérification verte${job.commitResult?.ok ? `, commit ${job.commitResult.sha} fait par l’orchestrateur` : ''}`
     : job.outcome === 'timeout' ? `arrêtée à son délai (${job.timeoutMin} min) sans verdict`
+    : job.outcome === 'refused' ? `vérification refusée, non lancée : ${job.why}`
     : `vérification ${OUTCOME_TEXT[job.outcome] || job.outcome} (code ${job.code ?? '—'})`;
   const next = stuck ? 'la copie principale reste modifiée et retient la file du projet : regarder ce qui a changé depuis le début de la vérification, puis commiter soi-même ou relancer la vérification'
     : job.outcome === 'ok' ? 'reprendre la suite de la tâche (ne pas relancer cette vérification)'
+    : job.outcome === 'refused' ? 'attendre la fin ou la clôture de l’exécution en pause (ou travailler dans un couloir), puis relancer la vérification'
     : 'corriger la cause, puis relancer la vérification avec verify-job.mjs';
   return { outcome, cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line' };
 }
@@ -358,7 +389,7 @@ export function recoverInterrupted(root, entry, closure, { start = startRunner, 
 }
 
 /** → {ok, job} | {ok:false, code, error}. */
-export function launchJob(root, opts, { env = process.env, now = Date.now(), start = startRunner, fingerprint } = {}) {
+export function launchJob(root, opts, { env = process.env, now = Date.now(), start = startRunner, fingerprint, pausedCheck = null } = {}) {
   const proj = (readConfig(root).projects || []).find(p => p.name === opts.project);
   if (!proj) return { ok: false, code: 64, error: `projet inconnu de config.json : « ${opts.project} »` };
   if (proj.name === (readConfig(root).conductor || 'chef')) return { ok: false, code: 64, error: 'le chef ne lance pas de vérification' };
@@ -375,6 +406,8 @@ export function launchJob(root, opts, { env = process.env, now = Date.now(), sta
   if (!samePath(main, projDir) && !samePath(cwd, projDir)) return { ok: false, code: 64, error: `${cwd} n’est ni la copie de ${proj.name} ni un de ses couloirs` };
   const lane = !samePath(cwd, main);
   if (lane && opts.commit) return { ok: false, code: 64, error: 'copie de couloir : --commit refusé (la fin du tour intègre la branche ; commite toi-même, puis lance la vérification sans --commit)' };
+  const paused = !lane && pausedCheck ? pausedCheck(cwd) : null;
+  if (paused) return { ok: false, code: 75, error: paused };
   const fp = (fingerprint || defaultFingerprint)(cwd);
   const id = newJobId(now);
   const job = writeJob(root, {
@@ -423,9 +456,14 @@ export async function runJob(root, id, deps = {}) {
     onWait: (text) => { try { save({ waitingFor: text }); } catch { /* display only */ } } }, fn));
   const runCommand = deps.runCommand || runTestCommandSync;
   const fingerprint = deps.fingerprint || defaultFingerprint;
+  let pausedCheck = () => null;
+  if (!job.lane) { try { pausedCheck = deps.pausedCheck || await loadPausedCheck(root, job.project); } catch { /* unreadable engine: no check */ } }
   let r;
   try {
     r = lock(({ heldKey } = {}) => {
+      // Checked when the command really starts: a run may have paused while this job waited.
+      const refused = pausedCheck(job.cwd);
+      if (refused) return { ok: false, code: null, ms: 0, timedOut: false, out: `[verify-job] ${refused}`, refused };
       // The content tested is the one found when the command really starts, not at launch: the
       // job may wait a long time for the suite lock, and the launching turn's end may regenerate
       // the test list meanwhile (2026-11-26: v0.215.0 refused as stale after 95 min of waiting).
@@ -446,12 +484,12 @@ export async function runJob(root, id, deps = {}) {
     r = { ok: false, code: null, ms: 0, timedOut: false, out: `erreur du lanceur : ${e.message}`, error: true };
   }
   try { fs.writeFileSync(jobLog(root, job.id), r.out); } catch { /* the tail stays in the job */ }
-  const outcome = r.error ? 'error' : r.ok ? 'ok' : r.timedOut ? 'timeout' : 'ko';
+  const outcome = r.error ? 'error' : r.refused ? 'refused' : r.ok ? 'ok' : r.timedOut ? 'timeout' : 'ko';
   const tail = r.out.split(/\r?\n/).filter(l => l.trim()).slice(-25).join('\n').slice(-3000);
-  save({ outcome, code: r.code, durationMs: r.ms, tail });
+  save({ outcome, code: r.code, durationMs: r.ms, tail, ...(r.refused ? { why: r.refused } : {}) });
   const d = decideCommit(job, { ok: outcome === 'ok', fpBefore: job.fingerprintAtStart !== undefined ? job.fingerprintAtStart : job.fingerprint, fpAfter: job.commit ? fingerprint(job.cwd) : null });
   if (job.commit) {
-    const c = d.commit ? (deps.commit || commitWork)(job) : { ok: false, why: d.why };
+    const c = r.refused ? { ok: false, why: `vérification refusée : ${r.refused}` } : d.commit ? (deps.commit || commitWork)(job) : { ok: false, why: d.why };
     save({ commitResult: c });
   }
   save({ state: 'done', endedAt: new Date().toISOString() });
@@ -522,7 +560,9 @@ async function main() {
   if (cmd === 'launch') {
     const o = parseLaunchArgs(argv);
     if (o.error) { console.error(`[verify-job] ${o.error}`); process.exit(64); }
-    const r = launchJob(root, o);
+    // Loaded only when the main checkout has a paused run (the engine is heavy to import).
+    const pausedRun = pausedPipelineRuns(path.join(root, 'logs'), o.project).find(c => c.lane === 0);
+    const r = launchJob(root, o, { pausedCheck: pausedRun ? await loadPausedCheck(root, o.project) : null });
     if (!r.ok) { console.error(`[verify-job] ${r.error}`); process.exit(r.code); }
     const who = o.wake === 'musician' ? `${o.project} (nouveau tour, même session)` : o.wake === 'chef' ? 'le chef' : 'personne';
     console.log(`[verify-job] ${r.job.id} lancée, détachée${r.job.lane ? ' (couloir)' : ''} : ${o.command}`);
