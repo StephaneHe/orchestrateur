@@ -14,6 +14,7 @@
 // turn). In between, the lane's task is still « running », owned by the live
 // turn. A sweep passing then (server 60 s sweep, or any other turn ending: a
 // limit stops several turns at once) must neither drop nor relaunch the run.
+// A lane really released (no task file, another task, dead turn) still drops it.
 //
 // The turn itself (real dispatch.mjs and engine) ends « input » in its lane:
 // neither a failure nor « terminée sans intégration », its work kept there.
@@ -129,6 +130,41 @@ test('while the lane turn is still alive on the same task, a lifted limit does n
     assert.deepEqual(launched, [LANE], 'relaunched as soon as the lane turn has closed');
   } finally {
     turn.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A lane that no longer holds the run refuses its resume for good (65): keeping
+// it registered would relaunch it forever.
+test('a really released lane still drops its run from the registry: no task file, another task, or a dead turn', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-lane-limit-released-'));
+  const logs = path.join(root, 'logs');
+  try {
+    const writeJson = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj, null, 2)); };
+    const task = 't-20261124T113441-cf1768c3';
+    // A turn that has exited without closing its lane.
+    const deadPid = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
+    const cases = [
+      { run: 'p-20261124T113441-dddddd', project: 'nofile', file: null },
+      { run: 'p-20261124T113441-eeeeee', project: 'other', file: { task: 't-20261124T140000-0badcafe', state: 'input', pid: null } },
+      { run: 'p-20261124T113441-ffffff', project: 'dead', file: { task, state: 'running', pid: deadPid } },
+    ];
+    const now = Date.parse('2026-11-24T13:42:00Z');
+    const until = '2026-11-24T15:00:00.000Z';
+    for (const c of cases) {
+      writeJson(path.join(logs, 'runs', c.run, 'run.json'), { id: c.run, project: c.project, status: 'paused', pausedLimit: 'infra',
+        lane: { k: 1, task, branch: `lane/1/${task}`, integration: 'dev' } });
+      if (c.file) writeJson(laneFiles(logs, c.project, 1).task, c.file);
+      holdForRetry(logs, { run: c.run, project: c.project, cause: 'limit', step: 'vert', until, now });
+    }
+
+    const launched = [];
+    const result = sweepRetries({ root, logsDir: logs, now: Date.parse(until) + 120_000, launch: (_root, e) => { launched.push(e.run); return { pid: null }; } });
+
+    assert.deepEqual([...result.dropped].sort(), cases.map((c) => c.run), 'each released lane run is dropped');
+    assert.deepEqual(readRetries(logs), [], 'none stays registered');
+    assert.deepEqual(launched, [], 'none is relaunched, even once the limit is lifted');
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
