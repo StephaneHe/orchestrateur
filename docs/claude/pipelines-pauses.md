@@ -66,6 +66,10 @@ Refonte du Routage, phase 0 a (`docs/ROUTAGE-SYNTHESE.md` §3.7).
   (`ORCH_CLAUDE_CREDENTIALS`), refus jamais. Balayage en fin de chaque tour
   de `dispatch.mjs` et toutes les 60 s dans le serveur (redémarrage
   nécessaire pour ce dernier). CLI `list | show <run> | sweep [--dry-run]`.
+- Couloir k ≥ 1 : l'exécution est enregistrée « paused » avant que son tour ne
+  marque le couloir `input`. Tant que sa tâche est `running`, tenue par un
+  processus vivant, un balayage ne la retire pas (`laneReleased`) et ne la
+  relance pas (`dueRetries`). Recette : `_test_lane_limit_resume.mjs`.
 - Hors champ : un tour ordinaire (hors pipeline) garde son comportement.
 - Faux claude : `FAKE_CLAUDE_INFRA_FILE`. Recette : `_test_infra_retry.mjs`.
 - **Limite d'usage = attente silencieuse** (0.192.2, incident de la limite

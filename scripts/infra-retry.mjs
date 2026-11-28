@@ -33,6 +33,7 @@ import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { lastLiftAt } from './claude-limit.mjs';
+import { laneTaskAlive } from './lanes.mjs';
 
 export const RETRY_FILE = 'infra-retry.json';
 /** Automatic relaunch delays after the first one (minutes). */
@@ -89,15 +90,29 @@ export function holdForRetry(logsDir, { run, project, cause, step = null, until 
 }
 
 /**
- * A run paused in a lane k ≥ 1 that its lane no longer holds (task file gone or
- * another task): same rule as dispatch.mjs --pipeline-resume. Pure apart from
- * reading the lane's task file.
+ * How the lane of a paused run stands towards it, from one read of the lane's
+ * task file:
+ *   - 'main': not a lane run (lane 0);
+ *   - 'waiting': the lane keeps its task for an answer (state input);
+ *   - 'closing': the run is saved « paused » before its turn marks the lane
+ *     « input »: the task is still « running », held by that live turn;
+ *   - 'released': task file gone, another task, or a turn that died without
+ *     closing it.
+ * Called under the registry lock: for a running task, the liveness check may
+ * spawn PowerShell to read the process start time (cached 30 s).
  */
-export function laneReleased(logsDir, st) {
+function laneHold(logsDir, st) {
   const k = Number(st?.lane?.k) || 0;
-  if (k < 1) return false;
+  if (k < 1) return 'main';
   const t = readJson(path.join(logsDir, 'lanes', String(st.project), `${k}.task.json`));
-  return !(t && t.task === st.lane.task && t.state === 'input');
+  if (t?.task !== st.lane.task) return 'released';
+  if (t.state === 'input') return 'waiting';
+  return t.state === 'running' && laneTaskAlive(t) ? 'closing' : 'released';
+}
+
+/** A run paused in a lane k ≥ 1 that its lane no longer holds. */
+export function laneReleased(logsDir, st) {
+  return laneHold(logsDir, st) === 'released';
 }
 
 /**
@@ -113,7 +128,10 @@ export function dueRetries(logsDir, { now = Date.now(), env = process.env } = {}
     // 2026-11-26: a lane run whose lane no longer holds it cannot be resumed
     // (dispatch.mjs refuses it, 65): relaunching it every 30 min was a silent
     // endless loop (111 relaunches of p-20261124T113524-bd8710).
-    if (laneReleased(logsDir, st)) { stale.push(e.run); continue; }
+    const hold = laneHold(logsDir, st);
+    if (hold === 'released') { stale.push(e.run); continue; }
+    // Relaunching now would be refused (65): kept for a later sweep.
+    if (hold === 'closing') continue;
     if (e.cause === 'auth') {
       const m = mtimeOf(credentialsFile(env));
       if (m != null && (e.credentialsMtime == null || m > e.credentialsMtime)) due.push({ ...e, why: 'connexion Claude renouvelée' });
