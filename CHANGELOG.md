@@ -11,6 +11,26 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.221.1] - 2026-11-28
+
+User decision (2026-11-24), « ok » to the chef's proposal: « Reprendre automatiquement à la levée de la limite les tâches des couloirs, comme celles de la copie principale, au lieu de les clore « sans intégration ». »
+
+### Fixed
+
+- (server) A lane run paused by a usage limit stays in the retry registry while its turn is still closing, and is relaunched at the lift like a run of the main checkout. The engine saves the run « paused » before `dispatch.mjs` marks the lane « input »; a sweep passing in between (the 60 s server sweep, or the end of another turn stopped by the same limit) saw a lane task still « running » and dropped the run for good. `scripts/infra-retry.mjs` now keeps it for a later sweep, without relaunching it, as long as a live turn holds that same task.
+
+### Changed
+
+- (server) New suite `_test_lane_limit_resume.mjs` (mapped in `scripts/regression-perimeters.json`, listed in `docs/TESTS.md`), requirement line in `docs/USER_REQUIREMENTS.md`, and the lane case described in `docs/claude/pipelines-pauses.md`.
+
+Behaviours the existing code ALREADY provided; the added tests only document them:
+
+- While the lane's turn is alive and holds the same task, the run is not relaunched, even if the limit is already lifted (it stays registered, no refused relaunch) (commit 3874507, `scripts/infra-retry.mjs`).
+- A lane task paused by the limit ends its turn « waiting » in its lane: neither « failed » nor « ended without integration » (commit cfd70bf, `scripts/dispatch.mjs`, `scripts/lanes.mjs`).
+- A lane really released (no task file, another task, or a dead turn that did not close it) still has its run removed from the registry (commits 508730b and 3874507).
+- A manual close of a run whose lane is still held by its turn does not close it and points to « abandonner » with `--lane` (code 64) (commits 508730b and 3874507, `scripts/close-run.mjs`).
+- The user's request of 2026-11-24 is traced in the requirements register with the test that protects it (commit 3874507).
+
 ## [0.221.0] - 2026-11-28
 
 User request (2026-11-26), resumed as a direct task of the chef after the closed run p-20261127T202942-c5813c: « la vérification a lancé 27 navigateurs au lieu d'un seul par suite. => est-ce que c'est corrigé ? est-ce que les navigateurs sont fermés ? » The closing already worked; the count did not. Measured on the same selection (`_test_browser_rule`, `_test_headless_browser_guard`, `_test_design`, `_test_interface`, each through test-process.mjs under one verification command): before, 3 browsers counted by the verification (rule broken, warning only) plus 1 each for `_test_design` and `_test_interface` and 5 for `_test_headless_browser_guard`; after, 0 for the verification (rule enforced), 0 own browser for `_test_design` and `_test_interface` (they use the shared one), 5 for `_test_headless_browser_guard`, exempt and said.
@@ -9900,6 +9920,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.221.1]: ./
 [0.221.0]: ./
 [0.220.0]: ./
 [0.219.5]: ./
