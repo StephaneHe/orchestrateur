@@ -301,3 +301,13 @@ test('a limit striking mid-run keeps the work in the waiting lane, without integ
     assert.deepEqual(fs.readdirSync(path.join(ctx.P, 'test')), ['base.test.mjs'], 'none of it reached the main checkout');
   });
 });
+
+test('the user request of 2026-11-24 is traced in the requirements register with the suite protecting it', () => {
+  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const register = fs.readFileSync(path.join(ROOT, 'docs', 'USER_REQUIREMENTS.md'), 'utf8');
+  const request = '« Reprendre automatiquement à la levée de la limite les tâches des couloirs, comme celles de la copie principale, au lieu de les clore « sans intégration ». »';
+  const rows = register.split(/\r?\n/).filter((line) => line.startsWith('| 2026-11-24 |') && line.includes(request));
+  assert.equal(rows.length, 1, 'one register line holds the request verbatim, at its date');
+  const suite = `suite:${path.basename(fileURLToPath(import.meta.url))}`;
+  assert.ok(rows[0].split('|')[3].includes(suite), `its test column cites ${suite}`);
+});
