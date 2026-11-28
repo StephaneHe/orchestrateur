@@ -1727,6 +1727,25 @@ let pipelineBypass = null;   // trace d'un tour qui ne passe PAS par un pipeline
 if (horsPipelineArg != null && !PIPE_STEP) {
   pipelineBypass = { reason: String(horsPipelineArg).replace(/\s+/g, ' ').trim().slice(0, 300), by: 'hors-pipeline', enforced: ENFORCED || (CHEF_TARGET && ENFORCEMENT.chef) };
 }
+// usage-budget.mjs, user decision 2026-11-28 (point 1): a task outside any pipeline
+// launched by the chef (or drained from the queue with its source) is a full turn —
+// postponed like a heavy run. The user's own requests, pause answers and
+// [CHEF_ANSWER] are never postponed (taskPriority 'urgent' / excluded here).
+if (pipelineBypass && !CHEF_TARGET && !DUAL_BRANCH && !dualSynthesis && !CHEF_PAUSE && !(LANE && LANE.k >= 1)
+    && (TURN_OF_CHEF || FROM_QUEUE || queueIfBusy) && !/^\s*\[CHEF_ANSWER\]/i.test(prompt)) {
+  try {
+    const UB = await import('./usage-budget.mjs');
+    const settings = UB.readSettings(ROOT);
+    if (settings.enabled) {
+      const priority = UB.taskPriority({ source: sourceProject || (TURN_OF_CHEF ? CONDUCTOR : null), pauseReply: queuedPauseReply() });
+      if (priority !== 'urgent') {
+        const d = UB.budgetDecision({ settings, priority, heavy: true, usage: UB.readUsage(LOGS), heavyRunning: UB.liveHeavy(LOGS, { exceptPid: process.pid }).length });
+        if (d.action === 'defer') await holdInQueue(UB.budgetHold(d), { direct: TURN_OF_CHEF });
+        UB.registerHeavy(LOGS, { project: projectName, pipeline: UB.BYPASS_PIPELINE, priority });
+      }
+    }
+  } catch { /* never blocking */ }
+}
 // ---------- « Discuter avec le chef » (0.96.0) --------------------------------
 // A USER message to the chef starting with /chef-discussion (explicit choice,
 // placed by the TODO panel) runs the Routage in its discussion mode: no

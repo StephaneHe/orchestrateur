@@ -33,7 +33,7 @@
 //                                                     non-régression a posteriori (0.142.0) : livraison et mise en prod
 //                                                     sur les tests de la tâche ; complète lancée par le programme
 //                                                     pendant l'inactivité de l'utilisateur (défaut 30 min)
-//   node scripts/pipeline-enforce.mjs usage-budget [on|off] [--max-heavy N] [--defer-at P] [--defer-low-at P]
+//   node scripts/pipeline-enforce.mjs usage-budget [on|off] [--max-heavy N] [--defer-at P] [--defer-low-at P] [--week-defer-at P] [--week-defer-low-at P]
 //                                                     étalement face à la limite de 5 h de Claude (0.203.0)
 //   node scripts/pipeline-enforce.mjs fleet-maintenance [on|off] [--loose-max N]
 //                                                     maintenance préventive quotidienne de la flotte (0.203.0)
@@ -158,10 +158,10 @@ if (cmd === 'usage-budget') {
   if (!target) { console.log(describeBudget(readBudget(ROOT))); process.exit(0); }
   const rest = process.argv.slice(4);
   const opt = (name) => { const i = rest.indexOf(name); return i === -1 ? null : (rest[i + 1] ?? ''); };
-  const known = new Set(['--max-heavy', '--defer-at', '--defer-low-at']);
+  const known = new Set(['--max-heavy', '--defer-at', '--defer-low-at', '--week-defer-at', '--week-defer-low-at']);
   const bad = rest.filter((a, i) => (i % 2 === 0 ? !known.has(a) : a == null));
-  if (!['on', 'off'].includes(target) || bad.length) { console.error('usage: node scripts/pipeline-enforce.mjs usage-budget [on|off] [--max-heavy N] [--defer-at P] [--defer-low-at P]'); process.exit(64); }
-  try { console.log(describeBudget(writeBudget(ROOT, { enabled: target === 'on', maxHeavy: opt('--max-heavy'), deferAt: opt('--defer-at'), deferLowAt: opt('--defer-low-at'), by: `pipeline-enforce usage-budget ${target}` }))); } catch (e) { console.error(e.message); process.exit(64); }
+  if (!['on', 'off'].includes(target) || bad.length) { console.error('usage: node scripts/pipeline-enforce.mjs usage-budget [on|off] [--max-heavy N] [--defer-at P] [--defer-low-at P] [--week-defer-at P] [--week-defer-low-at P]'); process.exit(64); }
+  try { console.log(describeBudget(writeBudget(ROOT, { enabled: target === 'on', maxHeavy: opt('--max-heavy'), deferAt: opt('--defer-at'), deferLowAt: opt('--defer-low-at'), weekDeferAt: opt('--week-defer-at'), weekDeferLowAt: opt('--week-defer-low-at'), by: `pipeline-enforce usage-budget ${target}` }))); } catch (e) { console.error(e.message); process.exit(64); }
   process.exit(0);
 }
 // fleet-maintenance (0.203.0): daily preventive maintenance of the fleet (scripts/fleet-maintenance.mjs).

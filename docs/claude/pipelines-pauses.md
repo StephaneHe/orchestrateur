@@ -220,7 +220,7 @@ Même décision (2026-11-24), lot 5 : « je retiens tout sauf le changement de m
 interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.0 exact.
 
 - **Étalement** (`scripts/usage-budget.mjs`, bloc `usageBudget`, `pipeline-enforce.mjs usage-budget
-  on|off [--max-heavy N] [--defer-at P] [--defer-low-at P]`, relu à chaque dispatch) : chaque tour Claude
+  on|off [--max-heavy N] [--defer-at P] [--defer-low-at P] [--week-defer-at P] [--week-defer-low-at P]`, relu à chaque dispatch) : chaque tour Claude
   note l'utilisation de la fenêtre de 5 h donnée par le CLI (`rate_limit_event`, `logs/claude-usage.json`) ;
   une exécution lourde (tout pipeline sauf `LIGHT_PIPELINES`) s'inscrit dans `logs/heavy-turns/`. Avant une
   nouvelle exécution (`budgetGate` de `dispatch.mjs`, dès que le pipeline est connu) : priorité selon qui
@@ -236,8 +236,19 @@ interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.
   fenêtre (`stepDecision` : seuil seul, jamais le plafond, la place est déjà prise) et, au-delà du seuil,
   met l'exécution de côté comme une limite (`budgetStepHold`, cause `budget` d'`infra-retry.mjs` : aucune
   question, relance juste après la réinitialisation, jamais de signal de limite Claude). « continuer » avant
-  l'heure de relance lève le contrôle pour cette exécution (`budgetResumedEarly`). Jamais par
-  mots-clés. **Une seule liste des voies légères et des sources de fond : `usage-budget.mjs`.**
+  l'heure de relance lève le contrôle pour cette exécution (`budgetResumedEarly`).
+  **Décision du 2026-11-28** (« oui » aux trois points) : (1) une tâche du chef **hors pipeline**
+  (`--hors-pipeline`, lancée depuis son tour ou relancée par la file avec `source: chef`) passe le même
+  contrôle, comme une exécution lourde (`BYPASS_PIPELINE`, inscrite dans `logs/heavy-turns/`) ; l'entrée
+  de file garde son `--hors-pipeline` ; demande directe de l'utilisateur, réponse à une pause et
+  `[CHEF_ANSWER]` jamais reportées. (2) Seuils de la prod réglés par le chef : `deferAt` 75, `deferLowAt`
+  60 (les défauts du code restent 85/70, le réglage l'emporte, au lancement comme entre deux étapes).
+  (3) **Fenêtre de la semaine** : `unifiedWindows.seven_day` (ou un avertissement `seven_day`) est noté
+  dans `claude-usage.json` (champ `week` ; un relevé d'une fenêtre garde celui de l'autre) ; tâche de
+  fond reportée dès `weekDeferLowAt` (80 %), normale lourde dès `weekDeferAt` (90 %),
+  `--week-defer-at P` / `--week-defer-low-at P` ; motif de retenue `week`, nouveau contrôle 5 h au plus
+  tard (la réinitialisation peut être à plusieurs jours) ; compte aussi entre deux étapes. Recette :
+  `_test_budget_week_bypass.mjs`. Jamais par mots-clés. **Une seule liste des voies légères et des sources de fond : `usage-budget.mjs`.**
 - **Maintenance** (`scripts/fleet-maintenance.mjs`, bloc `fleetMaintenance`, `pipeline-enforce.mjs
   fleet-maintenance on|off [--loose-max N]`) : vérifiée toutes les heures par le serveur
   (`ORCH_FLEET_MAINTENANCE_SWEEP_MS`), lancée détachée une fois par jour : `git gc` des dépôts de plus de

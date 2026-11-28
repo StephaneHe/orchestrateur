@@ -43,7 +43,7 @@ const RUN_RE = /^p-\d{8}T\d{6}-[a-z0-9]{4,8}$/;
 export const CAUSE_TEXT = {
   auth: 'la connexion de Claude a expiré (OAuth) : plus aucun model Claude ne peut répondre tant qu’elle n’est pas renouvelée',
   limit: 'la limite d’utilisation de Claude est atteinte',
-  budget: 'la fenêtre de 5 h de Claude est presque pleine : la suite d’une tâche non urgente attend sa réinitialisation (étalement)',
+  budget: 'la fenêtre de 5 h (ou de la semaine) de Claude est presque pleine : la suite d’une tâche non urgente attend (étalement)',
   refusal: 'le fournisseur du model a refusé la demande',
   exit: 'le model ne démarre pas (sortie sans résultat, erreur passagère du fournisseur)',
 };
@@ -139,7 +139,7 @@ export function dueRetries(logsDir, { now = Date.now(), env = process.env } = {}
       if (m != null && (e.credentialsMtime == null || m > e.credentialsMtime)) due.push({ ...e, why: 'connexion Claude renouvelée' });
     } else if (e.cause === 'limit' && liftedAt != null && liftedAt > Math.max(Date.parse(e.at || 0) || 0, Date.parse(e.relaunchedAt || 0) || 0)) {
       due.push({ ...e, why: 'limite Claude levée (quota de nouveau disponible)' });
-    } else if (e.retryAt && Date.parse(e.retryAt) <= now) due.push({ ...e, why: e.cause === 'limit' ? 'fin de la limite' : e.cause === 'budget' ? 'fenêtre de 5 h réinitialisée' : `nouvel essai automatique n° ${e.tries + 1}` });
+    } else if (e.retryAt && Date.parse(e.retryAt) <= now) due.push({ ...e, why: e.cause === 'limit' ? 'fin de la limite' : e.cause === 'budget' ? 'fin du report d’étalement' : `nouvel essai automatique n° ${e.tries + 1}` });
   }
   return { due, stale };
 }
@@ -220,7 +220,7 @@ export function budgetHoldText({ project, run, step = null, why = null, retryAt 
     `⏸ **${project} — mise en attente pour étaler l’utilisation de Claude.** Aucune décision n’est attendue.`, '',
     `**Ce qui s’est passé** : ${why || CAUSE_TEXT.budget}${step ? ` — l’étape suivante (« ${step} ») n’a pas été lancée` : ''}. La tâche n’est pas urgente : elle s’arrête entre deux étapes plutôt que d’être coupée en plein travail par la limite. Aucun essai n’est compté et aucun autre model n’est utilisé.`, '',
     ...(progress ? [`**Où en est le travail** : ${progress}`, ''] : []),
-    `**Reprise** : automatique${resume ? ` le ${resume}` : ''}, juste après la réinitialisation de la fenêtre, là où le travail s’est arrêté. Pour reprendre plus tôt : répondez « continuer ».`,
+    `**Reprise** : automatique${resume ? ` le ${resume}` : ''}, juste après la réinitialisation de la fenêtre (ou un nouveau contrôle, 5 h au plus tard, si c’est la semaine qui est presque pleine), là où le travail s’est arrêté. Pour reprendre plus tôt : répondez « continuer ».`,
     `ℹ Détail : node scripts/infra-retry.mjs show ${run}`,
   ].join('\n');
 }

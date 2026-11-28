@@ -355,7 +355,7 @@ export function factsBlock(o, { shadow = true } = {}) {
 /** The message written by the code for a parked turn (§3.7 template). */
 export function parkedText(p) {
   const what = { auth: 'la session Claude (OAuth) a expiré', limit: `limite d’utilisation Claude atteinte${p.until ? ` jusqu’à ${p.until}` : ''}`, refusal: 'le fournisseur a refusé la demande, même en session neuve', exit: 'le model n’a rendu aucun résultat après les nouveaux essais' }[p.cause] || p.cause;
-  const next = p.cause === 'auth' ? 'reconnectez Claude (`claude /login`), puis « relance »' : p.cause === 'limit' ? 'relance automatique à la fin de la limite' : p.cause === 'budget' ? 'relance automatique à la réinitialisation de la fenêtre de 5 h' : 'relance automatique à 5, 15 puis 30 min';
+  const next = p.cause === 'auth' ? 'reconnectez Claude (`claude /login`), puis « relance »' : p.cause === 'limit' ? 'relance automatique à la fin de la limite' : p.cause === 'budget' ? 'relance automatique à la fin du report (réinitialisation de la fenêtre, 5 h au plus)' : 'relance automatique à 5, 15 puis 30 min';
   return `⚠ Ce qui s’est passé : ${what}${p.detail ? ` (${String(p.detail).slice(0, 160)})` : ''}\n✓ Ce que j’ai fait : votre message est gardé ; ${next}\n→ Vous pouvez répondre : « relance » · « abandonne »`;
 }
 
