@@ -41,7 +41,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { parseProcessList, listProcesses, listProcessesAsync, createdMs, provenChild, killExact, killProvenTree } from './proc-tree.mjs';
-import { BROWSER_NAMES, browserInstances, browserVerdict, instancesText, readBrowserDecl, findBrowserExe, startSharedBrowser, recordObservation } from './browser-rule.mjs';
+import { BROWSER_NAMES, browserInstances, browserVerdict, instancesText, readBrowserDecl, findBrowserExe, startSharedBrowser, recordObservation, exemptionOf } from './browser-rule.mjs';
 
 export const SAMPLE_MS = Math.max(500, Number(process.env.ORCH_TEST_TREE_SAMPLE_MS) || 5000);
 export const GRACE_MS = Math.max(200, Number(process.env.ORCH_TEST_TREE_GRACE_MS) || 3000);
@@ -288,18 +288,29 @@ function removeDir(dir) {
  * test commands write the browsers they counted (never counted twice).
  * `base`: the command's own folder (null when the tree is not tracked).
  */
-function prepareBrowsers(cwd, env, base) {
-  const decl = cwd ? readBrowserDecl(cwd) : { shared: false, enforce: false, exe: null };
-  if (!base) return { decl, shared: null, error: null, inherited: !!env.ORCH_BROWSER_CDP, accounted: null, env: {} };
+function prepareBrowsers(cwd, env, base, exempt = null) {
+  const declared = cwd ? readBrowserDecl(cwd) : { shared: false, enforce: false, exe: null };
+  // 0.221.0: an exempt suite launches its own browsers: no shared one, nothing enforced.
+  const decl = exempt ? { ...declared, shared: false, enforce: false } : declared;
+  const inherited = !exempt && !!env.ORCH_BROWSER_CDP;
+  if (!base) return { decl, exempt, shared: null, error: null, inherited, accounted: null, env: {} };
   const accounted = path.join(base, 'browsers.log');
-  const inherited = !!env.ORCH_BROWSER_CDP;
   let shared = null, error = null;
   if (decl.shared && !inherited && env.ORCH_SHARED_BROWSER !== '0') {
     const s = startSharedBrowser({ exe: findBrowserExe(env, decl.exe), profile: path.join(base, 'shared-browser'), env });
     if (s.error) error = s.error; else shared = s;
   }
-  return { decl, shared, error, inherited, accounted, env: { ...(shared ? shared.env : {}), ORCH_BROWSER_ACCOUNTED: accounted } };
+  return { decl, exempt, shared, error, inherited, accounted, env: { ...(shared ? shared.env : {}), ORCH_BROWSER_ACCOUNTED: accounted } };
 }
+
+/** The command's environment (pure); an exempt suite never sees an outer shared browser. */
+function commandEnv(env, prep) {
+  const { ORCH_BROWSER_CDP: _cdp, ORCH_BROWSER_WS: _ws, ...own } = env;
+  return { ...(prep.exempt ? own : env), ...prep.env };
+}
+
+/** Said at the top of an exempt suite's output (never silent; its last line stays the suite's own summary). */
+const exemptNote = (prep) => (prep.exempt ? `[orchestrateur] règle du navigateur : suite exemptée (${prep.exempt})\n` : '');
 
 /**
  * After the command: its browser launches judged against the rule, told to the
@@ -311,12 +322,18 @@ function judgeBrowsers(prep, tracker, pidsFile, { cwd, command, env = process.en
   const read = (f) => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; } };
   const inner = notedPids(read(prep.accounted));
   const instances = browserInstances({ known: tracker.known(), noted: read(pidsFile), exclude: [...inner, ...(prep.shared ? prep.shared.pids : [])], ownerOf });
-  const verdict = browserVerdict(instances, { enforced: prep.decl.enforce, shared: !!(prep.shared || prep.inherited || prep.decl.shared) });
+  const judged = browserVerdict(instances, { enforced: prep.decl.enforce, shared: !!(prep.shared || prep.inherited || prep.decl.shared) });
+  const verdict = prep.exempt ? { ...judged, ok: true, text: '', exempt: prep.exempt } : judged;
   const up = process.env.ORCH_BROWSER_ACCOUNTED;
-  if (up && up !== prep.accounted && instances.length) { try { fs.appendFileSync(up, instances.map(i => `${i.pid}\n`).join('')); } catch { /* outer gone */ } }
+  // 0.221.0: what was counted or provided at this level AND below. With three
+  // levels (verification → suite → a test project's command), the outer one
+  // used to count the innermost browsers again.
+  const told = [...inner, ...instances.map(i => i.pid), ...(prep.shared ? prep.shared.pids : [])];
+  if (up && up !== prep.accounted && told.length) { try { fs.appendFileSync(up, told.map(pid => `${pid}\n`).join('')); } catch { /* outer gone */ } }
   if (instances.length || prep.shared || prep.error) {
     recordObservation({ at: new Date().toISOString(), cwd: cwd || process.cwd(), command: String(command || '').slice(0, 300), ok: verdict.ok, launches: verdict.launches,
-      profiles: verdict.profiles, shared: verdict.shared, enforced: verdict.enforced, sharedError: prep.error || null, instancesText: instancesText(instances), instances: instances.slice(0, 10) }, env);
+      profiles: verdict.profiles, shared: verdict.shared, enforced: verdict.enforced, sharedError: prep.error || null, ...(prep.exempt ? { exempt: prep.exempt } : {}),
+      instancesText: instancesText(instances), instances: instances.slice(0, 10) }, env);
   }
   const notes = [];
   if (prep.error && prep.decl.shared) notes.push(`navigateur partagé non démarré : ${prep.error}`);
@@ -357,8 +374,8 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   const tmp = track && privateTmpOn(env) ? path.join(dir, 'tmp') : null;
   if (tmp) fs.mkdirSync(tmp);
   const pids = tmp && hookOn(env) ? path.join(dir, 'pids.log') : null;
-  const prep = prepareBrowsers(cwd, env, track ? dir : null);
-  const child = spawn(process.execPath, ['-e', RUNNER, spec], { cwd, env: { ...(tmp ? privateTempEnv(env, tmp, pids) : env), ...prep.env }, stdio: 'ignore', windowsHide: true });
+  const prep = prepareBrowsers(cwd, env, track ? dir : null, exemptionOf(cwd, command, shell ? [] : args));
+  const child = spawn(process.execPath, ['-e', RUNNER, spec], { cwd, env: commandEnv(tmp ? privateTempEnv(env, tmp, pids) : env, prep), stdio: 'ignore', windowsHide: true });
   const spawnedAt = Date.now();
   child.on('error', () => {});
   child.unref();
@@ -393,7 +410,7 @@ export function runTestCommandSync({ cwd, command, args = [], shell = true, env 
   const br = judgeBrowsers(prep, tracker, pids, { cwd, env, command: shell ? command : [command, ...args].join(' ') });
   removeDir(dir);
   if (!res) res = { code: null, out: 'le processus de test s’est arrêté sans bilan', timedOut: false };
-  const out = String(res.out || '') + closedNote(leftovers, !!res.timedOut) + (unread ? unreadNote : '') + br.note;
+  const out = exemptNote(prep) + String(res.out || '') + closedNote(leftovers, !!res.timedOut) + (unread ? unreadNote : '') + br.note;
   return { ok: res.code === 0 && !res.timedOut && !ruleRed(br.verdict), code: res.code, out: out.slice(-keep), ms: Date.now() - t0, timedOut: !!res.timedOut, heldOpen: !!res.heldOpen, leftovers, leftoverText: leftoverText(leftovers), browserRule: br.verdict };
 }
 
@@ -420,10 +437,11 @@ export function runTestCommandAsync({ cwd, command, args = [], shell = false, en
     if (base) noteOwner(base);
     if (tmp) fs.mkdirSync(tmp);
     const pids = tmp && hookOn(env) ? path.join(base, 'pids.log') : null;
-    const prep = prepareBrowsers(cwd, env, base);
+    const prep = prepareBrowsers(cwd, env, base, exemptionOf(cwd, command, shell ? [] : args));
+    if (prep.exempt) { if (stdio != null) { try { fs.writeSync(stdio, exemptNote(prep)); } catch { /* closed */ } } else out = exemptNote(prep); }
     try {
       c = spawn(shell ? command : (command === 'node' ? process.execPath : command), shell ? [] : args,
-        { cwd, env: { ...(tmp ? privateTempEnv(env, tmp, pids) : env), ...prep.env }, shell, windowsHide: true, stdio: stdio != null ? ['ignore', stdio, stdio] : ['ignore', 'pipe', 'pipe'] });
+        { cwd, env: commandEnv(tmp ? privateTempEnv(env, tmp, pids) : env, prep), shell, windowsHide: true, stdio: stdio != null ? ['ignore', stdio, stdio] : ['ignore', 'pipe', 'pipe'] });
     } catch (e) { prep.shared?.close(); if (base) removeDir(base); resolve({ ok: false, code: 127, out: String(e.message), ms: 0, timedOut: false, heldOpen: false, leftovers: [], leftoverText: '' }); return; }
     const spawnedAt = Date.now();
     onSpawn?.(c);

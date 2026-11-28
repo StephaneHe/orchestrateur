@@ -740,7 +740,25 @@ règle », puis « go pour la règle du navigateur ». La fermeture des restes e
   jamais bloquant.
 - **Commandes imbriquées** (`regression.mjs` lance chaque suite par `test-process.mjs`) : un navigateur
   compté par la commande interne ne l'est pas par l'externe (`ORCH_BROWSER_ACCOUNTED`). Pour ce dépôt,
-  une suite = un fichier `_test_*.mjs`.
+  une suite = un fichier `_test_*.mjs`. 0.221.0 : chaque niveau transmet au-dessus ce qu'il a compté
+  ET ce que ses commandes internes lui ont transmis, plus son navigateur partagé : sur trois niveaux
+  (vérification → suite → commande d'un projet de test), les navigateurs du projet de test étaient
+  recomptés par la vérification (les « 3 navigateurs » de `tests/two.test.mjs`).
+- **Ce dépôt la respecte et l'impose** (0.221.0, demande du 2026-11-26 « la vérification a lancé 27
+  navigateurs au lieu d'un seul par suite ») : `"browser": {"shared": true, "enforce": true}`.
+  `launchHeadless` (`headless-browser.mjs`) se connecte à `ORCH_BROWSER_CDP` quand il est posé ; son
+  `close()` ferme ce que CETTE session a créé (contextes, pages : sur CDP, `browser.contexts()` montre
+  aussi ceux des autres suites) puis se déconnecte, le navigateur reste. `executablePath` explicite ou
+  navigateur injoignable = lancement normal, donc compté. `regression.mjs` lancé sans commande
+  englobante démarre UN navigateur pour tout le passage (`startRunBrowser`), hérité par les suites,
+  l'instance de test et l'étage navigateur.
+- **Exemption à l'exécution** (0.221.0) : une commande `node <fichier>.mjs` dont le fichier porte une
+  LIGNE de commentaire `// browser-rule: exempt <raison>` (`exemptionOf`) ne reçoit pas de navigateur
+  partagé (ni celui d'un parent), n'est jamais rendue rouge par la règle ; la raison est écrite en tête
+  de sa sortie et au registre (`exempt`). Une seule suite exemptée dans ce dépôt :
+  `_test_headless_browser_guard.mjs` (elle teste le lanceur : 5 vrais navigateurs, propriétaires tués
+  exprès). Toute nouvelle exemption se signale dans le compte rendu, jamais en silence.
+- Recette : `_test_browser_rule.mjs`, `_test_browser_rule_own_repo.mjs`.
 - **Consigne** : `data/browser-test-rule.md`, injectée par `dispatch.mjs` à tout tour qui écrit des
   tests ou du code (`writesTests`), tout fournisseur, jamais le chef.
 - **Audit** (lecture seule) : `node scripts/browser-rule.mjs audit [--project p] [--json] [--md <fichier

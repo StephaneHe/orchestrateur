@@ -201,15 +201,47 @@ export function startSharedBrowser({ exe, profile, timeoutMs = 20_000, guard = t
     const [port, wsPath] = text.split(/\r?\n/);
     if (/^\d+$/.test(port || '') && wsPath) {
       const pids = pidsByProfile(profile);
-      if (guard) for (const p of pids) { try { releases = [...releases, guardBrowser({ pid: p, env })]; } catch { /* close() still runs */ } }
+      if (guard) for (const p of pids) { try { releases = [...releases, guardBrowser({ pid: p, profile, env })]; } catch { /* close() still runs */ } }
       const cdp = `http://127.0.0.1:${port}`;
       const ws = `ws://127.0.0.1:${port}${wsPath}`;
-      return { pid: pids[0] || launcher, pids, cdp, ws, env: { ORCH_BROWSER_CDP: cdp, ORCH_BROWSER_WS: ws }, close };
+      // `pids` includes the launcher: an outer command must not count it either.
+      return { pid: pids[0] || launcher, pids: [...new Set([...pids, launcher].filter(Boolean))], cdp, ws, env: { ORCH_BROWSER_CDP: cdp, ORCH_BROWSER_WS: ws }, close };
     }
     sleepSync(100);
   }
   close();
   return { error: `le navigateur partagé n’a pas ouvert son port de débogage en ${Math.round(timeoutMs / 1000)} s (${path.basename(exe)})` };
+}
+
+/**
+ * The shared browser of a whole regression run that no test command wraps
+ * (regression.mjs started directly): without it, each of its suites would
+ * start its own. Null when not declared, already provided, or turned off.
+ * → {env, pids, close()} | {error} | null
+ */
+export function startRunBrowser({ cwd, env = process.env } = {}) {
+  const decl = readBrowserDecl(cwd);
+  if (!decl.shared || env.ORCH_BROWSER_CDP || env.ORCH_SHARED_BROWSER === '0') return null;
+  // `orch-browser-` directly under the temp folder: the guard may remove it if this process dies.
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-browser-'));
+  const drop = () => { try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* reaped later */ } };
+  const s = startSharedBrowser({ exe: findBrowserExe(env, decl.exe), profile, env });
+  if (s.error) { drop(); return { error: s.error }; }
+  return { env: s.env, pids: s.pids, close: () => { s.close(); drop(); } };
+}
+
+// ── Runtime exemption ────────────────────────────────────────────────────────
+// A comment line of its own: the mark quoted inside a string never counts.
+const EXEMPT_LINE_RE = /^[ \t]*(?:\/\/|#)[ \t]*browser-rule:[ \t]*exempt\b[ \t]*(\S.*)$/m;
+/**
+ * Why a test command that runs ONE marked node file is outside the rule (a
+ * suite that tests the launcher itself cannot share a browser), else null.
+ * `command` + `args` (argv) or `command` alone (a shell string).
+ */
+export function exemptionOf(cwd, command, args = []) {
+  const argv = args.length ? [command, ...args] : (/^"?(\S*?node(?:\.exe)?)"?\s+"?([^"\s]+\.mjs)"?\s*$/i.exec(String(command || '')) || []).slice(1);
+  if (argv.length !== 2 || !/(?:^|[\\/])node(?:\.exe)?$/i.test(String(argv[0])) || !/\.mjs$/.test(String(argv[1]))) return null;
+  try { return EXEMPT_LINE_RE.exec(fs.readFileSync(path.resolve(cwd || '.', argv[1]), 'utf8'))?.[1].trim() || null; } catch { return null; }
 }
 
 /** Pids of the browser processes (not sub-processes) running on this profile folder. */
@@ -226,11 +258,12 @@ function pidsByProfile(profile) {
 }
 
 /** Registers a browser started without Playwright in the machine-wide guard (headless-browser.mjs). → release() */
-function guardBrowser({ pid, env = process.env }) {
+function guardBrowser({ pid, profile = null, env = process.env }) {
   const dir = env.ORCH_BROWSER_GUARD_DIR || path.join(os.tmpdir(), 'orchestrateur-browser-guard');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${pid}-${process.pid}.json`);
-  fs.writeFileSync(file, JSON.stringify({ ownerPid: process.pid, browserPid: pid, profile: null, since: new Date().toISOString() }));
+  // The guard only ever removes a temporary profile (removeProfile checks it).
+  fs.writeFileSync(file, JSON.stringify({ ownerPid: process.pid, browserPid: pid, profile, since: new Date().toISOString() }));
   try {
     const g = spawn(process.execPath, [path.join(HERE, 'browser-guard.mjs'), file], { detached: true, stdio: 'ignore', windowsHide: true });
     g.on('error', () => {});

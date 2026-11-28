@@ -20,6 +20,9 @@
 //   - at every launch, reaps what a previous owner left (its guard killed with
 //     it by a tree kill): dead owner ⇒ browser killed, profile removed.
 // Returns { browser, pid, profile, close }.
+//
+// 0.221.0: when ORCH_BROWSER_CDP is set (browser rule, browser-rule.mjs),
+// nothing is launched: the caller gets its own session on that shared browser.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -87,7 +90,44 @@ export function reapOrphanBrowsers({ dir = guardDir(), ownerAlive = holderAlive,
   return out;
 }
 
+/**
+ * A session on the browser the orchestrator shares with the test command
+ * (ORCH_BROWSER_CDP, browser-rule.mjs): close() closes what this session opened
+ * and disconnects, never the browser itself. An explicit executable is a
+ * request for that browser: launched, never replaced.
+ * → same shape as launchHeadless, or null (none shared, or unreachable).
+ */
+async function connectShared(chromium, opts, log) {
+  const cdp = process.env.ORCH_BROWSER_CDP;
+  if (!cdp || opts.executablePath || typeof chromium.connectOverCDP !== 'function') return null;
+  let browser;
+  try { browser = await chromium.connectOverCDP(cdp); } catch (e) {
+    // The launch that follows is counted by the browser rule: never unnoticed.
+    log(`navigateur partagé injoignable (${String(e.message || e).split('\n')[0]}) : un navigateur est lancé`);
+    return null;
+  }
+  // Over CDP, browser.contexts() also lists what OTHER suites opened on the same
+  // browser: only what this session created is recorded, then closed. The
+  // record is confined mutable state (this connection's own objects).
+  const mine = [];
+  const recorded = (owner, name, toClose) => {
+    const original = owner[name].bind(owner);
+    owner[name] = async (...a) => { const made = await original(...a); mine.push(toClose(made)); return made; };
+  };
+  recorded(browser, 'newContext', (c) => c);
+  recorded(browser, 'newPage', (p) => p.context());
+  const [base] = browser.contexts();
+  if (base) recorded(base, 'newPage', (p) => p);
+  async function close() {
+    for (const x of [...mine].reverse()) await x.close().catch(() => {});
+    await browser.close().catch(() => {}); // over CDP: disconnects only, the shared browser stays up
+  }
+  return { browser, pid: null, profile: null, close, guardPid: null, shared: true };
+}
+
 export async function launchHeadless(chromium, opts = {}, { guard = true, log = () => {} } = {}) {
+  const shared = await connectShared(chromium, opts, log);
+  if (shared) return shared;
   for (const r of reapOrphanBrowsers()) log(`navigateur orphelin d'un ancien test : pid ${r.browserPid}${r.killed ? ' arrêté' : ' déjà mort'}, profil ${r.removed ? 'supprimé' : 'absent'}`);
   const server = await chromium.launchServer({ headless: true, ...opts });
   const pid = server.process()?.pid;

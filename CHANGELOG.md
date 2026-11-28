@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.221.0] - 2026-11-28
+
+User request (2026-11-26), resumed as a direct task of the chef after the closed run p-20261127T202942-c5813c: « la vérification a lancé 27 navigateurs au lieu d'un seul par suite. => est-ce que c'est corrigé ? est-ce que les navigateurs sont fermés ? » The closing already worked; the count did not. Measured on the same selection (`_test_browser_rule`, `_test_headless_browser_guard`, `_test_design`, `_test_interface`, each through test-process.mjs under one verification command): before, 3 browsers counted by the verification (rule broken, warning only) plus 1 each for `_test_design` and `_test_interface` and 5 for `_test_headless_browser_guard`; after, 0 for the verification (rule enforced), 0 own browser for `_test_design` and `_test_interface` (they use the shared one), 5 for `_test_headless_browser_guard`, exempt and said.
+
+### Added
+
+- (server) This repository obeys the browser rule and enforces it: `.orchestrateur/pipeline.json` declares `"browser": {"shared": true, "enforce": true}`, so a verification of orchestrateur-dev gets ONE shared headless browser and turns red if it launches more.
+- (server) `launchHeadless` (scripts/headless-browser.mjs) connects to the shared browser (`ORCH_BROWSER_CDP`) when one is provided instead of launching its own; its `close()` closes only the contexts and pages this session created (over CDP `browser.contexts()` also lists the other suites' ones) and disconnects. An explicit `executablePath`, or an unreachable shared browser, still launches (and is counted).
+- (server) `regression.mjs` started without an enclosing test command starts one shared browser for the whole run (`startRunBrowser`, scripts/browser-rule.mjs), inherited by its suites, the test instance and the browser stage, closed at exit.
+- (server) Run-time exemption, never silent: a test command `node <file>.mjs` whose file carries a comment LINE `// browser-rule: exempt <reason>` (`exemptionOf`) gets no shared browser (not even a parent's), is never made red by the rule, and its reason is written at the top of its output and in the ledger (`exempt`). One suite of this repository cannot comply and is exempt: `_test_headless_browser_guard.mjs`, which tests the launcher itself (5 real browsers, owners killed on purpose).
+
+### Fixed
+
+- (server) Nested test commands: each level now passes up what it counted, what its inner commands passed to it, and its own shared browser. With three levels (verification → suite → a test project's own command, e.g. `tests/two.test.mjs` of `_test_browser_rule.mjs`), the verification used to count the innermost browsers again.
+
 ## [0.220.0] - 2026-11-27
 
 ### Added
@@ -9885,6 +9900,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.221.0]: ./
 [0.220.0]: ./
 [0.219.5]: ./
 [0.219.4]: ./

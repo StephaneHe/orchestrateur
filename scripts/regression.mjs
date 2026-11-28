@@ -68,6 +68,7 @@ import { runPool, SERIAL_SUITES, defaultJobs, liveSuites } from './suite-runner.
 import { createStaleWatch, changedPaths, staleMessage, killOwnTree } from './stale-run.mjs';
 import { createLiveRun } from './regression-live.mjs';
 import { gitSync } from './git-run.mjs';
+import * as BR from './browser-rule.mjs';
 
 // 0.125.0, user rule: never a non-regression in production (this checkout or
 // --dir), whatever the mode. First statement: nothing is written before it.
@@ -3147,6 +3148,20 @@ async function main() {
   if (source.worktree && !flag('--no-stale-stop')) {
     staleWatch = createStaleWatch({ read: () => worktreeTree(REPO), onStale: (info) => { abortStale(info); } });
     if (staleWatch.start) console.log(`   contenu testé : arbre ${staleWatch.start.slice(0, 10)} — arrêt immédiat s’il change en cours de route`);
+  }
+  // 0.221.0, browser rule: ONE shared browser for the whole run when no outer
+  // test command provides one (its suites and the browser stage inherit it).
+  if (!flag('--no-suites') || !flag('--no-browser')) {
+    const rb = BR.startRunBrowser({ cwd: REPO });
+    if (rb?.error) console.log(`   navigateur partagé du passage non démarré : ${rb.error}`);
+    else if (rb) {
+      // Process-wide on purpose: every suite, the test instance and the browser stage read it.
+      Object.assign(process.env, rb.env);
+      // Provided, not launched by a test: an enclosing test command must not count it.
+      if (process.env.ORCH_BROWSER_ACCOUNTED) { try { fs.appendFileSync(process.env.ORCH_BROWSER_ACCOUNTED, rb.pids.map(p => `${p}\n`).join('')); } catch { /* outer gone */ } }
+      process.on('exit', () => rb.close());
+      console.log(`   navigateur partagé du passage : ${rb.env.ORCH_BROWSER_CDP}`);
+    }
   }
   if (!flag('--no-suites')) { console.log('── 1. Suites node'); await runSuites(); }
 

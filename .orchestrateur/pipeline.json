@@ -6,6 +6,10 @@
     "scripts/_regression*.mjs",
     "tests/**"
   ],
+  "browser": {
+    "shared": true,
+    "enforce": true
+  },
   "versionFiles": [
     "package.json"
   ],
