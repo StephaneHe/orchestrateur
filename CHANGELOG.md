@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.222.1] - 2026-11-28
+
+Direct task of the chef (2026-11-28): five defects found on 2026-11-27, one commit each.
+
+### Fixed
+
+- (server) A verification launched from a lane turn (`ORCH_TURN_LANE` ≥ 1) without `--cwd` targets that lane's folder (`turnLaneDir`), never the main copy; another folder from that turn is refused (64). Two lane-1 verifications (v-20261127T070518-704697, v-20261127T161054-00a6da) had tested lane 0's work.
+- (server) A verification of the main checkout while its latest pipeline run is paused there with uncommitted files is refused with that reason, at launch (75) and when the command really starts (outcome `refused`: nothing run, nothing committed). The deliberately red test of p-20261127T160005-692c51 had made 0.219.5 red.
+- (server) A detached verification whose runner dies without a verdict (restart, kill) is relaunched d'office, same id, at most twice (`recoverInterrupted`): by bg-run.mjs at its exit without a report, and by the safety net of the sweep worker for a dead supervisor (`KINDS[…].recover`, `loadRecover`). The old record closes quietly. The prod restart of 08:15 had killed v-20261127T072114-1909ed.
+- (server) An end notice for a busy musician is never queued behind its tasks: it waits in `scripts/pending-notices.mjs` (`logs/pending-notices/`, sole writer) and the next turn of the main session receives it at the end of its prompt; the server starts a wake turn (`--pending-notices-only`, never `--queue-if-busy`) only while that session is free, and that turn runs nothing when the notice was already taken or a turn is in progress.
+- (server) A queue head waiting for a busy lane (or held) no longer holds an entry that imposes nothing: the first such entry a free lane can take starts at once (`nextRunnable`, `canOvertake`); an interrupted lane task drains the queue too. q-1795783626432-79ca had waited behind a `--lane 0` head with lane 1 free.
+
 ## [0.222.0] - 2026-11-28
 
 ### Changed
@@ -9930,6 +9942,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.222.1]: ./
 [0.222.0]: ./
 [0.221.1]: ./
 [0.221.0]: ./
