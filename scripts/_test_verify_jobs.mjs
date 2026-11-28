@@ -12,7 +12,8 @@
 //   1. launch: argv parsing (command after « -- », closed --wake list, bounded
 //      timeout); only a project of config.json, only its checkout or one of
 //      its lanes; --commit refused in a lane; the job is recorded `queued` and
-//      the runner started detached (recorded launch);
+//      the runner started detached (recorded launch); a lane turn's launch
+//      targets its lane's folder, never the main copy (2026-11-27);
 //   2. the runner (real scripts/verify-job.mjs run, real test-process.mjs): a
 //      green verification with --commit commits by itself (hooks run), a red
 //      one commits nothing, content changed during the run commits nothing;
@@ -77,6 +78,15 @@ try {
   ok(inLane.code === 64 && /couloir/.test(inLane.error), '--commit refusé dans une copie de couloir');
   const laneNoCommit = V.launchJob(root, { ...p, cwd: lane, commit: null }, { start, env: {} });
   ok(laneNoCommit.ok && laneNoCommit.job.lane === true, 'couloir sans --commit : accepté, marqué couloir');
+  // Requirement 2026-11-27 (chef): a lane-1 turn's verification without --cwd tested the main copy (lane 0's work).
+  const lane1 = path.join(root, 'lanes', 'projA', '1');
+  git(proj, 'worktree', 'add', '-q', '-b', 'lane/1/y', lane1);
+  const laneEnv = { ORCH_TURN_PROJECT: 'projA', ORCH_TURN_LANE: '1', ORCH_TURN_ID: 'TL' };
+  const byLane = V.launchJob(root, { ...p, commit: null }, { start, env: laneEnv });
+  ok(byLane.ok && path.resolve(byLane.job.cwd).toLowerCase() === path.resolve(lane1).toLowerCase() && byLane.job.lane === true, 'tour du couloir 1 sans --cwd : la vérification vise le dossier du couloir 1, jamais la copie principale');
+  const mainFromLane = V.launchJob(root, { ...p, commit: null, cwd: proj }, { start, env: laneEnv });
+  ok(mainFromLane.code === 64 && /couloir 1/.test(mainFromLane.error), 'tour du couloir 1 qui vise la copie principale : refusé (64), la raison nomme le couloir');
+  ok(V.launchJob(root, { ...p, commit: null }, { start, env: { ...laneEnv, ORCH_TURN_PROJECT: 'autre' } }).job.cwd.toLowerCase() === path.resolve(proj).toLowerCase(), 'couloir d’un AUTRE projet : sans effet, copie du projet');
   const l = V.launchJob(root, p, { start, env: { ORCH_TURN_PROJECT: 'projA', ORCH_TURN_ID: 'T1' } });
   ok(l.ok && l.job.state === 'queued' && launched.includes(l.job.id) && V.JOB_ID_RE.test(l.job.id), 'tâche inscrite « en file » et lanceur détaché démarré');
   ok(l.job.launcher.project === 'projA' && l.job.launcher.turn === 'T1' && /^fp:/.test(l.job.fingerprint || ''), 'tour lanceur et empreinte du contenu notés');
@@ -202,7 +212,7 @@ try {
   try { pathOnly = V.launchJob(root2, p, { start }); } catch (e) { thrown = e; }
   ok(!thrown && pathOnly?.ok === true && path.resolve(pathOnly.job.cwd).toLowerCase() === path.resolve(proj).toLowerCase(), 'launch d’un projet qui n’a que « path » : accepté, dossier = path (jamais un plantage sur cwd)', thrown ? String(thrown.message) : JSON.stringify(pathOnly));
 } finally {
-  try { git(proj, 'worktree', 'remove', '--force', path.join(TMP, 'laneA')); } catch { /* gone */ }
+  for (const w of [path.join(TMP, 'laneA'), path.join(root, 'lanes', 'projA', '1')]) { try { git(proj, 'worktree', 'remove', '--force', w); } catch { /* gone */ } }
   fs.rmSync(TMP, { recursive: true, force: true });
 }
 

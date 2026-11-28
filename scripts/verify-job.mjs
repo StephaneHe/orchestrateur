@@ -44,6 +44,7 @@ import { writeFileAtomic } from './atomic-file.mjs';
 import { contentFingerprint, lockedSuiteRun } from './suite-lock.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { refreshTestList } from './test-catalog.mjs';
+import { laneDir } from './lanes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ORCH_ROOT = path.resolve(HERE, '..');
@@ -314,7 +315,10 @@ export function launchJob(root, opts, { env = process.env, now = Date.now(), sta
   // The real config.json describes projects with `path` only (`cwd` is a legacy alias).
   const projDir = proj.path || proj.cwd;
   if (!projDir) return { ok: false, code: 66, error: `projet sans dossier dans config.json : « ${proj.name} »` };
-  const cwd = path.resolve(opts.cwd || projDir);
+  // 2026-11-27 (chef): a lane turn that launched without --cwd verified the MAIN copy, i.e. lane 0's work.
+  const turnLane = turnLaneDir(root, proj, env);
+  const cwd = path.resolve(opts.cwd || turnLane?.dir || projDir);
+  if (turnLane && !samePath(cwd, turnLane.dir)) return { ok: false, code: 64, error: `ce tour travaille dans le couloir ${turnLane.k} (${turnLane.dir}) : la vérification vise ce dossier, pas ${cwd}` };
   if (!fs.existsSync(cwd)) return { ok: false, code: 66, error: `dossier introuvable : ${cwd}` };
   const main = mainCheckout(cwd);
   // Only the project's own checkout or one of its lanes (validated paths only).
@@ -337,6 +341,13 @@ export function launchJob(root, opts, { env = process.env, now = Date.now(), sta
     return { ok: false, code: 70, error: `lancement détaché impossible : ${s.out}` };
   }
   return { ok: true, job };
+}
+
+/** The lane of the launching turn (dispatch.mjs sets ORCH_TURN_LANE ≥ 1 for the same project) → {k, dir} | null. */
+export function turnLaneDir(root, proj, env = process.env) {
+  const k = Number(env.ORCH_TURN_LANE);
+  if (!Number.isInteger(k) || k < 1 || env.ORCH_TURN_PROJECT !== proj.name) return null;
+  return { k, dir: path.resolve(laneDir(root, proj, k)) };
 }
 
 function defaultFingerprint(cwd) {

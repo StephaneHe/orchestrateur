@@ -327,6 +327,9 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
   <projet> [--label] [--commit "msg"] [--wake musician|chef|none] [--callback p] [--full] [--timeout-min N]
   -- <commande>` inscrit la tâche, lance le lanceur détaché (`Win32_Process Create`) et rend la main : le
   tour se termine. Projet de config.json seulement, sa copie ou un de ses couloirs ; jamais le chef.
+  **Tour d'un couloir ≥ 1** (`ORCH_TURN_LANE` du même projet, défaut du 2026-11-27 : deux vérifications du
+  couloir 1 ont testé la copie principale, donc le travail du couloir 0) : sans `--cwd`, le dossier est celui
+  du couloir (`turnLaneDir`) ; un `--cwd` vers un autre dossier est refusé (64).
 - Lanceur (`run <id>`, jamais à la main) : verrou de suite du projet (une vérification lourde à la fois ;
   `--full` prend aussi un créneau global), commande par `test-process.mjs`, puis :
   - verte + `--commit`, contenu inchangé depuis le lancement (`contentFingerprint`), copie principale ⇒
