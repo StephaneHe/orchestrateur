@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.222.2] - 2026-11-28
+
+Direct task of the chef (2026-11-28): the rollout of v0.222.0 was refused (b-20261128T080645-7356c3) on one red suite of the tag.
+
+### Fixed
+
+- (server) `_test_parallel_suites.mjs` checks the report entry of a suite in its 0.222.0 shape: same detail and same `output` field as before, `null` when there is neither a saved output nor a process left open, plus the per-suite `leftovers` field. It still expected the pre-0.222.0 form and made the tag red.
+
 ## [0.222.1] - 2026-11-28
 
 Direct task of the chef (2026-11-28): five defects found on 2026-11-27, one commit each.

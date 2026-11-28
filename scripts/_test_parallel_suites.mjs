@@ -77,7 +77,11 @@ try {
   console.log('\n── 5. Branchement dans regression.mjs et liste des suites « série »');
   const src = fs.readFileSync(path.join(ROOT, 'scripts', 'regression.mjs'), 'utf8');
   ok(/await runPool\(tasks, \{ jobs, serial: SERIAL_SUITES, onResult:/.test(src) && /opt\('--jobs'\)/.test(src) && /defaultJobs\(\)/.test(src), 'runSuites passe par runPool, avec --jobs et SERIAL_SUITES');
-  ok(/record\('suite', f, f, r\.ok \? 'OK' : 'KO', `\$\{r\.tail\} \(\$\{r\.durationS\} s, exit \$\{r\.code\}\)`, output \? \{ output \} : null\)/.test(src), 'entrée du rapport inchangée (même detail, même champ output)');
+  // 0.222.0 added a `leftovers` field next to `output`: the detail and the `output` field stay as
+  // before, the extra object is null when there is neither (so a clean suite's entry is unchanged).
+  ok(/record\('suite', f, f, r\.ok \? 'OK' : 'KO', `\$\{r\.tail\} \(\$\{r\.durationS\} s, exit \$\{r\.code\}\)`, Object\.keys\(extra\)\.length \? extra : null\)/.test(src)
+    && /const extra = \{ \.\.\.\(output \? \{ output \} : \{\}\), \.\.\.\(r\.leftovers \? \{ leftovers: r\.leftovers \} : \{\}\) \};/.test(src),
+    'entrée du rapport inchangée (même detail, même champ output, null sans sortie ni processus restant) + champ leftovers par suite');
   // The 500 ms latency cap of the phase 4.B harness suite failed even ALONE (max=515 ms): serial is not enough.
   ok(SERIAL_SUITES.has('_test_phase4b_harness.mjs') && RETRY_ONCE_SUITES.has('_test_phase4b_harness.mjs'), '_test_phase4b_harness.mjs (plafond de latence 500 ms) : en série ET un seul nouvel essai');
   {
