@@ -22,6 +22,11 @@ export const REVIEW_FILE = 'relecture-tests.json';
 export const TRIAL_FILE = 'essai-tests.json';
 export const FIX_FILE = 'corriger-tests.md';
 export const REMOVED_HEADING = 'Tests supprimés';
+/** The review's case on the Models page, for the pipeline step and the delivery verification alike. */
+export const REVIEW_SLOT = 'dev.relecture-tests';
+/** The review's instructions (French: read by the model), shared by both callers. */
+export const REVIEW_ROLE = 'Ton rôle : RELECTURE DES TESTS, en lecture seule. Lis le diff du changement en cours (git diff, fichiers nouveaux compris) et les tests qui en dépendent, puis liste les tests probablement INVALIDÉS par ce changement : signature, message ou comportement attendu qui a changé, couverture manquante d’un fichier neuf.';
+export const REVIEW_JSON = '{"invalides": [{"test": "chemin/relatif/du/test", "raison": "…"}]}';
 const DEFAULT_REGISTRY = 'docs/USER_REQUIREMENTS.md';
 const CODE_RE = /\.(m?js|cjs|mts|cts|ts|tsx|jsx|kt|kts|java|py|go|rs|cs|swift|c|cc|cpp|h)$/i;
 export const isCodeFile = (f) => CODE_RE.test(f);

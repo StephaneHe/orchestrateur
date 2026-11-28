@@ -19,7 +19,9 @@
 //   - a change to the non-regression tooling (TOOLING_FILES) → the suites that
 //     cover it plus TOOLING_SUITES, never the full run (0.73.0, user decision
 //     "B"); only a dependency change (FULL_TRIGGERS) still needs the full run;
-//   - the base (BASE_SUITES) always runs.
+//   - the base (BASE_SUITES) always runs;
+//   - a suite that checks the text of a changed module, or declares
+//     `// reads-output-of: <module>`, is a reader: always kept (0.223.0, readerLinks).
 // The full run stays mandatory before production (scripts/prod-jump.mjs) —
 // except with the idle-time policy (0.142.0, idle-regression.mjs): `noFull`
 // never falls back to the full run; a file it would have needed is listed in
@@ -131,6 +133,96 @@ export function closeness(suite, file, direct) {
   const stem = path.posix.basename(file).replace(/\.[^.]+$/, '').replace(/-/g, '_');
   if (suite.startsWith(`_test_${stem}`)) return -1;
   return direct.has(file) ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// Readers of a module's text or output (0.223.0)
+// ---------------------------------------------------------------------------
+// 2026-11-28 (chef, after the refusal of v0.222.0): `_test_parallel_suites.mjs` checks
+// the shape of the report entry WRITTEN by regression.mjs by reading its source; the
+// 0.222.0 change of that entry selected 139 covering suites and the cap of 15 dropped
+// this one, so the stale test was only seen by the production check. A suite that
+// checks the text of a changed module, or declares that it reads its output, is now
+// a READER of that module for the change: never capped, never dropped by the coverage
+// map (which cannot see a file read as text), so the delivery run plays it too.
+
+/** Header line a suite writes to declare that it reads a module's output (its report, format, schema). */
+export const READS_OUTPUT_RE = /^\s*\/\/\s*reads-output-of:\s*(.+?)\s*$/gm;
+/** Length of a fragment of a changed line that, found in a suite's checks, makes it a reader. */
+export const READER_FRAGMENT = 30;
+// Lines of a suite that check text (regex `.test(`, `.includes(`, …): only there a fragment counts.
+const CHECK_LINE_RE = /\.(?:test|includes|match|search|indexOf|startsWith|endsWith)\(/;
+const normText = (s) => String(s).replace(/\\(.)/g, '$1').replace(/\s+/g, ' ');
+// A fragment of keywords and punctuation only (« ; } catch { return false; } }) ») says nothing of what a suite checks.
+const JS_KEYWORDS_RE = /\b(?:catch|return|false|true|null|undefined|const|let|var|if|else|try|await|async|function|new|typeof|of|in|for)\b/g;
+const meaningful = (w) => w.replace(JS_KEYWORDS_RE, '').replace(/\W/g, '').length >= 8;
+
+/** Modules a suite declares it reads the output of (`// reads-output-of: a, b`). Pure. */
+export function declaredReaders(src) {
+  return [...String(src || '').matchAll(READS_OUTPUT_RE)].flatMap(m => m[1].split(/[,\s]+/)).map(s => s.trim().replace(/\\/g, '/')).filter(Boolean);
+}
+
+/**
+ * The first fragment (READER_FRAGMENT characters) of a changed line that a suite's check
+ * lines contain, regex escapes removed, or null. Pure. `changedLines`: added or removed lines.
+ */
+export function checkedFragment(suiteSrc, changedLines, { width = READER_FRAGMENT } = {}) {
+  const checks = String(suiteSrc || '').split(/\r?\n/).filter(l => CHECK_LINE_RE.test(l)).map(normText).join('\n');
+  if (!checks) return null;
+  for (const raw of changedLines || []) {
+    const l = normText(raw).trim();
+    if (l.length < width || l.startsWith('//')) continue;
+    for (let i = 0; i + width <= l.length; i++) { const w = l.slice(i, i + width); if (checks.includes(w) && meaningful(w)) return w; }
+  }
+  return null;
+}
+
+/** Added and removed lines of each file against `since` (untracked: all its lines). → Map<file, [line]> */
+export function changedLinesByFile(repo, files, since = 'HEAD') {
+  const out = new Map(files.map(f => [f, []]));
+  if (!files.length) return out;
+  let cur = null;
+  for (const l of git(repo, ['diff', '-U0', '--no-color', '--no-ext-diff', since, '--', ...files]).split('\n')) {
+    const h = /^\+\+\+ b\/(.+)$/.exec(l);
+    if (h) { cur = out.has(h[1]) ? h[1] : null; continue; }
+    if (/^(---|\+\+\+) /.test(l)) continue;
+    if (cur && /^[-+]/.test(l)) out.get(cur).push(l.slice(1));
+  }
+  // A deleted file has no `+++ b/` header: its removed lines are found again under `--- a/`.
+  for (const f of files) {
+    if (out.get(f).length) continue;
+    try { out.set(f, fs.readFileSync(path.join(repo, f), 'utf8').split(/\r?\n/)); } catch { /* deleted */ }
+    if (!out.get(f).length) out.set(f, git(repo, ['show', `${since}:${f}`]).split('\n'));
+  }
+  return out;
+}
+
+/**
+ * Readers among `suites` of the changed code files. → Map<suite path, [{file, why}]>
+ * A suite reads F when it declares `// reads-output-of: F`, or when it names F and one of
+ * its check lines contains a fragment of a line changed in F.
+ */
+export function readerLinks(repo, changed, { since = 'HEAD', suites, graph, read = (f) => fs.readFileSync(path.join(repo, f), 'utf8') } = {}) {
+  const code = changed.filter(f => CODE_RE.test(f) && !suites.includes(f));
+  const links = new Map();
+  if (!code.length) return links;
+  const texts = new Map();
+  const textOf = (s) => { if (!texts.has(s)) { try { texts.set(s, read(s)); } catch { texts.set(s, ''); } } return texts.get(s); };
+  let lines = null;
+  for (const s of suites) {
+    const declared = declaredReaders(textOf(s));
+    for (const f of code) {
+      let why = null;
+      if (declared.includes(f) || declared.includes(path.posix.basename(f))) why = `lit la sortie de ${f} (déclaré dans la suite)`;
+      else if (graph?.get(s)?.mentions?.has(f)) {
+        lines = lines || changedLinesByFile(repo, code, since);
+        const frag = checkedFragment(textOf(s), lines.get(f));
+        if (frag) why = `vérifie le texte modifié de ${f} (« ${frag.trim()} »)`;
+      }
+      if (why) links.set(s, [...(links.get(s) || []), { file: f, why }]);
+    }
+  }
+  return links;
 }
 
 /**
@@ -250,6 +342,9 @@ export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles
     if (f.startsWith('public/') || BROWSER_ROOTS.includes(f)) { browser = true; http = true; browserWhy.add(f); httpWhy.add(f); covered = true; }
     if (!covered) { const r = fullOr(f, `${f} n'est couvert par aucune suite ni aucun étage : non-régression complète`); if (r) return r; }
   }
+  // 0.223.0: a reader of a changed module's text or output is never capped nor refined away
+  // (its reason does not start with « couvre »).
+  for (const [s, ls] of readerLinks(repo, changed.filter(f => !OUT_OF_SCOPE.some(o => o.re.test(f))), { since, suites, graph })) for (const l of ls) add(s, l.why);
   const weight = (k) => { const n = graph.get(suites.find(x => x.endsWith(`/${k}`))); return n ? new Set([...n.mentions, ...n.imports]).size : 0; };
   // 2026-11-26 (« Puis fait affiner »), under `noFull` only (the full run after the fact covers
   // the rest), and never with `cap: false`: a suite chosen only because it covers changed code

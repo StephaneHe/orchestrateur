@@ -11,6 +11,20 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.223.0] - 2026-11-28
+
+Direct task of the chef (2026-11-28), after the user's question « avec ce qui est déjà dans la queue et va passer en prod, ça n'arrivera plus n'est-ce pas ? » about the refusal of v0.222.0 (`_test_parallel_suites.mjs` stale since the new report format, not seen before the production check). Cause replayed: the 0.222.0 change selected 139 covering suites and the cap of 15 dropped this one during the delivery run.
+
+### Added
+
+- (server) Readers of a module (`regression-targets.mjs`, `readerLinks`): a suite that names a changed code file and whose check lines (`.test(`, `.includes(`, …) contain a 30-character fragment of a changed line of it, or that declares `// reads-output-of: <module>` in its header, is selected as a reader of that module — never capped, never dropped by the coverage-map refinement. `_test_parallel_suites.mjs` declares `reads-output-of: scripts/regression.mjs`.
+- (server) Stale-test review before the delivery verification of a direct task (`scripts/delivery-stale-review.mjs`, `verify-job.mjs --commit` on the main checkout): the same step as the pipelines (case `dev.relecture-tests`, Sonnet when empty, shared instructions `REVIEW_ROLE` / `REVIEW_JSON` of `stale-tests.mjs`), read-only (claude CLI isolated, Read/Grep/Glob only, prompt through stdin), then the program's trial of the listed tests and the readers. A red trial makes the verification red at once (command not run, nothing committed, the wake names the tests); a review that cannot be made is said and never blocks. Summary at the head of the output, `staleReview` in the job.
+- (server) Suite `_test_reader_tests.mjs`: replays the exact scenario — report format changed, reader never attached by hand — and checks it is red before production (release selection `--no-full --no-cap` plays the reader, the reader fails; with the reuse of earlier verifications, once `verified-reuse.mjs` is integrated, its green result on the old content is never reused), plus the selection, the delivery review and its read-only call.
+
+### Fixed
+
+- (tests) `_test_chef_callback_chain.mjs` was red since the end notices of a busy musician wait in `pending-notices.mjs` (2026-11-27): its wake stub now leaves the notice there exactly like `verify-job.mjs` does; every assertion kept.
+
 ## [0.222.2] - 2026-11-28
 
 Direct task of the chef (2026-11-28): the rollout of v0.222.0 was refused (b-20261128T080645-7356c3) on one red suite of the tag.
@@ -9950,6 +9964,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.223.0]: ./
+[0.222.2]: ./
 [0.222.1]: ./
 [0.222.0]: ./
 [0.221.1]: ./

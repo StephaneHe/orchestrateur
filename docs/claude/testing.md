@@ -696,6 +696,32 @@ les », « Puis fait affiner » (65 lignes de `dispatch.mjs` : toutes les suites
   rattrape).
 - Redémarrage inutile. Recette : `_test_coverage_refine.mjs`.
 
+## Un test qui lit le texte ou la sortie d'un module lui est rattaché (0.223.0)
+
+Tâche du chef (2026-11-28), question de l'utilisateur : « avec ce qui est déjà dans la queue et va passer en
+prod, ça n'arrivera plus n'est-ce pas ? ». v0.222.0 a été refusée au contrôle de mise en prod :
+`_test_parallel_suites.mjs` vérifie, en lisant le source de `regression.mjs`, la forme de l'entrée du rapport
+qu'il écrit ; le changement de cette entrée a choisi 139 suites couvrantes et le plafond de 15 a écarté
+celle-ci pendant la livraison (rejoué : « plafond de 15 suites ciblées dépassé »).
+
+- **Lecteur** (`readerLinks` de `regression-targets.mjs`, détection par le programme) : une suite qui NOMME un
+  fichier de code modifié et dont une ligne de vérification (`.test(`, `.includes(`, `.match(`…) contient un
+  fragment de `READER_FRAGMENT` (30) caractères d'une ligne ajoutée ou retirée de ce fichier (échappements des
+  motifs retirés ; un fragment fait seulement de mots-clés et de ponctuation ne compte pas) ; ou une suite qui
+  déclare dans son en-tête `// reads-output-of: <module>` (rattachement à la main, pour une sortie que la
+  détection ne voit pas : `_test_parallel_suites.mjs` → `scripts/regression.mjs`).
+- Un lecteur est choisi avec la raison « vérifie le texte modifié de … » ou « lit la sortie de … » : **jamais
+  plafonné, jamais écarté par la carte de couverture** (qui ne voit pas un fichier lu comme du texte). Un
+  changement ailleurs dans le module laisse la suite au plafond, comme avant.
+- Mise en prod : sa sélection (`--no-full --no-cap`) joue aussi les lecteurs ; la réutilisation des
+  vérifications déjà faites (accélération du contrôle de mise en prod) passe par la même sélection, donc un
+  lecteur concerné par un changement n'est jamais réutilisé. Le scénario exact (format changé, lecteur non
+  rattaché à la main ⇒ rouge avant la prod) est rejoué par `_test_reader_tests.mjs` (avec la réutilisation dès
+  que `verified-reuse.mjs` est présent).
+- Livraison d'une tâche directe : la relecture des tests et l'essai des lecteurs passent avant la vérification
+  `verify-job --commit` ([turns-queue.md](turns-queue.md), « Relecture des tests d'une livraison directe »).
+- Redémarrage inutile. Recette : `_test_reader_tests.mjs`.
+
 ## Un nettoyage ne tue que ce qui est prouvé à nous ; jamais `taskkill /T` (0.217.1)
 
 Incident (2026-11-26) : « Je viens de revenir tous les navigateurs étaient fermés. Regardes

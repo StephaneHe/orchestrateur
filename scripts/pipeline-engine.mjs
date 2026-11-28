@@ -1113,8 +1113,8 @@ export function stepPrompt(ctx, step, extra) {
       L.push('Ne modifie AUCUN fichier du projet. L’orchestrateur traitera ensuite les cases UNE PAR UNE (4a → 4b → 4c).');
       break;
     case 'relecture-tests':
-      L.push('Ton rôle : RELECTURE DES TESTS, en lecture seule. Lis le diff du changement en cours (git diff, fichiers nouveaux compris) et les tests qui en dépendent, puis liste les tests probablement INVALIDÉS par ce changement : signature, message ou comportement attendu qui a changé, couverture manquante d’un fichier neuf.');
-      L.push(`Écris ${art(step.artefact)}, et UNIQUEMENT ce JSON : {"invalides": [{"test": "chemin/relatif/du/test", "raison": "…"}]} (liste vide si aucun).`);
+      L.push(Stale.REVIEW_ROLE);
+      L.push(`Écris ${art(step.artefact)}, et UNIQUEMENT ce JSON : ${Stale.REVIEW_JSON} (liste vide si aucun).`);
       L.push('Ne modifie AUCUN fichier du projet.');
       break;
     case 'corriger-tests': {

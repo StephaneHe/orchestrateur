@@ -21,6 +21,9 @@
 // heavy verification at a time per project; --full also takes a machine-wide
 // slot), runs the command through scripts/test-process.mjs (nothing survives
 // it), then:
+//   - before the command, for a delivery (--commit, main checkout), the stale-test
+//     review of the pipelines (0.223.0, delivery-stale-review.mjs): a red trial of
+//     the tests the change invalidates makes the verification red at once;
 //   - green + --commit, content unchanged since the launch (content
 //     fingerprint), main checkout (never a lane: its turn's end integrates
 //     the branch) ⇒ `git add -A` + `git commit` (hooks run, never --no-verify);
@@ -197,6 +200,21 @@ export async function loadPausedCheck(root, project) {
   };
 }
 
+/**
+ * The stale-test review of a delivery (delivery-stale-review.mjs), loaded by the detached runner
+ * only: server.js imports this module for its queue view and never runs a review, so the review
+ * and the non-regression tooling it uses stay out of the server's module graph.
+ */
+const loadDeliveryReview = () => import(new URL('./delivery-stale-review.mjs', import.meta.url).href);
+
+/** Model of the stale-test review (case dev.relecture-tests), resolved by the engine's own rule. */
+export async function loadReviewModel(root) {
+  const [{ resolveCase }, { reviewModel }] = await Promise.all([import('./pipeline-engine.mjs'), loadDeliveryReview()]);
+  let routing = null;
+  try { routing = JSON.parse(fs.readFileSync(path.join(root, 'model-routing.json'), 'utf8')); } catch { /* no file: the step's default */ }
+  return reviewModel(routing, resolveCase);
+}
+
 /** Commit after the verification? → {commit, why}. */
 export function decideCommit(job, { ok, fpBefore, fpAfter }) {
   if (!job.commit) return { commit: false, why: 'aucun commit demandé' };
@@ -215,6 +233,10 @@ export function wakeText(job) {
     `${job.durationMs ? ` en ${Math.max(1, Math.round(job.durationMs / 60_000))} min` : ''} (code ${job.code ?? '—'}).`];
   lines.push(`Commande : ${job.command}`);
   lines.push(`Dossier : ${job.cwd}`);
+  const sr = job.staleReview;
+  if (sr?.trial && !sr.trial.ok) lines.push(`Tests invalidés par le changement, ROUGES à l’essai avant la vérification : ${(sr.trial.failing.length ? sr.trial.failing : sr.trial.files).join(', ')}.` +
+    `${sr.listed?.length ? ` Relecture : ${sr.listed.map(x => `${x.test} (${x.raison})`).join(' ; ')}.` : ''} Corrige-les (ou justifie leur suppression dans le CHANGELOG), puis relance la vérification.`);
+  else if (sr?.ran) lines.push(`Relecture des tests avant la vérification : ${sr.listed?.length || 0} signalé(s), ${sr.readers?.length || 0} lecteur(s), essai ${sr.trial ? (sr.trial.ok ? 'vert' : 'rouge') : 'non lancé'}${sr.reviewWhy ? ` (relecture IA non faite : ${sr.reviewWhy})` : ''}.`);
   if (job.commitResult) lines.push(job.commitResult.ok ? `Commit fait par l’orchestrateur : ${job.commitResult.sha} « ${job.commit} ».`
     : `Commit NON fait : ${job.commitResult.why}`);
   if (job.tail) lines.push('', 'Fin de la sortie :', '```', job.tail, '```');
@@ -458,6 +480,13 @@ export async function runJob(root, id, deps = {}) {
   const fingerprint = deps.fingerprint || defaultFingerprint;
   let pausedCheck = () => null;
   if (!job.lane) { try { pausedCheck = deps.pausedCheck || await loadPausedCheck(root, job.project); } catch { /* unreadable engine: no check */ } }
+  // 0.223.0: a delivery (--commit, main checkout) gets the stale-test review of the pipelines first.
+  const delivery = !!job.commit && !job.lane;
+  let reviewModelOf = null, review = null;
+  if (delivery) {
+    try { review = await loadDeliveryReview(); } catch (e) { review = { loadError: e.message }; }
+    try { reviewModelOf = deps.reviewModel !== undefined ? deps.reviewModel : await loadReviewModel(root); } catch { reviewModelOf = null; }
+  }
   let r;
   try {
     r = lock(({ heldKey } = {}) => {
@@ -477,8 +506,22 @@ export async function runJob(root, id, deps = {}) {
       // so the turn's « targeted never falls back to the full run » (0.142.0) is carried by the job.
       const env = { ...process.env, ...(heldKey ? { ORCH_SUITE_LOCK_HELD: heldKey } : {}), ORCH_REGRESS_LAUNCHER: `verify-job ${job.project}`,
         ...(job.unitDelivery ? { ORCH_UNIT_DELIVERY: '1' } : {}) };
+      let preface = '', reviewMs = 0;
+      if (delivery) {
+        const t0 = Date.now();
+        let sr;
+        try {
+          if (!deps.staleReview && review.loadError) throw new Error(`module illisible : ${review.loadError}`);
+          sr = (deps.staleReview || review.deliveryStaleReview)({ cwd: job.cwd, model: reviewModelOf, jobId: job.id, env });
+        } catch (e) { sr = { ran: false, listed: [], readers: [], trial: null, lines: [`=== Relecture des tests avant la vérification de livraison : en erreur (${e.message}) — la vérification continue`] }; }
+        reviewMs = Date.now() - t0;
+        save({ staleReview: review.reviewSummary ? review.reviewSummary(sr) : { ran: !!sr.ran } });
+        preface = `${sr.lines.join('\n')}\n\n`;
+        // A red trial of the tests the change invalidates stops the delivery here: nothing to commit.
+        if (sr.trial && !sr.trial.ok) return { ok: false, code: sr.trial.code ?? 1, ms: reviewMs, timedOut: false, out: `${preface}${sr.trial.out}\n\n${sr.lines[sr.lines.length - 1]}`, staleRed: true };
+      }
       const res = runCommand({ cwd: job.cwd, command: job.command, shell: true, env, timeoutMs: job.timeoutMin * 60_000, keep: 200_000 });
-      return { ok: !!res.ok, code: res.code ?? null, ms: res.ms || 0, timedOut: !!res.timedOut, out: String(res.out || '') };
+      return { ok: !!res.ok, code: res.code ?? null, ms: (res.ms || 0) + reviewMs, timedOut: !!res.timedOut, out: `${preface}${String(res.out || '')}` };
     });
   } catch (e) {
     r = { ok: false, code: null, ms: 0, timedOut: false, out: `erreur du lanceur : ${e.message}`, error: true };

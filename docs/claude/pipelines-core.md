@@ -589,5 +589,7 @@ Passage obligé du Développement, appliqué par le code, **aucun interrupteur**
   en pause `autoriser` avec la question à l'utilisateur et le nom du fichier ; rien n'est livré. Seul
   « autoriser » le permet (`pipeline_stale_authorized`), jamais une réponse automatique ni le chef.
 - Moteur actif tout de suite ; la page Models montre la case après redémarrage.
+- Hors pipeline (0.223.0) : la même relecture (même case, mêmes consignes) passe avant la vérification de
+  livraison d'une tâche directe (`verify-job --commit`), voir [turns-queue.md](turns-queue.md).
 - Recette : `_test_stale_tests.mjs`.
 

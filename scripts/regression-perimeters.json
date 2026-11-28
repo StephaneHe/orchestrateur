@@ -1084,6 +1084,7 @@
         "scripts/browser-guard.mjs",
         "scripts/browser-rule.mjs",
         "scripts/verify-job.mjs",
+        "scripts/delivery-stale-review.mjs",
         "scripts/chef-idle-waiting.mjs",
         "scripts/bg-processes.mjs",
         "scripts/bg-run.mjs",
@@ -1095,6 +1096,7 @@
         "_test_run_head_guard.mjs",
         "_test_fold_keeps_lane_history.mjs",
         "_test_stale_tests.mjs",
+        "_test_reader_tests.mjs",
         "_test_pipeline_close_preservation.mjs",
         "_test_pipeline_close_truth.mjs",
         "_test_pipeline_covered.mjs",
@@ -1209,7 +1211,6 @@
         {
           "perimeter": "dispatch",
           "suites": [
-            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1258,6 +1259,7 @@
             "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pending_notices.mjs",
             "_test_pipeline_catalog.mjs",
             "_test_pipeline_close_preservation.mjs",
             "_test_pipeline_close_truth.mjs",
@@ -1275,6 +1277,7 @@
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
             "_test_python_version_slot.mjs",
+            "_test_reader_tests.mjs",
             "_test_readme_never_blocks.mjs",
             "_test_release_prebump.mjs",
             "_test_release_tree_check.mjs",
@@ -1290,6 +1293,7 @@
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
+            "_test_stale_tests.mjs",
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
             "_test_suite_lock.mjs",
@@ -1301,8 +1305,7 @@
             "_test_typed_operations.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_pending_notices.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
@@ -1409,6 +1412,7 @@
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_entries.mjs",
             "_test_pipeline_speed.mjs",
+            "_test_reader_tests.mjs",
             "_test_rouge_execution_proof.mjs",
             "_test_suite_lock.mjs",
             "_test_test_process.mjs",
@@ -1493,7 +1497,6 @@
         {
           "perimeter": "routage",
           "suites": [
-            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1537,6 +1540,7 @@
             "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pending_notices.mjs",
             "_test_pipeline_catalog.mjs",
             "_test_pipeline_close_preservation.mjs",
             "_test_pipeline_close_truth.mjs",
@@ -1554,6 +1558,7 @@
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
             "_test_python_version_slot.mjs",
+            "_test_reader_tests.mjs",
             "_test_readme_never_blocks.mjs",
             "_test_release_prebump.mjs",
             "_test_release_tree_check.mjs",
@@ -1569,6 +1574,7 @@
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
+            "_test_stale_tests.mjs",
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
             "_test_suite_lock.mjs",
@@ -1579,8 +1585,7 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_pending_notices.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {

@@ -8,6 +8,9 @@
 // _test_* suites in parallel in regression.mjs). Real child processes (fake
 // suites that log when they start and end) through the same runPool +
 // runSuite that regression.mjs uses.
+// It also checks the report entry regression.mjs writes for a suite (§5), so a
+// change of that entry must select this suite (regression-targets.mjs readers):
+// reads-output-of: scripts/regression.mjs
 // ============================================================================
 
 import fs from 'node:fs';

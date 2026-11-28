@@ -357,6 +357,20 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
   (`loadRecover`) : `bg-run.mjs` à la sortie sans compte rendu, et le gardien (`sweepProcesses({recover})`,
   travailleur de balayage) pour un superviseur mort. L'ancienne inscription est close sans bruit (« relancée
   d'office ») ; la relance rend compte elle-même. Lanceur encore vivant : aucune seconde exécution.
+- **Relecture des tests d'une livraison directe** (0.223.0, tâche du chef du 2026-11-28 après le refus de
+  v0.222.0 : `_test_parallel_suites.mjs` périmé par le nouveau format du rapport, vu seulement au contrôle de
+  mise en prod) : une vérification `--commit` de la copie principale (tâche hors pipeline) passe d'abord par
+  la MÊME étape que les pipelines (`scripts/delivery-stale-review.mjs`), dans le verrou, avant la commande :
+  portée sans IA (`staleScope` contre HEAD + lecteurs des modules modifiés, `readerLinks`), relecture IA en
+  lecture seule (case `dev.relecture-tests`, vide ⇒ Sonnet, mêmes consignes `REVIEW_ROLE` / `REVIEW_JSON` ;
+  CLI claude isolé, outils Read/Grep/Glob seulement, message par l'entrée standard), puis essai par le
+  programme des tests signalés et des lecteurs (`targetedCommand` du projet). Essai rouge ⇒ vérification
+  ROUGE aussitôt, commande jamais lancée, rien de commité, avis de fin qui nomme les tests à corriger (le
+  musicien est sa propre passe de correction). Relecture impossible (fournisseur autre que Claude, limite,
+  délai, réponse non conforme) : dite dans la sortie, jamais bloquante. Bilan en tête de la sortie,
+  `staleReview` dans la tâche. Sans `testGlobs` dans `.orchestrateur/pipeline.json` : rien à relire. Chargée
+  par le lanceur seulement (import à la demande : le serveur, qui importe `verify-job.mjs` pour sa file, ne
+  la charge jamais). Recette : `_test_reader_tests.mjs`.
 - File visible : `queueView` (par projet : en cours, puis en attente par arrivée ; début / fin prévus
   enchaînés depuis la médiane des 5 dernières durées de la même commande, sinon « inconnue ») ; `GET
   /api/verify-jobs[?project=]` (lecture seule), bande `#verify-band` (`public/verify-queue.js`),

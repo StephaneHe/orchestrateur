@@ -30,6 +30,7 @@ import { spawn } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as V from './verify-job.mjs';
+import { addNotice } from './pending-notices.mjs';
 import { awaitedWake, scanProject } from './fleet-status-core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -88,7 +89,13 @@ const jobIdIn = (text) => (/v-\d{8}T\d{6}-[0-9a-f]{6}/.exec(text || '') || [])[0
 // Runs the recorded job (no real command) and returns what it would wake with.
 const finishJob = async (id) => {
   let woke = null;
-  await V.runJob(T, id, { lock: (fn) => fn({}), runCommand: () => ({ ok: true, code: 0, ms: 5, out: 'vert' }), wake: async (_r, job) => { woke = job; return { ok: true, how: 'test' }; } });
+  // Since 2026-11-27 the musician's wake turn only takes the notice waiting for it (pending-notices.mjs):
+  // the stub leaves it there exactly like verify-job's own wake does, then the test runs the wake turn.
+  await V.runJob(T, id, { lock: (fn) => fn({}), runCommand: () => ({ ok: true, code: 0, ms: 5, out: 'vert' }), wake: async (_r, job) => {
+    woke = job;
+    addNotice(LOGS, job.project, { id: job.id, text: V.wakeText(job), source: 'verification', callback: job.callback || null });
+    return { ok: true, how: 'test' };
+  } });
   return woke;
 };
 const LAUNCH = ['P', '--label', 'ciblée', '--', 'node', '-e', '0'];
