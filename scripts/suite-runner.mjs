@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runTestCommandAsync } from './test-process.mjs';
+import { runTestCommandAsync, leftoverText } from './test-process.mjs';
 
 // Suites started by THIS process and still running: a stale run (0.94.0,
 // scripts/stale-run.mjs) stops exactly these, never anything else.
@@ -33,7 +33,16 @@ export async function runNode(file, cwd, timeoutMs = 300_000, extraEnv = {}) {
     env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1', ...extraEnv },
     onSpawn: (c) => { child = c; liveSuites.add(c); } });
   if (child) liveSuites.delete(child);
-  return { code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers };
+  return { code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers || [] };
+}
+
+/**
+ * The processes a suite left open at its end (closed by test-process.mjs), as one
+ * line naming them, or '' (pure). 0.222.0: kept per suite in the report, so a whole
+ * run stopped on « processes left open » names the suite instead of nobody.
+ */
+export function suiteLeftoverText(leftovers) {
+  return leftoverText((leftovers || []).filter(l => !l.command));
 }
 
 /** Writes the full output of a failed suite; → path of the file. */
@@ -190,5 +199,5 @@ ${r.out}`;
   const tail = r.out.trim().split('\n').slice(-1)[0] || '';
   const ok = r.code === 0;
   const outputFile = !ok && failedOutputDir ? keepFailedOutput({ dir: failedOutputDir, suite: file, code: r.code, out: r.out, durationS }) : null;
-  return { code: r.code, ok, tail, durationS, out: r.out, outputFile };
+  return { code: r.code, ok, tail, durationS, out: r.out, outputFile, leftovers: suiteLeftoverText(r.leftovers) };
 }

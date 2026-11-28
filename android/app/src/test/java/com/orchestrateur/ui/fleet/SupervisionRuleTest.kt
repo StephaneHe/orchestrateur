@@ -39,8 +39,36 @@ class SupervisionRuleTest {
         assertEquals("J'ai relancé beta.", SupervisionRule.stripMark("[POUR_UTILISATEUR] J'ai relancé beta."))
         assertTrue(SupervisionRule.replyShown("Contexte\nNEEDS_USER_INPUT: arrêter beta ?", "alerte"))
         assertTrue(SupervisionRule.replyShown("Relancé.", "alerte", launched = true))
-        assertTrue(SupervisionRule.replyShown("[ANSWER] base A", "question"))
+        // Server 0.222.0 (« Je ne veux pas voir les messages de service »): a decision for a
+        // musician and a wake-up report are folded too, unless marked for the user.
+        assertFalse(SupervisionRule.replyShown("[ANSWER] base A", "question"))
+        assertFalse(SupervisionRule.replyShown("Point : rien de neuf.", "reveil"))
+        assertTrue(SupervisionRule.replyShown("[POUR_UTILISATEUR] v1.2 livrée.", "reveil"))
         assertTrue(SupervisionRule.replyShown("ok", null))
+    }
+
+    // User request 2026-11-26, verbatim: « Je ne veux pas voir les messages de service. Il faut
+    // ne pas afficher les messages qui ne m'apportent aucune information, ou qui n'ont pas besoin
+    // de moi ». Same rule as TurnCore.isServiceMessage, tested in scripts/_test_service_messages.mjs.
+    @Test
+    fun serviceMessagesAreNotShown() {
+        assertTrue(SupervisionRule.isServiceCard("[alpha] Tour terminé. ⇄ **alpha — pause de processus, transmise au chef** : aucune décision de votre part n’est attendue.", null, "alpha"))
+        assertTrue(SupervisionRule.isServiceCard("[PIPELINE — alpha — p-1] ⚙ **alpha — pause de processus tranchée par le programme**, aucune décision attendue.", null, "pipeline-code-decision"))
+        assertFalse(SupervisionRule.isServiceCard("[alpha] Tour terminé. v1.2.0 livrée.", null, "alpha"))
+        assertFalse(SupervisionRule.isServiceCard("pause de processus, transmise au chef : aucune décision", null, null))
+        val served = """
+        [
+          {"role":"user","text":"[CALLBACK_WAKE lot=1]","ts":1000,"machine":{"kind":"reveil","label":"réveil","summary":"x","reply":"rien de neuf"},"service":true},
+          {"role":"callback","text":"[alpha] pause de processus, transmise au chef : aucune décision","ts":1001,"source":"alpha","outcome":"done","service":true},
+          {"role":"callback","text":"[alpha] Tour terminé. v1.2.0 livrée.","ts":1002,"source":"alpha","outcome":"done"},
+          {"role":"conductor","text":"v1.2.0 est livrée.","ts":1003,"wake":true}
+        ]
+        """.trimIndent()
+        val chat = ChatHistoryRule.build(json.decodeFromString(ListSerializer(ConductorChatEntry.serializer()), served))
+        assertFalse(chat.any { it.text.contains("CALLBACK_WAKE") || it.text.contains("rien de neuf") })
+        assertFalse(chat.any { it.results.any { r -> r.text.contains("aucune décision") } })
+        assertTrue(chat.any { it.results.any { r -> r.text.contains("v1.2.0 livrée") } })
+        assertTrue(chat.any { it.role == ChatMsg.Role.conductor && it.text.contains("v1.2.0 est livrée") })
     }
 
     @Test

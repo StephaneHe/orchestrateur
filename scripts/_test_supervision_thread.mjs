@@ -16,8 +16,9 @@
 //      `supervision` / `wake`, or the fixed prefixes of older lines) and never
 //      a message typed by the user, a musician report or an @shortcut;
 //   4. TurnCore.chefReplyShown folds a « nothing to do » reply to an alert and
-//      keeps a question, a reply marked for the user, a turn that launched
-//      tasks, and a decision for a musician;
+//      keeps a question, a reply marked for the user and a turn that launched
+//      tasks; since 0.222.0 a decision for a musician and a wake-up report are
+//      folded too unless marked (user request of 2026-11-26, service messages);
 //   5. the server sends every server → chef message with the `supervision`
 //      source (alerts, musician questions, unapplied pause answers) — read in
 //      the shipped server.js.
@@ -112,10 +113,16 @@ assert.equal(TC.chefReplyShown('Contexte.\nNEEDS_USER_INPUT: Faut-il arrêter be
 ok('question pour l’utilisateur → affichée');
 assert.equal(TC.chefReplyShown('Relancé.', { kind: 'alerte', launched: true }), true);
 ok('tour qui a lancé une tâche → affichée');
-assert.equal(TC.chefReplyShown('[ANSWER] base A', { kind: 'question' }), true);
-assert.equal(TC.chefReplyShown('point : terminé', { kind: 'reveil' }), true);
+// 0.222.0, user (2026-11-26): « Je ne veux pas voir les messages de service. Il faut ne pas
+// afficher les messages qui ne m'apportent aucune information, ou qui n'ont pas besoin de moi »:
+// a decision for a musician and a wake-up report are folded too, unless marked for the user
+// (scripts/_test_service_messages.mjs protects the whole thread).
+assert.equal(TC.chefReplyShown('[ANSWER] base A', { kind: 'question' }), false);
+assert.equal(TC.chefReplyShown('point : terminé', { kind: 'reveil' }), false);
+assert.equal(TC.chefReplyShown(`${FOR_USER_MARK} point : v1.2 livrée`, { kind: 'reveil' }), true);
+assert.equal(TC.chefReplyShown('point.\nNEEDS_USER_INPUT: on livre ?', { kind: 'question' }), true);
 assert.equal(TC.chefReplyShown('ok', { kind: null }), true);
-ok('décision pour un musicien, rapport de réveil, tour ordinaire → affichés');
+ok('décision pour un musicien, rapport de réveil → rangés sauf marque ou question ; tour ordinaire → affiché');
 assert.equal(TC.chefReplyShown('Rien à faire.', { kind: 'pause' }), false);
 ok('avis de réponse en file : réponse rangée');
 

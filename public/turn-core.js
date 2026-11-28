@@ -643,7 +643,9 @@
     [/^\[p-[^\]\s]+ · pause \d+\]/, "pause"],
   ];
   // Kinds whose chef reply is folded with them unless it carries news for the user.
-  const FOLDED_REPLY_KINDS = new Set(["alerte", "pause", "supervision"]);
+  // 0.222.0 (user, 2026-11-26: « Je ne veux pas voir les messages de service »):
+  // every kind that opens a chef turn, the musician questions and wake-ups included.
+  const FOLDED_REPLY_KINDS = new Set(["alerte", "pause", "supervision", "question", "reveil"]);
   // Kinds written for information only: no chef turn ever answers them.
   const INFO_KINDS = new Set(["limite"]);
   const opensChefTurn = (kind) => !INFO_KINDS.has(kind);
@@ -680,9 +682,10 @@
   }
 
   /** Does the chef's reply to a supervision message of `kind` belong in the
-   *  user's thread? Yes for a question to the user, a reply marked for the user,
-   *  a turn that launched tasks (`launched`), and any reply that is not to an
-   *  alert-like message (decisions for a musician, wake-up reports). */
+   *  user's thread? Yes for a question to the user, a reply marked for the user
+   *  and a turn that launched tasks (`launched`); a reply to the user's own
+   *  message (`kind` null) always. Since 0.222.0 a decision for a musician and a
+   *  wake-up report are folded too, unless marked for the user. */
   function chefReplyShown(text, { kind = null, launched = false } = {}) {
     if (!kind || !FOLDED_REPLY_KINDS.has(kind)) return true;
     const t = String(text || "");
@@ -697,7 +700,36 @@
     return t.trimStart().startsWith(FOR_USER_MARK) ? t.trimStart().slice(FOR_USER_MARK.length).trimStart() : t;
   }
 
+  // --------------------------------------------------------------------------
+  // Service messages (0.222.0)
+  // --------------------------------------------------------------------------
+  // User, 2026-11-26: « Je ne veux pas voir les messages de service. Il faut ne
+  // pas afficher les messages qui ne m'apportent aucune information, ou qui n'ont
+  // pas besoin de moi ». The one rule the server (GET /api/conductor-chat flags
+  // `service: true`), the dashboard and the app share. Nothing is deleted: a
+  // service message stays in the logs and is shown on demand.
+  // The process-pause notices the pipeline engine itself writes (fixed wording of
+  // scripts/pipeline-engine.mjs and pipeline-run-view.mjs, never a guess on free text).
+  const NO_USER_DECISION_RE = /pause de processus,? (?:transmise au chef|tranchée par le programme)[\s\S]{0,200}?aucune décision/;
+  const CODE_DECISION_SOURCE = "pipeline-code-decision";
+
+  /** True for a thread message that brings the user nothing and needs nothing of
+   *  him (pure). Accepts the server shape (`machine`) and the dashboard's entries
+   *  (`role: "supervision"`, callbacks): a server → chef message (a usage-limit
+   *  line excepted: it tells the user why a musician stopped), and a process card
+   *  saying no decision of the user is expected. A message the user typed never is. */
+  function isServiceMessage(m) {
+    if (!m || typeof m !== "object") return false;
+    if (m.machine) return m.machine.kind !== "limite";
+    if (m.role === "supervision") return m.kind !== "limite";
+    const fromProcess = m.role === "callback" || (typeof m.source === "string" && m.source !== "");
+    if (!fromProcess) return false;
+    if (m.source === CODE_DECISION_SOURCE) return true;
+    return NO_USER_DECISION_RE.test(`${m.text || ""}\n${m.summary || ""}`);
+  }
+
   g.TurnCore = {
+    isServiceMessage, NO_USER_DECISION_RE,
     isAcknowledged, isQuestionResolved, isConductorStop, isPhantomResult,
     isResultError, isTurnStart, stateAtTurnStart, stopInfo, stopWord, stopText, testInfo, reconcileBusy, snapshotState, questionOpen, questionOf, questionExcerpt, answerPrefix,
     summarizePrompt, summarizeResult, cleanPrompt, createJournal, FULL_MAX,

@@ -23,8 +23,26 @@ object SupervisionRule {
         Regex("""^\[CALLBACK_WAKE[^\]]*\]""") to "reveil",
         Regex("""^\[p-[^\]\s]+ · pause \d+\]""") to "pause",
     )
-    private val FOLDED_REPLY_KINDS = setOf("alerte", "pause", "supervision")
+    // Server 0.222.0: the musician questions and wake-ups are folded too (user,
+    // 2026-11-26: « Je ne veux pas voir les messages de service »).
+    private val FOLDED_REPLY_KINDS = setOf("alerte", "pause", "supervision", "question", "reveil")
     private val QUESTION_RE = Regex("""^NEEDS_USER_INPUT:""", RegexOption.MULTILINE)
+
+    /** Mirror of TurnCore.NO_USER_DECISION_RE: the engine's own process-pause notices. */
+    private val NO_USER_DECISION_RE = Regex("""pause de processus,? (?:transmise au chef|tranchée par le programme)[\s\S]{0,200}?aucune décision""")
+    private const val CODE_DECISION_SOURCE = "pipeline-code-decision"
+
+    /**
+     * Mirror of TurnCore.isServiceMessage for a musician card or a sourced
+     * message: true when it says no decision of the user is expected. Such a
+     * message is not shown in the app (still in the journals and, folded, on the
+     * dashboard).
+     */
+    fun isServiceCard(text: String?, summary: String?, source: String?): Boolean {
+        if (source.isNullOrBlank()) return false
+        if (source == CODE_DECISION_SOURCE) return true
+        return NO_USER_DECISION_RE.containsMatchIn("${text.orEmpty()}\n${summary.orEmpty()}")
+    }
 
     /** Supervision kind of a chef `user_prompt`, or null when the user typed it. */
     fun kindOf(text: String?, source: String?): String? {

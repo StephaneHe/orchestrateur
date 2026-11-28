@@ -229,6 +229,8 @@ data class ConductorChatEntry(
     val wake: Boolean? = null,
     /** Server → chef message (server >= 0.188.0): folded line, chef reply folded inside. */
     val machine: MachineTag? = null,
+    /** Server 0.222.0: a service message — brings the user nothing, not shown in the app. */
+    val service: Boolean? = null,
 )
 
 /** A supervision message of the chef thread (server 0.188.0). */

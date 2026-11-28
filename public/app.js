@@ -1334,6 +1334,7 @@ const App = {
           const k = chatKey(e.text);
           if (seen.has(k)) continue;
           seen.add(k);
+          if (m.service) { built.push(this._serviceCardEntry(e.source, e.text, e.ts, e.projects)); continue; }
           const item = this._makeResultItem(m, e.text, e.source || "musicien");
           if (item.outcome === "question") {
             built.push({ role: "question", source: item.source, text: item.summary || e.text, ts: e.ts, ...(item.projects ? { projects: item.projects } : {}) });
@@ -1354,7 +1355,8 @@ const App = {
           // A reply to a wake answers the results woken since the last turn (the
           // wake prompt itself is not in the thread): before 0.182.4 they were
           // carried over to the NEXT user message's reply instead.
-          if (m.wake) { if (sinceChefTurn.length) e.taking = sinceChefTurn; sinceChefTurn = []; }
+          // 0.222.0: the wake prompt is now a (service) supervision entry, which already took them.
+          if (m.wake) { const woken = sinceChefTurn.length ? sinceChefTurn : currentTaking; if (woken.length) e.taking = woken; sinceChefTurn = []; currentTaking = []; }
           else if (currentTaking.length) { e.taking = currentTaking; currentTaking = []; }
           if (m.question) e.question = true;
           built.push(e);
@@ -1968,10 +1970,13 @@ const App = {
     // Older messages of the musician come first (0.186.2), negative idx.
     const CF = window.ChatFilter;
     const older = this.chatOlder.name === filter ? this.chatOlder.entries : [];
-    const rows = filter && CF
+    const allRows = filter && CF
       ? (CF.applyWithOlder ? CF.applyWithOlder(this.chat, older, filter) : window.ChatFilter.apply(this.chat, filter))
       : this.chat.map((entry, idx) => ({ entry, idx }));
-    if (filter && !rows.length) {
+    // 0.222.0 — « Je ne veux pas voir les messages de service » : folded by default, never deleted.
+    const serviceCount = allRows.filter(r => r.entry.service).length;
+    const rows = this.showService ? allRows : allRows.filter(r => !r.entry.service);
+    if (filter && !allRows.length) {
       this._setPaneMode(scroll, `empty:filter:${filter}`);
       reconcileChildren(scroll, [`<div class="cv-empty cv-filter-empty">
           <div class="cv-empty-title">Aucun message de ${esc(filter)}</div>
@@ -1991,6 +1996,9 @@ const App = {
     // so every other bubble keeps its DOM node — no whole-transcript rebuild,
     // no blank frame.
     const htmls = rows.map(r => this._conductorBubbleHtml(r.entry, r.idx));
+    if (serviceCount) {
+      htmls.unshift(`<button type="button" class="cv-service-toggle" data-service-toggle aria-pressed="${this.showService ? "true" : "false"}">⚙ ${serviceCount} message${serviceCount > 1 ? "s" : ""} de service ${this.showService ? "affiché" + (serviceCount > 1 ? "s" : "") + " — masquer" : "masqué" + (serviceCount > 1 ? "s" : "") + " — afficher"}</button>`);
+    }
     // Un musicien en vol SANS dispatch du chef observé n'est pas une mission :
     // il va dans un bloc « Activité de l'orchestre » séparé, en pied de fil.
     const activity = filter ? "" : (window.Salle?.orchestraActivityHtml() || "");
@@ -2287,6 +2295,7 @@ const App = {
     if (scroll._cvWired) return;
     scroll._cvWired = true;
     scroll.addEventListener("click", (e) => {
+      if (e.target.closest("[data-service-toggle]")) { this.setShowService(!this.showService); return; }
       // Dépliage de l'activité du chef : mémorisé sur l'entrée pour qu'un
       // nouvel événement ne referme pas ce qu'on est en train de lire.
       const reflSum = e.target.closest(".cv-refl-summary");
@@ -2588,7 +2597,30 @@ const App = {
       text: String(text || ""), ts,
       ...(machine.reply ? { reply: machine.reply } : {}),
       ...(Array.isArray(projects) ? { projects } : {}),
+      // 0.222.0 — hidden from the thread unless « messages de service » is open.
+      ...(window.TurnCore?.isServiceMessage?.({ machine }) ? { service: true } : {}),
     };
+  },
+
+  /** 0.222.0 — a process card that needs nothing of the user: its own discreet
+   *  entry (never in a results basket), hidden unless « messages de service » is open. */
+  _serviceCardEntry(source, text, ts, projects) {
+    return { role: "callback", service: true, source: source || "musicien", text: String(text || ""), ts,
+      ...(Array.isArray(projects) ? { projects } : {}) };
+  },
+
+  /** 0.222.0 — is this live musician message a service message (TurnCore rule)? */
+  _isServiceCard(raw, txt, source) {
+    return !!window.TurnCore?.isServiceMessage?.({ role: "callback", text: txt, summary: raw?.summary, source });
+  },
+
+  /** « Messages de service » shown or folded (default: folded). Remembered per browser. */
+  showService: (() => { try { return localStorage.getItem("chat.showService") === "1"; } catch { return false; } })(),
+
+  setShowService(on) {
+    this.showService = !!on;
+    try { localStorage.setItem("chat.showService", this.showService ? "1" : "0"); } catch { /* private mode */ }
+    this.renderChat();
   },
 
   _ensureReflection() {
@@ -2762,6 +2794,13 @@ const App = {
       // Dedup: skip if this callback is already shown (the relayed chef dispatch
       // carries the same text, and reconnect/queue replays can repeat it).
       if (txt && source && !this._callbackDup(txt)) {
+        // 0.222.0 — a card saying no decision of the user is expected: no basket, no toast.
+        if (this._isServiceCard(raw, txt, source)) {
+          this.chat.push(this._serviceCardEntry(source, txt, Date.parse(raw.timestamp) || Date.now(), typeof raw.about === "string" && raw.about ? [raw.about] : undefined));
+          if (this.chat.length > CHAT_MAX) this.chat.splice(0, this.chat.length - CHAT_MAX);
+          this.renderChat();
+          return;
+        }
         const item = this._makeResultItem(raw, txt, source);
         if (item.outcome === "question") {
           // Asking the USER — jumps the basket, it needs an answer now.
@@ -2784,7 +2823,9 @@ const App = {
       // 0.188.0 — a server → chef message is never rendered as the user's.
       const machine = window.TurnCore?.machinePrompt?.(raw);
       if (machine) {
-        if (machine.kind === "reveil") { this._wakeObservedAt = Date.now(); return; }
+        // 0.222.0 — a wake is a (service) supervision line too: its reply is folded with it
+        // unless marked for the user; the turn that follows is still a report on the results.
+        if (machine.kind === "reveil") this._wakeObservedAt = Date.now();
         const entry = this._supervisionEntry(machine, String(raw.text || "").trim(), Date.parse(raw.timestamp) || Date.now());
         this.chat.push(entry);
         if (this.chat.length > CHAT_MAX) this.chat.splice(0, this.chat.length - CHAT_MAX);
@@ -2834,7 +2875,12 @@ const App = {
           if (source && !isShortcut) {
             // Relayed musician callback — same routing as the notification:
             // into the results basket, never inline in an open chef turn.
-            if (!this._callbackDup(txt)) {
+            if (this._callbackDup(txt)) { /* already shown */ }
+            else if (this._isServiceCard(raw, txt, source)) {
+              // 0.222.0 — e.g. « pause de processus tranchée par le programme »: no basket, no toast.
+              this.chat.push(this._serviceCardEntry(source, txt, Date.parse(raw.timestamp) || Date.now()));
+              if (this.chat.length > CHAT_MAX) this.chat.splice(0, this.chat.length - CHAT_MAX);
+            } else {
               this._fileResult(this._makeResultItem(raw, txt, source));
               this.showCallbackToast(source, txt);
             }

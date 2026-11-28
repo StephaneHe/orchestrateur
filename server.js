@@ -5210,11 +5210,9 @@ app.get('/api/conductor-chat', (req, res) => {
   const monotonic = (ts) => { const v = Math.max(ts, lastTs + 1); lastTs = v; return v; };
   chatEvents.forEach((ev, evIdx) => {
     const projects = chatTags[evIdx] || [];
-    if (ev.type === 'user_prompt' && ev.source === 'wake') {
-      // Server-generated "go report on these results" prompt — never part of the
-      // human-visible conversation (the results themselves are already cards).
-      return;
-    }
+    // A server-generated "go report on these results" prompt (source `wake`) is a
+    // supervision message like the others (0.222.0): served flagged `service`, and
+    // the chef's reply is folded with it unless it is for the user.
     if (ev.type === 'user_prompt' && typeof ev.text === 'string' && ev.text.trim()) {
       const userText = stripReplyPrefixes(ev.text.trim());
       const entry = { role: 'user', text: userText, ts: monotonic(stampFrom(ev)), projects };
@@ -5288,8 +5286,11 @@ app.get('/api/conductor-chat', (req, res) => {
       });
     }
   });
-  if (project) return res.json(msgs.filter(m => taggedWith(m.projects, project)).slice(-n));
-  const out = msgs.slice(-n);
+  // 0.222.0: what brings the user nothing is flagged, never dropped (TurnCore.isServiceMessage,
+  // the one rule of the dashboard and the app).
+  const flagged = msgs.map(m => globalThis.TurnCore.isServiceMessage(m) ? { ...m, service: true } : m);
+  if (project) return res.json(flagged.filter(m => taggedWith(m.projects, project)).slice(-n));
+  const out = flagged.slice(-n);
   // Les tickets ENCORE EN FILE n'ont produit aucun événement : ils n'existent
   // nulle part dans le log. On les ajoute en queue de fil, dans leur ordre
   // d'arrivée, pour qu'un rechargement retrouve « ⏳ en file · position n ».

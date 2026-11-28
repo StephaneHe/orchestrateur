@@ -1272,6 +1272,20 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   align-self: flex-start;
   align-items: flex-start;
 }
+/* 0.222.0 — « messages de service »: folded by default, one discreet toggle at the top. */
+.cv-service-toggle {
+  align-self: center;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--fg-3, var(--fg-2));
+  background: transparent;
+  border: 1px dashed var(--line, currentColor);
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  opacity: 0.8;
+  cursor: pointer;
+}
+.cv-service-toggle:hover, .cv-service-toggle:focus-visible { opacity: 1; }
 /* 0.188.0 — server → chef message: one discreet folded line. */
 .cv-supervision {
   align-self: stretch;

@@ -1800,8 +1800,12 @@ export async function browserChecks(sb, t) {
     await check(B, 'chef-thread-supervision', 'Fil du chef en direct : une alerte du serveur devient une ligne « supervision » repliée (jamais une bulle « vous ») ; la réponse « rien à faire » du chef reste rangée dedans ; un vrai message de l’utilisateur reste une bulle « vous »', async () => {
       if (!(await page.evaluate(() => !!window.TurnCore?.machinePrompt))) NA('lignes de supervision absentes de cet état du code');
       await setHash(page, '#/');
+      const hasServiceToggle = await page.evaluate(() => typeof App.setShowService === 'function');
       await page.evaluate(() => {
         window.__supBackup = App.chat;
+        window.__showServiceBackup = App.showService;
+        // 0.222.0: supervision lines are service messages, folded behind « messages de service ».
+        if (typeof App.setShowService === 'function') App.showService = false;
         App.chat = [];
         const chef = { lastAssistantText: '', markRead() {}, lastTurnUsage: null, lastLang: null };
         const at = new Date().toISOString();
@@ -1815,6 +1819,14 @@ export async function browserChecks(sb, t) {
         App.onConductorEvent(chef, { type: 'result' });
       });
       try {
+        if (hasServiceToggle) {
+          // « Je ne veux pas voir les messages de service » (2026-11-26): hidden by default, one click shows them.
+          const toggle = page.locator('#cv-scroll .cv-service-toggle');
+          assert(await until(async () => (await toggle.count()) === 1, 5000), 'bouton « messages de service » absent');
+          assert((await page.locator('#cv-scroll .cv-supervision').count()) === 0, 'ligne de supervision affichée alors que les messages de service sont repliés');
+          assert(/1 message de service masqué/.test(await toggle.textContent()), `libellé du bouton : ${await toggle.textContent()}`);
+          await toggle.click();
+        }
         assert(await until(async () => (await page.locator('#cv-scroll .cv-supervision').count()) === 1, 5000), 'ligne de supervision absente');
         const users = await page.locator('#cv-scroll .cv-bubble.is-user').allTextContents();
         assert(!users.some(t => /ALERTE/.test(t)), `alerte rendue comme message de l’utilisateur : ${users.join(' | ').slice(0, 200)}`);
@@ -1827,9 +1839,12 @@ export async function browserChecks(sb, t) {
         assert(/supervision · alerte/.test(await sup.locator('summary').textContent()), 'libellé « supervision · alerte » absent');
         await sup.locator('summary').click();
         assert(/rien à faire \(recette-sup\)/.test(await sup.locator('.cv-sup-reply').textContent()), 'réponse rangée absente du détail');
-        return 'alerte repliée, réponse rangée, message de l’utilisateur et réponse affichés';
+        return `${hasServiceToggle ? 'alerte masquée (message de service) puis affichée au clic, ' : ''}alerte repliée, réponse rangée, message de l’utilisateur et réponse affichés`;
       } finally {
-        await page.evaluate(() => { App.chat = window.__supBackup || []; App._openSupervision = null; App.renderChat(); });
+        await page.evaluate(() => {
+          App.chat = window.__supBackup || []; App._openSupervision = null;
+          if (typeof App.setShowService === 'function') App.setShowService(!!window.__showServiceBackup); else App.renderChat();
+        });
       }
     });
     // User request 2026-11-15: « Orchestrateur : répondre doit être en-dessous des messages ».

@@ -371,8 +371,12 @@ async function runSuites() {
     const f = tasks[i].name;
     if (r.na) { record('suite', f, r.na, 'NA', r.detail || ''); return; }
     const output = r.outputFile ? path.relative(REPO, r.outputFile).split(path.sep).join('/') : null;
-    record('suite', f, f, r.ok ? 'OK' : 'KO', `${r.tail} (${r.durationS} s, exit ${r.code})`, output ? { output } : null);
+    // 0.222.0: what the suite left open at its end (closed by test-process.mjs) is named
+    // on its own line of the report, so a run stopped on « processes left open » points at its suite.
+    const extra = { ...(output ? { output } : {}), ...(r.leftovers ? { leftovers: r.leftovers } : {}) };
+    record('suite', f, f, r.ok ? 'OK' : 'KO', `${r.tail} (${r.durationS} s, exit ${r.code})`, Object.keys(extra).length ? extra : null);
     if (output) console.log(`       sortie complète : ${output}`);
+    if (r.leftovers) console.log(`       processus laissés ouverts à sa fin, fermés : ${r.leftovers}`);
   } });
   if (coverageMap) {
     try {
@@ -1242,7 +1246,8 @@ async function apiChecks(sb) {
       { orch_turn: T(1), type: 'result', subtype: 'success', result: 'x', num_turns: 2, duration_api_ms: 10 },
       { type: 'notification', subtype: 'musician_done', source: 'alpha', outcome: 'done', text: `${u} [alpha] Tour terminé.`, timestamp: ts() },
       { orch_turn: T(2), type: 'user_prompt', source: 'wake', text: `[CALLBACK_WAKE lot=1 gen=1]\n\n— alpha ✓ 1m00\n  ${u} fait`, timestamp: ts() },
-      { orch_turn: T(2), type: 'assistant', message: { content: [{ type: 'text', text: `${u} point : terminé.` }] } },
+      // 0.222.0: a wake reply reaches the user's thread only when marked for him.
+      { orch_turn: T(2), type: 'assistant', message: { content: [{ type: 'text', text: `[POUR_UTILISATEUR] ${u} point : terminé.` }] } },
       { orch_turn: T(2), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
       { orch_turn: T(3), type: 'user_prompt', text: `${u} autre sujet`, timestamp: ts() },
       { orch_turn: T(3), type: 'assistant', message: { content: [{ type: 'text', text: `${u} voir [[projet:beta]].` }] } },
@@ -1275,7 +1280,7 @@ async function apiChecks(sb) {
   // 0.188.0 — « Je ne pense pas que je devrais voir ce genre de message
   // ([ALERTE n=1] ...) » : un message du serveur au chef n'est jamais servi
   // comme un message de l'utilisateur ; la réponse « rien à faire » est rangée avec lui.
-  await check(S, 'chef-thread-supervision', 'Fil du chef : alerte, question relayée et avis du serveur servis comme lignes de supervision (jamais comme message de l’utilisateur) ; réponse « rien à faire » à une alerte rangée avec elle, réponse marquée [POUR_UTILISATEUR] affichée sans la marque', async () => {
+  await check(S, 'chef-thread-supervision', 'Fil du chef : alerte, question relayée et avis du serveur servis comme lignes de supervision marquées « service » (jamais comme message de l’utilisateur) ; réponse « rien à faire » à une alerte et décision pour un musicien rangées avec elles, réponse marquée [POUR_UTILISATEUR] affichée sans la marque', async () => {
     if (!fs.existsSync(path.join(sb.root, 'public', 'turn-core.js')) || !/machinePrompt/.test(fs.readFileSync(path.join(sb.root, 'public', 'turn-core.js'), 'utf8'))) NA('lignes de supervision absentes de cet état du code');
     const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
     const day = `${stamp.slice(0, 8)}T${stamp.slice(8, 14)}`;
@@ -1310,10 +1315,15 @@ async function apiChecks(sb) {
     assert(!chat.some(m => m.role === 'conductor' && m.text.includes('rien à faire')), 'réponse « rien à faire » affichée dans le fil');
     const shown = chat.find(m => m.role === 'conductor' && m.text.includes(`${u} j’ai arrêté beta`));
     assert(shown && !shown.text.includes('[POUR_UTILISATEUR]') && !alertB.machine.reply, 'réponse marquée pour l’utilisateur absente du fil ou marque restée');
-    assert(chat.some(m => m.role === 'conductor' && m.text.includes(`${u} base A`)), 'décision du chef pour un musicien absente du fil');
+    // 0.222.0 (« Je ne veux pas voir les messages de service »): the chef's decision for a
+    // musician is folded with the relayed question; every supervision line is flagged `service`.
+    assert(relay.machine.reply && relay.machine.reply.includes(`${u} base A`) && !chat.some(m => m.role === 'conductor' && m.text.includes(`${u} base A`)),
+      'décision du chef pour un musicien affichée dans le fil au lieu d’être rangée avec la question');
+    assert([alertA, alertB, relay].every(m => m.service === true), 'ligne de supervision non marquée « service »');
+    assert(chat.filter(m => !m.service && m.role === 'conductor').length === 2, 'réponses du chef montrées à l’utilisateur : attendu 2 (marquée, réponse à l’utilisateur)');
     const userMsgs = chat.filter(m => m.role === 'user' && !m.machine);
-    assert(userMsgs.length === 1 && userMsgs[0].text.includes('message de l’utilisateur'), `messages de l’utilisateur : ${userMsgs.map(m => m.text.slice(0, 40)).join(' | ')}`);
-    return '3 lignes de supervision, 1 réponse rangée, 2 réponses du chef affichées, 1 seul message de l’utilisateur';
+    assert(userMsgs.length === 1 && userMsgs[0].text.includes('message de l’utilisateur') && !userMsgs[0].service, `messages de l’utilisateur : ${userMsgs.map(m => m.text.slice(0, 40)).join(' | ')}`);
+    return '3 lignes de supervision marquées « service », 2 réponses rangées, 2 réponses du chef affichées, 1 seul message de l’utilisateur';
   });
   // 0.186.2 — « aucun musicien ne filtre en fait » : le fil chargé ne garde que
   // les derniers messages ; ?project=X (toute casse) remonte jusqu'aux siens.

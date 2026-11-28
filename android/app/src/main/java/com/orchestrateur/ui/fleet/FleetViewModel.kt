@@ -560,6 +560,8 @@ class FleetViewModel(
     private var turnIsReport = false
     /** 0.188.0 — the supervision message (and its kind) that opened the chef turn. */
     private var openSupervision: Pair<ChatMsg, String>? = null
+    /** Chat size when the open supervision turn started (its activity is dropped when folded). */
+    private var supervisionStart = -1
 
     /** Projets dispatchés par une commande Bash du chef (nom validé). */
     fun extractDispatches(command: String?): List<String> {
@@ -677,6 +679,8 @@ class FleetViewModel(
                 val txt = raw.text?.trim().orEmpty()
                 val source = raw.source ?: return
                 if (txt.isEmpty() || isDuplicateResult(txt)) return
+                // Server 0.222.0 — a card saying no decision of the user is expected: not shown.
+                if (SupervisionRule.isServiceCard(txt, raw.summary, source)) return
                 val item = makeResultItem(raw, txt, source)
                 if (item.outcome == "question") {
                     // Asking the USER — jumps the basket, it needs an answer now.
@@ -710,15 +714,17 @@ class FleetViewModel(
                 val source = raw.source
                 // 0.188.0 — a server → chef message is never the user's: one folded line.
                 val supKind = SupervisionRule.kindOf(txt, source)
-                if (supKind != null && supKind != "reveil") {
-                    val fold = ChatFoldRule.forUser(txt)?.let { ChatFoldRule.forSupervision(it.type, it.summary, txt) }
-                        ?: ChatFoldRule.forSupervision(null, null, txt)
-                    val msg = ChatMsg(ChatMsg.Role.user, txt, fold = fold)
-                    chat.add(msg)
-                    openSupervision = msg to supKind
+                if (supKind != null) {
+                    // Server 0.222.0 — « Je ne veux pas voir les messages de service »: the
+                    // server → chef message itself is never shown; only a reply for the user is.
+                    if (supKind == "reveil") wakeObservedAt = System.currentTimeMillis()
+                    openSupervision = ChatMsg(ChatMsg.Role.user, txt) to supKind
+                    supervisionStart = chat.size
                     chefTurnOpen = true
                     return
                 }
+                // A process card relayed as a sourced prompt (« tranchée par le programme »): not shown.
+                if (SupervisionRule.isServiceCard(txt, null, source)) return
                 if (source == null) openSupervision = null
                 val last = chat.lastOrNull()
                 // Strip Android reply-quote prefix ("> [chef|moi] ...\n\n") before
@@ -795,15 +801,14 @@ class FleetViewModel(
                 if (sup != null) {
                     val launched = currentMissionsIdx >= 0
                     if (!SupervisionRule.replyShown(txt, sup.second, launched)) {
-                        val at = chat.indexOfFirst { it.id == sup.first.id }
-                        if (at >= 0) {
-                            val old = chat[at]
-                            val fold = old.fold?.let { it.copy(summary = it.summary + " · réponse rangée") }
-                            chat[at] = old.copy(text = ChatFoldRule.supervisionText(old.text, txt), fold = fold)
-                            for (i in chat.size - 1 downTo at + 1) if (chat[i].role == ChatMsg.Role.activity) chat.removeAt(i)
-                        }
+                        // Server 0.222.0: the supervision line is not in the thread — drop
+                        // the hidden turn's mid-turn activity since it opened.
+                        val from = supervisionStart.coerceIn(0, chat.size)
+                        for (i in chat.size - 1 downTo from) if (chat[i].role == ChatMsg.Role.activity) chat.removeAt(i)
+                        supervisionStart = -1
                         endChefTurn(); return
                     }
+                    supervisionStart = -1
                     txt = SupervisionRule.stripMark(txt)
                 }
                 // The final synthesis also arrived as an assistant `text` activity —

@@ -660,6 +660,32 @@ message ([ALERTE n=1] ...) ».
 - Recettes : `_test_supervision_thread.mjs`, HTTP et navigateur
   `chef-thread-supervision`, JVM `SupervisionRuleTest`.
 
+## Fil du chef : les messages de service sont repliés (0.222.0)
+
+Demande utilisateur (2026-11-26) : « Je ne veux pas voir les messages de service. Il faut
+ne pas afficher les messages qui ne m'apportent aucune information, ou qui n'ont pas
+besoin de moi ».
+
+- **Une seule règle**, `TurnCore.isServiceMessage` (`public/turn-core.js`, miroir
+  `SupervisionRule.isServiceCard` côté app) : tout message du serveur au chef (alerte,
+  `[CALLBACK_WAKE]`, `[NEEDS_CHEF_INPUT_FROM:…]`, `[RÉCAP REGISTRE]`, avis de pause ; la
+  ligne « pause pour limite » exceptée, qui dit pourquoi un musicien s'est arrêté), et toute
+  carte de processus qui dit qu'aucune décision de l'utilisateur n'est attendue (formulations
+  fixes du moteur « pause de processus, transmise au chef » / « tranchée par le programme »,
+  source `pipeline-code-decision`).
+- **Réponse du chef à un tour interne** : rangée avec son message (`chefReplyShown`) pour
+  tous les types, réveil et question d'un musicien compris, sauf question à l'utilisateur,
+  `[POUR_UTILISATEUR]` en tête (retiré à l'affichage) ou tâche lancée par le tour. **Le chef
+  doit donc marquer `[POUR_UTILISATEUR]` un point de réveil qui informe l'utilisateur**.
+- **Rien n'est supprimé** : `/api/conductor-chat` sert ces messages avec `service: true`
+  (le réveil compris, servi désormais comme ligne de supervision au lieu d'être omis) ; le
+  journal du chef n'est pas réécrit. Tableau de bord : un bouton « ⚙ N messages de service
+  masqués — afficher » en tête du fil, replié par défaut, mémorisé par navigateur
+  (`chat.showService`). App : les messages `service` ne sont pas affichés.
+- Recettes : `_test_service_messages.mjs` (serveur réel), `_test_supervision_thread.mjs`,
+  HTTP `chef-thread-supervision` / `chat-tags`, navigateur `chef-thread-supervision`, JVM
+  `SupervisionRuleTest#serviceMessagesAreNotShown`.
+
 ## Onglet « Artefacts » d'un musicien (0.186.0)
 
 Demande utilisateur (2026-11-19) : « Orchestrateur: dans chaque onglet musicien, un

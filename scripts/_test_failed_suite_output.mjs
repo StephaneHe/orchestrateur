@@ -66,8 +66,23 @@ try {
   ok(/import \{ runNode, runSuite \} from '\.\/suite-runner\.mjs';/.test(src) && /await runSuite\(path\.join\(dir, f\), codeRoot, \{ failedOutputDir: FAILED_OUTPUT_DIR \}\)/.test(src),
     'runSuites passe par runSuite avec le dossier des sorties');
   ok(/const FAILED_OUTPUT_DIR = path\.join\(REGRESS_DIR, 'suite-output', /.test(src), 'dossier sous .regress/suite-output/<label>-<horodatage>/');
-  ok(/record\('suite', f, f, r\.ok \? 'OK' : 'KO', `\$\{r\.tail\} \(\$\{r\.durationS\} s, exit \$\{r\.code\}\)`, output \? \{ output \} : null\)/.test(src) && /\.\.\.\(extra \|\| \{\}\)/.test(src),
-    'rapport : même « detail » qu’avant, plus le champ additif « output » (chemin du fichier) pour une suite KO');
+  ok(/record\('suite', f, f, r\.ok \? 'OK' : 'KO', `\$\{r\.tail\} \(\$\{r\.durationS\} s, exit \$\{r\.code\}\)`, Object\.keys\(extra\)\.length \? extra : null\)/.test(src)
+    && /const extra = \{ \.\.\.\(output \? \{ output \} : \{\}\), \.\.\.\(r\.leftovers \? \{ leftovers: r\.leftovers \} : \{\}\) \};/.test(src) && /\.\.\.\(extra \|\| \{\}\)/.test(src),
+    'rapport : même « detail » qu’avant, plus les champs additifs « output » (chemin du fichier) pour une suite KO et « leftovers » (0.222.0)');
+
+  console.log('\n── 5. Processus laissés ouverts par une suite : nommés sur SA ligne (0.222.0)');
+  // A green suite that starts a detached node and exits without closing it.
+  fs.writeFileSync(path.join(T, '_test_fake_leak.mjs'), [
+    "import { spawn } from 'node:child_process';",
+    "const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { detached: true, stdio: 'ignore', windowsHide: true });",
+    'c.unref();',
+    'await new Promise(r => setTimeout(r, 1500));',
+    "console.log('\\n1 ok, 0 KO');",
+  ].join('\n'));
+  r = await runSuite(path.join(T, '_test_fake_leak.mjs'), T, { failedOutputDir: OUT });
+  ok(r.ok && /node\.exe ×1/.test(r.leftovers || ''), `suite verte qui laisse un node ouvert : il est nommé (« ${r.leftovers} »)`);
+  r = await runSuite(path.join(T, '_test_fake_ok.mjs'), T, { failedOutputDir: OUT });
+  ok(r.ok && r.leftovers === '', 'suite qui ferme tout : rien à nommer');
   ok(/^\.regress\/?$/m.test(fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8')), '.regress/ est ignoré par git (sorties jamais versionnées)');
 } finally {
   fs.rmSync(T, { recursive: true, force: true });

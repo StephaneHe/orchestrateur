@@ -44,6 +44,9 @@ object ChatHistoryRule {
         }
 
         for (e in entries) {
+            // Server 0.222.0 — « Je ne veux pas voir les messages de service »: a service
+            // message (internal chef turn, card needing no decision) is not shown.
+            if (e.service == true) continue
             val txt = e.text.orEmpty()
             when {
                 // Server → chef message (0.188.0): one folded line, never the user's.
