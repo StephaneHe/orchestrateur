@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.223.2] - 2026-11-28
+
+Changelog entry of run p-20261127T085653-7aa0d6 (private names and accented letters). Its commits (38c66d8 … cd3ff7a) have shipped since 0.219.0, but that release carried no entry for them: the run could not deliver, 0.218.2 being already taken by another release.
+
+### Fixed
+- (tests) The check for private project names in the public requirements register (`_test_user_requirements.mjs`) no longer reads an accented letter as a word boundary: with the ASCII-only `\b`, « réveille » was read as « r » + a private name, a false alarm that blocked two deliveries on 2026-11-26. The detection now lives in `scripts/private-names.mjs` (`leakedNames`): any Unicode letter (`\p{L}`, `u` flag), combining mark, digit or `_` continues a word; an isolated private name is still refused. In the code since 0.219.0.
+- (docs) `docs/USER_REQUIREMENTS.md`: the row of this request cited 0.218.3, a version that never existed; it now cites 0.219.0, the first release holding the fix.
+
+### Added
+- (tests) `_test_user_requirements.mjs`: « réveille » accepted and the isolated name refused; also the decomposed (NFD) accent accepted, the name refused in any case, a digit or `_` glued to the name accepted, a name holding regex special characters searched literally, and the register row of this request carrying « [projet] » instead of the private name. The NFD, case, digit or `_` and special-character behaviours were already ensured by the existing code: their tests serve as documentation.
+
 ## [0.223.1] - 2026-11-28
 
 Direct task of the chef (2026-11-28): the rollout of v0.222.2 was refused (b-20261128T104455-c27d4d) on three red suites of the tag. Replayed on a clean copy of the tag with the machine idle: all three fail the same way every time, so the load of that morning was not the cause.
@@ -9972,6 +9983,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.223.2]: ./
 [0.223.1]: ./
 [0.223.0]: ./
 [0.222.2]: ./
