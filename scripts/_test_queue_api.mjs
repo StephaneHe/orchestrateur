@@ -24,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import * as LaneCapacity from './lane-capacity.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
@@ -167,7 +168,9 @@ server.close();
 // --queue-if-busy) se RE-POSTAIT en queue de file sous un nouvel id. On charge
 // le bloc réel (drainQueue → sweepQueues) avec un PID pilotable.
 
-const DRAIN_SRC = slice('function drainQueue(name, reason', '// ---------- File de direction (pool P0-A');
+// 0.222.1: the drain asks overtakerIndex (just above drainQueue) whether a free
+// lane can take an entry behind a held head; it is part of the real block now.
+const DRAIN_SRC = slice('function overtakerIndex(name, q', '// ---------- File de direction (pool P0-A');
 function drainSandbox() {
   const dq = new Map();
   const spawned = [];
@@ -187,7 +190,8 @@ function drainSandbox() {
     // The Claude-limit sweep (0.177.0) sits inside this slice: no marker, never probes.
     { readLimit: () => null, verifyLimit: async () => ({ limited: false }), PROBE_MODEL: 'claude-haiku-5-5' }, LOGS_DIR,
     // 0.178.0: a musician without lanes (laneRoom → null) keeps the rule tested here; lanes: _test_lane_queue_drain.mjs.
-    () => null, { capacityText: () => '' });
+    // The real nextRunnable: with laneRoom → null it keeps the head-first order.
+    () => null, { capacityText: () => '', nextRunnable: LaneCapacity.nextRunnable });
   return { api, dq, spawned, pid, states, setLimited: (v) => { limited = v; }, intervals };
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

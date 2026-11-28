@@ -11,7 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
-## [0.223.0] - 2026-11-28
+## [0.223.1] - 2026-11-28
+
+Direct task of the chef (2026-11-28): the rollout of v0.222.2 was refused (b-20261128T104455-c27d4d) on three red suites of the tag. Replayed on a clean copy of the tag with the machine idle: all three fail the same way every time, so the load of that morning was not the cause.
+
+### Fixed
+
+- (tests) `_test_queue_api.mjs` crashed (`ReferenceError: overtakerIndex is not defined`): 0.222.1 placed `overtakerIndex` just above `drainQueue` in `server.js`, outside the block the suite loads. The suite now loads the real block from `overtakerIndex` and passes the real `LaneCapacity.nextRunnable`; every assertion kept.
+- (tests) `_test_no_window.mjs` was red because `_test_failed_suite_output.mjs` (0.222.0, leftover-process case) starts real child processes and mentions `child_process` without loading `scripts/no-window.cjs`; it loads it now.
+- (tests) The third red suite, `_test_chef_callback_chain.mjs`, was already fixed in 0.223.0.
 
 Direct task of the chef (2026-11-28), after the user's question « avec ce qui est déjà dans la queue et va passer en prod, ça n'arrivera plus n'est-ce pas ? » about the refusal of v0.222.0 (`_test_parallel_suites.mjs` stale since the new report format, not seen before the production check). Cause replayed: the 0.222.0 change selected 139 covering suites and the cap of 15 dropped this one during the delivery run.
 
@@ -9964,6 +9972,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.223.1]: ./
 [0.223.0]: ./
 [0.222.2]: ./
 [0.222.1]: ./
