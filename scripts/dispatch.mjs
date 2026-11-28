@@ -401,6 +401,10 @@ if (process.env.DISPATCH_REPORT_ONLY === '1' && !POOL_ASSIGN) {
 
 const noQueueIdx = argv.indexOf('--no-queue-if-busy');
 if (noQueueIdx !== -1) argv.splice(noQueueIdx, 1);
+// 2026-11-27: the server's wake for waiting end notices (scripts/pending-notices.mjs): nothing left ⇒ no turn.
+const noticesOnlyIdx = argv.indexOf('--pending-notices-only');
+if (noticesOnlyIdx !== -1) argv.splice(noticesOnlyIdx, 1);
+const PENDING_NOTICES_ONLY = noticesOnlyIdx !== -1;
 const queueIdx = argv.indexOf('--queue-if-busy');
 if (queueIdx !== -1) argv.splice(queueIdx, 1);
 const CHEF_SLOT   = Number(process.env.DISPATCH_SLOT || 0) || null;
@@ -1496,6 +1500,8 @@ if (TURN_LOCK && LANES_MAX <= 1) {
     const r = await postQueueIfBusy();
     if (r?.queued) { console.log(`[dispatch] ${projectName} a un tour en cours — mis en file derrière lui (position ${r.position ?? r.queueLength})`); process.exit(0); }
   }
+  // A wake for waiting notices never waits: the turn in progress, or the next one, takes them.
+  if (!got && PENDING_NOTICES_ONLY) { console.log(`[dispatch] ${projectName} : un tour est en cours — les avis de fin attendent le prochain tour (jamais en file)`); process.exit(0); }
   if (!got) {
     const holder = turnLockHolder();
     console.error(`[dispatch] ${projectName} : un autre tour est en cours (pid=${holder?.pid ?? '?'}, tour ${holder?.turn ?? '?'}) — attente de sa fin avant de commencer`);
@@ -1618,6 +1624,7 @@ if (TURN_LOCK && LANES_MAX > 1) {
     return { rule: decision.rule, text: `${ruleInfo.text} ; le couloir ${candidates[0]} est occupé` };
   };
   let got = attempt();
+  if (got.lane == null && PENDING_NOTICES_ONLY) { releaseAll(); console.log(`[dispatch] ${projectName} : ${got.text} — les avis de fin attendent le prochain tour (jamais en file)`); process.exit(0); }
   if (got.lane == null) {
     if (got.rule) {
       QUEUE_EXCLUSIVE = { rule: got.rule, text: got.text, ...(got.resource ? { resource: got.resource } : {}), doc: `${rulesMod.DOC} §3` };
@@ -2411,6 +2418,20 @@ function laneRule() {
 
 // ---------- callback injection ----------------------------------------------
 
+// 2026-11-27 (chef): end notices that arrived while this musician was busy go to the next
+// turn of its main session (shown in the thread too), never to a queued turn of their own.
+if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && projectName !== CONDUCTOR && !(LANE && LANE.k >= 1)) {
+  const PN = await import('./pending-notices.mjs');
+  const notices = PN.takeNotices(LOGS, projectName);
+  if (notices.length) prompt = prompt + PN.noticesBlock(notices);
+  else if (PENDING_NOTICES_ONLY) {
+    console.log(`[dispatch] ${projectName} : aucun avis de fin en attente (déjà reçu par un autre tour) — pas de tour`);
+    process.exit(0);
+  }
+} else if (PENDING_NOTICES_ONLY) {
+  console.log(`[dispatch] ${projectName} : réveil pour avis de fin hors de la session principale — pas de tour`);
+  process.exit(0);
+}
 // promptForLog = original prompt shown in the viewer (no boilerplate).
 // prompt       = what actually reaches claude (with injected callback instruction).
 const promptForLog = prompt;

@@ -231,9 +231,13 @@ export function verifyClosure(job) {
   return { outcome, cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line' };
 }
 
-/** argv of the musician's wake turn (dispatch.mjs). */
+/**
+ * argv of the musician's wake turn (dispatch.mjs). 2026-11-27: never queued behind its tasks —
+ * the text waits in scripts/pending-notices.mjs and the turn (main session) takes it at its
+ * start; busy, or already taken by another turn ⇒ no turn (the next one receives it).
+ */
 export function wakeArgs(job, { dispatchPath, enforced = false }) {
-  const args = [dispatchPath, job.project, wakeText(job), '--source', 'verification', '--resume-session', '--queue-if-busy'];
+  const args = [dispatchPath, job.project, 'Réveil pour l’avis de fin de ta vérification détachée (ci-dessous).', '--source', 'verification', '--resume-session', '--lane', '0', '--pending-notices-only'];
   if (job.callback) args.push('--callback', job.callback);
   // A project in service only runs ordinary turns « hors pipeline »: the launching turn was one.
   if (enforced) args.push('--hors-pipeline', `réveil après la vérification ${job.id}`);
@@ -490,6 +494,8 @@ async function wakeUp(root, job) {
     const r = await postNotifyOrSpool({ root, payload: { project: conductor, text: wakeText(job), source: job.project, about: job.project } });
     return { ok: !!(r.delivered || r.spooled), how: r.delivered ? 'chef prévenu' : r.spooled ? 'message au chef mis en attente (serveur indisponible)' : `chef non prévenu : HTTP ${r.status}` };
   }
+  const { addNotice } = await import('./pending-notices.mjs');
+  addNotice(path.join(root, 'logs'), job.project, { id: job.id, text: wakeText(job), source: 'verification', callback: job.callback || null });
   const args = wakeArgs(job, { dispatchPath: path.join(root, 'scripts', 'dispatch.mjs'), enforced: enforcedProject(root, job.project) });
   const env = { ...process.env };
   for (const k of ['ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_TURN_CALLBACK', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD', 'ANTHROPIC_API_KEY']) delete env[k];

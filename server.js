@@ -73,6 +73,7 @@ import { laneDir as regressionLaneDir, HARD_CAP as LANES_HARD_CAP } from './scri
 import { createLoopMonitor } from './scripts/loop-lag.mjs';
 import { createSweepRunner } from './scripts/sweep-worker.mjs';
 import * as BgProcesses from './scripts/bg-processes.mjs';
+import * as PendingNotices from './scripts/pending-notices.mjs';
 import * as ProdLag from './scripts/prod-lag.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
@@ -6237,15 +6238,37 @@ setInterval(() => { sweepOrphanedRuns('balayage'); }, Number(process.env.ORCH_OR
 // log), a WAKE of the chef (scheduleConductorWake), the musician (a turn of its own, or a line).
 const bgSweeper = createSweepRunner('bg');
 let bgDeliverBusy = false;
+// 2026-11-27 (chef): an end notice for a BUSY musician was queued behind its tasks and found
+// stale there. The notice now waits in scripts/pending-notices.mjs: the next turn of the main
+// session takes it; a wake turn is started only while that session is free (here, or by the
+// sweep below once it is), and it runs nothing if another turn already took the notice.
+const noticeWakeAt = new Map();   // name → last wake started for waiting notices
+const NOTICE_WAKE_GRACE_MS = 90_000;
+function mainSessionFree(name) {
+  const room = laneRoom(name, { sameTask: true });
+  return room ? room.cap.free.includes(0) : !dispatchPidAlive(name);
+}
 function wakeMusicianForNotice(e, notice) {
   if (!config.projects.find(p => p.name === e.project)) throw new Error(`musicien inconnu : ${e.project}`);
-  const args = BgProcesses.musicianWakeArgs(e, notice, { dispatchPath: path.join(__dirname, 'scripts', 'dispatch.mjs'), enforced: BgProcesses.enforcedProject(__dirname, e.project) });
+  PendingNotices.addNotice(LOGS_DIR, e.project, { id: e.id, text: notice.text, source: e.wakeSource || null, callback: e.callback || null });
+  if (startNoticeWake(e.project, e)) return;
+  fs.appendFileSync(path.join(LOGS_DIR, `${e.project}.jsonl`), '\n' + JSON.stringify({ type: 'notification', subtype: 'process_end', processEnd: { id: e.id, kind: e.kind, outcome: notice.outcome, pending: true },
+    text: `${notice.short || notice.text} — musicien occupé : avis transmis à son prochain tour (jamais mis en file)`, timestamp: new Date().toISOString() }) + '\n');
+}
+function startNoticeWake(name, e = null) {
+  if (!mainSessionFree(name) || Date.now() - (noticeWakeAt.get(name) || 0) < NOTICE_WAKE_GRACE_MS) return false;
+  const first = e || PendingNotices.listNotices(LOGS_DIR, name)[0];
+  if (!first) return false;
+  noticeWakeAt.set(name, Date.now());
+  const entry = { id: first.id, project: name, wakeSource: e ? e.wakeSource : first.source, callback: e ? e.callback : first.callback };
+  const args = BgProcesses.musicianWakeArgs(entry, null, { dispatchPath: path.join(__dirname, 'scripts', 'dispatch.mjs'), enforced: BgProcesses.enforcedProject(__dirname, name) });
   const env = { ...process.env };
   for (const k of ['ANTHROPIC_API_KEY', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_TURN_CALLBACK', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD']) delete env[k];
   // Detached (0.199.0): a turn launched by the server survives its restart.
   const c = spawn(process.execPath, args, { cwd: __dirname, env, detached: true, stdio: 'ignore', windowsHide: true });
   c.on('error', () => {});
   c.unref();
+  return true;
 }
 async function sweepBackgroundProcesses(why) {
   if (bgDeliverBusy) return;
@@ -6254,6 +6277,11 @@ async function sweepBackgroundProcesses(why) {
     const v = await bgSweeper.run({ root: __dirname });
     if (v?.skipped) return;
     for (const c of v?.closed || []) { const m = `[bg] ${why} : ${c.id} (${c.kind}, ${c.project}) clos par le gardien — ${c.cause}`; console.log(m); debugLog(m); }
+    // Notices waiting for a musician that is free now (read by the worker).
+    for (const name of v?.noticeProjects || []) {
+      if (!config.projects.find(p => p.name === name) || readLimitedUntil()) continue;
+      if (startNoticeWake(name)) { const m = `[bg] ${name} : session principale libre — réveil pour ses avis de fin en attente`; console.log(m); debugLog(m); }
+    }
     if (!v?.pending?.length) return;
     const conductor = conductorName();
     const done = await BgProcesses.deliverNotices(__dirname, {

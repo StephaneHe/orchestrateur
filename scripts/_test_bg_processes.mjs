@@ -56,7 +56,8 @@ try {
     ok(got.chef.length === 1 && got.chef[0].key === `bg:${e.id}` && /FIN DE PROCESSUS/.test(got.chef[0].report), 'chef : RÉVEILLÉ (élément de réveil), pas une simple notification');
     ok(got.musician.length === 1 && got.musician[0].e.project === 'projA', 'musicien : réveillé (son tour lanceur est fini)');
     const args = BG.musicianWakeArgs(got.musician[0].e, got.musician[0].n, { dispatchPath: 'd.mjs', enforced: true });
-    ok(args.includes('--queue-if-busy') && args.includes('--resume-session') && args.join(' ').includes('--callback chef') && args.includes('--hors-pipeline'), 'tour de réveil : même session, en file si occupé, rappel du tour lanceur');
+    // 2026-11-27 (chef): never queued behind the musician's tasks — busy, the notice goes to its next turn (_test_pending_notices.mjs).
+    ok(!args.includes('--queue-if-busy') && args.includes('--pending-notices-only') && args.includes('--resume-session') && args.join(' ').includes('--callback chef') && args.includes('--hors-pipeline'), 'tour de réveil : même session, jamais en file (occupé : avis au prochain tour), rappel du tour lanceur');
     ok((await BG.deliverNotices(root, fakeDeps().deps)).length === 0 && !BG.readEntry(root, e.id).delivery.pending, 'livré une seule fois');
     ok(BG.closeProcess(root, e.id, { outcome: 'failed', cause: 'tard' }).notice.outcome === 'ok', 'une seconde clôture est ignorée (idempotent)');
   }

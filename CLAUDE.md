@@ -341,7 +341,8 @@ with `NEEDS_USER_INPUT: <reformulated>` instead of `[ANSWER]`.
   ([pipelines-core.md](docs/claude/pipelines-core.md)).
 - An explicit `--model` means no fallback of any kind ([dispatch.md](docs/claude/dispatch.md)).
 - Files owned by a module are never edited by hand: `logs/requests/`, `routage-pending.json`,
-  `logs/queue/*.json` (`queue.mjs`), `logs/swarms/`, `logs/bg-processes/`, KG `facts.jsonl`,
+  `logs/queue/*.json` (`queue.mjs`), `logs/swarms/`, `logs/bg-processes/`,
+  `logs/pending-notices/` (`pending-notices.mjs`), KG `facts.jsonl`,
   `TODO_LIST.md` (`todo.mjs`), `~/.claude.json` (`workspace-trust.mjs`)
   ([routing.md](docs/claude/routing.md), [kg.md](docs/claude/kg.md)).
 - The auto-answer guardrails are never changed without a new explicit user decision

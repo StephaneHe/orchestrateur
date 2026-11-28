@@ -1086,7 +1086,8 @@
         "scripts/verify-job.mjs",
         "scripts/chef-idle-waiting.mjs",
         "scripts/bg-processes.mjs",
-        "scripts/bg-run.mjs"
+        "scripts/bg-run.mjs",
+        "scripts/pending-notices.mjs"
       ],
       "suites": [
         "_test_pipeline_catalog.mjs",
@@ -1185,7 +1186,8 @@
         "_test_verify_jobs.mjs",
         "_test_chef_callback_chain.mjs",
         "_test_bg_processes.mjs",
-        "_test_bg_registry_static.mjs"
+        "_test_bg_registry_static.mjs",
+        "_test_pending_notices.mjs"
       ],
       "uses": [
         {
@@ -1299,7 +1301,8 @@
             "_test_typed_operations.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_pending_notices.mjs"
           ]
         },
         {
@@ -1387,7 +1390,8 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_pending_notices.mjs"
           ]
         },
         {
@@ -1482,7 +1486,8 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_pending_notices.mjs"
           ]
         },
         {
@@ -1574,7 +1579,8 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_pending_notices.mjs"
           ]
         },
         {
@@ -1602,7 +1608,8 @@
             "_test_smart_pause.mjs",
             "_test_typed_operations.mjs",
             "_test_verify_jobs.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_pending_notices.mjs"
           ]
         }
       ],

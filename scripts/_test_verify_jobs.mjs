@@ -18,7 +18,8 @@
 //      green verification with --commit commits by itself (hooks run), a red
 //      one commits nothing, content changed during the run commits nothing;
 //      the wake is called with the result in every case (none = not called);
-//   3. the wake turn: same session (--resume-session), queued if busy, the
+//   3. the wake turn: same session (--resume-session), never queued (busy: the
+//      notice goes to its next turn, 2026-11-27), the
 //      launching turn's callback, « hors pipeline » only on a project in
 //      service; the text gives the outcome, the commit and the output's tail;
 //   4. the visible queue: one heavy verification at a time per project, the
@@ -151,7 +152,8 @@ try {
   const text = V.wakeText({ ...gj, logFile: 'x.log' });
   ok(/VÉRIFICATION TERMINÉE/.test(text) && /VERTE/.test(text) && /Commit fait par l’orchestrateur/.test(text) && /ne relance pas/.test(text), 'texte : résultat, commit, consigne de reprise');
   const a1 = V.wakeArgs({ ...gj, callback: 'chef' }, { dispatchPath: 'dispatch.mjs', enforced: false });
-  ok(a1.includes('--resume-session') && a1.includes('--queue-if-busy') && a1.join(' ').includes('--callback chef') && a1.includes('--source') && !a1.includes('--hors-pipeline'), 'même session, en file si occupé, rappel du tour lanceur ; hors service : pas de « hors pipeline »');
+  // 2026-11-27 (chef): never queued behind the musician's tasks — busy, the notice goes to its next turn (_test_pending_notices.mjs).
+  ok(a1.includes('--resume-session') && !a1.includes('--queue-if-busy') && a1.includes('--pending-notices-only') && a1.join(' ').includes('--callback chef') && a1.includes('--source') && !a1.includes('--hors-pipeline'), 'même session, jamais en file (occupé : avis au prochain tour), rappel du tour lanceur ; hors service : pas de « hors pipeline »');
   ok(V.wakeArgs(gj, { dispatchPath: 'd', enforced: true }).includes('--hors-pipeline'), 'projet en service : tour « hors pipeline » tracé (comme le tour lanceur)');
   ok(V.decideCommit({ commit: 'm', lane: true }, { ok: true, fpBefore: 'a', fpAfter: 'a' }).commit === false, 'jamais de commit dans un couloir');
 

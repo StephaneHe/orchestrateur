@@ -402,6 +402,17 @@ seulement une revue du code actuel. Il faut que ce soit un passage obligé ».
   fil de l'utilisateur, **réveil** du chef (`scheduleConductorWake`), musicien (tour de réveil si son tour
   lanceur est fini, sinon ligne dans son journal). Silencieux, par décision : arrêt prévu, attente
   silencieuse d'une limite, Routage du chef, renvoi au chef réussi.
+- **Jamais en file** (défaut du 2026-11-27 : des avis de fin mis en file derrière les tâches d'un musicien
+  occupé y ont été retrouvés périmés) : l'avis est d'abord inscrit dans `scripts/pending-notices.mjs`
+  (`logs/pending-notices/<projet>/<id>.json`, ce module seul les écrit, **jamais à la main** ; une prise
+  réclame chaque fichier par renommage). Le **prochain tour de la session principale** (couloir 0, hors étape
+  de pipeline) le reçoit à la fin de son texte (`takeNotices`, `noticesBlock` dans `dispatch.mjs`, visible
+  dans le fil). Le serveur ne lance un tour de réveil (`musicianWakeArgs` : `--resume-session --lane 0
+  --pending-notices-only`, jamais `--queue-if-busy`) que si la session principale est libre
+  (`mainSessionFree`), sinon une ligne « avis transmis à son prochain tour » ; le balayage `bg` (liste lue par
+  le travailleur, `noticeProjects`) réveille un musicien redevenu libre (90 s entre deux réveils). Ce tour de
+  réveil ne lance rien si un autre tour a déjà pris l'avis (déjà traité) ni si un tour est en cours. Même
+  règle pour le réveil direct de `verify-job.mjs` (`wakeArgs`). Recette : `_test_pending_notices.mjs`.
 - **Gardien** (travail `bg` du travailleur de balayage) : inscrit mort, jamais démarré (3 min) ou en
   retard ⇒ clôture synthétique, même diffusion ; rien n'est tué.
 - **Garde statique** (`_test_bg_registry_static.mjs`) : un script de `KINDS` lancé hors de

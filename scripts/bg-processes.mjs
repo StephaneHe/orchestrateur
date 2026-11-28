@@ -224,8 +224,14 @@ export function audience(entry, closure, { conductor = 'chef', now = Date.now() 
 }
 
 /** argv of the musician's wake turn (dispatch.mjs). */
+/**
+ * 2026-11-27 (chef): never `--queue-if-busy` — a notice queued behind the musician's tasks
+ * was found stale there. The notice waits in scripts/pending-notices.mjs; this turn (main
+ * session, lane 0) takes it at its start, and runs nothing if another turn took it first.
+ */
+export const NOTICE_WAKE_TEXT = 'Réveil pour un avis de fin de processus de fond (ci-dessous).';
 export function musicianWakeArgs(entry, notice, { dispatchPath, enforced = false }) {
-  const args = [dispatchPath, entry.project, notice.text, '--source', entry.wakeSource || 'fin-processus', '--resume-session', '--queue-if-busy'];
+  const args = [dispatchPath, entry.project, NOTICE_WAKE_TEXT, '--source', entry.wakeSource || 'fin-processus', '--resume-session', '--lane', '0', '--pending-notices-only'];
   if (entry.callback) args.push('--callback', entry.callback);
   // A project in service only runs ordinary turns « hors pipeline »: the launching turn was one.
   if (enforced) args.push('--hors-pipeline', `réveil après la fin du processus ${entry.id}`);
