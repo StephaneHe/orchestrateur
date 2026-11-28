@@ -674,6 +674,8 @@
         "scripts/restart-survival-check.mjs",
         "scripts/lane-end-wake.mjs",
         "scripts/report-wake.mjs",
+        "scripts/chef-wake-triage.mjs",
+        "scripts/chef-wake-stats.mjs",
         "scripts/limit-signal.mjs",
         "scripts/orphan-turn.mjs",
         "scripts/task-reconcile.mjs"
@@ -691,6 +693,7 @@
         "_test_lane_dead_task_closed.mjs",
         "_test_lane_end_wake.mjs",
         "_test_report_wake.mjs",
+        "_test_chef_wake_triage.mjs",
         "_test_limit_pause_signal.mjs",
         "_test_lane_pipeline.mjs",
         "_test_dev_pipeline_lanes.mjs",
@@ -758,6 +761,7 @@
           "suites": [
             "_test_activity_journal.mjs",
             "_test_busy_never_ready.mjs",
+            "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_code_principles.mjs",
             "_test_context_calibration.mjs",
@@ -819,6 +823,7 @@
           "suites": [
             "_test_activity_journal.mjs",
             "_test_busy_never_ready.mjs",
+            "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_code_principles.mjs",
             "_test_context_calibration.mjs",
@@ -863,6 +868,7 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_chef_wake_triage.mjs",
             "_test_orphan_worktree.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
@@ -921,6 +927,7 @@
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",
+            "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_clean_copy_check.mjs",
             "_test_code_principles.mjs",
@@ -971,6 +978,7 @@
           "perimeter": "serveur",
           "suites": [
             "_test_busy_never_ready.mjs",
+            "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_clean_copy_check.mjs",
             "_test_context_calibration.mjs",

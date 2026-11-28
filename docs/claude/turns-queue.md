@@ -317,6 +317,45 @@ Règles (pures) dans `scripts/report-wake.mjs`, appliquées par `server.js` (`sc
 - Recette : `_test_report_wake.mjs` (vrai tour en couloir 1 avec un contrôle de release qui constate que
   la fin du tour est déjà écrite pendant l'intégration).
 
+## Réveils du chef : un événement, un élément ; récapitulatif sans réveil (2026-11-28)
+
+Décision utilisateur (2026-11-28, « oui » à la proposition du chef de réduire le coût de ses réveils ;
+mesure cc-usage des 26-27/11 : le chef ≈ 16 % des jetons de la flotte, dont une bonne part en réveils
+inutiles). Règles (pures) dans `scripts/chef-wake-triage.mjs`, appliquées par `server.js`
+(`scheduleConductorWake`, `tryFireWake`, `tryFireDigest`) :
+- **Un événement = un élément du lot.** Chaque élément nomme son événement dans `events` (clés
+  structurées posées par le producteur, jamais lues dans les mots) : `turn:<orch_turn>` (résultat d'un tour
+  attendu, fin de tour de couloir, avis de fin d'une exécution de pipeline = le tour dispatch qui l'a
+  portée), `verify:<v-…>` (avis du registre ET message `--wake chef` de verify-job, champ `event` de
+  `/api/notify`), `release:<tag>` (mise en prod automatique et redémarrage de la prod), `idle:<id>`,
+  `bg:<b-…>`. Deux éléments d'un même événement sont **fusionnés** (`mergeItems` : tous les comptes
+  rendus gardés, l'issue la plus grave l'emporte, « N avis du même événement, fusionnés »). Un compte rendu
+  par notify.mjs nomme son tour (`turnId`, de `ORCH_TURN_ID`) en clé **`mergeOnly`** : il fusionne dans le
+  lot mais n'est jamais un doublon tardif (un processus détaché qui a hérité de l'identifiant poste APRÈS
+  la fin du tour, et sa nouvelle doit réveiller).
+- **Doublon tardif** : un élément dont l'événement a déjà fait partie d'un réveil tiré (mémoire
+  `firedEvents`, 6 h, dans `chef.wake.json`) et qui n'est pas plus grave va au récapitulatif (« doublon »).
+  Un avis de fin en pause est `ask_chef` (et non plus « échec »), un avis abandonné/arrêté est « fait » :
+  ils ne sont plus « plus graves » que le résultat du tour qui a dit la même chose.
+- **Pas de réveil pour ce qui n'appelle aucune décision** (`digest`, seules catégories de
+  `DIGEST_CATEGORIES`) : vérification verte que le chef n'a pas à poursuivre (`verifyClosure` :
+  `chefDigest` sauf `--wake chef`), complète d'inactivité verte, mise en prod réussie (le récapitulatif
+  replie les releases en une ligne et garde la **version servie finale**), alerte de non-régression déjà
+  prise en charge par un musicien en tour (`handledByTurn` de `chef-alerts.mjs`, dépendance `digest` de
+  `sweepAlerts`). Le **récapitulatif** (`wake.digest`, persistant, survit au redémarrage, jamais vidé par
+  un message de l'utilisateur) part avec le prochain réveil utile, sinon seul (`[RÉCAPITULATIF n=…]`)
+  quand son plus ancien avis attend depuis une heure, au plus une fois par heure, sous le même budget.
+- **Réveil immédiat**, comme avant : échec ou refus, pause ou question, action attendue de l'utilisateur,
+  et tout résultat sans catégorie de récapitulatif (livraison d'une demande, compte rendu, intégration).
+- **Mesure** : `chef.wake-log.ndjson` (par tir : `lot`, `merged`, `digest` ; lignes `merged`, `digested`,
+  `digest-fired`) et `node scripts/chef-wake-stats.mjs [--logs <dir>] [--since AAAA-MM-JJ] [--json]` :
+  réveils du chef par jour (tickets non-utilisateur de `chef.pool-log.ndjson`), fusions, mises au
+  récapitulatif. Avant (prod) : 68 / 98 / 96 réveils les 26 / 27 / 28-11.
+- Limite connue : une confirmation « rien à faire » écrite par un musicien n'est pas reconnue (ce serait
+  du routage par mots-clés) ; elle réveille toujours.
+- Redémarrage nécessaire (server.js) ; notify.mjs, verify-job, le moteur et le registre écrivent tout de suite.
+- Recette : `_test_chef_wake_triage.mjs` (bloc réel du réveil de server.js en bac à sable).
+
 ## Vérifications longues détachées : pas de boucle d'attente (0.204.0)
 
 Décision utilisateur (2026-11-24) : « je retiens tout sauf le changement de modèle. a moins preuve du

@@ -281,7 +281,10 @@ export function verifyClosure(job) {
     : job.outcome === 'ok' ? 'reprendre la suite de la tâche (ne pas relancer cette vérification)'
     : job.outcome === 'refused' ? 'attendre la fin ou la clôture de l’exécution en pause (ou travailler dans un couloir), puis relancer la vérification'
     : 'corriger la cause, puis relancer la vérification avec verify-job.mjs';
-  return { outcome, cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line' };
+  // 2026-11-28 (chef-wake-triage.mjs): green, nothing stuck, and the chef is not the one who carries on ⇒
+  // its notice waits in the chef's digest instead of waking it (the musician, woken, continues the task).
+  const chefDigest = outcome === 'ok' && job.wake !== 'chef' ? 'verification-verte' : null;
+  return { outcome, cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line', ...(chefDigest ? { chefDigest } : {}) };
 }
 
 /**
@@ -572,7 +575,7 @@ async function wakeUp(root, job) {
   if (job.wake === 'chef') {
     const { postNotifyOrSpool } = await import('./notify-spool.mjs');
     const conductor = readConfig(root).conductor || 'chef';
-    const r = await postNotifyOrSpool({ root, payload: { project: conductor, text: wakeText(job), source: job.project, about: job.project } });
+    const r = await postNotifyOrSpool({ root, payload: { project: conductor, text: wakeText(job), source: job.project, about: job.project, event: `verify:${job.id}` } });
     return { ok: !!(r.delivered || r.spooled), how: r.delivered ? 'chef prévenu' : r.spooled ? 'message au chef mis en attente (serveur indisponible)' : `chef non prévenu : HTTP ${r.status}` };
   }
   const { addNotice } = await import('./pending-notices.mjs');

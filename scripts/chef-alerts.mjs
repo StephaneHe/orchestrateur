@@ -137,6 +137,8 @@ export function regressionAlerts({ dirs, since, busy = () => null, now = Date.no
           ko: (r.ko || []).slice(0, 8), report: r.report || null, launcher: r.launcher?.by || null, launcherProject: r.launcher?.project || null,
           startedAt: r.startedAt || null, endedAt: r.endedAt || null, counts: r.counts || null },
         handling: regressionHandling({ project, launcherProject: r.launcher?.project || null, after, busy }),
+        // 2026-11-28 (chef-wake-triage.mjs): a musician concerned is in a turn ⇒ it handles it; digest, no wake.
+        handledByTurn: [...new Set([r.launcher?.project, project].filter(Boolean))].some(p => !!busy(p)),
       });
     }
   }
@@ -375,7 +377,17 @@ export function sweepAlerts(deps) {
     journal({ event: 'resolved', key: a.key, kind: a.kind, project: a.project });
     log(`[chef-alerts] résolue avant le réveil : ${a.key}`);
   }
-  st.pending = keep;
+  // 2026-11-28 (user decision, chef-wake-triage.mjs): an alert a musician in a turn already handles
+  // wakes nobody — it goes to the chef's digest (never lost). Without the `digest` dep: as before.
+  st.pending = [];
+  for (const a of keep) {
+    if (!(a.handledByTurn && typeof deps.digest === 'function')) { st.pending.push(a); continue; }
+    try { deps.digest(a, alertLine(a, 0, { root: deps.root }).replace(/^1\.\s*/, '')); }
+    catch (e) { st.pending.push(a); log(`[chef-alerts] récapitulatif : ${e.message}`); continue; }
+    changed = true;
+    journal({ event: 'digested', key: a.key, kind: a.kind, project: a.project });
+    log(`[chef-alerts] prise en charge par un musicien en tour, au récapitulatif du chef : ${a.key}`);
+  }
   for (const [k, t] of Object.entries(st.seen)) if (now - t > SEEN_KEEP_MS) { delete st.seen[k]; changed = true; }
   const save = () => { try { fs.mkdirSync(logsDir, { recursive: true }); writeFileAtomic(stateFile(logsDir), JSON.stringify(st, null, 2)); } catch (e) { log(`[chef-alerts] écriture : ${e.message}`); } };
 

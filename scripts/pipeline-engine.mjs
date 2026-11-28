@@ -4098,7 +4098,10 @@ async function recordedRun(o, run, fn) {
       const id = finished?.run || run;
       let state = null;
       if (id) { try { state = JSON.parse(fs.readFileSync(path.join(logsDir, 'runs', id, 'run.json'), 'utf8')); } catch { /* none */ } }
-      return runClosure(code, { finished, state, run: id });
+      // 2026-11-28 (chef-wake-triage.mjs): this segment IS the dispatch turn — its end notice and
+      // the turn's own result make one item of the chef's wake.
+      const turn = /^t-[\w-]{6,64}$/.test(process.env.ORCH_TURN_ID || '') ? [`turn:${process.env.ORCH_TURN_ID}`] : [];
+      return { ...runClosure(code, { finished, state, run: id }), ...(turn.length ? { events: turn } : {}) };
     });
 }
 

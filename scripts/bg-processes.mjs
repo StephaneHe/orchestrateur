@@ -298,11 +298,44 @@ export function closeProcess(root, id, closure, { now = Date.now(), by = 'proces
   if (!e) return null;
   if (e.state === 'closed') { ledger(root, { ev: 'close-ignored', id, outcome: closure?.outcome, why: 'déjà clos' }); return e; }
   const at = new Date(now).toISOString();
-  const c = { outcome: closure?.outcome, cause: closure?.cause, next: closure?.next || null, details: closure?.details || null, synthetic: !!closure?.synthetic, quiet: !!closure?.quiet, ...(MUSICIAN_PREFS.includes(closure?.musician) ? { musician: closure.musician } : {}), ...(closure?.chefWakeKey ? { chefWakeKey: String(closure.chefWakeKey) } : {}), at, by };
+  const c = { outcome: closure?.outcome, cause: closure?.cause, next: closure?.next || null, details: closure?.details || null, synthetic: !!closure?.synthetic, quiet: !!closure?.quiet, ...(MUSICIAN_PREFS.includes(closure?.musician) ? { musician: closure.musician } : {}), ...(closure?.chefWakeKey ? { chefWakeKey: String(closure.chefWakeKey) } : {}),
+    // 2026-11-28 (chef-wake-triage.mjs): the event(s) this end belongs to, and « no decision for the chef ».
+    ...(Array.isArray(closure?.events) ? { events: closure.events.filter(k => typeof k === 'string').slice(0, 8) } : {}),
+    ...(typeof closure?.chefDigest === 'string' ? { chefDigest: closure.chefDigest } : {}),
+    at, by };
   const notice = endNotice(e, c);
   const closed = writeEntry(root, { ...e, state: 'closed', closure: { ...c, outcome: notice.outcome }, notice, delivery: { pending: true } });
   ledger(root, { ev: 'close', id, kind: e.kind, project: e.project, outcome: notice.outcome, synthetic: c.synthetic, cause: notice.cause });
   return closed;
+}
+
+/**
+ * The events an end notice belongs to (pure; scripts/chef-wake-triage.mjs): its own record, the
+ * object its kind refers to (a verification id, a release tag, an idle-time step), and what the
+ * closure named (a pipeline run names the dispatch turn it ran in).
+ */
+export function noticeEvents(entry) {
+  const ref = typeof entry?.ref === 'string' && /^[\w.:@/-]{1,120}$/.test(entry.ref) ? entry.ref : null;
+  const byKind = !ref ? null
+    : entry.kind === 'verify-job' ? `verify:${ref}`
+    : entry.kind === 'auto-release' || entry.kind === 'prod-jump-restart' ? `release:${ref}`
+    : entry.kind === 'idle-regression' ? `idle:${ref}`
+    : null;
+  return [...new Set([`bg:${entry.id}`, byKind, ...(entry?.closure?.events || [])].filter(Boolean))];
+}
+
+/**
+ * Why this end notice calls for no decision of the chef (a digest category of
+ * chef-wake-triage.mjs), or null: only a success, and only of a kind whose
+ * success asks nothing (green full run, production release), or a closure that
+ * says so (a green verification the chef does not have to follow up).
+ */
+export function chefDigestOf(entry) {
+  if (entry?.notice?.outcome !== 'ok') return null;
+  if (typeof entry.closure?.chefDigest === 'string') return entry.closure.chefDigest;
+  if (entry.kind === 'idle-regression') return 'full-verte';
+  if (entry.kind === 'auto-release' || entry.kind === 'prod-jump-restart') return 'mise-en-prod';
+  return null;
 }
 
 /** Records whose notice is waiting for the server. */
@@ -341,8 +374,12 @@ export async function deliverNotices(root, deps, { now = Date.now(), entries = n
     };
     if (who.user) await step('user', () => deps.userLine(card));
     if (who.chef) await step('chef', () => deps.wakeChef({
-      key: e.closure?.chefWakeKey || e.chefWakeKey || `bg:${e.id}`, source: e.project, outcome: e.notice.outcome === 'ok' ? 'done' : 'failed',
+      // 2026-11-28: a pause asks the chef (not a failure), a calm end (abandoned, stopped) is no failure either —
+      // so the end notice of a run is not « more severe » than the turn result that already told the same.
+      key: e.closure?.chefWakeKey || e.chefWakeKey || `bg:${e.id}`, source: e.project,
+      outcome: paused ? 'ask_chef' : CALM.has(e.notice.outcome) ? 'done' : 'failed', ...(paused ? { awaitingChef: true } : {}),
       summary: e.notice.short, report: e.notice.text, at: e.closure?.at, processEnd: e.id,
+      events: noticeEvents(e), ...(chefDigestOf(e) ? { digest: chefDigestOf(e) } : {}),
     }));
     if (who.musician === 'wake') await step('musician', () => deps.wakeMusician(e, e.notice));
     if (who.musician === 'line') await step('musician', () => deps.musicianLine(e.project, { type: 'notification', subtype: 'process_end', processEnd: { id: e.id, kind: e.kind, outcome: e.notice.outcome }, text: e.notice.text, timestamp: new Date(now).toISOString() }));
@@ -482,7 +519,8 @@ export function launchDetached(root, spec, { env = process.env, now = Date.now()
 export function reportEnd(closure, { env = process.env, ppid = process.ppid } = {}) {
   const f = env.ORCH_BG_REPORT;
   if (!f || String(env.ORCH_BG_PARENT || '') !== String(ppid)) return false;
-  try { writeFileAtomic(f, JSON.stringify({ outcome: closure.outcome, cause: closure.cause, next: closure.next || null, details: closure.details || null, quiet: !!closure.quiet, musician: closure.musician || null })); return true; } catch { return false; }
+  try { writeFileAtomic(f, JSON.stringify({ outcome: closure.outcome, cause: closure.cause, next: closure.next || null, details: closure.details || null, quiet: !!closure.quiet, musician: closure.musician || null,
+    ...(Array.isArray(closure.events) ? { events: closure.events } : {}), ...(typeof closure.chefDigest === 'string' ? { chefDigest: closure.chefDigest } : {}) })); return true; } catch { return false; }
 }
 
 /**
