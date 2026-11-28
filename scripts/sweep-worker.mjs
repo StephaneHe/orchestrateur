@@ -49,7 +49,7 @@ export async function runJob(job, args) {
   if (job === 'orphans') return reclaimOrphans(args);
   if (job === 'bg') {
     const BG = await import('./bg-processes.mjs');
-    const closed = BG.sweepProcesses(args.root, { now: args.now || Date.now() });
+    const closed = BG.sweepProcesses(args.root, { now: args.now || Date.now(), recover: await BG.loadRecover(args.root) });
     return { closed, pending: BG.pendingNotices(args.root) };
   }
   if (job === 'sleep') { const until = Date.now() + (args.ms || 0); while (Date.now() < until) { /* test only: a blocking pass */ } return { slept: args.ms }; }

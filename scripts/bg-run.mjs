@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { attachPid, closeProcess, closureFromExit, readEntry } from './bg-processes.mjs';
+import { attachPid, closeProcess, closureFromExit, readEntry, KINDS, loadRecover } from './bg-processes.mjs';
 
 const argv = process.argv.slice(2);
 const dash = argv.indexOf('--');
@@ -42,5 +42,11 @@ const code = await new Promise((resolve) => {
 let report = null;
 try { report = JSON.parse(fs.readFileSync(reportFile, 'utf8')); } catch { /* no report */ }
 try { fs.rmSync(reportFile, { force: true }); } catch { /* gone */ }
-closeProcess(root, id, closureFromExit({ report, ...code }), { by: 'superviseur' });
+const closure = closureFromExit({ report, ...code });
+// No report (killed by a restart, crash): a recoverable kind may relaunch itself (2026-11-27).
+let recovered = null;
+if (!report && KINDS[readEntry(root, id)?.kind]?.recover) {
+  try { recovered = (await loadRecover(root))(readEntry(root, id), closure); } catch { recovered = null; }
+}
+closeProcess(root, id, recovered || closure, { by: 'superviseur' });
 process.exitCode = Number.isInteger(code.code) ? code.code : 1;

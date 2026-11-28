@@ -343,6 +343,13 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
   quand la commande démarre (`fingerprintAtStart`), pas au lancement. Verte mais commit refusé ⇒ le musicien est
   AUSSI réveillé (`wakeTargets`, `commitStuck`) avec la cause : sa copie modifiée retient la file. Une liste des
   tests régénérée PENDANT la commande périme encore le résultat (le hook de livraison refuserait l'arbre).
+- **Relance d'office** (défaut du 2026-11-27 : le redémarrage de prod de 08:15 a tué v-20261127T072114-1909ed,
+  6 s après le début de sa commande, et rien ne l'a relancée) : un lanceur mort sans bilan (tué, redémarrage,
+  plantage) est relancé, même identifiant, au plus `MAX_RELAUNCHES` (2) fois (`relaunchDecision`,
+  `recoverInterrupted`). Le registre des processus de fond le demande pour les types `recover` de `KINDS`
+  (`loadRecover`) : `bg-run.mjs` à la sortie sans compte rendu, et le gardien (`sweepProcesses({recover})`,
+  travailleur de balayage) pour un superviseur mort. L'ancienne inscription est close sans bruit (« relancée
+  d'office ») ; la relance rend compte elle-même. Lanceur encore vivant : aucune seconde exécution.
 - File visible : `queueView` (par projet : en cours, puis en attente par arrivée ; début / fin prévus
   enchaînés depuis la médiane des 5 dernières durées de la même commande, sinon « inconnue ») ; `GET
   /api/verify-jobs[?project=]` (lecture seule), bande `#verify-band` (`public/verify-queue.js`),

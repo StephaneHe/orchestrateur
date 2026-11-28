@@ -65,9 +65,11 @@ export const BG_ID_RE = /^b-\d{8}T\d{6}-[0-9a-f]{6}$/;
  * written in its log), 'none' (no musician: an orchestrator task).
  * `deadlineMin`: past it without a closure ⇒ synthetic closure (nothing is killed).
  * `quiet`: outcomes delivered to the ledger only (planned stops, silent holds).
+ * `recover`: its script exports `recoverInterrupted(root, entry, closure)`, asked when the
+ * process ended without a report (dead, killed by a restart): it may relaunch it (2026-11-27).
  */
 export const KINDS = Object.freeze({
-  'verify-job': Object.freeze({ label: 'vérification détachée', script: 'verify-job.mjs', musician: 'wake', deadlineMin: 8 * 60 }),
+  'verify-job': Object.freeze({ label: 'vérification détachée', script: 'verify-job.mjs', musician: 'wake', deadlineMin: 8 * 60, recover: true }),
   'pipeline-run': Object.freeze({ label: 'exécution de pipeline', script: null, musician: 'self', deadlineMin: null }),
   'lane-integration': Object.freeze({ label: 'intégration de couloir', script: null, musician: 'self', deadlineMin: 6 * 60 }),
   'auto-release': Object.freeze({ label: 'mise en prod automatique', script: 'auto-release.mjs', musician: 'none', deadlineMin: 8 * 60 }),
@@ -351,13 +353,16 @@ export async function deliverNotices(root, deps, { now = Date.now(), entries = n
 }
 
 /** The safety net: synthetic closures for dead, never-started or overdue records. → [{id, outcome, cause}]. */
-export function sweepProcesses(root, { now = Date.now(), alive, dryRun = false } = {}) {
+export function sweepProcesses(root, { now = Date.now(), alive, dryRun = false, recover = null } = {}) {
   const out = [];
   for (const e of readEntries(root)) {
     const v = watchVerdict(e, { now, ...(alive ? { alive } : {}) });
     if (!v) continue;
-    out.push({ id: e.id, project: e.project, kind: e.kind, ...v });
-    if (!dryRun) closeProcess(root, e.id, { ...v, synthetic: true }, { now, by: 'gardien' });
+    // A dead process of a recoverable kind may be relaunched: its record then closes quietly.
+    let r = null;
+    if (!dryRun && recover && v.outcome === 'silent' && KINDS[e.kind]?.recover) { try { r = recover(e, v); } catch { r = null; } }
+    out.push({ id: e.id, project: e.project, kind: e.kind, ...v, ...(r ? { recovered: r.cause } : {}) });
+    if (!dryRun) closeProcess(root, e.id, r || { ...v, synthetic: true }, { now, by: 'gardien' });
   }
   if (!dryRun) prune(root);
   return out;
@@ -472,6 +477,19 @@ export function reportEnd(closure, { env = process.env, ppid = process.ppid } = 
   const f = env.ORCH_BG_REPORT;
   if (!f || String(env.ORCH_BG_PARENT || '') !== String(ppid)) return false;
   try { writeFileAtomic(f, JSON.stringify({ outcome: closure.outcome, cause: closure.cause, next: closure.next || null, details: closure.details || null, quiet: !!closure.quiet, musician: closure.musician || null })); return true; } catch { return false; }
+}
+
+/**
+ * The recovery of the recoverable kinds (KINDS[k].recover), loaded on demand so this module
+ * never imports their scripts. → sync (entry, closure) => closure | null.
+ */
+export async function loadRecover(root) {
+  const mods = {};
+  for (const [k, def] of Object.entries(KINDS)) {
+    if (!def.recover || !def.script) continue;
+    try { mods[k] = await import(new URL(def.script, import.meta.url).href); } catch { /* no recovery: ordinary closure */ }
+  }
+  return (entry, closure) => (mods[entry?.kind]?.recoverInterrupted ? mods[entry.kind].recoverInterrupted(root, entry, closure) : null);
 }
 
 /** The closure bg-run.mjs writes from the child's report and exit (pure). */

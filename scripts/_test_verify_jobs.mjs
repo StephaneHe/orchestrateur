@@ -204,6 +204,39 @@ try {
     ok(f.job.unitDelivery === false && seen[2] === null, '--full : jamais le mode unitaire');
   }
 
+  section('5c. vérification tuée (redémarrage) : relancée d’office (défaut du 2026-11-27, v-20261127T072114-1909ed)');
+  {
+    const BG = await import('./bg-processes.mjs');
+    // Kills the runner (grandparent of the command) on its first run only: what the restart did.
+    const killer = path.join(TMP, 'kill-runner.cjs');
+    fs.writeFileSync(killer, "const fs=require('fs');const j=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));if(!j.relaunches)process.kill(j.runnerPid);\n");
+    const k = V.launchJob(root, { ...p, commit: null, wake: 'none', label: 'tuée puis relancée', command: '' }, { start });
+    const jobPath = V.jobFile(root, k.job.id);
+    V.writeJob(root, { ...V.readJob(root, k.job.id), command: `node "${killer}" "${jobPath}"` });
+    const env = { ...process.env, ORCH_BG_SYNC: '1' };
+    delete env.ORCH_VERIFY_JOB_LAUNCH_LOG; delete env.ORCH_BG_LAUNCH_LOG;
+    const s = V.startRunner(root, k.job.id, { env });
+    const kj = V.readJob(root, k.job.id);
+    const entries = BG.readEntries(root).filter(e => e.ref === k.job.id);
+    const first = entries.find(e => e.id !== kj.bgId), second = entries.find(e => e.id === kj.bgId);
+    ok(s.ok !== undefined && kj.relaunches === 1 && kj.interruptions?.length === 1, 'lanceur tué pendant la commande : vérification relancée d’office une fois (même identifiant)', JSON.stringify({ relaunches: kj.relaunches, state: kj.state }));
+    ok(kj.state === 'done' && kj.outcome === 'ok', 'la vérification relancée va à son terme et rend son verdict', JSON.stringify({ state: kj.state, outcome: kj.outcome }));
+    ok(first?.closure?.quiet === true && /relancée d’office/.test(first?.closure?.cause || '') && second?.state === 'closed' && second?.closure?.outcome === 'ok', 'première inscription close sans bruit (« relancée d’office »), la relance rend compte elle-même');
+    // Pure rules: bounded, never a second runner, never a finished job.
+    ok(V.relaunchDecision({ state: 'running', relaunches: V.MAX_RELAUNCHES }, { alive: () => false }).relaunch === false, `au plus ${V.MAX_RELAUNCHES} relances d’office`);
+    ok(V.relaunchDecision({ state: 'running', runnerPid: 5 }, { alive: () => true }).runnerAlive === true, 'lanceur encore vivant : pas de seconde exécution');
+    ok(V.relaunchDecision({ state: 'done' }).relaunch === false, 'vérification terminée : jamais relancée');
+    // Dead SUPERVISOR (the safety net of the sweep worker): the same recovery.
+    const g2 = V.launchJob(root, { ...p, commit: null, wake: 'none', command: 'node -e "0"' }, { start });
+    const e2 = BG.registerProcess(root, { kind: 'verify-job', project: 'projA', label: 'x', ref: g2.job.id, pid: 999999 });
+    V.writeJob(root, { ...V.readJob(root, g2.job.id), state: 'running', runnerPid: 999998, bgId: e2.id });
+    const relaunched = [];
+    const recover = (e, c) => V.recoverInterrupted(root, e, c, { start: (r, id) => { relaunched.push(id); return { ok: true, out: 'test' }; }, alive: () => false });
+    const swept = BG.sweepProcesses(root, { alive: () => false, recover }).find(x => x.id === e2.id);
+    ok(relaunched.includes(g2.job.id) && /relancée d’office/.test(swept?.recovered || '') && V.readJob(root, g2.job.id).state === 'queued', 'superviseur mort (gardien) : vérification remise en file et relancée');
+    ok(BG.KINDS['verify-job'].recover === true && /loadRecover/.test(fs.readFileSync(path.join(HERE, 'sweep-worker.mjs'), 'utf8')), 'le gardien du serveur (travailleur de balayage) applique cette relance');
+  }
+
   section('6. projet décrit avec « path » seul (config.json réel : aucun champ cwd)');
   const root2 = path.join(TMP, 'orch-path');
   fs.mkdirSync(path.join(root2, 'logs'), { recursive: true });

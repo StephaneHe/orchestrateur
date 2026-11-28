@@ -154,7 +154,23 @@ export function queueView(jobs, now = Date.now()) {
   return { active, recent };
 }
 
-/** Commit after the verification? → {commit, why}. */
+/** Relaunches d'office of a job whose runner died without a verdict (restart, kill, crash). */
+export const MAX_RELAUNCHES = 2;
+
+/**
+ * 2026-11-27 (chef): the prod restart of 08:15 killed v-20261127T072114-1909ed six seconds
+ * after its command started, and nothing relaunched it. A job still active whose runner is
+ * gone is relaunched (same id, same command), at most MAX_RELAUNCHES times (pure).
+ * → {relaunch: true} | {relaunch: false, why, runnerAlive?}
+ */
+export function relaunchDecision(job, { alive = pidAlive } = {}) {
+  if (!job) return { relaunch: false, why: 'vérification inconnue' };
+  if (!ACTIVE.includes(job.state)) return { relaunch: false, why: `vérification déjà ${job.state === 'done' ? 'terminée' : job.state}` };
+  if (job.runnerPid && alive(job.runnerPid)) return { relaunch: false, runnerAlive: true, why: `le lanceur (pid ${job.runnerPid}) tourne encore : il rendra compte lui-même` };
+  const n = Number(job.relaunches) || 0;
+  if (n >= MAX_RELAUNCHES) return { relaunch: false, why: `déjà relancée ${n} fois d’office : plus de relance automatique` };
+  return { relaunch: true };
+}
 export function decideCommit(job, { ok, fpBefore, fpAfter }) {
   if (!job.commit) return { commit: false, why: 'aucun commit demandé' };
   if (!ok) return { commit: false, why: 'vérification rouge : rien n’est commité' };
@@ -305,6 +321,36 @@ export function startRunner(root, id, { env = process.env } = {}) {
     if (r.ok) { try { writeJob(root, { ...readJob(root, id), bgId: r.entry.id }); } catch { /* display only */ } }
     return { ok: r.ok, out: r.out };
   } catch (e) { return { ok: false, out: e.message }; }
+}
+
+/**
+ * The register of background processes (bg-run.mjs at the runner's exit without a report, or
+ * the safety net for a dead supervisor) asks what to do with an interrupted job: relaunch it
+ * and close the old record quietly (the relaunched run reports itself), or null (ordinary
+ * closure: the notice says it ended without a report). → closure | null
+ */
+export function recoverInterrupted(root, entry, closure, { start = startRunner, env = process.env, now = Date.now(), alive = pidAlive } = {}) {
+  const job = entry?.ref ? readJob(root, entry.ref) : null;
+  if (!job || (job.bgId && job.bgId !== entry.id)) return null;
+  const d = relaunchDecision(job, { alive });
+  if (d.runnerAlive) return { outcome: 'silent', quiet: true, musician: 'none', cause: `superviseur arrêté ; ${d.why}` };
+  if (!d.relaunch) {
+    if (ACTIVE.includes(job.state)) writeJob(root, { ...job, state: 'done', outcome: 'error', interrupted: true, why: `interrompue sans bilan (${closure?.cause || 'cause inconnue'}) ; ${d.why}`, endedAt: new Date(now).toISOString() });
+    return null;
+  }
+  const at = new Date(now).toISOString();
+  const { runnerPid: _p, startedAt: _s, waitingFor: _w, fingerprintAtStart: _f, ...rest } = job;
+  const relaunches = (Number(job.relaunches) || 0) + 1;
+  writeJob(root, { ...rest, state: 'queued', relaunches,
+    interruptions: [...(job.interruptions || []), { at, state: job.state, bgId: entry.id, cause: closure?.cause || null }] });
+  const s = start(root, job.id, { env });
+  if (!s.ok) {
+    writeJob(root, { ...readJob(root, job.id), state: 'done', outcome: 'error', why: `relance d’office impossible : ${s.out}`, endedAt: at });
+    return null;
+  }
+  return { outcome: 'silent', quiet: true, musician: 'none',
+    cause: `interrompue sans bilan (${closure?.cause || 'cause inconnue'}) : relancée d’office (${relaunches}/${MAX_RELAUNCHES}), même vérification ${job.id}`,
+    next: 'rien : la vérification relancée rendra compte elle-même' };
 }
 
 /** → {ok, job} | {ok:false, code, error}. */
