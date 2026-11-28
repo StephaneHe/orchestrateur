@@ -1220,6 +1220,8 @@ function postQueueIfBusy(extra = {}, route = '/api/dispatch') {
     const payload = { project: projectName, prompt: queued, queueIfBusy: true, ...extra };
     if (callbackProject)   payload.callback = callbackProject;
     if (sourceProject)     payload.source   = sourceProject;
+    // The entry keeps who asked: once drained, no chef turn is left to tell it.
+    else if (TURN_OF_CHEF && projectName !== CONDUCTOR) payload.source = CONDUCTOR;
     if (modelOverride)     payload.model    = modelOverride;
     if (providerOverride)  payload.provider = providerOverride;
     // --new-session voyage avec l'entrée de file : il prendra effet au lancement.
@@ -1322,8 +1324,8 @@ function queuedPauseReply() {
  * before anything is written to the musician's log; returns only when the
  * server cannot take it back (then the old visible refusal follows).
  */
-async function holdInQueue(heldBy) {
-  if (!FROM_QUEUE && !queueIfBusy) return;
+async function holdInQueue(heldBy, { direct = false } = {}) {
+  if (!FROM_QUEUE && !queueIfBusy && !direct) return;
   const RQ = await import('./queue-requeue.mjs');
   const r = await postQueueIfBusy({ heldBy, ...(FROM_QUEUE ? { front: true } : {}) }, '/api/queue-held');
   if (!r?.queued || !r.held) { console.error(`[dispatch] ${projectName} : ${heldBy.why} — serveur injoignable ou antérieur à 0.144.0 (redémarrage nécessaire), la tâche ne peut pas être remise en file`); return; }
@@ -1950,6 +1952,8 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
   // classifier when the task names it: no model call per retry). Switch off =
   // nothing read, nothing written.
   let budgetDone = false;
+  // Kept in the run (state.budgetPriority): the engine re-checks the window before each next step.
+  let budgetPriority = null;
   const budgetGate = async () => {
     if (budgetDone || !pipe || resumeRun || projectName === CONDUCTOR) return;
     budgetDone = true;
@@ -1957,10 +1961,14 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
       const UB = await import('./usage-budget.mjs');
       const settings = UB.readSettings(ROOT);
       if (!settings.enabled) return;
-      const priority = UB.taskPriority({ source: sourceProject, pauseReply: queuedPauseReply(), chefAnswer: /^\s*\[CHEF_ANSWER\]/i.test(prompt) });
+      // The chef launches with `--callback chef` and no `--source`: its turn is the fact.
+      const priority = UB.taskPriority({ source: sourceProject || (TURN_OF_CHEF ? CONDUCTOR : null), pauseReply: queuedPauseReply(), chefAnswer: /^\s*\[CHEF_ANSWER\]/i.test(prompt) });
       const heavy = UB.isHeavy(pipe);
+      if (heavy) budgetPriority = priority;
       const d = UB.budgetDecision({ settings, priority, heavy, usage: UB.readUsage(LOGS), heavyRunning: heavy ? UB.liveHeavy(LOGS, { exceptPid: process.pid }).length : 0 });
-      if (d.action === 'defer' && holdable) await holdInQueue(UB.budgetHold(d));
+      // A chef launch can wait in the queue even without --queue-if-busy.
+      const canWait = holdable || (TURN_OF_CHEF && !CHEF_PAUSE && !(LANE && LANE.k >= 1));
+      if (d.action === 'defer' && canWait) await holdInQueue(UB.budgetHold(d), { direct: TURN_OF_CHEF });
       if (heavy) UB.registerHeavy(LOGS, { project: projectName, pipeline: pipe, priority });
     } catch { /* never blocking */ }
   };
@@ -2064,7 +2072,7 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
       promptForLog: prompt, pipeline: pipe, resumeRun, classification, mode, kind, acceptDefects, deleteDoubts, pauseOption, chefDecision, decidedBy: decidedByArg, noEscalate: NO_ESCALATE,
       interface: INTERFACE_FLAG || classification?.interface === true,
       ...(pipeNotes.length ? { modeNote: pipeNotes.join(' ; ') } : {}),
-      callbackProject, chefCallback: CHEF_RESUME_CALLBACK, sourceProject, obsId, testLabel,
+      callbackProject, chefCallback: CHEF_RESUME_CALLBACK, sourceProject, obsId, testLabel, budgetPriority,
       dispatchScript: fileURLToPath(import.meta.url),
       // P9: the run works in the lane acquired above (worktree, task branch).
       cwd: WORK_DIR, logFile: logPath, pidFile: pidPath, eventTag: taskTag,

@@ -225,10 +225,18 @@ interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.
   une exécution lourde (tout pipeline sauf `LIGHT_PIPELINES`) s'inscrit dans `logs/heavy-turns/`. Avant une
   nouvelle exécution (`budgetGate` de `dispatch.mjs`, dès que le pipeline est connu) : priorité selon qui
   l'a lancée (`taskPriority` : utilisateur direct, réponse à une pause ou une question, chef = `urgent`,
-  jamais reportée ; `LOW_SOURCES` = fond ; sinon `normal`) ; tâche lourde normale reportée au-delà de
+  jamais reportée ; `LOW_SOURCES` = fond ; sinon `normal`). « Chef = urgent » vise les tours du chef
+  lui-même : une tâche qu'il lance depuis son tour (`TURN_OF_CHEF`, même sans `--source`) est `normal`,
+  et son entrée de file garde `source: chef` ; tâche lourde normale reportée au-delà de
   `maxHeavy` (3) tours lourds ou dès `deferAt` (85 %) de la fenêtre, tâche de fond dès `deferLowAt` (70 %).
   Reportée = remise en tête de file, retenue `budget` (`queue-requeue.mjs`, jusqu'à `until`, 5 h au plus,
-  jamais relâchée par un result) ; seulement une tâche lancée par la file ou `--queue-if-busy`. Jamais par
+  jamais relâchée par un result) ; seulement une tâche lancée par la file, `--queue-if-busy` ou un tour
+  du chef (jamais dans un couloir ≥ 1). **Entre deux étapes** (2026-11-28) : la priorité d'une exécution
+  lourde non urgente est gardée dans son état (`budgetPriority`) ; avant chaque étape, le moteur relit la
+  fenêtre (`stepDecision` : seuil seul, jamais le plafond, la place est déjà prise) et, au-delà du seuil,
+  met l'exécution de côté comme une limite (`budgetStepHold`, cause `budget` d'`infra-retry.mjs` : aucune
+  question, relance juste après la réinitialisation, jamais de signal de limite Claude). « continuer » avant
+  l'heure de relance lève le contrôle pour cette exécution (`budgetResumedEarly`). Jamais par
   mots-clés. **Une seule liste des voies légères et des sources de fond : `usage-budget.mjs`.**
 - **Maintenance** (`scripts/fleet-maintenance.mjs`, bloc `fleetMaintenance`, `pipeline-enforce.mjs
   fleet-maintenance on|off [--loose-max N]`) : vérifiée toutes les heures par le serveur

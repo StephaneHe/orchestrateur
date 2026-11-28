@@ -215,6 +215,16 @@ export function budgetDecision({ settings, priority, heavy, usage = null, heavyR
   return { action: 'run' };
 }
 
+/**
+ * Before the NEXT step of a run already started (2026-11-28): only the window
+ * threshold applies — the run already holds its heavy place, so the cap never
+ * stops it half-way. {action: 'run'} or the 'limit' deferral. Pure.
+ */
+export function stepDecision({ settings, priority, usage = null, now = Date.now() }) {
+  const d = budgetDecision({ settings, priority, heavy: true, usage, heavyRunning: 0, now });
+  return d.action === 'defer' && d.kind === 'limit' ? d : { action: 'run' };
+}
+
 /** The `heldBy` of a postponed task (queue-requeue.mjs, kind `budget`). */
 export function budgetHold(d, { lane = 0 } = {}) {
   return { kind: 'budget', lane, durable: false, why: d.why, until: new Date(d.until).toISOString(), reason: d.kind };

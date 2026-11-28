@@ -50,7 +50,8 @@ import { readPending, addPending, releaseReady, launchTask, detectReprise, logOf
 import { stepSessionGroup } from './context-policy.mjs';
 export { readPending };
 import { backoffConfig, isLaunchFailure, dispatchRefusal, infraFailure, tierAfter, delayFor, waitBackoff, runDirOf } from './model-backoff.mjs';
-import { holdForRetry, retryText, limitHoldText, CAUSE_TEXT } from './infra-retry.mjs';
+import { holdForRetry, retryText, limitHoldText, budgetHoldText, CAUSE_TEXT } from './infra-retry.mjs';
+import * as UsageBudget from './usage-budget.mjs';
 import { runModelTest } from './model-test.mjs';
 import { PIPELINES } from './model-pipelines.mjs';
 import { checkMediaFiles, listedFiles, wordErrorRate } from './media-check.mjs';
@@ -4248,6 +4249,8 @@ async function runPipelineInner(o) {
       ...(classification ? { classification } : {}), ...(o.modeNote ? { modeNote: o.modeNote } : {}),
       ...(o.noEscalate || noEscalateRequested(o.promptForLog ?? prompt) ? { noEscalate: true } : {}),
       callback: callbackProject || null, source: sourceProject || null,
+      // usage-budget.mjs (2026-11-28): a non-urgent heavy run re-checks the 5-hour window before each step.
+      ...(o.budgetPriority && o.budgetPriority !== 'urgent' ? { budgetPriority: o.budgetPriority } : {}),
       ...(o.lane ? { lane: { k: o.lane.k, task: o.lane.task, branch: o.lane.branch, integration: o.lane.integration || null } } : {}),
     };
     // Per-item delivery: set-aside items are put back (or the run paused for
@@ -4277,6 +4280,12 @@ async function runPipelineInner(o) {
     writeFileAtomic(path.join(runDir, 'run.json'), JSON.stringify(state, null, 2));
   };
   const resumed = state.status === 'paused';
+  // Held by the usage budget and resumed BEFORE its automatic relaunch time: only an
+  // answer (« continuer ») does that, the registry never relaunches early — the run
+  // then goes on without the step check, as asked.
+  if (resumed && state.budgetPriority && state.infra?.cause === 'budget' && Date.now() < Date.parse(state.limitHold?.retryAt || '')) {
+    state = { ...state, budgetPriority: undefined, budgetResumedEarly: new Date().toISOString() };
+  }
   // « continuer » après une limite (items, durée, revue) : l'utilisateur accepte
   // UNE allocation de plus, de la même taille, pour cette exécution — sans quoi
   // la reprise retomberait aussitôt sur la même limite. Tracé dans le log.
@@ -5069,6 +5078,30 @@ async function runPipelineInner(o) {
       tail: `\n\n↻ Votre demande est gardée : prochain essai automatique à ${at} (puis 15 et 30 min plus tard si besoin).` });
   };
 
+  // Usage budget between two steps (2026-11-28, user decision of 2026-11-24, point 3:
+  // « Comprendre pourquoi l'étalement n'a pas évité la limite, et l'ajuster si besoin »):
+  // the launch gate alone let runs started under the threshold go on up to the limit.
+  // A non-urgent heavy run stops before its next step once the window passes the
+  // threshold, held like a usage limit (no question, relaunched after the reset).
+  const budgetStepHold = async (id) => {
+    if (!state.budgetPriority) return null;
+    let d = { action: 'run' };
+    try {
+      const settings = UsageBudget.readSettings(root);
+      if (!settings.enabled) return null;
+      d = UsageBudget.stepDecision({ settings, priority: state.budgetPriority, usage: UsageBudget.readUsage(logsDir) });
+    } catch { return null; }
+    if (d.action !== 'defer') return null;
+    const until = new Date(d.until).toISOString();
+    const held = holdForRetry(logsDir, { run, project: projectName, cause: 'budget', step: id, until, detail: d.why });
+    state.infra = { cause: 'budget', step: id, at: held.at, until, retryAt: held.retryAt, detail: d.why };
+    writeEvent({ type: 'system', subtype: 'pipeline_infra_hold', pipeline: { run, step: id }, infra: state.infra,
+      text: `⏸ En attente de relance — ${projectName} : ${CAUSE_TEXT.budget} (étape « ${plainStep(id)} »)` });
+    saveState();
+    return finish({ code: 2, paused: true, limit: 'infra', hold: true, notice: `⏸ ${projectName} : fenêtre Claude presque pleine — suite reportée, reprise automatique`,
+      result: budgetHoldText({ project: projectName, run, step: plainStep(id), why: d.why, retryAt: held.retryAt, progress: progressText() }) });
+  };
+
   // Phase 0 a (Routage v3): an infrastructure failure sets the run aside. No
   // attempt counted, no defect, no criteria pause; the registry relaunches it.
   const INFRA_KIND = { auth: 'env_auth', limit: 'limit', refusal: 'refusal', exit: 'launch' };
@@ -5627,6 +5660,7 @@ async function runPipelineInner(o) {
   steps: while (state.index < state.plan.length) {
     const id = state.plan[state.index];
     if (elapsed() > (state.budgets?.duration || limits.runMs)) return pauseForLimit({ limit: 'duration', value: state.budgets?.duration || limits.runMs, step: stepDefs[id] });
+    if (id !== '@loop') { const held = await budgetStepHold(id); if (held != null) return held; }
     // ── Boucle TDD (0.49.0) : UN item de tests.md à la fois, 4a → 4b → 4c,
     //    tant que la liste n'est pas vide. Le moteur coche l'item, pas le model.
     if (id === '@loop') {
