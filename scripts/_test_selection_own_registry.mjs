@@ -129,6 +129,11 @@ section('3. Carte de couverture : enregistrée suite par suite, manques d’abor
   CM.recordSuites(repo, [{ suite: 'scripts/_test_b.mjs', suiteBlob: 'b', files: new Map() }], { file, at: '2026-11-28T10:05:00.000Z' });
   const m = CM.readMap(repo, file);
   ok(m && Object.keys(m.suites).sort().join() === 'scripts/_test_a.mjs,scripts/_test_b.mjs' && m.updatedAt === '2026-11-28T10:05:00.000Z', 'enregistrements successifs : la carte s’enrichit, sa date avance');
+  // An import added at the top of a hub module is « executed » by every importer: it links a suite
+  // only when nothing else changed in the file (measured: 27 suites of the case kept by one import).
+  const src = "import a from './a.mjs';\nimport { b,\n  c } from './b.mjs';\nexport const run = () => 1;\nexport function other() { return 2; }\n";
+  ok(JSON.stringify([...CM.withoutImportLines(new Set([1, 3, 4]), src)]) === '[4]', 'lignes d’import (y compris la fin « } from ») retirées des lignes touchées');
+  ok(JSON.stringify([...CM.withoutImportLines(new Set([1, 2]), src)].sort()) === '[1,2]', 'seulement des imports changés : toutes gardées (doute)');
   const idle = fs.readFileSync(path.join(ROOT, '.orchestrateur', 'pipeline.json'), 'utf8');
   ok(/"--coverage-map"/.test(idle), 'la complète a posteriori d’orchestrateur-dev passe bien --coverage-map');
 }

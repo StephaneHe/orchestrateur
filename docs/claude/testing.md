@@ -703,6 +703,13 @@ les », « Puis fait affiner » (65 lignes de `dispatch.mjs` : toutes les suites
   puis les plus anciennes. Chaque complète interrompue étend la carte. Âge toujours dit
   (`mapAgeText` : « carte de couverture du … (il y a N h), n suite(s) » ou « aucune suite enregistrée »),
   dans la console de la ciblée et le texte de l'étape. Recette : `_test_selection_own_registry.mjs` §3.
+- **Lignes d'import** (même jour, mesuré sur le même cas) : un `import` ajouté en tête de `pipeline-engine.mjs`
+  gardait 27 suites qui n'exécutaient aucune autre ligne modifiée (tout importateur « exécute » les imports au
+  chargement). `withoutImportLines` / `importLineSet` retirent des lignes touchées les déclarations d'import
+  et de ré-export de premier niveau (multi-lignes comprises, jamais `import()`) ; un fichier dont seuls les
+  imports changent garde toutes ses lignes (doute). Cas mesuré : 126 → 92 suites, mais 50 → 48 min : la
+  durée est faite à 40 min par 22 suites en série (`SERIAL_SUITES`), presque toutes liées aux lignes
+  modifiées du moteur.
 
 ## Un test d'exigence ne part que pour SA ligne du registre (2026-11-28)
 

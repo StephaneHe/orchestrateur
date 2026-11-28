@@ -215,6 +215,36 @@ export function mapAgeText(map, now = Date.now()) {
   return `carte de couverture du ${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC (il y a ${h < 48 ? `${h} h` : `${Math.round(h / 24)} j`}), ${n} suite(s)`;
 }
 
+// Start of a top-level static import or re-export (never `import(` nor `import.meta`).
+const TOP_IMPORT_START_RE = /^(?:import\s*[\w${*'"]|export\s*(?:\*|\{[^}]*\}?)\s*(?:from\b|$|[\w,\s]))/;
+const STATEMENT_END_RE = /(?:\bfrom\s*['"][^'"]*['"]|^\s*import\s*['"][^'"]*['"])\s*;?\s*(?:\/\/.*)?$/;
+/** 1-based numbers of the lines of top-level import / re-export declarations, multi-line ones included (pure). */
+export function importLineSet(text) {
+  const lines = String(text).split('\n');
+  const out = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (!TOP_IMPORT_START_RE.test(lines[i])) continue;
+    if (/^export\b/.test(lines[i]) && !/\bfrom\b/.test(lines.slice(i, i + 30).join('\n').split(';')[0])) continue;
+    let j = i;
+    while (j < lines.length - 1 && !STATEMENT_END_RE.test(lines[j]) && j - i < 50) j++;
+    for (let k = i; k <= j; k++) out.add(k + 1);
+    i = j;
+  }
+  return out;
+}
+/**
+ * Touched lines without the top-level import declarations (2026-11-28, measured on
+ * p-20261128T125647-4de969: one import added to pipeline-engine.mjs kept 27 suites that ran
+ * no other changed line). Every importer « executes » a module's import lines when it loads
+ * it; a broken import is seen by any kept suite that loads the module, and by the full run
+ * after the fact. Only imports changed: every touched line stays (doubt). Pure.
+ */
+export function withoutImportLines(touched, oldText) {
+  const imports = importLineSet(oldText);
+  const body = new Set([...touched].filter(n => !imports.has(n)));
+  return body.size ? body : new Set(touched);
+}
+
 /** Header line a suite writes to declare that it reads a module's output or a whole file (report, format, schema, registry). */
 export const READS_OUTPUT_RE = /^\s*\/\/\s*reads-output-of:\s*(.+?)\s*$/gm;
 
@@ -321,9 +351,10 @@ export function refineLinks({ repo, since, links, keep = new Set(), map = readMa
     const sinceBlob = git(repo, ['rev-parse', '--verify', '--quiet', `${since}:${f}`]).out.trim();
     if (!sinceBlob) { fileInfo.push({ file: f, precise: false, why: `nouveau fichier (absent de ${since})` }); continue; }
     const old = git(repo, ['cat-file', 'blob', sinceBlob]).out;
-    const touched = touchedOldLines(parseHunks(git(repo, ['diff', '-U0', '--no-color', '--no-ext-diff', since, '--', f]).out), old);
+    const all = touchedOldLines(parseHunks(git(repo, ['diff', '-U0', '--no-color', '--no-ext-diff', since, '--', f]).out), old);
+    const touched = withoutImportLines(all, old);
     perFile.set(f, { sinceBlob, touched });
-    fileInfo.push({ file: f, precise: true, why: `${touched.size} ligne(s) de ${since} touchée(s)` });
+    fileInfo.push({ file: f, precise: true, why: `${touched.size} ligne(s) de ${since} touchée(s)${touched.size < all.size ? ` (hors ${all.size - touched.size} ligne(s) d’import)` : ''}` });
   }
   const kept = new Set();
   const dropped = [];
