@@ -98,9 +98,43 @@ export function capacityText(cap) {
   return `${cap.free.length}/${cap.max} libre${cap.free.length ? ` (couloir${cap.free.length > 1 ? 's' : ''} ${cap.free.join(', ')})` : ''}${cap.reserved.length ? `, ${cap.reserved.length} en attente de réponse` : ''}`;
 }
 
-/** True when a line of the musician's log marks the END of a lane task. */
+/**
+ * True when a line of the musician's log marks the END of a lane task: its end marker, or
+ * (2026-11-27) its interruption (reap, recover, manual release), which frees the lane too.
+ */
 export function isLaneEnd(ev) {
-  return !!ev && ev.type === 'system' && ev.subtype === 'lane_task' && typeof ev.turnEnd === 'string' && Number(ev.lane) >= 1;
+  return !!ev && ev.type === 'system' && ev.subtype === 'lane_task' && Number(ev.lane) >= 1
+    && (typeof ev.turnEnd === 'string' || ev.state === 'interrupted');
+}
+
+/**
+ * May this entry start before heads that wait (a busy lane, a hold)? Only an entry
+ * that imposes nothing: no lane, not the same task or session, no run to resume, not
+ * held, not exclusive, not dual (those keep their place). Pure.
+ */
+export function canOvertake(entry) {
+  const e = entry || {};
+  return !Number.isInteger(e.lane) && !e.sameTask && !e.resumeSession && !e.pipelineResume && !e.heldBy && !e.exclusive && !e.secondModel;
+}
+
+/**
+ * 2026-11-27 (chef): lane 1 freed, the head waited for the busy lane 0 (`--lane 0`), and
+ * q-1795783626432-79ca, without an imposed lane, did not start: the drain only looked at
+ * the head. → index of the entry to start now: 0 when the head can, else the first entry
+ * that may overtake and has room, else -1. `headBlocked`: the head is held (not a lane
+ * matter). `roomOf(entry)` → {ok} | null (null: no lanes, nothing overtakes). Pure.
+ */
+export function nextRunnable(queue, roomOf, { headBlocked = false } = {}) {
+  if (!queue?.length) return -1;
+  const head = roomOf(queue[0]);
+  if (!head) return headBlocked ? -1 : 0;
+  if (head.ok && !headBlocked) return 0;
+  for (let i = 1; i < queue.length; i++) {
+    if (!canOvertake(queue[i])) continue;
+    const r = roomOf(queue[i]);
+    if (r?.ok) return i;
+  }
+  return -1;
 }
 
 export { readTask };

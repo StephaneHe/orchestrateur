@@ -182,6 +182,13 @@ comme les prompts a toutes les étapes. » Étude, constats et décisions demand
   `ORCH_LANE_LAUNCH_GRACE_MS`). Sans couloirs (pas de git, `maxParallel` 1, chef) :
   règle d'avant, inchangée. **Toute nouvelle décision « ce musicien est-il libre
   pour sa file ? » passe par `laneRoom`**, jamais par `dispatchPidAlive` seul.
+- **Une tête bloquée ne retient plus la file** (défaut du 2026-11-27 : couloir 1 libéré, la tête attendait
+  le couloir 0 occupé (`--lane 0`), q-1795783626432-79ca sans couloir imposé ne partait pas ; relance à la
+  main) : `nextRunnable` (pure) prend la première entrée qui n'impose rien (`canOvertake` : ni couloir, ni
+  même tâche ou session, ni reprise d'exécution, ni retenue, ni tâche seule, ni mode double) et qu'un couloir
+  libre peut prendre, quand la tête attend un couloir occupé ou est retenue. `overtakerIndex` de `server.js`
+  (capacité lue une fois) l'applique dans `drainQueue`, `drainAttempt` et `sweepQueues`. Une tâche de couloir
+  **interrompue** (`interruptedMarker` : récupération, libération) draine aussi (`isLaneEnd`).
 - `dispatch.mjs` sans couloir libre et sans règle poste `noLane: true` : mise en
   file, jamais relancée aussitôt par le serveur.
 - **Essaim** (`scripts/swarm.mjs`, seul écrivain de `logs/swarms/<e-…>.json`,

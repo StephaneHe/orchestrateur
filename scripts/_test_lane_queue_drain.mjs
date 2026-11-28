@@ -22,7 +22,9 @@
 //    fixtures, fake claude): with the main checkout BUSY the whole time, three
 //    queued tasks run in the worktree lane, each started by the end of the
 //    previous one; then two lanes free ⇒ two queued tasks run at the same time;
-//    a dispatch.mjs that found no lane is queued, never spawned again at once.
+//    a dispatch.mjs that found no lane is queued, never spawned again at once;
+//    (2026-11-27) a head waiting for the busy lane 0 no longer holds an entry
+//    without an imposed lane once lane 1 is freed (here by an interruption).
 // 4. This repository's release check has room to finish (the pilot's lane
 //    integrations all stopped on a 25-minute default).
 //
@@ -35,7 +37,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
-import { laneCapacity, headRoom, capacityText, isLaneEnd, runLane } from './lane-capacity.mjs';
+import { laneCapacity, headRoom, capacityText, isLaneEnd, runLane, nextRunnable, canOvertake } from './lane-capacity.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
@@ -84,6 +86,16 @@ console.log('── 1. Pure rules: free lanes, and whether the head of the queue
     ok(laneCapacity({ logsDir: logs, config, project: proj('p') }).free.join() === '0', 'verrou d’un processus mort : couloir libre');
     ok(laneCapacity({ logsDir: logs, config, project: proj('p'), lane0Busy: true }).free.length === 0, 'processus de la copie principale encore vivant après son résultat : copie principale occupée');
     ok(isLaneEnd({ type: 'system', subtype: 'lane_task', lane: 1, turnEnd: 'done' }) && !isLaneEnd({ type: 'system', subtype: 'lane_task', lane: 1, state: 'running' }) && !isLaneEnd({ type: 'result' }), 'fin de tâche de couloir reconnue (jamais son départ)');
+    ok(isLaneEnd({ type: 'system', subtype: 'lane_task', lane: 1, state: 'interrupted' }) && !isLaneEnd({ type: 'system', subtype: 'lane_task', lane: 0, state: 'interrupted' }), 'tâche de couloir interrompue (récupération, libération) : son couloir est libre, la file est drainée (2026-11-27)');
+    {
+      // Requirement 2026-11-27: an entry that imposes nothing passes a head that waits for a busy lane.
+      const room = (e) => headRoom(e, { laned: true, max: 2, free: [1], busy: [0], reserved: [] });
+      ok(nextRunnable([{ lane: 0 }, { prompt: 'x' }], room) === 1, 'tête qui attend le couloir 0 occupé : l’entrée sans couloir imposé derrière elle part dans le couloir 1');
+      ok(nextRunnable([{ lane: 0 }, { sameTask: true }, { lane: 0 }], room) === -1, 'une entrée qui impose un couloir, la même tâche ou la même session ne double jamais');
+      ok(nextRunnable([{ prompt: 'a', heldBy: { kind: 'paused-run' } }, { prompt: 'b' }], room, { headBlocked: true }) === 1 && nextRunnable([{ prompt: 'a' }, { prompt: 'b' }], room) === 0, 'tête retenue : l’entrée libre suivante part ; tête qui peut partir : ordre gardé');
+      ok(nextRunnable([{ prompt: 'a' }, { prompt: 'b' }], () => null) === 0 && nextRunnable([{ prompt: 'a' }, { prompt: 'b' }], () => null, { headBlocked: true }) === -1, 'musicien sans couloirs : règle d’avant (rien ne double)');
+      ok(!canOvertake({ heldBy: {} }) && !canOvertake({ pipelineResume: 'p' }) && canOvertake({ prompt: 'x' }), 'seule une entrée qui n’impose rien peut doubler');
+    }
     ok(runLane(logs, '../x') === null && runLane(logs, 'p-20261113T000000-abcdef') === null, 'exécution inconnue ou identifiant invalide : couloir inconnu');
   } finally { k0.kill(); k1.kill(); fs.rmSync(T, { recursive: true, force: true }); }
 }
@@ -95,6 +107,7 @@ console.log('\n── 2. Wiring: the server and dispatch.mjs use these rules');
   ok(/laneRoom\(name, q\[0\]\)/.test(fn('drainAttempt')) && /room \? !room\.ok : dispatchPidAlive\(name\)/.test(fn('drainAttempt')), 'drainAttempt : « occupé » = aucun couloir pour la tête (sinon la règle d’avant)');
   ok(/setTimeout\(\(\) => drainQueue\(name, reason\), LANE_CHAIN_MS\)/.test(fn('drainAttempt')), 'drainAttempt : la tête suivante est regardée aussitôt (plusieurs couloirs libres, plusieurs tâches)');
   ok(/laneRoom\(name, q\[0\]\)/.test(fn('sweepQueues')), 'balayage de secours : même règle');
+  ok(/overtakerIndex\(name, q, headHeld\)/.test(fn('drainAttempt')) && /overtakerIndex\(name, q, headHeld\)/.test(fn('sweepQueues')) && /LaneCapacity\.nextRunnable\(/.test(fn('overtakerIndex')), 'vidange et balayage : une tête bloquée laisse partir l’entrée libre suivante (nextRunnable)');
   ok(/LaneCapacity\.isLaneEnd\(ev\)[^\n]*drainQueue\(name, 'lane-end'\)/.test(srv), 'la fin d’une tâche de couloir draine la file');
   ok(/const noLane = req\.body\?\.noLane === true;/.test(srv) && /entry\.heldBy \|\| noLane\)/.test(srv), '/api/dispatch : une tâche sans couloir (constat de dispatch.mjs) va en file, jamais relancée aussitôt');
   ok(/postQueueIfBusy\(got\.rule \? \{\} : \{ noLane: true \}\)/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'dispatch.mjs'), 'utf8')), 'dispatch.mjs le dit au serveur');
@@ -174,6 +187,30 @@ try {
   const n = await post({ prompt: 'SANS-COULOIR-RECETTE', source: 'chef', noLane: true });
   ok(n.status === 202 && n.queued === true && !n.direct, 'tâche sans couloir constatée par dispatch.mjs : mise en file même si le serveur croit un couloir libre (jamais relancée aussitôt)', JSON.stringify(n));
   if (n.id) await api(`/api/queue/${P}/${encodeURIComponent(n.id)}`, { method: 'DELETE' });
+
+  // Requirement 2026-11-27 (chef): lane 1 freed, the head waits for the busy lane 0 (--lane 0);
+  // q-1795783626432-79ca, behind it without an imposed lane, had to be relaunched by hand.
+  await until(async () => (await queue()).length === 0, 30_000);
+  await until(() => { try { process.kill(JSON.parse(fs.readFileSync(path.join(logs, 'lanes', P, '1.turnlock'), 'utf8')).pid, 0); return false; } catch { return true; } }, 30_000);
+  const keepMain = keeper(); keep1 = keeper();
+  fs.writeFileSync(path.join(logs, `${P}.turnlock`), JSON.stringify({ pid: keepMain.pid, turn: 't-principal' }));
+  fs.writeFileSync(path.join(logs, `${P}.pid`), String(keepMain.pid));
+  fs.writeFileSync(path.join(logs, 'lanes', P, '1.turnlock'), JSON.stringify({ pid: keep1.pid, turn: 't-couloir' }));
+  try {
+    const head = await post({ prompt: 'TETE-COULOIR-0', source: 'chef', lane: 0 });
+    const free = await post({ prompt: 'SANS-COULOIR-IMPOSE', source: 'chef' });
+    ok(head.queued === true && free.queued === true, 'tête imposée au couloir 0 puis entrée sans couloir : en file (deux couloirs occupés)', JSON.stringify({ head, free }));
+    keep1.kill(); await sleep(300);
+    try { fs.rmSync(path.join(logs, 'lanes', P, '1.turnlock'), { force: true }); } catch {}
+    // The lane is freed by an INTERRUPTION (reap, recover): it drains too, not only an end marker.
+    fs.appendFileSync(mainLog, JSON.stringify({ type: 'system', subtype: 'lane_task', lane: 1, task: 't-recette', branch: 'lane/1/x', state: 'interrupted', text: 'interrompue', timestamp: new Date().toISOString() }) + '\n');
+    const t0 = Date.now();
+    const went = await until(() => startedIn(lane1Log, ['SANS-COULOIR-IMPOSE']).length === 1, 30_000);
+    ok(went && Date.now() - t0 < 30_000, `couloir 1 libéré : l’entrée sans couloir imposé part seule dans le couloir 1, devant la tête qui attend le couloir 0 (${Math.round((Date.now() - t0) / 100) / 10} s, balayage de secours coupé)`, fs.readFileSync(path.join(sb.root, 'server.out'), 'utf8').slice(-1500));
+    const left = await queue();
+    ok(left.length === 1 && String(left[0].prompt || left[0].text || '').includes('TETE-COULOIR-0') && !startedIn(mainLog, ['TETE-COULOIR-0']).length, 'la tête imposée au couloir 0 garde sa place et attend son couloir', JSON.stringify(left).slice(0, 400));
+    for (const e of left) await api(`/api/queue/${P}/${encodeURIComponent(e.id)}`, { method: 'DELETE' });
+  } finally { keepMain.kill(); }
 } finally {
   try { keep0.kill(); } catch {}
   try { keep1.kill(); } catch {}

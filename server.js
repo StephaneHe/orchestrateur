@@ -1020,11 +1020,11 @@ function spawnDirectDispatch(name, prompt, attachmentPaths = [], videoPaths = []
 const laneLaunches = new Map();   // name → launch times whose lane lock may not be visible yet
 const LANE_LAUNCH_GRACE_MS = Number(process.env.ORCH_LANE_LAUNCH_GRACE_MS) || 8000;
 const LANE_CHAIN_MS = Number(process.env.ORCH_LANE_CHAIN_MS) || 1500;
-function laneRoom(name, head) {
+function laneRoom(name, head, known = null) {
   try {
     const proj = config.projects.find(p => p.name === name);
     if (!proj || name === conductorName()) return null;
-    const cap = LaneCapacity.laneCapacity({ logsDir: LOGS_DIR, config, project: proj, conductor: conductorName(), lane0Busy: !!dispatchPidAlive(name) });
+    const cap = known || LaneCapacity.laneCapacity({ logsDir: LOGS_DIR, config, project: proj, conductor: conductorName(), lane0Busy: !!dispatchPidAlive(name) });
     if (!cap.laned) return null;
     const now = Date.now();
     const recent = (laneLaunches.get(name) || []).filter(t => now - t < LANE_LAUNCH_GRACE_MS);
@@ -1036,11 +1036,20 @@ function laneRoom(name, head) {
   } catch (e) { debugLog(`[queue] ${name} : couloirs illisibles (${e.message}) — règle d'avant`); return null; }
 }
 
+/** Index of the queue entry a lane can take now (LaneCapacity.nextRunnable); the capacity is read once. */
+function overtakerIndex(name, q, headBlocked = false) {
+  try {
+    let cap = null;
+    return LaneCapacity.nextRunnable(q, (e) => { const r = laneRoom(name, e, cap); if (r) cap = r.cap; return r; }, { headBlocked });
+  } catch { return -1; }
+}
+
 function drainQueue(name, reason = 'result') {
   if (drainPending.has(name)) return;       // un drain attend déjà la fin du processus
   const q = dispatchQueue.get(name);
   if (!q || q.length === 0) { dispatchQueue.delete(name); persistQueue(name); return; }
-  if (queueHeadHeld(name, q[0], reason)) return;
+  // A held head no longer holds what a free lane can take behind it (2026-11-27).
+  if (queueHeadHeld(name, q[0], reason) && overtakerIndex(name, q, true) < 0) return;
   drainPending.set(name, Date.now());
   setImmediate(() => drainAttempt(name, reason));
 }
@@ -1059,6 +1068,16 @@ function drainAttempt(name, reason) {
   const since = drainPending.get(name) ?? Date.now();
   const q = dispatchQueue.get(name);
   if (!q || !q.length) { drainPending.delete(name); return; }    // retirée entre-temps
+  // 2026-11-27: a head waiting for a busy lane (or held) lets an entry that imposes no
+  // lane start at once on a free one (LaneCapacity.nextRunnable).
+  const headHeld = !!q[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: reason === 'lane-end' ? 'result' : reason }).blocked;
+  const pick = overtakerIndex(name, q, headHeld);
+  if (pick > 0) {
+    const [entry] = q.splice(pick, 1);
+    q.unshift(entry);
+    const m = `[queue] ${name} : ${entry.id} passe devant ${q[1]?.id || 'la tête'} (${headHeld ? 'tête retenue' : 'la tête attend un couloir occupé'}) — un couloir libre la prend`;
+    console.log(m); debugLog(m);
+  } else if (headHeld) { drainPending.delete(name); return; }      // drainQueue already said why
   const room = laneRoom(name, q[0]);
   if (room ? !room.ok : dispatchPidAlive(name)) {
     if (Date.now() - since < DRAIN_WAIT_MAX_MS) { setTimeout(() => drainAttempt(name, reason), DRAIN_WAIT_STEP_MS).unref?.(); return; }
@@ -1071,7 +1090,7 @@ function drainAttempt(name, reason) {
     return;
   }
   drainPending.delete(name);
-  if (queueHeadHeld(name, q[0], reason)) return;
+  if (pick <= 0 && queueHeadHeld(name, q[0], reason)) return;
   const { id, prompt, attachmentPaths, videoPaths, callback, source, model, provider, slot, ticket, newSession, sameTask, resumeSession, obsId, secondModel, secondProvider, dualMode, pipeline, pipelineResume, horsPipeline, pipelineMode, lane, ressources, taskId } = q.shift();
   if (q.length === 0) dispatchQueue.delete(name);
   persistQueue(name);
@@ -1132,10 +1151,12 @@ function sweepQueues() {
     // 0.178.0: with lanes, « busy » = no lane for the head (a live main checkout
     // no longer holds a queue that a free worktree lane can serve).
     const room = q?.length ? laneRoom(name, q[0]) : null;
+    const headHeld = !!q?.[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: 'sweep' }).blocked;
+    // 2026-11-27: a blocked head no longer stalls an entry a free lane can take behind it.
+    const headBlocked = (room ? !room.ok : (st === 'live' || st === 'think' || dispatchPidAlive(name))) || headHeld;
     const blocked = !q?.length || drainPending.has(name) ||
       now - (drainLaunchedAt.get(name) || 0) < QUEUE_STALL_MS ||
-      (room ? !room.ok : (st === 'live' || st === 'think' || dispatchPidAlive(name))) ||
-      (q[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: 'sweep' }).blocked);
+      (headBlocked && !(room && overtakerIndex(name, q, headHeld) > 0));
     if (blocked) { queueStalledSince.delete(name); continue; }
     if (!queueStalledSince.has(name)) { queueStalledSince.set(name, now); continue; }
     if (now - queueStalledSince.get(name) < QUEUE_STALL_MS) continue;
