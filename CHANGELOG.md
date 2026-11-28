@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.222.0] - 2026-11-28
+
+### Changed
+
+- (server, android) Service messages are no longer shown in the user's thread (user, 2026-11-26: « Je ne veux pas voir les messages de service. Il faut ne pas afficher les messages qui ne m'apportent aucune information, ou qui n'ont pas besoin de moi »). A chef turn opened by an internal message ([ALERTE], [CALLBACK_WAKE], [NEEDS_CHEF_INPUT_FROM:…], [RÉCAP REGISTRE], pause notices) is folded with its reply, unless the reply starts with [POUR_UTILISATEUR] (mark removed) or asks NEEDS_USER_INPUT; process cards saying no decision of the user is expected are folded too. Nothing is deleted: `GET /api/conductor-chat` serves them flagged `service: true` (one rule, `TurnCore.isServiceMessage`), the dashboard keeps them behind a « messages de service » toggle folded by default, the logs are intact. App 1.16.0 (versionCode 46) applies the same rule.
+
+### Added
+
+- The non-regression report keeps, suite by suite, the processes a suite left open at its end (closed by test-process.mjs): `leftovers` field and a « processus laissés ouverts à sa fin » line, so a run stopped on « processus restés ouverts » names its suite.
+
 ## [0.221.1] - 2026-11-28
 
 User decision (2026-11-24), « ok » to the chef's proposal: « Reprendre automatiquement à la levée de la limite les tâches des couloirs, comme celles de la copie principale, au lieu de les clore « sans intégration ». »
@@ -9920,6 +9930,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.222.0]: ./
 [0.221.1]: ./
 [0.221.0]: ./
 [0.220.0]: ./
