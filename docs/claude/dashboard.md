@@ -759,3 +759,26 @@ Recettes : `_test_attach_documents.mjs`, HTTP et navigateur `attach-documents`, 
 - **Bandeau système « prod en retard »** (0.218.1) : kind `prod-late` de `renderSysBanner`
   (`public/salle.js`), texte construit par le serveur (`snap.prodLag.text`, `scripts/prod-lag.mjs`),
   affiché tant que la prod a plus de 6 h de retard sur la dev. Détail : [dev-prod.md](dev-prod.md).
+
+## Jauge de consommation de la barre du haut (2026-11-28)
+
+Demande : « un petit indicateur de l'état de la consommation des tokens openai et anthropic pour
+surveiller la fin des 5 heures et de la semaine », puis « un indicateur visuel qui prendrait moins
+de place ».
+
+- `public/usage-meter.js` + `usage-meter.css`, élément `#usage-meter` (et `#usage-meter-pop`) à
+  gauche de `#conn-status`. Par fournisseur (Claude, puis OpenAI/codex) deux micro-jauges : 5 h et
+  semaine. Couleur : vert < 70 %, orange < 90 %, rouge au-delà (`LEVELS` de `usage-meter.mjs`).
+  Trait fin = part du temps écoulé de la fenêtre (remplissage au-dessus du trait = consommation plus
+  rapide que l'horloge). Inconnu = contour pointillé, aucun remplissage. Aucun texte permanent : le
+  détail est dans `title` (survol) et dans la boîte ouverte au clic/toucher.
+- Variantes `barres` (défaut, la plus compacte) et `anneaux` ; choix mémorisé dans `localStorage`
+  `usageMeter.variant`, forçable par `?jauge=`.
+- Données : `GET /api/usage-meter` (`scripts/usage-meter.mjs`), interrogée chaque minute et au
+  retour de l'onglet. Claude : `logs/claude-usage.json` (champ `sevenDay` ajouté par `recordUsage`
+  de `usage-budget.mjs`). codex : fin des fichiers `rollout-*.jsonl` les plus récents de
+  `ORCH_USAGE_CODEX_HOME` / `CODEX_HOME` / `~/.codex` (`rate_limits.primary|secondary`, fenêtre
+  reconnue par `window_minutes` 300 / 10080). Une fenêtre réinitialisée depuis le relevé est
+  « inconnue », jamais l'ancien chiffre.
+- Tests : `scripts/_test_usage_meter.mjs` (navigateur compris, `--shots <dir>` pour les captures),
+  contrôle HTTP `usage-meter` de `regression.mjs`. App Android : ligne 82 de `ANDROID-PARITY.md`.

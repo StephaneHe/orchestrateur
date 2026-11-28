@@ -1,0 +1,42 @@
+/* public/usage-meter.css — tiny usage gauges of the topbar (usage-meter.js).
+   Sizes in rem so they follow the text-size setting. */
+.um-wrap { position: relative; display: inline-flex; align-items: center; }
+.usage-meter {
+  display: inline-flex; align-items: center; gap: 0.2rem;
+  padding: 0.15rem 0.25rem; border-radius: 0.3rem; cursor: pointer;
+  border: 1px solid transparent; line-height: 0;
+}
+.usage-meter[hidden] { display: none; }
+.usage-meter:hover, .usage-meter:focus-visible, .usage-meter[aria-expanded="true"] { border-color: var(--card-border); outline: none; }
+.usage-meter .um-gauges { display: inline-flex; align-items: center; gap: 0.2rem; }
+.usage-meter .um-bars  { width: 0.62rem; height: 1rem; display: block; }
+.usage-meter .um-rings { width: 1.1rem; height: 1.1rem; display: block; }
+
+.usage-meter { --um-ok: #2dff7a; --um-warn: #ff9f1c; --um-crit: #ff3b3b; --um-unknown: #7d7468; }
+.usage-meter .um-bg { fill: rgba(255, 255, 255, 0.08); stroke: none; }
+.usage-meter .um-rings .um-bg { fill: none; stroke: rgba(255, 255, 255, 0.1); stroke-width: 2.2; }
+.usage-meter .um-rings .um-fill { fill: none; stroke-width: 2.2; stroke-linecap: butt; }
+.usage-meter .um-ok   { --um-c: var(--um-ok); }
+.usage-meter .um-warn { --um-c: var(--um-warn); }
+.usage-meter .um-crit { --um-c: var(--um-crit); }
+.usage-meter .um-bars .um-fill { fill: var(--um-c); }
+.usage-meter .um-rings .um-fill { stroke: var(--um-c); }
+.usage-meter .um-tick { stroke: var(--fg-0, #f5efe5); stroke-width: 0.8; opacity: 0.9; }
+.usage-meter .um-tick-dot { fill: var(--fg-0, #f5efe5); }
+/* Unknown: a dashed outline, never a figure. */
+.usage-meter .um-unknown .um-bg { fill: none; stroke: var(--um-unknown); stroke-width: 0.7; stroke-dasharray: 1.2 1.2; }
+.usage-meter .um-rings .um-unknown .um-bg { stroke-width: 1.2; }
+
+.usage-meter-pop {
+  position: absolute; top: calc(100% + 0.4rem); right: 0; z-index: 60;
+  min-width: 20rem; max-width: 30rem; padding: 0.55rem 0.7rem;
+  background: var(--card-bg, #1e1814); border: 1px solid var(--card-border); border-radius: 0.4rem;
+  box-shadow: 0 0.4rem 1.2rem rgba(0, 0, 0, 0.5);
+  font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.45; color: var(--fg-0, #f5efe5);
+  white-space: normal;
+}
+.usage-meter-pop[hidden] { display: none; }
+.usage-meter-pop .ump-h { font-family: var(--font-display); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; margin-bottom: 0.3rem; }
+.usage-meter-pop .ump-l { margin: 0.15rem 0; }
+.usage-meter-pop .ump-f { margin-top: 0.4rem; font-size: 0.68rem; opacity: 0.75; }
+.usage-meter-pop .ump-v { font: inherit; font-size: 0.68rem; margin-left: 0.3rem; padding: 0.05rem 0.35rem; background: none; color: inherit; border: 1px solid var(--card-border); border-radius: 0.25rem; cursor: pointer; }

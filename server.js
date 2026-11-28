@@ -80,6 +80,7 @@ import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
 import { createStateWriter } from './scripts/state-writer.mjs';
 import { claimServerLock, markServerPhase, releaseServerLock } from './scripts/server-instance.mjs';
 import * as ClaudeLimit from './scripts/claude-limit.mjs';
+import { usageMeter } from './scripts/usage-meter.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
 import { chefAnswerRelay, unappliedText } from './scripts/chef-relay.mjs';
 import * as ChefAlerts from './scripts/chef-alerts.mjs';
@@ -2947,6 +2948,14 @@ app.get('/api/version', (req, res) => {
   // 0.199.0: this server spawns its turns detached — a restart keeps them alive
   // and the next server takes them back, so prod-jump-restart need not wait for idle.
   res.json({ ...restartInfo(), pid: process.pid, [SURVIVAL_CAPABILITY]: true, prodLag: prodLagState });
+});
+
+// Topbar usage gauges (Claude and codex, 5-hour window and week): files already
+// on disk only, never a model call (scripts/usage-meter.mjs).
+app.get('/api/usage-meter', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(usageMeter({ logsDir: LOGS_DIR })); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // 0.183.0: version of the APK published on /downloads (read inside the APK,

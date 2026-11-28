@@ -348,7 +348,9 @@ export function serverEnv(root, port) {
     // Étapes de pipeline (0.48.0) : n'agit que sur un prompt « PIPELINE_STEP= ».
     FAKE_CLAUDE_PIPELINE: '1',
     ORCH_PORT: String(port),
-    ORCH_DOC_PORT: '0',              // 0.192.0: documents site on a free port, never the production one
+    // The usage gauge never reads the real codex sessions of the machine.
+    ORCH_USAGE_CODEX_HOME: path.join(root, '.codex-usage-fixture'),
+    ORCH_DOC_PORT: '0',             // 0.192.0: documents site on a free port, never the production one
     ORCH_DOC_SYNC_DELAY_MS: '500',
     // add-tool also marks the workspace trusted: never in the real ~/.claude.json.
     ORCH_CLAUDE_JSON: path.join(root, '.claude.json'),

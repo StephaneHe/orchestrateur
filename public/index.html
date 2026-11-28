@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="./id-links.css?v=0.107.0">
 <!-- v0.131.0 — onglet « 🧠 Mémoire » (graphe de connaissances, phase 1 ; interrupteur kg.ui) -->
 <link rel="stylesheet" href="./kg-panel.css?v=0.131.0">
+<link rel="stylesheet" href="./usage-meter.css?v=0.224.0">
 </head>
 <body data-theme="cinematic">
 
@@ -66,6 +67,12 @@
       <button id="btn-requests" class="pill pill-sp" type="button" aria-pressed="false" data-sp-open="requests" hidden
               title="Chaque requête au chef, son découpage en tâches et l’état de chacune, lecture seule">🧭 Requêtes</button>
       <button id="btn-search" class="pill" title="Chercher un musicien">Musiciens / chercher</button>
+      <!-- Usage gauges (Claude, OpenAI): 5 h and week, figures on hover/touch (usage-meter.js) -->
+      <span class="um-wrap">
+        <span id="usage-meter" class="usage-meter" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" hidden
+              aria-label="Consommation des modèles"><span class="um-gauges"></span></span>
+        <div id="usage-meter-pop" class="usage-meter-pop" role="dialog" aria-label="Détail de la consommation" hidden></div>
+      </span>
       <span id="conn-status" class="pill conn-ok" title="État du flux temps réel">
         <span class="conn-dot"></span><span class="conn-text">connexion…</span>
       </span>
@@ -463,6 +470,7 @@
 <script src="./regress-live.js?v=0.119.0"></script>
 <script src="./verify-queue.js?v=0.204.0"></script>
 <script src="./auto-answer.js?v=0.165.0"></script>
+<script src="./usage-meter.js?v=0.224.0"></script>
 <script src="./notif-dock.js?v=0.123.0"></script>
 <script src="./activite.js?v=0.168.0"></script>
 <script src="./salle.js?v=0.165.0"></script>
