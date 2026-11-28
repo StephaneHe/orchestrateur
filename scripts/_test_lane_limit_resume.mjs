@@ -19,6 +19,10 @@
 // The turn itself (real dispatch.mjs and engine) ends « input » in its lane:
 // neither a failure nor « terminée sans intégration », its work kept there.
 //
+// A manual close (close-run.mjs) while the turn still holds the lane is refused
+// (64), leaves the run paused and points to « abandonner » --lane k.
+// The user request above is traced in docs/USER_REQUIREMENTS.md, citing this suite.
+//
 //   node scripts/_test_lane_limit_resume.mjs
 // ============================================================================
 
