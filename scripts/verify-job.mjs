@@ -573,12 +573,25 @@ export async function runJob(root, id, deps = {}) {
   return { ok: true, job };
 }
 
+/**
+ * Paths a staged change records as a gitlink (mode 160000) — pure, from `git diff --cached --raw`.
+ * An agent worktree left under the checkout was committed that way by 0.226.2; no copy at the tag
+ * can reproduce it, so its release check never matched the tag's tree.
+ */
+export function nestedRepos(raw) {
+  return String(raw || '').split(/\r?\n/)
+    .map(l => /^:\d{6} 160000 \S+ \S+ [AM]\t(.+)$/.exec(l))
+    .filter(Boolean).map(m => m[1]);
+}
+
 /** `git add -A` + `git commit` (hooks run). → {ok, sha?, why?}. */
 export function commitWork(job) {
   const add = gitSync(['-C', job.cwd, 'add', '-A'], { encoding: 'utf8' });
   if (add.status !== 0) return { ok: false, why: `git add : ${String(add.stderr || add.stdout).trim().slice(0, 500)}` };
   const st = gitSync(['-C', job.cwd, 'diff', '--cached', '--quiet'], { encoding: 'utf8' });
   if (st.status === 0) return { ok: false, why: 'rien à commiter (tout est déjà commité)' };
+  const links = nestedRepos(gitSync(['-C', job.cwd, 'diff', '--cached', '--raw', '--no-abbrev', '--diff-filter=AM'], { encoding: 'utf8' }).stdout);
+  if (links.length) return { ok: false, why: `dépôt git imbriqué ajouté (${links.join(', ')}) : jamais commité d’office — l’ignorer (.gitignore) ou le retirer, puis relancer` };
   const c = gitSync(['-C', job.cwd, 'commit', '-m', job.commit], { encoding: 'utf8' });
   if (c.status !== 0) return { ok: false, why: `commit refusé : ${String(c.stderr || c.stdout).trim().split(/\r?\n/).slice(-12).join(' | ').slice(0, 1500)}` };
   const h = gitSync(['-C', job.cwd, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });

@@ -72,7 +72,11 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   tests des fichiers changés depuis la prod, jamais la complète, rien d'écarté),
   rapport `.regress/report-release-<tag>.json` seul compté (arbre et base
   vérifiés ; vert réutilisé, rouge toujours relancé ; un rapport d'étape Rouge
-  jamais). **Parcours HTTP / navigateur rejoué une fois** (`scripts/flaky-tests.mjs`,
+  jamais). L'arbre de la copie part de son vrai index (`git rev-parse --git-path
+  index`, 0.227.1) : partir d'un index vide perdait les liens de sous-module du
+  tag et le rapport ne correspondait jamais (v0.226.2). Le commit d'office de
+  `verify-job.mjs` refuse un dépôt git imbriqué (`nestedRepos`) ; `.claude/worktrees/`
+  est ignoré. **Parcours HTTP / navigateur rejoué une fois** (`scripts/flaky-tests.mjs`,
   `runCheck`, utilisé par `check` de `regression.mjs`) : vert au 2ᵉ essai =
   `flaky` (« instable », `.regress/flaky.ndjson`, ne bloque pas) ; rouge deux fois
   = KO. Instables récurrents : `node scripts/flaky-tests.mjs list`, affichés par

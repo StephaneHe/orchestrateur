@@ -43,7 +43,12 @@ function git(repo, args, env) {
 export function worktreeTree(repo) {
   const tmp = path.join(os.tmpdir(), `orch-gate-index-${process.pid}-${Date.now()}`);
   try {
-    const idx = path.join(repo, '.git', 'index');
+    // The checkout's real index, wherever git keeps it: in a linked worktree (the release
+    // copy at a tag) `.git` is a file. Starting from an empty index there dropped every
+    // gitlink of the commit (an empty folder adds nothing), so the copy's tree never matched
+    // the tag (v0.226.2, 2026-11-29: 1ea0d146a2 ≠ 36d69e1c8a, rollout refused twice).
+    const p = git(repo, ['rev-parse', '--git-path', 'index']);
+    const idx = p.ok && p.out ? path.resolve(repo, p.out) : path.join(repo, '.git', 'index');
     if (fs.existsSync(idx)) fs.copyFileSync(idx, tmp);
     const env = { GIT_INDEX_FILE: tmp };
     if (!git(repo, ['add', '-A'], env).ok) return null;

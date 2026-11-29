@@ -140,6 +140,33 @@ section('6. Livrer refusé par le hook pre-commit : raison complète gardée, fi
   ok(smartMenu(dg, {}).options.some(o => o.key === 'confier au model'), 'le menu propose une action utile');
 }
 
+section('Copie au tag (worktree lié) : l’arbre calculé est celui du tag, sous-module compris (0.227.1)');
+{
+  // v0.226.2 recorded a gitlink; the release copy (a linked worktree, `.git` is a file) started
+  // from an empty index, lost the gitlink and never matched the tag: rollout refused twice.
+  const R = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-gate-gitlink-'));
+  const W = `${R}-copy`;
+  const gg = (cwd, ...a) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { encoding: 'utf8', windowsHide: true });
+  try {
+    gg(R, 'init', '-q');
+    fs.writeFileSync(path.join(R, 'a.txt'), 'a\n');
+    gg(R, 'add', '-A'); gg(R, 'commit', '-q', '-m', 'a');
+    const sha = gg(R, 'rev-parse', 'HEAD').stdout.trim();
+    gg(R, 'update-index', '--add', '--cacheinfo', `160000,${sha},.claude/worktrees/x`);
+    gg(R, 'commit', '-q', '-m', 'gitlink');
+    const tagTree = gg(R, 'rev-parse', 'HEAD^{tree}').stdout.trim();
+    ok(gg(R, 'worktree', 'add', '-q', '--detach', W, 'HEAD').status === 0, 'copie au tag créée (git worktree add --detach)');
+    const t = G.worktreeTree(W);
+    ok(t === tagTree, 'arbre de la copie = arbre du tag, malgré le sous-module', `${t} ≠ ${tagTree}`);
+    fs.writeFileSync(path.join(W, 'b.txt'), 'b\n');
+    ok(G.worktreeTree(W) !== tagTree, 'un fichier ajouté dans la copie change toujours l’arbre');
+  } finally {
+    gg(R, 'worktree', 'remove', '--force', W);
+    fs.rmSync(W, { recursive: true, force: true });
+    fs.rmSync(R, { recursive: true, force: true });
+  }
+}
+
 fs.rmSync(T, { recursive: true, force: true });
 console.log(`\n${pass} ok, ${fail} KO`);
 process.exit(fail ? 1 : 0);
