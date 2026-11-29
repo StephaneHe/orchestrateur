@@ -62,7 +62,6 @@ export function keepFailedOutput({ dir, suite, code, out, durationS }) {
 // ---------------------------------------------------------------------------
 export const SERIAL_SUITES = new Set([
   '_test_model_backoff.mjs',       // timing windows (back-off waits, 300 ms notice)
-  '_test_interface.mjs',           // real headless captures, own 600 s timeout
   '_test_run_index.mjs',           // 1 000 run.json pass measured against ~1 s
   '_test_server_single_instance.mjs', // real server.js and restart script, process kills, waits
   '_test_restart_no_loss.mjs',     // private real server restarted by the restart script, timed waits
@@ -90,26 +89,38 @@ export const SERIAL_SUITES = new Set([
   '_test_pipeline_corpus.mjs',     // the real corpus replayed end to end; a service polled with a deadline (PIPELINES-SYNTHESE §8.3)
   '_test_hors_pipeline_task.mjs',  // detached task turns awaited with a deadline (failed under parallel load, 0.134.0)
   '_test_phase4b_harness.mjs',     // harness latency capped at 500 ms per turn (547 ms under parallel load, 0.134.0)
-  '_test_pipeline_gates.mjs',      // ~240 s alone, 278 s then > 300 s (suite timeout) under parallel load (0.138.0)
-  '_test_aside_rework.mjs',        // ~90 s alone: nine sequential full-Development runs (0.139.0)
-  '_test_pipeline_speed.mjs',      // ~20 sequential full-Development runs, levers off then on (0.143.0)
-  '_test_item_delivery.mjs',       // ~225 s alone, > 300 s (suite timeout) under parallel load (0.149.1)
-  '_test_release_prebump.mjs',     // 180 to 260 s in full runs, > 300 s (suite timeout) four times under load (0.159.6)
-  '_test_item_review.mjs',         // 173 s alone, > 300 s (suite timeout) under parallel load (0.161.1)
-  '_test_pipeline_catalog.mjs',    // 146 s alone, > 300 s (suite timeout) under parallel load (0.161.1)
-  '_test_defect_blocks.mjs',       // 112 s alone, > 300 s (suite timeout) under parallel load (0.162.1)
-  '_test_design.mjs',              // 108 s alone (real headless captures), > 300 s under parallel load (0.162.1)
-  '_test_tests_per_item.mjs',      // 220 s alone, killed at 300 s on its last check in a full run (0.162.3)
-  '_test_pipeline_engine.mjs',     // 108 s alone, killed at 300 s under parallel load (0.165.1)
-  '_test_pipeline_media.mjs',      // 105 s alone, killed at 300 s under parallel load (0.165.1)
-  '_test_code_deliver.mjs',        // 115 s alone, 299 s under parallel load, one second from the cap (0.165.1)
-  '_test_smart_pause.mjs',         // 115 s alone, 297 s under parallel load, three seconds from the cap (0.165.1)
-  '_test_interface.mjs',           // 265 s alone, killed at 300 s with 4 suites in parallel (0.186.0); its own cap requires serial
   '_test_test_pool.mjs',           // two batches measured as concurrent, real node --test runs (0.201.0)
-  '_test_loop_guard.mjs',          // nine sequential real pipeline runs, levers off then on (lot 4)
   '_test_test_process.mjs',        // real leftover processes, timed ends (grace, timeouts) and a real pipeline run (0.194.0)
   '_test_state_writer.mjs',        // publication spacing measured against one second
 ]);
+
+// Long but ISOLATED suites (audit of 2026-11-29, « réduire le temps en série »). They used to
+// be in SERIAL_SUITES only because they ran long or hit the 300 s cap under parallel load
+// (0.134.0 to 0.186.0), never for a shared resource: each works in its own mkdtemp root
+// (DISPATCH_ROOT_FOR_TESTS), listens on port 0, runs the fake claude with private state,
+// launches its own headless browser if any, and asserts no wall-clock bound. They now run in
+// the parallel pool with their own cap (SUITE_TIMEOUT_MS), started first, longest first, so the
+// longest never ends up last. Value = median duration alone, in seconds (recent reports).
+// A suite with a timing assertion, a fixed port, a real server or the real repository root
+// stays in SERIAL_SUITES.
+export const ISOLATED_HEAVY_SUITES = Object.freeze(new Map([
+  ['_test_pipeline_speed.mjs', 402],
+  ['_test_pipeline_gates.mjs', 242],
+  ['_test_aside_rework.mjs', 183],
+  ['_test_item_delivery.mjs', 181],
+  ['_test_interface.mjs', 177],
+  ['_test_release_prebump.mjs', 167],
+  ['_test_design.mjs', 94],
+  ['_test_pipeline_catalog.mjs', 89],
+  ['_test_smart_pause.mjs', 80],
+  ['_test_tests_per_item.mjs', 76],
+  ['_test_code_deliver.mjs', 76],
+  ['_test_item_review.mjs', 75],
+  ['_test_defect_blocks.mjs', 67],
+  ['_test_loop_guard.mjs', 66],
+  ['_test_pipeline_engine.mjs', 59],
+  ['_test_pipeline_media.mjs', 59],
+]));
 
 // Suites known to run close to the default 300 s cap even alone get their own
 // cap (0.148.0): _test_pipeline_gates.mjs took 231 to 292 s over the last
@@ -145,6 +156,14 @@ export const SUITE_TIMEOUT_MS = Object.freeze({
   '_test_interface.mjs': 600_000,
   // 0.194.0: ~180 s alone (real processes, a real pipeline run, process-table reads).
   '_test_test_process.mjs': 600_000,
+  // 2026-11-29: out of SERIAL_SUITES, in the parallel pool; each one reached 297 to 301 s under
+  // parallel load before it was serialised (0.162.1, 0.165.1), so it gets the same room as the others.
+  '_test_defect_blocks.mjs': 600_000,
+  '_test_design.mjs': 600_000,
+  '_test_pipeline_engine.mjs': 600_000,
+  '_test_pipeline_media.mjs': 600_000,
+  '_test_code_deliver.mjs': 600_000,
+  '_test_smart_pause.mjs': 600_000,
 });
 
 // Suites that assert a wall-clock cap on a spawned process and failed ALONE on
@@ -164,15 +183,18 @@ export function defaultJobs(env = process.env, cpus = os.cpus().length) {
 /**
  * Runs tasks [{name, run: () => Promise<any>}] with at most `jobs` at once;
  * tasks whose name is in `serial` run afterwards, one by one, alone.
+ * The parallel ones start by decreasing `weight` (name → seconds; unknown = 0,
+ * original order among equals): the longest suites start first.
  * onResult(index, value) is called in the ORIGINAL order, as soon as every
  * earlier task is done. → values in the original order.
  */
-export async function runPool(tasks, { jobs = 1, serial = new Set(), onResult = () => {} } = {}) {
+export async function runPool(tasks, { jobs = 1, serial = new Set(), weight = ISOLATED_HEAVY_SUITES, onResult = () => {} } = {}) {
   const values = new Array(tasks.length), done = new Array(tasks.length).fill(false);
   let next = 0;
   const flush = () => { while (next < tasks.length && done[next]) { onResult(next, values[next]); next++; } };
   const finish = (i, v) => { values[i] = v; done[i] = true; flush(); };
-  const parallel = tasks.map((t, i) => i).filter(i => !serial.has(tasks[i].name));
+  const w = (i) => weight.get(tasks[i].name) || 0;
+  const parallel = tasks.map((t, i) => i).filter(i => !serial.has(tasks[i].name)).sort((a, b) => w(b) - w(a) || a - b);
   const serialIdx = tasks.map((t, i) => i).filter(i => serial.has(tasks[i].name));
   let cursor = 0;
   const worker = async () => { while (cursor < parallel.length) { const i = parallel[cursor++]; finish(i, await tasks[i].run()); } };
