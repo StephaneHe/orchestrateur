@@ -2410,6 +2410,7 @@ function laneRule() {
     `Reste dans ce dossier (n'écris jamais dans ${project.path.replace(/\\/g, '/')}), commite ton travail sur cette branche, ne pousse rien. ` +
     `NE MODIFIE NI le numéro de version (package.json, build.gradle) NI CHANGELOG.md : écris à la place un fragment changelog.d/${LANE.task}.md ` +
     `qui commence par « ---\\nbump: patch|minor|major\\n--- » suivi des sections Keep a Changelog (### Added, ### Fixed…). ` +
+    `Dans la ligne que tu ajoutes au registre des exigences, la colonne version vaut « à l'intégration » : l'orchestrateur y écrit la version attribuée. ` +
     `À la fin de ton tour, l'orchestrateur intègre la branche dans ${LANE.integration} et attribue lui-même la version. ` +
     `Dans ton compte rendu, n'écris donc jamais que c'est « livré », « en prod » ou « intégré » : écris « prêt à intégrer (branche ${LANE.branch}) » ; ` +
     `l'orchestrateur confirme l'intégration au chef, ou lui signale qu'elle n'a pas pu se faire. ` +

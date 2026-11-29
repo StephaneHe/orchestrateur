@@ -236,7 +236,7 @@ async function syncTestList(repo) {
     if (!fs.existsSync(cli)) throw new Error('générateur absent');
     const p = spawnSync(process.execPath, [cli, 'sync-staged', repo], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 120_000 });
     const r = JSON.parse(String(p.stdout || '').trim().split('\n').pop() || '{}');
-    if (r.changed) console.error('[delivery-gate] liste des tests (docs/TESTS.md) régénérée sur le contenu indexé et ajoutée au commit de version');
+    if (r.changed) console.error('[delivery-gate] TESTLIST_STALE → liste des tests (docs/TESTS.md) régénérée sur le contenu indexé et ajoutée au commit de version');
     else if (r.skipped) console.error(`[delivery-gate] liste des tests non vérifiée : ${r.skipped}`);
     return r;
   } catch (e) {

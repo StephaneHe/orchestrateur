@@ -50,6 +50,7 @@ import { readPending, addPending, releaseReady, launchTask, detectReprise, logOf
 import { stepSessionGroup } from './context-policy.mjs';
 export { readPending };
 import { backoffConfig, isLaunchFailure, dispatchRefusal, infraFailure, tierAfter, delayFor, waitBackoff, runDirOf } from './model-backoff.mjs';
+import { FAILURE_CODES, codeHead, engineCode, isTempDirBusy } from './failure-codes.mjs';
 import { holdForRetry, retryText, limitHoldText, CAUSE_TEXT } from './infra-retry.mjs';
 import { runModelTest } from './model-test.mjs';
 import { PIPELINES } from './model-pipelines.mjs';
@@ -826,6 +827,13 @@ export function refinedText(r) {
 }
 
 function runSuite(ctx) {
+  const t = runSuiteOnce(ctx);
+  // TEMP_DIR_BUSY (failure-codes.json): the remedy is safe and automatic, applied once, no pause.
+  if (t.ok || t.timedOut || !isTempDirBusy(t.out)) return t;
+  ctx.onFailureCode?.('TEMP_DIR_BUSY');
+  return runSuiteOnce(ctx);
+}
+function runSuiteOnce(ctx) {
   const { cwd, cfg } = ctx;
   // The full suite is only deferred when the after-the-fact (idle) regression is on for the project:
   // otherwise nothing would ever run it.
@@ -4653,6 +4661,8 @@ async function runPipelineInner(o) {
       text: `⏱ tests plus longs que le temps maximum du projet : ${fmtDur(b.ms)} pour ${b.suiteMaxMin} min${first ? ' — chef prévenu' : ''}` });
     if (first) postNotify(root, conductorOf(root), Pool.budgetText({ project: projectName, run, step, ms: b.ms, suiteMaxMin: b.suiteMaxMin, command: b.command, batches: b.batches }), 'suite-budget');
   };
+  ctx.onFailureCode = (code) => writeEvent({ type: 'system', subtype: 'pipeline_failure_code', pipeline: { run, step: current?.id || ctx.suiteStep || null }, code, auto: true,
+    text: `${code} → ${FAILURE_CODES[code].remedy}` });
   ctx.onSuiteCached = (c) => {
     state.suiteCache = { hits: (state.suiteCache?.hits || 0) + 1, savedMs: (state.suiteCache?.savedMs || 0) + (c.ms || 0) };
     writeEvent({ type: 'system', subtype: 'pipeline_suite_cached', pipeline: { run, step: current?.id || null }, tree: c.tree, at: c.at, savedMs: c.ms,
@@ -4821,11 +4831,19 @@ async function runPipelineInner(o) {
   };
   const pauseWith = async ({ limit, input = {}, what, body = null, notice, menuCtx = {}, tail = '' }) => {
     const { d, menu } = await diagnose({ limit, ...input }, menuCtx);
+    const code = engineCode({ kind: d.kind, testOutput: input.testOutput });
+    const head = code ? `${codeHead(code)}
+
+` : '';
+    if (code) {
+      state.diagnosis = { ...state.diagnosis, code };
+      writeEvent({ type: 'system', subtype: 'pipeline_failure_code', pipeline: { run, step: input.step?.id || null }, code, auto: false, text: `${code} — ${FAILURE_CODES[code].remedy}` });
+    }
     // 0.202.0 (lever codePauses, frozen per run): a known process pause is
     // settled by the code (process-pause.mjs codeDecision): traced, reported to
     // the chef, and the run resumed with that choice by a detached dispatch.
     if (ctx.tuning?.codePauses) {
-      const settled = await settleByCode({ limit, input, d, menu, what, body, tail });
+      const settled = await settleByCode({ limit, input, d, menu, what, body, tail, head });
       if (settled !== null) return settled;
     }
     // 0.133.0 (lever chefPauses, frozen per run): a PROCESS pause is settled by
@@ -4838,7 +4856,7 @@ async function runPipelineInner(o) {
       if (r.to === 'chef') {
         const userQuestion = menuQuestion(projectName, d, menu);
         state.chefPause = { status: 'pending', n, at: new Date().toISOString(), limit, sig, options: r.menu.options.map(o => o.key), recommend: r.menu.recommend,
-          blocked: r.blocked, suggestions: r.suggestions, question: r.question, userQuestion, userText: `${pauseText({ what, diag: d, menu, body })}${tail}` };
+          blocked: r.blocked, suggestions: r.suggestions, question: r.question, userQuestion, userText: `${head}${pauseText({ what, diag: d, menu, body })}${tail}` };
         const b = menuBlock(d, r.menu);
         const info = [
           `⇄ **${projectName} — pause de processus, transmise au chef** : aucune décision de votre part n’est attendue (votre règle : « arrête de poser des questions de découpage »).`, '',
@@ -4851,13 +4869,13 @@ async function runPipelineInner(o) {
         writeEvent({ type: 'system', subtype: 'pipeline_chef_pause', pipeline: { run }, limit, n, options: state.chefPause.options, recommend: r.menu.recommend.key,
           ...(r.blocked.length ? { blocked: r.blocked } : {}), ...(r.suggestions.length ? { suggestions: r.suggestions } : {}),
           text: `⇄ pause de processus n° ${n} (« ${limit} ») transmise au chef — choix : ${state.chefPause.options.join(', ')} ; recommandé « ${r.menu.recommend.key} »` });
-        return finish({ code: 2, paused: true, chef: true, limit, question: r.question, result: `${info}${tail}`, notice: notice ? `${notice} — transmise au chef` : notice });
+        return finish({ code: 2, paused: true, chef: true, limit, question: r.question, result: `${head}${info}${tail}`, notice: notice ? `${notice} — transmise au chef` : notice });
       }
     }
-    return finish({ code: 2, paused: true, limit, question: menuQuestion(projectName, d, menu), result: `${pauseText({ what, diag: d, menu, body })}${tail}`, notice });
+    return finish({ code: 2, paused: true, limit, question: menuQuestion(projectName, d, menu), result: `${head}${pauseText({ what, diag: d, menu, body })}${tail}`, notice });
   };
   // The code's decision on a pause (null: nothing decided, the pause takes its usual route).
-  const settleByCode = async ({ limit, input, d, menu, what, body, tail }) => {
+  const settleByCode = async ({ limit, input, d, menu, what, body, tail, head = '' }) => {
     const sid = input.step?.id || null;
     const sig = pauseSignature({ limit, kind: d.kind, step: sid, item: (input.item || state.item)?.n ?? null, aside: state.aside, asideConflict: state.asideConflict });
     const deliverStep = !!sid && (sid === 'livrer' || stepDefs[sid]?.crit === 'livrer' || stepDefs[sid]?.kind === 'deliver');
@@ -4883,7 +4901,7 @@ async function runPipelineInner(o) {
       `**Autres choix possibles** : ${menu.options.filter(x => x.key !== cd.key).map(x => `« ${x.key} »`).join(', ') || 'aucun'} — pour en imposer un autre : répondre « <choix> ${run} » après la reprise, à la prochaine pause.`,
       '', 'L’exécution reprend aussitôt, avec ce choix.',
     ].join('\n');
-    const code = await finish({ code: 2, paused: true, auto: true, limit, result: `${report}${tail}` });
+    const code = await finish({ code: 2, paused: true, auto: true, limit, result: `${head}${report}${tail}` });
     // Launched once the paused state is saved (the resume reads it); it waits for this turn's lock.
     const launched = launchPauseAnswer({ root, project: projectName, run, key: cd.key, by: 'code', queue: false,
       callback: callbackTo || state.callback || null, source: sourceProject || state.source || null, testLabel: o.testLabel || null });
@@ -5081,9 +5099,12 @@ async function runPipelineInner(o) {
     // réponds seul »): never a question to the chef nor the user — the run waits for
     // the reset and the registry relaunches it by itself (limitHoldText).
     if (infra.cause === 'limit') {
+      writeEvent({ type: 'system', subtype: 'pipeline_failure_code', pipeline: { run, step: step.id }, code: 'LIMIT_REACHED', auto: true, text: `LIMIT_REACHED → ${FAILURE_CODES.LIMIT_REACHED.remedy}` });
       saveState();
       return finish({ code: 2, paused: true, limit: 'infra', hold: true, notice: `⏸ ${projectName} : limite d’utilisation atteinte — reprise automatique`,
-        result: limitHoldText({ project: projectName, run, step: plainStep(step.id), model: info.model, detail: infra.detail, until: infra.until || null, retryAt: held.retryAt, progress: progressText() }) });
+        result: `${codeHead('LIMIT_REACHED')}
+
+` + limitHoldText({ project: projectName, run, step: plainStep(step.id), model: info.model, detail: infra.detail, until: infra.until || null, retryAt: held.retryAt, progress: progressText() }) });
     }
     const kind = INFRA_KIND[infra.cause] || 'provider_transient';
     const detail = plainWhy(infra.detail);

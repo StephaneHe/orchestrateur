@@ -10,6 +10,8 @@
  * Pure: no I/O. server.js turns the item into scheduleConductorWake().
  */
 
+import { codeFor, codeHead } from './failure-codes.mjs';
+
 const CAUSES = Object.freeze({
   'release-check': 'contrôle de release en échec',
   'release-commit': 'commit de version refusé',
@@ -100,7 +102,9 @@ export function laneEndWakeItem(ev, { project, root, conductor = 'chef', now = D
   const branch = end.kind === 'failed' ? null : (ev.branch || null);
   const title = oneLine(ev.title, 140);
   const integration = ev.integration || null;
+  const code = codeFor('lane', ev.reason);
   const lines = [
+    ...(code ? [codeHead(code)] : []),
     `Tâche du couloir ${ev.lane}${title ? ` « ${title} »` : ''} terminée SANS intégration : ce travail n'est PAS sur ${integration || "la branche d'intégration"}, donc ni livré ni en prod.`,
     `Cause : ${end.label}${end.why ? ` — ${oneLine(end.why, 600)}` : ''}.`,
     branch ? `Travail conservé sur la branche ${branch}${ev.diff ? ` ; différences : ${ev.diff}` : ''}. Rien n'a été écrasé ni poussé.` : 'Aucune modification à conserver.',

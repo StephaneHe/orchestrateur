@@ -285,7 +285,8 @@ section('11. lanes.dir : couloirs hors de la racine de l’orchestrateur');
 section('12. Livrer par le programme dans un couloir : un fragment valide, la version reste à l’intégrateur');
 {
   const { deliverRelease } = await import('./code-delivery.mjs');
-  const P = makeRepo('L', { files: { 'docs/USER_REQUIREMENTS.md': '| date | demande | test | version |\n|---|---|---|---|\n' } });
+  const P = makeRepo('L', { files: { 'docs/USER_REQUIREMENTS.md': '| date | demande | test | version |\n|---|---|---|---|\n| 2026-10-01 | « ancien » | t | 1.0.0 |\n',
+    '.orchestrateur/pipeline.json': JSON.stringify({ requirements: 'docs/USER_REQUIREMENTS.md' }) } });
   const t = await start(P, 1, 'Tâche L');
   write(t.dir, 'l.txt', 'L\n');
   const fragment = `changelog.d/${t.task}.md`;
@@ -298,6 +299,17 @@ section('12. Livrer par le programme dans un couloir : un fragment valide, la ve
   const r = finish(P, t);
   ok(r.outcome === 'integrated' && r.version === '1.1.0' && new RegExp(`## \\[1\\.1\\.0\\] - ${today}\\n\\n### Added\\n\\n- feature L`).test(read(path.join(P.path, 'CHANGELOG.md'))),
     `intégration : version 1.1.0 attribuée par l’intégrateur, entrée tirée du fragment (${r.outcome} ${r.version})`, r.why);
+  // 2026-11-28 (chef): every lane integration was red on _test_user_requirements.mjs, the
+  // lane's row keeping « à l’intégration » where X.Y.Z is required.
+  const reg = read(path.join(P.path, 'docs', 'USER_REQUIREMENTS.md'));
+  ok(/\| « L » \| t \| 1\.1\.0 \|/.test(reg) && !/intégration/.test(reg) && /\| « ancien » \| t \| 1\.0\.0 \|/.test(reg),
+    'intégration : la ligne d’exigence du couloir reçoit la version attribuée (1.1.0), les autres lignes sont intactes', reg);
+  const F = lanes.fillRequirementVersions;
+  ok(F('| d | x | t | (à l\'intégration) |', '2.0.0') === '| d | x | t | 2.0.0 |' && F('| d | x | t | à l’intégration (couloir 1) |\r', '2.0.0') === '| d | x | t | 2.0.0 |\r'
+    && F('| d | x | t | 0.9.0 |', '2.0.0') === '| d | x | t | 0.9.0 |' && F('| d | intégration | t | 0.9.0 |', '2.0.0') === '| d | intégration | t | 0.9.0 |',
+    'fillRequirementVersions : seule une dernière cellule « intégration » sans version est remplacée (variantes, CRLF), jamais une version ni une autre colonne');
+  ok(/registre des exigences, la colonne version vaut « à l'intégration »/.test(/function laneRule\(\)[\s\S]*?\n}\n/.exec(read(path.join(ROOT, 'scripts', 'dispatch.mjs')))?.[0] || ''),
+    'laneRule : la ligne d’exigence d’un couloir porte « à l’intégration », remplacée à l’intégration');
 }
 
 try { fs.rmSync(T, { recursive: true, force: true }); } catch {}

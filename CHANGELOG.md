@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.224.0] - 2026-11-29
+
+Item 0 of run p-20261128T125647-4de969 (stable failure codes, user decision 2026-11-26 « 1 et 2 »), with the corrections of its review. The run ended « done » after its split without committing this work; delivered here by a direct task. Its seven other items stay as a separate queued task.
+
+### Added
+- (server) Stable failure codes: one registry `scripts/failure-codes.json` (code, cause in one sentence, remedy, who decides), read by `scripts/failure-codes.mjs`, documented in `docs/claude/failure-codes.md`. An engine pause starts with its code and remedy and logs `system/pipeline_failure_code`; an unknown cause keeps its pause unchanged.
+- (server) `TEMP_DIR_BUSY`: a suite that is red only because Windows refused to remove a temporary folder is run again once, without a pause (`auto: true`); still busy, the pause starts with the code. `LIMIT_REACHED` is logged and heads the limit-hold message; the delivery gate says `TESTLIST_STALE` when it regenerates `docs/TESTS.md`.
+- (server) verify-job end notices and closures carry the job's code (`jobCode`); a lane non-integration notice starts with the code of its reason.
+- (tests) `_test_failure_codes.mjs` (registry, real dispatch + engine + fake claude: automatic remedy without a pause, persistent cause pauses with its code, unknown cause unchanged; review cases below).
+
+### Fixed
+- (server) Review of item 0: `TEMP_DIR_BUSY` is no longer recognised when another failure shows beside the busy-folder line (`AssertionError`, `ERR_ASSERTION`, a `✗` line), so a real red is never retried nor hidden. A verify-job refused because a paused run holds the main copy is `PAUSED_RUN_FILES` (wait for the run), no longer `DIRTY_MAIN_COPY` (« commit these changes »). A verify-job in error is `VERIFY_INTERRUPTED` or `VERIFY_LAUNCH_FAILED`, no longer the pipeline's `RUN_INTERRUPTED`.
+- (tests) `_test_targeted_regression.mjs`: the cap section passes `refine: null`, so the machine's coverage map (written a posteriori) no longer turns it red with its own drop reason.
+- (server) Lane integration: the requirements row of a lane task, whose version cell says « à l'intégration » (a lane cannot know its version), now receives the version the integrator assigns (`fillRequirementVersions`, called by `applyFragments`; only a last cell naming the integration without X.Y.Z is rewritten). Every lane integration was red on `_test_user_requirements.mjs` (« version de livraison renseignée pour chaque demande »), together with the `_test_targeted_regression.mjs` red above: the two KO the chef found identical in unrelated lane-1 verifications (2026-11-28). The lane rule now names that placeholder.
+
 ## [0.223.2] - 2026-11-28
 
 Changelog entry of run p-20261127T085653-7aa0d6 (private names and accented letters). Its commits (38c66d8 … cd3ff7a) have shipped since 0.219.0, but that release carried no entry for them: the run could not deliver, 0.218.2 being already taken by another release.
@@ -9983,6 +9998,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.224.0]: ./
 [0.223.2]: ./
 [0.223.1]: ./
 [0.223.0]: ./

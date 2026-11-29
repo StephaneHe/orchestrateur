@@ -133,7 +133,12 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
     `local.properties` copié (`provisionPipelineLane`) ; le reste par
     `lanes.copy` / `lanes.link`.
   - Registre des exigences fusionné par union à l'intégration seulement
-    (`unionMergeArgs`). Dépendances du Routage : marqueur `lane_task`
+    (`unionMergeArgs`). La tâche y écrit « à l'intégration » comme version
+    (consigne `laneRule`) ; `applyFragments` y met la version attribuée
+    (`fillRequirementVersions` : seule une dernière cellule qui nomme
+    l'intégration sans X.Y.Z), sinon `_test_user_requirements.mjs` rougit
+    toute intégration (constat du chef, 2026-11-28). Recette :
+    `_test_lane_changelog_rule.mjs` § 12. Dépendances du Routage : marqueur `lane_task`
     (`promptHash`, `turnEnd`).
   - Recette : `_test_lane_pipeline.mjs` (série).
 - **orchestrateur-dev d'abord** (0.115.0, demande « orchestrateur-dev : il

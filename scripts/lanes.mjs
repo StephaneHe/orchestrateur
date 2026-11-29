@@ -626,6 +626,20 @@ export function readFragments(dir) {
       ...(declared ? {} : { bumpDefaulted: true }), ...(declared && bump === null ? { invalid: `bump « ${declared} » (attendu : patch, minor ou major)` } : {}) };
   });
 }
+/**
+ * A lane task cannot know its version, so the version cell (last cell) of its
+ * requirements row says « à l'intégration »; the integration writes the release
+ * version there (2026-11-28: every lane integration was red on
+ * _test_user_requirements.mjs, which wants X.Y.Z in every row). Only a last cell
+ * that names the integration and holds no version is rewritten. Pure.
+ */
+export function fillRequirementVersions(text, version) {
+  return String(text).split('\n').map(line => {
+    const m = /^(\|.*\|)\s*([^|]*?)\s*\|(\r?)$/.exec(line);
+    if (!m || !/int[ée]gration/i.test(m[2]) || /\d+\.\d+\.\d+/.test(m[2])) return line;
+    return `${m[1]} ${version} |${m[3]}`;
+  }).join('\n');
+}
 function laneConfig(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, '.orchestrateur', 'pipeline.json'), 'utf8')); } catch { return {}; }
 }
@@ -768,6 +782,12 @@ export function applyFragments(dir, { date = new Date().toISOString().slice(0, 1
   fs.writeFileSync(changelog, withVersionLink(at === -1 ? `${cl.replace(/\s*$/, '\n\n')}${entry}` : cl.slice(0, at) + entry + cl.slice(at), next));
   // A declared mention that cannot be updated is judged by the tests of the final tree.
   syncVersionMentions(dir, { ...cfg, versionFiles }, next, { from: current });
+  const reqFile = typeof cfg.requirements === 'string' && /^[\w.\-/]+$/.test(cfg.requirements) && !cfg.requirements.includes('..') ? path.join(dir, cfg.requirements) : null;
+  if (reqFile && fs.existsSync(reqFile)) {
+    const before = fs.readFileSync(reqFile, 'utf8');
+    const after = fillRequirementVersions(before, next);
+    if (after !== before) fs.writeFileSync(reqFile, after);
+  }
   for (const f of frags) fs.rmSync(path.join(dir, f.file), { force: true });
   return { version: next, bump, fragments: frags.map(f => f.file) };
 }

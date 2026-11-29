@@ -163,7 +163,10 @@ section('Plafond de la sélection ciblée (cas réel p-20261026T090638-774755)')
 // (noFull) only suites that import or name the file directly (and its dedicated
 // tests) are kept, capped; what is dropped is logged, never silent.
 const IDLE = 'scripts/idle-regression.mjs';
-const idle = T.selectTargets(ROOT, [IDLE], { files, noFull: true });
+// refine: null — the cap is judged alone; the real coverage map (written a
+// posteriori on this machine) would otherwise drop suites with its own reason
+// (its refinement is covered by _test_coverage_refine.mjs).
+const idle = T.selectTargets(ROOT, [IDLE], { files, noFull: true, refine: null });
 const MAX_TARGETED = 15;
 ok(names(idle).length <= MAX_TARGETED, `idle-regression.mjs : au plus ${MAX_TARGETED} suites ciblées`, `${names(idle).length} suites sélectionnées`);
 ok(Array.isArray(idle.dropped) && idle.dropped.length > 0 && idle.dropped.every(d => d.file && d.reason),

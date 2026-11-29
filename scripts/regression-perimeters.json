@@ -1043,6 +1043,8 @@
         "scripts/suite-cache.mjs",
         "scripts/inert-custom.mjs",
         "scripts/pipeline-cleanup.mjs",
+        "scripts/failure-codes.mjs",
+        "scripts/failure-codes.json",
         "scripts/pause-diagnosis.mjs",
         "scripts/pause-replay.mjs",
         "scripts/process-pause.mjs",
@@ -1147,6 +1149,7 @@
         "_test_delivery_test_list_order.mjs",
         "_test_suite_cache.mjs",
         "_test_inert_cleanup.mjs",
+        "_test_failure_codes.mjs",
         "_test_smart_pause.mjs",
         "_test_chef_process_pauses.mjs",
         "_test_fewer_pauses.mjs",
@@ -1211,6 +1214,7 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_failure_codes.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1324,6 +1328,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_failure_codes.mjs",
             "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
@@ -1422,6 +1427,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_failure_codes.mjs",
             "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
@@ -1497,6 +1503,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_failure_codes.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",

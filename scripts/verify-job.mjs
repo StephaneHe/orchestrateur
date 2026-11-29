@@ -47,6 +47,7 @@ import { writeFileAtomic } from './atomic-file.mjs';
 import { contentFingerprint, lockedSuiteRun } from './suite-lock.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { refreshTestList } from './test-catalog.mjs';
+import { FAILURE_CODES, codeFor, codeHead, isTempDirBusy } from './failure-codes.mjs';
 import { laneDir, pausedPipelineRuns } from './lanes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -227,10 +228,22 @@ export function decideCommit(job, { ok, fpBefore, fpAfter }) {
 
 const OUTCOME_TEXT = { ok: 'VERTE', ko: 'ROUGE', timeout: 'ARRÊTÉE À SON DÉLAI', error: 'EN ERREUR', refused: 'REFUSÉE (non lancée)' };
 
+/** Stable code of a finished job (failure-codes.json), or null: green, or unknown cause. */
+export function jobCode(job) {
+  if (commitStuck(job)) return /périm/.test(job.commitResult?.why || '') ? 'CONTENT_CHANGED' : 'COMMIT_REFUSED';
+  if (job.outcome === 'ok') return null;
+  // 'error' covers both a job stopped without account and a launcher that could not start it.
+  if (job.outcome === 'error') return job.interrupted ? 'VERIFY_INTERRUPTED' : 'VERIFY_LAUNCH_FAILED';
+  if (isTempDirBusy(job.tail)) return 'TEMP_DIR_BUSY';
+  return codeFor('verify', job.outcome);
+}
+
 /** The wake message (French: read by the musician / the chef and shown to the user). */
 export function wakeText(job) {
   const lines = [`[VÉRIFICATION TERMINÉE ${job.id}] ${job.label || job.command} — ${OUTCOME_TEXT[job.outcome] || job.outcome}` +
     `${job.durationMs ? ` en ${Math.max(1, Math.round(job.durationMs / 60_000))} min` : ''} (code ${job.code ?? '—'}).`];
+  const code = jobCode(job);
+  if (code) lines.push(codeHead(code));
   lines.push(`Commande : ${job.command}`);
   lines.push(`Dossier : ${job.cwd}`);
   const sr = job.staleReview;
@@ -281,7 +294,8 @@ export function verifyClosure(job) {
     : job.outcome === 'ok' ? 'reprendre la suite de la tâche (ne pas relancer cette vérification)'
     : job.outcome === 'refused' ? 'attendre la fin ou la clôture de l’exécution en pause (ou travailler dans un couloir), puis relancer la vérification'
     : 'corriger la cause, puis relancer la vérification avec verify-job.mjs';
-  return { outcome, cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line' };
+  const code = jobCode(job);
+  return { outcome, cause: code && FAILURE_CODES[code] ? `${code} — ${cause}` : cause, next, details: wakeText(job), musician: job.wake === 'musician' || stuck ? 'wake' : 'line' };
 }
 
 /**
