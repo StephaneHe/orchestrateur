@@ -13,6 +13,10 @@
 //     « Routes sans écran » table with a reason;
 //  6. every section of ui/more/Sections.kt is named in the document;
 //  7. the app is a major version (>= 1.0.0) with an integer versionCode.
+//
+// Own test of the app and of its parity document: the targeted run always plays it
+// when one of them changes, never capped (targeted selection, 2026-11-29).
+// owns: android/, docs/ANDROID-PARITY.md
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

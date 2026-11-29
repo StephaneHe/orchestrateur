@@ -11,6 +11,13 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.227.2] - 2026-11-29
+
+### Fixed
+- (server) The targeted run always plays the own test of a changed file, whatever the cap of 15 covering suites (chef's decision after the refusal of v0.227.0: the android parity test, red at the tag, had been dropped by the cap during development). A suite is the own test of a file when it is named after it (`_test_<stem>.mjs`) or declares it in its header (`// owns: android/, docs/ANDROID-PARITY.md`); it runs with the reason « test propre de … », documents and out-of-scope files included, and is never capped nor dropped by the coverage-map refinement. `_test_android_parity.mjs` owns `android/` and the parity document. Test: `_test_own_tests.mjs`. `_test_targeted_regression.mjs` (0.73.2 rule « android/ outside the non-regression scope ») now accepts that own test beside the base for an Android change; the rest of the rule is unchanged (never the full run, no HTTP nor browser, explicit out-of-scope reason).
+- (server) Browser check `todo-panel`: the page is loaded before the « panel absent from this code » test, so the check played alone (`--only-checks`) no longer ends NA on a blank page; a failed opening (key t, edge tab) now reports focus, remembered state and panel classes, to diagnose its red seen only in release copies since v0.226.2.
+- (docs) Parity line 83 names app 1.17.0 (server 0.227.0).
+
 ## [0.227.1] - 2026-11-29
 
 ### Fixed
@@ -10068,6 +10075,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.227.2]: ./
 [0.227.1]: ./
 [0.227.0]: ./
 [0.226.2]: ./

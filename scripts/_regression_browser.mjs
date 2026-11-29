@@ -152,14 +152,27 @@ export async function browserChecks(sb, t) {
           .map(({ box, ...x }) => x),
       };
     });
+    // What the page looked like when a gesture did not open the panel (red only in the release
+    // copies since v0.226.2, green in every development run): focus, remembered state, panel.
+    const todoDiag = (pg) => pg.evaluate(() => {
+      const a = document.activeElement;
+      const at = document.elementFromPoint(5, 300);
+      const sp = document.getElementById('side-panel');
+      return JSON.stringify({ active: a ? `${a.tagName}${a.id ? '#' + a.id : ''}` : null, pageFocus: document.hasFocus(),
+        at: at ? `${at.tagName}${at.id ? '#' + at.id : ''}.${String(at.className || '').split(' ')[0]}` : null,
+        ls: ['ui.sidePanel.open', 'ui.sidePanel.tab', 'ui.sidePanel.disabled'].map(k => localStorage.getItem(k)),
+        panel: sp ? sp.className : null, pill: document.getElementById('btn-todo')?.hidden, edge: document.getElementById('sp-edge')?.hidden });
+    }).catch(e => `diagnostic impossible : ${e.message}`);
     await check(B, 'todo-panel', 'Panneau à bascule pleine hauteur + TODO des musiciens : pill, touche t, onglet du bord, Échap ; non faits en haut puis faits, chacun du plus récent au plus ancien ; nom du musicien à côté de chaque fait ; cases en lecture seule ; mémorisé ; ?todo=0', async () => {
-      if (!(await page.locator('#btn-todo').count())) NA('panneau absent de cet état du code');
+      // Load the page before the presence test: run alone (--only-checks), the page is still blank.
       await page.goto(`${sb.url}/?token=${sb.token}`); await page.locator('.brand').waitFor();
+      if (!(await page.locator('#btn-todo').count())) NA('panneau absent de cet état du code');
       assert(await until(async () => visible(page, '#btn-todo'), 8000), 'pill ☑ TODO absente');
       assert(await until(async () => /\d/.test(await page.textContent('#btn-todo [data-sp-badge]') || ''), 8000), 'compteur des non faits absent de la pill');
       await page.locator('body').click({ position: { x: 5, y: 300 } }).catch(() => {});
+      const beforeT = await todoDiag(page);
       await page.keyboard.press('t');
-      assert(await until(async () => (await todoState(page)).open, 4000), 'touche t : panneau fermé');
+      assert(await until(async () => (await todoState(page)).open, 4000), `touche t : panneau fermé — avant : ${beforeT} — après : ${await todoDiag(page)}`);
       assert(await until(async () => (await todoState(page)).items.length >= 9, 8000), 'items absents');
       const s = await todoState(page);
       assert(Math.abs(s.top - s.barBottom) <= 2 && Math.abs(s.bottom - s.vh) <= 2, `pas pleine hauteur sous la barre : ${s.top}-${s.bottom} (barre ${s.barBottom}, fenêtre ${s.vh})`);
@@ -183,7 +196,7 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => !(await todoState(page)).open, 3000), 'Échap ne ferme pas');
       assert(await visible(page, '#sp-edge'), 'onglet du bord absent quand fermé');
       await page.click('#sp-edge');
-      assert(await until(async () => (await todoState(page)).open, 3000), 'onglet du bord n’ouvre pas');
+      assert(await until(async () => (await todoState(page)).open, 3000), `onglet du bord n’ouvre pas — ${await todoDiag(page)}`);
       await page.click('#side-panel .sp-close');
       assert(await until(async () => !(await todoState(page)).open, 3000), '✕ ne ferme pas');
       await page.click('#btn-todo');

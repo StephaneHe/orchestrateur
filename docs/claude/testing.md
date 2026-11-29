@@ -722,6 +722,21 @@ celle-ci pendant la livraison (rejoué : « plafond de 15 suites ciblées dépas
   `verify-job --commit` ([turns-queue.md](turns-queue.md), « Relecture des tests d'une livraison directe »).
 - Redémarrage inutile. Recette : `_test_reader_tests.mjs`.
 
+## Le test propre d'un fichier modifié est toujours joué (0.227.2)
+
+Décision du chef (2026-11-29), après le refus de v0.227.0 (parité Android rouge au tag, écartée par le
+plafond pendant le développement) : « le plafond de 15 suites de la vérification ciblée doit toujours garder
+les tests propres à un fichier modifié (ici android/ et docs/ANDROID-PARITY.md), avec test de
+non-régression ».
+
+- **Test propre** (`ownSuites` de `regression-targets.mjs`) : la suite nommée d'après un fichier de code
+  modifié (`_test_<stem>.mjs`), ou une suite qui déclare dans son en-tête `// owns: android/,
+  docs/ANDROID-PARITY.md` (un chemin, un dossier finissant par `/`, ou `dossier/**`). Elle est choisie avec la
+  raison « test propre de … », même pour un document ou un fichier hors périmètre : **jamais plafonnée, jamais
+  écartée par la carte de couverture**. Le plafond s'applique toujours aux autres suites couvrantes.
+- `_test_android_parity.mjs` possède `android/` et `docs/ANDROID-PARITY.md`.
+- Redémarrage inutile. Recette : `_test_own_tests.mjs`.
+
 ## Un nettoyage ne tue que ce qui est prouvé à nous ; jamais `taskkill /T` (0.217.1)
 
 Incident (2026-11-26) : « Je viens de revenir tous les navigateurs étaient fermés. Regardes

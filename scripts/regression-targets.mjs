@@ -225,6 +225,50 @@ export function readerLinks(repo, changed, { since = 'HEAD', suites, graph, read
   return links;
 }
 
+// ---------------------------------------------------------------------------
+// Own tests of a changed file (2026-11-29)
+// ---------------------------------------------------------------------------
+// Chef's decision (2026-11-29, after the refusal of v0.227.0): « le plafond de 15 suites de
+// la ciblée doit toujours garder les tests propres à un fichier modifié (ex. android/,
+// docs/ANDROID-PARITY.md) ». The 0.227.0 change of android/ and of the parity document
+// selected `_test_android_parity.mjs` only as a covering suite, the cap dropped it, and its
+// red was first seen by the production check. A suite is the OWN test of a changed file when
+// it is named after it (`_test_<stem>.mjs`, code files) or declares it
+// (`// owns: android/, docs/ANDROID-PARITY.md` — a path, a folder ending in `/`, or `dir/**`);
+// it runs for that file even when the file is a document or out of scope, and is never capped
+// nor dropped by the coverage-map refinement (its reason does not start with « couvre »).
+export const OWNS_RE = /^\s*\/\/\s*owns:\s*(.+?)\s*$/gm;
+
+/** Paths a suite declares it owns (`// owns: a, dir/`). Pure. */
+export function declaredOwned(src) {
+  return [...String(src || '').matchAll(OWNS_RE)].flatMap(m => m[1].split(/[,\s]+/)).map(s => s.trim().replace(/\\/g, '/')).filter(Boolean);
+}
+
+/** True when `file` (repo-relative, posix) is designated by an `owns` entry. Pure. */
+export function ownsFile(entry, file) {
+  const e = entry.replace(/\/\*\*$/, '/');
+  return e.endsWith('/') ? file.startsWith(e) : file === e;
+}
+
+/**
+ * Own suites of the changed files. → Map<suite basename, [changed file]>.
+ * `textOf(suite path)` reads a suite (injected by the tests).
+ */
+export function ownSuites(changed, suites, textOf) {
+  const out = new Map();
+  const add = (s, f) => out.set(s, [...(out.get(s) || []), f]);
+  const declared = suites.map(s => [s, declaredOwned(textOf(s))]);
+  for (const f of changed) {
+    const stem = path.posix.basename(f).replace(/\.[^.]+$/, '').replace(/-/g, '_');
+    for (const [s, owned] of declared) {
+      const k = path.posix.basename(s);
+      if (k === f || s === f) continue;
+      if ((CODE_RE.test(f) && k === `_test_${stem}.mjs`) || owned.some(e => ownsFile(e, f))) add(k, f);
+    }
+  }
+  return out;
+}
+
 /**
  * Applies the cap. `picked`: Map<suite, Set<reason>> (mutated); `rank`: Map<suite, closeness>
  * for the suites chosen by coverage; `weight(suite)`: direct references (more = more integrated).
@@ -345,6 +389,9 @@ export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles
   // 0.223.0: a reader of a changed module's text or output is never capped nor refined away
   // (its reason does not start with « couvre »).
   for (const [s, ls] of readerLinks(repo, changed.filter(f => !OUT_OF_SCOPE.some(o => o.re.test(f))), { since, suites, graph })) for (const l of ls) add(s, l.why);
+  // 2026-11-29: the own test of a changed file — documents and out-of-scope files included — always runs.
+  const readSuite = (s) => { try { return fs.readFileSync(path.join(repo, s), 'utf8'); } catch { return ''; } };
+  for (const [s, fs_] of ownSuites(changed, suites, readSuite)) for (const f of fs_) add(s, `test propre de ${f}`);
   const weight = (k) => { const n = graph.get(suites.find(x => x.endsWith(`/${k}`))); return n ? new Set([...n.mentions, ...n.imports]).size : 0; };
   // 2026-11-26 (« Puis fait affiner »), under `noFull` only (the full run after the fact covers
   // the rest), and never with `cap: false`: a suite chosen only because it covers changed code
