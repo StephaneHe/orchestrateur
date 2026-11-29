@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.227.6] - 2026-11-30
+
+### Fixed
+- (server) The shared test browser starts without extensions (`SHARED_BROWSER_ARGS`: `--disable-extensions`, `--disable-component-extensions-with-background-pages`, as Playwright's own launch). v0.227.3 was refused on `_test_browser_rule_own_repo.mjs`: Edge's component extensions started in the shared browser, and a service worker (`chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/thunk.js`) attached without a `browserContextId` made playwright-core throw, uncaught, inside `connectOverCDP` — a timing-dependent crash of the test process, not caused by the parallel long suites or the leaner selection (v0.227.4 green on the same suite). Test: `_test_browser_rule_own_repo.mjs` (no extension target in the shared browser for 6 s).
+
 ## [0.227.5] - 2026-11-30
 
 ### Fixed
