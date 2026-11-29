@@ -94,7 +94,13 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   (0.218.1 : avis de fin « refusé » inscrit dans le registre des processus de fond de la prod,
   clé `release-refused:<tag>`, livré par son serveur : carte dans le fil + CALLBACK_WAKE ;
   notify.mjs seulement en repli), jamais forcé, une tentative par tag (`logs/auto-release/<tag>.json`,
-  `rollout --retry` après correction). `prod-jump --from` vaut désormais la
+  `rollout --retry` après correction). **Une seule mise en prod à la fois** (0.227.5, v0.227.2 lancée
+  deux fois, veilleur puis `rollout --retry`, les deux prod-jump sur la même copie `.regress/release/<tag>`
+  ⇒ « non-régression périmée ») : `acquireRolloutLock`, verrou unique de l'instance (tous tags)
+  `logs/auto-release/rollout.lock` (pid, tag, date ; repris si le pid est mort ou après 4 h). Le second
+  lancement s'abstient (`busy`, rien effacé, pas même la trace d'un `--retry` ; en ligne de commande
+  code 75) ; un veilleur dont la release est prête attend la fin de l'autre (4 h au plus, puis avis de
+  fin « abandonné »). Recette : `_test_auto_release.mjs` §4b. `prod-jump --from` vaut désormais la
   copie principale de la dev ; ses derniers tests de dev lisent aussi les
   rapports des couloirs (`devCopies`) ; une attente de redémarrage dont la prod a
   quitté le tag ne redémarre pas (code 5). **Aucun push** : il reste soumis à

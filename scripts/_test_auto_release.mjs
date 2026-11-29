@@ -26,7 +26,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
-import { releaseCommits, ensureTags, devInstance, armFromHook, rollout, watchThenRollout, defaultJump, defaultWake, watchClosure, refusalText, mainCheckout } from './auto-release.mjs';
+import { releaseCommits, ensureTags, devInstance, armFromHook, rollout, watchThenRollout, defaultJump, defaultWake, watchClosure, refusalText, mainCheckout, ROLLOUT_LOCK_FILE, ROLLOUT_LOCK_MAX_AGE_MS } from './auto-release.mjs';
 import { readEntries, audience, deliverNotices } from './bg-processes.mjs';
 import { defaultFrom, devCopies } from './prod-jump.mjs';
 import { waitIdleThenRestart } from './prod-jump-restart.mjs';
@@ -38,6 +38,7 @@ const ok = (c, l, d) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗
 const section = (t) => console.log(`\n── ${t}`);
 const g = (repo, args) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=NUL', ...args], { encoding: 'utf8', windowsHide: true });
 const sha = (repo, ref) => g(repo, ['rev-parse', ref]).stdout.trim();
+const readJsonFile = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const ENV0 = { ...process.env };
 delete ENV0.ORCH_AUTO_RELEASE; delete ENV0.DISPATCH_ROOT_FOR_TESTS;
 
@@ -168,6 +169,45 @@ try {
   version('1.3.0'); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'release 1.3.0']);
   const wr = await watchThenRollout({ main: D, prod: P, version: '1.3.0', sleep: async () => {}, env: ENV0, jump, notify, wake, log: () => {} });
   ok(wr.status === 'jumped' && sha(P, 'HEAD') === sha(D, 'HEAD') && sha(D, 'v1.3.0^{commit}') === sha(D, 'HEAD'), 'version arrivée sur dev ⇒ tag puis mise en prod', JSON.stringify({ s: wr.status, out: wr.out }));
+
+  section('4b. Une seule mise en prod à la fois (0.227.5)');
+  // Chef's request (2026-11-29): v0.227.2 was launched twice (watcher 20:53:07, rollout --retry 20:53:24);
+  // both prod-jumps shared .regress/release/v0.227.2 ⇒ « non-régression périmée », refused.
+  version('1.4.0'); g(D, ['add', '-A']); g(D, ['commit', '-q', '-m', 'release 1.4.0']);
+  const LOCK = path.join(D, 'logs', 'auto-release', ROLLOUT_LOCK_FILE);
+  const CLAIM = path.join(D, 'logs', 'auto-release', 'v1.4.0.json');
+  const jumps = [];
+  let inner = null;
+  // The second launch arrives WHILE the first jump runs (same instance, live pid): it must abstain.
+  const nested = (a) => { jumps.push(a.tag); inner = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, retry: true, jump: (b) => { jumps.push(`inner:${b.tag}`); return { code: 0, out: '' }; }, notify, wake, log: () => {} }); return { code: 0, out: '' }; };
+  const first = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, jump: nested, notify, wake, log: () => {} });
+  ok(first.status === 'jumped' && inner?.status === 'busy' && jumps.join() === 'v1.4.0', 'second lancement (même --retry) pendant une mise en prod en cours ⇒ « busy », aucun second prod-jump', JSON.stringify({ first: first.status, inner: inner?.status, jumps }));
+  ok(fs.existsSync(CLAIM) && readJsonFile(CLAIM)?.code === 0, '--retry refusé pour cause de mise en prod en cours n’efface pas la trace de la première', fs.existsSync(CLAIM) ? fs.readFileSync(CLAIM, 'utf8') : 'absente');
+  ok(!fs.existsSync(LOCK), 'verrou rendu à la fin de la mise en prod');
+  // Another tag is excluded just as well: one lock per instance, not per tag.
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: 999999, tag: 'v1.3.9', at: new Date().toISOString() }));
+  const busy = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, retry: true, jump: (a) => { jumps.push(a.tag); return { code: 0, out: '' }; }, notify, wake, log: () => {}, lockOptions: { alive: () => true } });
+  ok(busy.status === 'busy' && busy.holder?.tag === 'v1.3.9' && jumps.length === 1 && fs.existsSync(CLAIM), 'verrou tenu par la mise en prod d’un autre tag ⇒ « busy », rien lancé, trace intacte', JSON.stringify(busy));
+  // A really live holder for the CLI (it checks pids for real): this test's own process.
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid, tag: 'v1.3.9', at: new Date().toISOString() }));
+  const cli = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'auto-release.mjs'), 'rollout', '--retry', '--repo', D], { encoding: 'utf8', windowsHide: true, env: ENV0 });
+  ok(cli.status === 75 && /déjà en cours/.test(cli.stdout) && fs.existsSync(CLAIM), 'en ligne de commande : rollout --retry pendant une mise en prod ⇒ code 75, message clair, rien effacé', `${cli.status}\n${cli.stdout}${cli.stderr}`);
+  const dead = rollout({ main: D, prod: P, branch: 'dev', env: ENV0, retry: true, jump: (a) => { jumps.push(a.tag); return { code: 0, out: '' }; }, notify, wake, log: () => {}, lockOptions: { alive: () => false } });
+  ok(dead.status === 'jumped' && jumps.length === 2 && !fs.existsSync(LOCK), 'verrou d’un processus mort ⇒ repris, mise en prod lancée');
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: 999999, tag: 'v1.3.9', at: new Date(Date.now() - ROLLOUT_LOCK_MAX_AGE_MS - 60_000).toISOString() }));
+  ok(rollout({ main: D, prod: P, branch: 'dev', env: ENV0, retry: true, jump: () => ({ code: 0, out: '' }), notify, wake, log: () => {}, lockOptions: { alive: () => true } }).status === 'jumped', 'verrou plus vieux que la durée maximale (pid réutilisé) ⇒ repris');
+  // The watcher of a newer release waits for the running rollout, then leaves.
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: 999999, tag: 'v1.3.9', at: new Date().toISOString() }));
+  let naps = 0;
+  const wl = [];
+  const waited = await watchThenRollout({ main: D, prod: P, version: '1.4.0', retry: true, sleep: async () => { if (++naps === 3) fs.unlinkSync(LOCK); }, env: ENV0, jump: () => ({ code: 0, out: '' }), notify, wake, log: (l) => wl.push(l), lockOptions: { alive: () => true } });
+  ok(waited.status === 'jumped' && naps === 3 && wl.filter(l => /attend la fin/.test(l)).length === 1, 'veilleur : release prête pendant une autre mise en prod ⇒ attend sa fin, puis part (une ligne de journal, pas une par essai)', JSON.stringify({ s: waited.status, naps, wl }));
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: 999999, tag: 'v1.3.9', at: new Date().toISOString() }));
+  let t2 = 0;
+  const gaveUp = await watchThenRollout({ main: D, prod: P, version: '1.4.0', retry: true, busyWaitMs: 60_000, intervalMs: 15_000, sleep: async (ms) => { t2 += ms; }, now: () => t2, env: ENV0, jump: () => { throw new Error('no jump'); }, notify, wake, log: () => {}, lockOptions: { alive: () => true } });
+  const gc = watchClosure(gaveUp, '1.4.0');
+  ok(gaveUp.status === 'busy' && gc.outcome === 'abandoned' && !gc.quiet && /autre mise en prod/.test(gc.cause), 'attente trop longue ⇒ abandon signalé (avis de fin), rien lancé', JSON.stringify(gc));
+  fs.unlinkSync(LOCK);
 
   section('5. Attente de redémarrage remplacée par une release plus récente');
   let restarted = false;
