@@ -21,7 +21,9 @@
 //      `--from <dev main checkout> --apply --restart-when-idle`, whose single
 //      condition (RELEASE_TESTS_RULE since 0.211.0: one targeted run on the tag).  A refusal WAKES the chef
 //      (an end notice « refusé » in the serving register, 0.218.1; notify.mjs only as fallback),
-//      never forced. Once per tag (logs/auto-release/<tag>.json).
+//      never forced. Once per tag (logs/auto-release/<tag>.json). One rollout at a
+//      time per instance (logs/auto-release/rollout.lock, 0.227.5): a second one
+//      abstains ('busy'); a watcher waits for the running one to finish.
 //
 // Never pushes anything (GitHub push stays the user's decision). Disabled by
 // ORCH_AUTO_RELEASE=0 (set by suite-runner for every suite) and under
@@ -169,11 +171,44 @@ export function refusalText({ tag, code, out }) {
     `La release suivante retentera d'elle-même ; relance à la main après correction : node I:\\Dev\\orchestrateur-dev\\scripts\\auto-release.mjs rollout --retry`].join('\n');
 }
 
+/** A rollout lock older than this is stale whatever its pid says (the jump itself is capped at 3 h; Windows reuses pids). */
+export const ROLLOUT_LOCK_MAX_AGE_MS = 4 * 3600_000;
+/** How long a watcher whose release is ready waits for another rollout to finish before giving up. */
+export const ROLLOUT_BUSY_WAIT_MS = 4 * 3600_000;
+export const ROLLOUT_LOCK_FILE = 'rollout.lock';
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/**
+ * 0.227.5 — one rollout at a time per dev instance, whatever the tag: v0.227.2 was jumped twice
+ * (watcher at 20:53:07, `rollout --retry` at 20:53:24) and both prod-jumps shared
+ * .regress/release/v0.227.2 ⇒ « non-régression périmée », refused. Two tags would share the
+ * prod checkout just as badly, hence one lock for the instance, not one per tag.
+ * → { ok: true, release(), tookOver? } | { ok: false, holder }
+ */
+export function acquireRolloutLock(main, { tag = null, pid = process.pid, alive = pidAlive, now = () => Date.now() } = {}) {
+  const file = path.join(stateDir(main), ROLLOUT_LOCK_FILE);
+  fs.mkdirSync(stateDir(main), { recursive: true });
+  const take = () => {
+    try { fs.writeFileSync(file, JSON.stringify({ pid, tag, at: new Date(now()).toISOString() }), { flag: 'wx' }); return true; }
+    catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+  };
+  const release = () => { try { if (readJson(file)?.pid === pid) fs.unlinkSync(file); } catch { /* already gone */ } };
+  if (take()) return { ok: true, release };
+  const holder = readJson(file);
+  const age = holder?.at ? now() - Date.parse(holder.at) : (() => { try { return now() - fs.statSync(file).mtimeMs; } catch { return 0; } })();
+  // An unreadable lock younger than a minute is still being written: held.
+  const stale = age > ROLLOUT_LOCK_MAX_AGE_MS || (holder ? !(holder.pid && alive(holder.pid)) : age > 60_000);
+  if (!stale) return { ok: false, holder };
+  try { fs.unlinkSync(file); } catch { /* taken over by someone else */ }
+  return take() ? { ok: true, release, tookOver: holder || {} } : { ok: false, holder: readJson(file) };
+}
+
 /**
  * Tags the branch, then jumps its newest release once. Effects injected for
- * the tests. → { status: 'disabled'|'no-release'|'in-prod'|'done-before'|'jumped'|'refused', tag?, … }
+ * the tests. → { status: 'disabled'|'no-release'|'in-prod'|'busy'|'done-before'|'jumped'|'refused', tag?, … }
+ * 'busy': another rollout of this instance is running; nothing touched (not even the claim of --retry).
  */
-export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, wake = defaultWake, log = (l) => journal(main, l) }) {
+export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, wake = defaultWake, log = (l) => journal(main, l), lockOptions = {}, quietBusy = false }) {
   const off = disabledReason(env);
   if (off) return { status: 'disabled', why: off };
   const ref = `refs/heads/${branch}`;
@@ -184,6 +219,17 @@ export function rollout({ main, prod, branch = 'dev', retry = false, env = proce
   if (!newest) return { status: 'no-release', tags };
   const tag = `v${newest.version}`;
   if (git(prod, ['merge-base', '--is-ancestor', newest.commit, 'HEAD']).ok) { log(`${tag} déjà en prod`); return { status: 'in-prod', tag, tags }; }
+  const lock = acquireRolloutLock(main, { tag, ...lockOptions });
+  if (!lock.ok) {
+    if (!quietBusy) log(`${tag} : une mise en prod est déjà en cours (${lock.holder?.tag || '?'}, pid ${lock.holder?.pid ?? '?'}) — rien lancé${retry ? ', --retry sans effet' : ''}`);
+    return { status: 'busy', tag, tags, holder: lock.holder || null };
+  }
+  if (lock.tookOver) log(`${tag} : verrou de mise en prod abandonné repris (${lock.tookOver.tag || '?'}, pid ${lock.tookOver.pid ?? '?'})`);
+  try { return rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify, wake, log }); }
+  finally { lock.release(); }
+}
+
+function rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify, wake, log }) {
   fs.mkdirSync(stateDir(main), { recursive: true });
   const claim = path.join(stateDir(main), `${tag}.json`);
   if (retry) { try { fs.unlinkSync(claim); } catch { /* none */ } }
@@ -203,12 +249,23 @@ export function rollout({ main, prod, branch = 'dev', retry = false, env = proce
   return { status: 'refused', tag, tags, code: r.code, out: r.out, notified: !!sent, woken: null };
 }
 
-/** Waits until `version` is on the dev branch, then rolls out. */
-export async function watchThenRollout({ main, prod, branch = 'dev', version, timeoutMs = WATCH_TIMEOUT_MS, intervalMs = WATCH_INTERVAL_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now(), ...rest }) {
+/**
+ * Waits until `version` is on the dev branch, then rolls out. 0.227.5: while another rollout of
+ * the instance runs ('busy'), waits for it (up to busyWaitMs), then rolls out the newest release.
+ */
+export async function watchThenRollout({ main, prod, branch = 'dev', version, timeoutMs = WATCH_TIMEOUT_MS, intervalMs = WATCH_INTERVAL_MS, busyWaitMs = ROLLOUT_BUSY_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = () => Date.now(), ...rest }) {
   const log = rest.log || ((l) => journal(main, l));
   const start = now();
+  let busySince = null;
   for (;;) {
-    if (releaseCommits(main, `refs/heads/${branch}`, { max: 50 }).some(c => c.version === version)) return rollout({ main, prod, branch, ...rest, log });
+    if (releaseCommits(main, `refs/heads/${branch}`, { max: 50 }).some(c => c.version === version)) {
+      const r = rollout({ main, prod, branch, ...rest, log, quietBusy: busySince !== null });
+      if (r.status !== 'busy') return r;
+      if (busySince === null) { busySince = now(); log(`v${version} : attend la fin de la mise en prod en cours avant de partir`); }
+      if (now() - busySince + intervalMs > busyWaitMs) { log(`v${version} : la mise en prod en cours (${r.holder?.tag || '?'}) dure depuis plus de ${Math.round(busyWaitMs / 60_000)} min : abandon, rien lancé`); return r; }
+      await sleep(intervalMs);
+      continue;
+    }
     if (now() - start + intervalMs > timeoutMs) { log(`v${version} jamais arrivée sur ${branch} en ${Math.round(timeoutMs / 60_000)} min (commit annulé ?) : rien fait`); return { status: 'timeout', version }; }
     await sleep(intervalMs);
   }
@@ -224,6 +281,7 @@ export function watchClosure(r, version) {
   // The refusal already woke the chef (its own end notice): the watcher's closure stays quiet.
   if (r.status === 'refused' && r.woken) return { outcome: 'refused', quiet: true, cause: `${tag} refusée : avis de fin ${r.woken} (chef réveillé)` };
   if (r.status === 'refused') return { outcome: 'refused', cause: `${tag} refusée par prod-jump (code ${r.code ?? '?'}) : ${String(r.out || '').split(/\r?\n/).filter(Boolean).slice(-3).join(' | ').slice(0, 400)}`, next: 'corriger la cause, puis node scripts/auto-release.mjs rollout --retry (jamais forcé)' };
+  if (r.status === 'busy') return { outcome: 'abandoned', cause: `${tag} non lancée : une autre mise en prod (${r.holder?.tag || '?'}, pid ${r.holder?.pid ?? '?'}) n’a pas fini dans le délai d’attente`, next: 'quand elle sera finie : node scripts/auto-release.mjs rollout (jamais deux à la fois)' };
   if (r.status === 'timeout') return { outcome: 'abandoned', cause: `v${version} jamais arrivée sur la branche de dev en ${Math.round(WATCH_TIMEOUT_MS / 60_000)} min (commit de version annulé ?)`, next: 'vérifier le commit de version ; rien n’a été fait sur la prod' };
   return { outcome: 'ok', quiet: true, cause: `rien à faire (${r.status}${r.tag ? ` ${r.tag}` : ''})` };
 }
@@ -269,7 +327,8 @@ async function main() {
   if (cmd === 'rollout') {
     const r = rollout({ main: inst.main, prod: inst.prod, branch: inst.branch, retry: argv.includes('--retry') });
     console.log(`[auto-release] ${r.status}${r.tag ? ` ${r.tag}` : ''}${r.why ? ` — ${r.why}` : ''}${r.out ? `\n${r.out}` : ''}`);
-    process.exit(r.status === 'refused' ? 1 : 0);
+    if (r.status === 'busy') console.log(`[auto-release] une mise en prod est déjà en cours (${r.holder?.tag || '?'}, pid ${r.holder?.pid ?? '?'}) : rien lancé ; relance quand elle sera finie`);
+    process.exit(r.status === 'refused' ? 1 : r.status === 'busy' ? 75 : 0);
   }
   if (cmd === 'watch') {
     const version = opt('--version');

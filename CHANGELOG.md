@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.227.5] - 2026-11-30
+
+### Fixed
+- (server) One rollout at a time (chef's task of 2026-11-29): v0.227.2 was jumped twice (watcher at 20:53:07, `auto-release.mjs rollout --retry` at 20:53:24, which deleted the claim of the running attempt) and both prod-jumps shared `.regress/release/v0.227.2` ⇒ « non-régression périmée », refused. `acquireRolloutLock`: a single lock for the dev instance, whatever the tag (`logs/auto-release/rollout.lock`: pid, tag, date; taken over when its pid is dead or after 4 h). A second rollout abstains (`busy`, nothing deleted, not even by `--retry`; exit code 75 on the command line); a watcher whose release is ready waits for the running one (4 h at most, then an « abandoned » end notice). Test: `_test_auto_release.mjs` §4b. Merge of work/rollout-lock.
+
 ## [0.227.4] - 2026-11-29
 
 ### Changed
