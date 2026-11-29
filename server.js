@@ -132,6 +132,7 @@ import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
 import { laneEndWakeItem, mainTurnLostWakeItem } from './scripts/lane-end-wake.mjs';
 import { laneTurnWakeItem, notifyWakeItem } from './scripts/report-wake.mjs';
+import * as WakeTriage from './scripts/chef-wake-triage.mjs';
 import { idleWaitingWake } from './scripts/chef-idle-waiting.mjs';
 import { limitEventOf, limitSignals } from './scripts/limit-signal.mjs';
 import { closeDeadMainTurn, lastTurnEventType } from './scripts/orphan-turn.mjs';
@@ -598,6 +599,13 @@ const wake = {
   inFlightAt: 0,
   lastFireAt: 0,
   fireTimes: [],     // rolling one-hour window of fire timestamps
+  // 2026-11-28 (scripts/chef-wake-triage.mjs): what calls for no decision waits here,
+  // delivered with the next useful wake or alone at most once an hour; never dropped.
+  digest: [],
+  digestDropped: 0,
+  lastDigestAt: 0,
+  digestTimer: null,
+  firedEvents: {},   // event key → { at, severity } of the wakes that fired (late duplicates)
 };
 
 function persistWake() {
@@ -607,6 +615,10 @@ function persistWake() {
       seen: [...wake.seen].slice(-200),
       lastFireAt: wake.lastFireAt,
       fireTimes: wake.fireTimes,
+      digest: wake.digest,
+      digestDropped: wake.digestDropped,
+      lastDigestAt: wake.lastDigestAt,
+      firedEvents: wake.firedEvents,
     });
     const tmp = WAKE_SIDECAR + '.tmp';
     fs.writeFileSync(tmp, payload);
@@ -630,6 +642,12 @@ function loadWakeFromDisk() {
     wake.seen = new Set(Array.isArray(o.seen) ? o.seen : []);
     wake.lastFireAt = Number(o.lastFireAt) || 0;
     wake.fireTimes = (Array.isArray(o.fireTimes) ? o.fireTimes : []).filter(t => now - t < 3600_000);
+    // The digest is never dropped at a restart (it is not a replay: nothing in it woke the chef).
+    wake.digest = (Array.isArray(o.digest) ? o.digest : []).filter(d => d && typeof d.source === 'string');
+    wake.digestDropped = Number(o.digestDropped) || 0;
+    wake.lastDigestAt = Number(o.lastDigestAt) || 0;
+    wake.firedEvents = WakeTriage.rememberFired(o.firedEvents && typeof o.firedEvents === 'object' ? o.firedEvents : {}, [], now);
+    if (wake.digest.length) armDigestTimer();
     if (wake.pending.length) {
       wake.firstAt = now;
       debugLog(`wake rehydrate: ${wake.pending.length} pending result(s) — single catch-up armed`);
@@ -656,11 +674,74 @@ function armWakeTimer(delayMs = WAKE_COALESCE_MS) {
   wake.timer.unref?.();
 }
 
-/** Queue one awaited result. Never spawns — the single firing point is below. */
+function journalWake(ev) {
+  try { fs.appendFileSync(WAKE_JOURNAL, JSON.stringify({ ts: new Date().toISOString(), ...ev }) + '\n'); } catch {}
+}
+
+/** Puts an item in the digest (no wake): scripts/chef-wake-triage.mjs rule 2. */
+function digestWakeItem(item, category, why) {
+  const r = WakeTriage.addToDigest(wake.digest, WakeTriage.digestEntry(item, category, Date.now()));
+  wake.digest = r.digest;
+  wake.digestDropped += r.dropped;
+  persistWake();
+  journalWake({ event: 'digested', source: item.source, outcome: item.outcome, category, key: item.key });
+  const m = `[wake] ${item.source} (${item.outcome}) au récapitulatif, sans réveil — ${why}`;
+  console.log(m); debugLog(m);
+  armDigestTimer();
+}
+
+function armDigestTimer() {
+  if (wake.digestTimer) clearTimeout(wake.digestTimer);
+  wake.digestTimer = null;
+  const d = WakeTriage.digestDelay(wake.digest, { now: Date.now(), lastDigestAt: wake.lastDigestAt });
+  if (d == null) return;
+  wake.digestTimer = setTimeout(() => { wake.digestTimer = null; tryFireDigest(); }, d);
+  wake.digestTimer.unref?.();
+}
+
+/** A digest-only wake, at most once an hour, only when no useful wake took it along. */
+function tryFireDigest() {
+  if (!WakeTriage.digestDue(wake.digest, { now: Date.now(), lastDigestAt: wake.lastDigestAt })) { armDigestTimer(); return; }
+  // A useful wake is gathering or running: the digest rides along with it.
+  if (wake.pending.length || wake.inFlight) { wake.digestTimer = setTimeout(() => { wake.digestTimer = null; tryFireDigest(); }, 5 * 60_000); wake.digestTimer.unref?.(); return; }
+  if (readLimitedUntil() || !wakeBudgetOk()) { wake.digestTimer = setTimeout(() => { wake.digestTimer = null; tryFireDigest(); }, 5 * 60_000); wake.digestTimer.unref?.(); return; }
+  const digest = wake.digest;
+  const prompt = WakeTriage.buildDigestPrompt(digest, { dropped: wake.digestDropped });
+  wake.digest = [];
+  wake.digestDropped = 0;
+  wake.lastDigestAt = Date.now();
+  wake.lastFireAt = wake.lastDigestAt;
+  wake.fireTimes.push(wake.lastDigestAt);
+  persistWake();
+  journalWake({ event: 'digest-fired', lot: digest.length, sources: digest.map(d => `${d.source}:${d.category}`) });
+  const m = `[wake] récapitulatif seul au chef — ${digest.length} avis sans décision`;
+  console.log(m); debugLog(m);
+  poolEnqueue({
+    obsId: observeEntry({ entry: 'wake', project: conductorName(), text: prompt }),
+    class: 'point', text: prompt, source: 'wake', wakeGen: 1, reportOnly: false,
+    displayText: `récapitulatif : ${digest.length} avis sans décision`,
+  });
+}
+
+/** Queue one awaited result. Never spawns — the single firing point is below.
+ *  2026-11-28: one event = one item (merged), late duplicates and what calls for
+ *  no decision go to the digest instead of waking (scripts/chef-wake-triage.mjs). */
 function scheduleConductorWake(item) {
   if (!item || !item.key || wake.seen.has(item.key)) return;
   wake.seen.add(item.key);
-  wake.pending.push(item);
+  const batch = WakeTriage.addToBatch(wake.pending, item);
+  if (batch.mergedInto) {
+    wake.pending = batch.list;
+    persistWake();
+    journalWake({ event: 'merged', source: item.source, outcome: item.outcome, key: item.key, into: batch.mergedInto });
+    const m = `[wake] ${item.source} (${item.outcome}) fusionné avec ${batch.mergedInto} — même événement`;
+    console.log(m); debugLog(m);
+    return;
+  }
+  const verdict = WakeTriage.wakeNow(item);
+  if (!verdict.now) return digestWakeItem(item, verdict.category, verdict.why);
+  if (WakeTriage.lateDuplicate(item, wake.firedEvents, Date.now())) return digestWakeItem(item, 'doublon', 'événement déjà signalé au chef');
+  wake.pending = batch.list;
   if (wake.pending.length > WAKE_PENDING_MAX) wake.pending.splice(0, wake.pending.length - WAKE_PENDING_MAX);
   if (!wake.firstAt) wake.firstAt = Date.now();
   persistWake();
@@ -703,15 +784,16 @@ function fmtWakeAge(ms) {
  *  c'est ce qui rend la chaîne finie par construction, et non plus par abandon. */
 function wakeIsReportOnly(gen) { return gen > WAKE_MAX_GEN; }
 
-function buildWakePrompt(items, gen, reportOnly = false) {
+function buildWakePrompt(items, gen, reportOnly = false, digestText = '') {
   const lines = items.map(it => {
     const mark = it.outcome === 'failed' ? '✕' : (it.awaitingChef ? '⇄' : '✓');
     const meta = [fmtWakeAge(it.durationMs), Number.isFinite(it.costUsd) ? `$${it.costUsd.toFixed(2)}` : '']
       .filter(Boolean).join(' · ');
-    const head = `— ${it.source} ${mark}${it.userAction ? ' ⚠ action attendue de l’utilisateur' : ''}${it.pipelinePause ? ' exécution en pause — attend ta décision (réponds au menu ou relaie la question à l\'utilisateur)' : ''}${meta ? ' ' + meta : ''}`;
+    const merged = it.mergedKeys?.length > 1 ? ` (${it.mergedKeys.length} avis du même événement, fusionnés)` : '';
+    const head = `— ${it.source} ${mark}${it.userAction ? ' ⚠ action attendue de l’utilisateur' : ''}${it.pipelinePause ? ' exécution en pause — attend ta décision (réponds au menu ou relaie la question à l\'utilisateur)' : ''}${merged}${meta ? ' ' + meta : ''}`;
     const body = wakeItemBody(it);
     return body ? `${head}\n${body}` : head;
-  }).join('\n');
+  }).join('\n') + (digestText ? `\n${digestText}` : '');
   if (reportOnly) {
     return (
       `[CALLBACK_WAKE lot=${items.length} gen=${gen} mode=rapport-seul]\n` +
@@ -757,24 +839,29 @@ function tryFireWake() {
 
   const items = wake.pending.slice();
   const gen = Math.max(0, ...items.map(it => Number(it.wakeGen) || 0)) + 1;
+  // The digest rides along with this useful wake (scripts/chef-wake-triage.mjs rule 2).
+  const digest = wake.digest;
+  const digestText = WakeTriage.digestBlock(digest, { dropped: wake.digestDropped });
   wake.pending = [];
   wake.firstAt = 0;
   wake.inFlight = true;
   wake.inFlightAt = Date.now();
   wake.lastFireAt = Date.now();
   wake.fireTimes.push(wake.lastFireAt);
+  wake.firedEvents = WakeTriage.rememberFired(wake.firedEvents, items, wake.lastFireAt);
+  if (digest.length) { wake.digest = []; wake.digestDropped = 0; wake.lastDigestAt = wake.lastFireAt; armDigestTimer(); }
   persistWake();
 
   // Un lot mêle parfois des générations : la plus haute l'emporte, donc un seul
   // résultat en bout de chaîne suffit à passer tout le lot en rapport seul.
   const reportOnly = wakeIsReportOnly(gen);
-  const prompt = buildWakePrompt(items, gen, reportOnly);
-  try {
-    fs.appendFileSync(WAKE_JOURNAL, JSON.stringify({
-      ts: new Date().toISOString(), gen, lot: items.length, reportOnly,
-      sources: items.map(it => `${it.source}:${it.outcome}`),
-    }) + '\n');
-  } catch {}
+  const prompt = buildWakePrompt(items, gen, reportOnly, digestText);
+  journalWake({
+    gen, lot: items.length, reportOnly,
+    sources: items.map(it => `${it.source}:${it.outcome}`),
+    merged: items.reduce((n, it) => n + Math.max(0, (it.mergedKeys?.length || 1) - 1), 0),
+    digest: digest.length,
+  });
   const fireMsg = `[wake] firing chef synthesis — lot=${items.length} gen=${gen}` +
     (reportOnly ? ` reportOnly (gen > WAKE_MAX_GEN=${WAKE_MAX_GEN} : dispatch interdit à ce tour)` : '') +
     ` sources=${items.map(it => it.source).join(',')}`;
@@ -4965,6 +5052,8 @@ async function sweepChefAlerts() {
       settings: () => settings,
       collect: (s) => [...fromFiles.alerts, ...ChefAlerts.queueAlerts({ queues: [...dispatchQueue].map(([project, entries]) => ({ project, entries })), since: s.since })],
       chefBusy: () => pool.slots.some(s => s.ticket) || pool.queue.length > 0 || fromFiles.chefLogBusy,
+      // 2026-11-28: an alert a musician in a turn already handles → the chef's digest, no wake.
+      digest: (a, line) => digestWakeItem({ key: `alert:${a.key}`, source: a.project, outcome: 'done', summary: line }, 'alerte-prise-en-charge', 'alerte déjà prise en charge par un musicien en tour'),
       enqueue: ({ text, displayText }) => poolEnqueue({
         obsId: observeEntry({ entry: 'alerte-chef', project: conductorName(), text }),
         class: 'decision', text, displayText, chefAlert: true, source: ChefAlerts.SUPERVISION_SOURCE,
@@ -6159,7 +6248,7 @@ const NOTIFY_MAX_BODY = '512kb';
  * of messages posted while the server was down, 0.199.0). → { ok } or
  * { ok: false, status, error }.
  */
-function deliverNotify({ project, text, source, about, notifyId, turnCallback, lane } = {}) {
+function deliverNotify({ project, text, source, about, notifyId, turnCallback, lane, turnId, event } = {}) {
   if (typeof project !== 'string' || !project) return { ok: false, status: 400, error: 'missing project' };
   if (typeof text    !== 'string' || !text.trim()) return { ok: false, status: 400, error: 'missing text' };
 
@@ -6191,8 +6280,10 @@ function deliverNotify({ project, text, source, about, notifyId, turnCallback, l
   observeEntry({ entry: 'notify', project, text, caller: notifyHasCaller(source) ? ev.source : undefined });
   // 0.219.0: a musician's report to the chef never stays silent — it wakes the chef unless
   // the end of the sending turn will (scripts/report-wake.mjs).
+  // 2026-11-28: the event the report is about (verification; the sending turn: merge only), merged with its other notices.
+  const events = WakeTriage.eventList(typeof event === 'string' ? event : null), mergeOnly = WakeTriage.eventList(WakeTriage.turnEvent(turnId));
   const wakeItem = notifyWakeItem({ target: project, text: ev.text, source: ev.source, conductor: conductorName(), fleet: config.projects.map(p => p.name),
-    turnCallback: typeof turnCallback === 'string' ? turnCallback : null, lane: lane ?? null, notifyId: ev.notifyId || null, now: Date.now() });
+    turnCallback: typeof turnCallback === 'string' ? turnCallback : null, lane: lane ?? null, notifyId: ev.notifyId || null, now: Date.now(), events, mergeOnly });
   if (wakeItem) scheduleConductorWake(wakeItem);
   return { ok: true };
 }
@@ -7664,6 +7755,8 @@ function startBackgroundNotifyWatchers() {
                 report: turnReport(name, ev),
                 durationMs, costUsd, awaitingChef: awaited.awaitingChef, wakeGen: gen,
                 ...(awaited.pipelinePause ? { pipelinePause: true } : {}),
+                // The turn is the event: its report by notify.mjs and its pipeline run's end notice merge with it.
+                events: WakeTriage.eventList(WakeTriage.turnEvent(ev.orch_turn)),
                 ts: Date.now(),
               });
             }

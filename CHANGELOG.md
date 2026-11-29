@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.225.0] - 2026-11-29
+
+Task t-20261128T215549-05baa9a2 (chef's wakes: merged duplicates, digest; user agreement 2026-11-28), done in lane 1 and merged on dev by hand alongside the stable failure codes of 0.224.0 (both behaviours kept in `verifyClosure`).
+
+### Added
+- (server) Fewer useless wakes of the chef (user decision 2026-11-28): one event (turn, verification, release) makes ONE item of the wake batch — a musician's report and the end of its turn, « FIN DE PROCESSUS » and « VÉRIFICATION TERMINÉE » of one verification, a pipeline run's end notice and its turn result are merged (`scripts/chef-wake-triage.mjs`). A notice of an event already reported by a fired wake, and not more severe, goes to the digest instead of waking again.
+- (server) Digest without a wake for what calls for no decision: green verification the chef does not follow up, green full run after the fact, successful production release (folded into one line keeping the final served version), regression alert already handled by a musician in a turn. Delivered with the next useful wake, or alone at most once an hour; persisted, never lost.
+- `scripts/chef-wake-stats.mjs`: the chef's wakes per day (before/after), merged duplicates and digest entries, from `chef.pool-log.ndjson` and `chef.wake-log.ndjson`.
+
+### Changed
+- (server) The end notice of a paused run wakes the chef as a pause (`ask_chef`), an abandoned or stopped one as done — no longer as a failure.
+- `notify.mjs` sends the sending turn id; `verify-job --wake chef` names its verification (`event`).
+
 ## [0.224.0] - 2026-11-29
 
 Item 0 of run p-20261128T125647-4de969 (stable failure codes, user decision 2026-11-26 « 1 et 2 »), with the corrections of its review. The run ended « done » after its split without committing this work; delivered here by a direct task. Its seven other items stay as a separate queued task.
@@ -9998,6 +10011,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.225.0]: ./
 [0.224.0]: ./
 [0.223.2]: ./
 [0.223.1]: ./

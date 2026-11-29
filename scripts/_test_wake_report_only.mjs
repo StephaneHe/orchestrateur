@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wakeItemBody } from './turn-report.mjs';
+import * as WakeTriage from './chef-wake-triage.mjs';
 
 const TC = globalThis.TurnCore;   // règles 0.31.0 passées aux fonctions de server.js évaluées
 
@@ -51,6 +52,8 @@ function sandbox() {
     conductorName: () => 'chef',
     // 0.100.3 — corps d'un élément du réveil : le compte rendu complet.
     wakeItemBody,
+    // 2026-11-28 — tri des réveils (doublons, récapitulatif) : module réel.
+    WakeTriage,
   };
   const names = Object.keys(deps);
   // eslint-disable-next-line no-new-func

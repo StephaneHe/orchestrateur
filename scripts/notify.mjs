@@ -84,7 +84,9 @@ catch { die('could not read .token — is the orchestrateur server running?'); }
 const { postNotifyOrSpool } = await import('./notify-spool.mjs');
 // 0.219.0: the sending turn's awaited callback and lane — the server wakes the chef with this report
 // unless the turn's own end will (scripts/report-wake.mjs). A detached process has neither.
-const turnInfo = { ...(process.env.ORCH_TURN_CALLBACK ? { turnCallback: process.env.ORCH_TURN_CALLBACK } : {}), ...(process.env.ORCH_TURN_LANE ? { lane: process.env.ORCH_TURN_LANE } : {}) };
+// 2026-11-28: and the turn id, so the report and the turn's own end make ONE item of the chef's wake (chef-wake-triage.mjs).
+const turnInfo = { ...(process.env.ORCH_TURN_CALLBACK ? { turnCallback: process.env.ORCH_TURN_CALLBACK } : {}), ...(process.env.ORCH_TURN_LANE ? { lane: process.env.ORCH_TURN_LANE } : {}),
+  ...(/^t-[\w-]{6,64}$/.test(process.env.ORCH_TURN_ID || '') ? { turnId: process.env.ORCH_TURN_ID } : {}) };
 async function post(payloadText) {
   const r = await postNotifyOrSpool({ root: ROOT, token, port: 7777, timeoutMs: 15_000,
     payload: { project: projectName, text: payloadText, source: sourceProject, ...(aboutProject ? { about: aboutProject } : {}), ...turnInfo } });

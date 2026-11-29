@@ -72,6 +72,7 @@ export function laneTurnWakeItem(ev, { project, conductor = 'chef', now = Date.n
     summary: `couloir ${ev.lane} : fin du tour${action ? ' — action attendue de l’utilisateur' : ''}`,
     report: lines.join('\n'),
     ...(action ? { userAction: action } : {}),
+    ...(typeof ev.turnId === 'string' && /^t-[\w-]{6,64}$/.test(ev.turnId) ? { events: [`turn:${ev.turnId}`] } : {}),
     wakeGen: wakeGenOf(ev.wakeGen),
     ts: now,
   };
@@ -82,7 +83,7 @@ export function laneTurnWakeItem(ev, { project, conductor = 'chef', now = Date.n
  * `turnCallback` / `lane`: what the sending turn declared (ORCH_TURN_CALLBACK,
  * ORCH_TURN_LANE); absent for a detached process, which is never awaited.
  */
-export function notifyWakeItem({ target, text, source, conductor = 'chef', fleet = [], turnCallback = null, lane = null, notifyId = null, now = Date.now() } = {}) {
+export function notifyWakeItem({ target, text, source, conductor = 'chef', fleet = [], turnCallback = null, lane = null, notifyId = null, events = [], mergeOnly = [], now = Date.now() } = {}) {
   if (target !== conductor || !source || source === conductor || !fleet.includes(source)) return null;
   const action = userActionOf(text);
   const awaited = turnCallback === conductor;
@@ -95,6 +96,9 @@ export function notifyWakeItem({ target, text, source, conductor = 'chef', fleet
     summary: `compte rendu de ${source}${action ? ' — action attendue de l’utilisateur' : ''}`,
     report: [...(action ? [userActionLabel(action)] : []), String(text || '').trim()].join('\n'),
     ...(action ? { userAction: action } : {}),
+    // 2026-11-28 (chef-wake-triage.mjs): the sending turn / verification — merged with the other notices of that event.
+    ...(Array.isArray(events) && events.length ? { events: [...events] } : {}),
+    ...(Array.isArray(mergeOnly) && mergeOnly.length ? { mergeOnly: [...mergeOnly] } : {}),
     ts: now,
   };
 }
