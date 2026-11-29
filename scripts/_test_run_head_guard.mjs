@@ -29,6 +29,12 @@
 //     never by the message alone; a foreign commit still refuses; a folded
 //     batch with an automatic commit on top leaves the list unclaimed.
 //
+//   - chef's task 2026-11-27 (paused run on the main copy, another lane
+//     delivered on dev): the resume follows the branch when no file overlaps
+//     (rebaseOnResume, pipeline_head_rebased) and delivers on top, the other
+//     lane's commit kept below and never claimed; a file in common — even one a
+//     foreign `git add` swallowed — still refuses, naming it.
+//
 // Real engine, real dispatch.mjs, fake claude, throwaway root (never 7777).
 //
 //   node scripts/_test_run_head_guard.mjs
@@ -41,7 +47,7 @@ import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
-import { headMoved, safeSoftReset, ownedCommits, movedText, autoCommitKind, acceptedAutoCommits } from './run-head-guard.mjs';
+import { headMoved, safeSoftReset, ownedCommits, movedText, autoCommitKind, acceptedAutoCommits, rebaseOnResume, undeliveredStepFiles } from './run-head-guard.mjs';
 import { foldTo } from './item-delivery.mjs';
 import { answerPausedRun } from './pipeline-engine.mjs';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';
@@ -208,9 +214,13 @@ await new Promise(r => srv.listen(0, '127.0.0.1', r));
   ok(res.code === 2 && s0?.status === 'paused', `en pause (code ${res.code})`, res.out.slice(-900));
   ok(s0?.pausedHead === r.head(), 'la pause enregistre le HEAD qu’elle laisse (pausedHead)', `${s0?.pausedHead} vs ${r.head()}`);
 
-  // Another turn, outside the pipeline, commits on the same copy.
+  // Another turn, outside the pipeline, commits on the same copy — over a file
+  // the run is changing (a real conflict: since 2026-11-27 a resume follows the
+  // branch only when nothing overlaps). `git add` swallows the run's uncommitted
+  // change too: the run's own step record still says the file is its own.
   fs.writeFileSync(path.join(P, 'src', 'hors.mjs'), 'export const h = 1;\n');
-  r.g('add', '--', 'src/hors.mjs'); r.g('commit', '-q', '-m', 'feat: hors pipeline');
+  fs.appendFileSync(path.join(P, 'src', 'pipe.mjs'), '// hors pipeline\n');
+  r.g('add', '--', 'src/hors.mjs', 'src/pipe.mjs'); r.g('commit', '-q', '-m', 'feat: hors pipeline');
   const F1 = r.head();
   const before = r.head();
   const reflogBefore = r.reflog();
@@ -221,6 +231,7 @@ await new Promise(r => srv.listen(0, '127.0.0.1', r));
   ok(runState(run).status === 'paused', 'l’exécution reste en pause');
   const refusal = logOf().filter(e => e.type === 'result').pop()?.result || '';
   ok(/ne sont pas de cette exécution/.test(refusal) && /reprise refusée/.test(refusal), 'le refus dit pourquoi', refusal);
+  ok(/src\/pipe\.mjs/.test(refusal) && !/src\/hors\.mjs/.test(refusal), 'le refus nomme le fichier en commun (celui de l’exécution), pas l’autre', refusal);
 
   res = await dispatch(['--pipeline-resume', run, 'abandonner']);
   const s2 = runState(run);
@@ -250,6 +261,30 @@ await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const st2 = runState(run2);
   ok(st2.status === 'done' && r.g('cat-file', '-e', 'HEAD:docs/TESTS.md').status === 0 && !r.status().some(l => l.includes('docs/TESTS.md')),
     `l’exécution se termine, la liste des tests reste commitée (${st2.status})`, r.status().join(' | '));
+
+  // ── Chef's task 2026-11-27: another lane delivers on the copy during the pause,
+  // on files the run never touched ⇒ the resume follows the branch and delivers on top.
+  section('6b. Autre couloir livré pendant la pause, sans fichier en commun : la reprise se recale');
+  r.g('reset', '-q', '--hard'); r.g('clean', '-fdq');
+  // The 1st run's code went into the foreign commit above: back to the start, so this run's test fails first.
+  r.commit('src/pipe.mjs', 'export const id = (x) => x;\n', 'chore: retour au départ');
+  r.commit('test/pipe.test.mjs', "import { test } from 'node:test';\ntest('pipe', () => {});\n", 'chore: retour au départ (test)');
+  res = await dispatch(['Ajoute le tri inverse', '--pipeline', 'dev', '--mode', 'leger', '--kind', 'simple'], { FAKE_PIPE_BAD: 'livrer:99', ORCH_PIPE_CRITERIA_ATTEMPTS: '1' });
+  const run3 = logOf().filter(e => e.type === 'user_prompt' && e.pipeline).pop()?.pipeline.run;
+  ok(res.code === 2 && run3 !== run2 && runState(run3).status === 'paused', `3ᵉ exécution en pause (code ${res.code})`, res.out.slice(-900));
+  fs.mkdirSync(path.join(P, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(P, 'lib', 'couloir.mjs'), 'export const c = 1;\n');
+  r.g('add', '--', 'lib/couloir.mjs'); r.g('commit', '-q', '-m', 'feat: livré par un autre couloir');
+  const L1 = r.head();
+  res = await dispatch(['--pipeline-resume', run3, 'continuer']);
+  const st3 = runState(run3);
+  const rebased = logOf().filter(e => e.subtype === 'pipeline_head_rebased').pop();
+  ok(res.code === 0 && st3.status === 'done', `« continuer » accepté, l’exécution livre (code ${res.code}, ${st3.status})`, `${res.out.slice(-600)}
+${JSON.stringify(st3.lastPause || st3.question || '').slice(0, 900)}`);
+  ok(rebased?.onto === L1 && rebased.commits?.[0] === L1 && st3.rebasedOnto?.[0]?.onto === L1, 'le recalage est tracé (pipeline_head_rebased, rebasedOnto)', JSON.stringify(rebased));
+  ok(r.g('merge-base', '--is-ancestor', L1, 'HEAD').status === 0 && r.head() !== L1, 'le commit de l’autre couloir reste sous la livraison (jamais replié ni réécrit)');
+  const delivered = r.g('diff', '--name-only', `${L1}..HEAD`).stdout;
+  ok(!/lib\/couloir\.mjs/.test(delivered) && /src\/pipe\.mjs/.test(delivered), 'la livraison ne revendique pas les fichiers de l’autre couloir', delivered);
 }
 srv.close();
 
@@ -276,6 +311,27 @@ section('7. Commit automatique reconnu de façon fiable (pas seulement par son m
   ok(/automatique/.test(movedText(mv)), 'le message signale aussi les commits automatiques acceptés');
   const subj = r.commit('src/c.mjs', 'c\n', 'docs(tests): refresh the list of non-regression tests');
   ok(autoCommitKind(d, subj) === null, 'sujet seul, sans marque ni fichier attendu : PAS automatique');
+}
+
+section('7b. rebaseOnResume : se recaler seulement sans conflit réel');
+{
+  const r = repo(path.join(TMP, 'rb'));
+  const d = path.join(TMP, 'rb');
+  const B = r.commit('a.txt', 'a\n', 'init');
+  const F = r.commit('b.txt', 'b\n', 'feat: autre couloir');
+  const mv = headMoved(d, { pausedHead: B });
+  const st = { base: B, pausedHead: B, steps: [{ id: 'vert', changed: ['c.txt'] }] };
+  const okRb = rebaseOnResume(d, st, mv, { pending: ['c.txt'], now: 'T' });
+  ok(okRb.ok && okRb.onto === F && okRb.patch.base === F && okRb.patch.pausedHead === null && okRb.patch.rebasedOnto[0].from === B, 'aucun fichier en commun : base et pause recalées sur la branche', JSON.stringify(okRb));
+  ok(st.base === B && !st.rebasedOnto, 'l’état reçu n’est pas modifié (copie)');
+  const clash = rebaseOnResume(d, st, mv, { pending: undeliveredStepFiles({ steps: [{ changed: ['b.txt'] }] }) });
+  ok(!clash.ok && clash.files.join() === 'b.txt', 'fichier en commun (même avalé par le commit étranger) : refusé, nommé', JSON.stringify(clash));
+  ok(rebaseOnResume(d, st, mv, { pending: ['b.txt'], generated: ['b.txt'] }).ok, 'un fichier régénéré (liste des tests) ne compte pas');
+  ok(!rebaseOnResume(d, { base: B, lastDelivered: B, pausedHead: B, checkpoints: 2 }, mv).ok, 'commits provisoires non livrés sous la branche : refusé (le repli les emporterait)');
+  ok(!rebaseOnResume(d, { base: B }, headMoved(d, { base: B })).ok, 'exécution d’un ancien moteur (sans pausedHead) : refusé comme avant');
+  ok(!rebaseOnResume(d, st, { ...mv, diverged: true }).ok, 'historique divergent : refusé');
+  const del = undeliveredStepFiles({ delivered: [{ group: 1 }], aside: [{ group: 2, item: { n: 2 } }], steps: [{ item: 1, changed: ['x'] }, { item: 2, changed: ['y'] }, { item: 3, changed: ['z'] }, { changed: ['w'] }] });
+  ok(del.sort().join() === 'w,z', 'fichiers des étapes non livrées : ni items livrés, ni items mis de côté', del.join());
 }
 
 section('8. Clôture d’un lot replié avec un commit automatique par-dessus');

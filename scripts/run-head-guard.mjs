@@ -200,6 +200,67 @@ export function foreignFiles(cwd, from, to) {
 }
 
 /**
+ * Resume over foreign commits (chef's task, 2026-11-27): a run paused on the
+ * main copy could never resume once another lane delivered on dev. It now
+ * follows the branch — its reference commits move to the new HEAD — when that
+ * is safe, and refuses only on a real conflict:
+ *   - the history diverged, or the run was paused by an engine older than
+ *     `pausedHead`: refused (nothing to follow);
+ *   - the run still has commits of its own that are not delivered (checkpoints,
+ *     provisional batch commits) under the foreign ones: a later fold would take
+ *     the foreign commits with it — refused;
+ *   - a file the foreign commits changed is also changed, uncommitted, by the
+ *     run (`pending`): refused, the files are named. Generated files
+ *     (`generated`, regenerated at every delivery) never count.
+ * The set-aside patches are not checked here: they are re-applied later with
+ * their own conflict handling. Delivered commits of the run stay where they are
+ * (below the foreign ones, already part of the branch); a tagged history is
+ * never rewritten.
+ * → { ok: true, onto, patch } (fields to merge into the run's state) | { ok: false, why, files }
+ */
+export function rebaseOnResume(cwd, state, mv, { pending = [], generated = [], now = new Date().toISOString() } = {}) {
+  const no = (why, files = []) => ({ ok: false, why, files });
+  if (!mv || mv.diverged) return no('historique divergent');
+  const from = state?.pausedHead;
+  if (!from || mv.expected !== from) return no('exécution mise en pause par un moteur plus ancien (commit de pause non enregistré)');
+  if (mv.commits.length + (mv.auto || []).length >= 50) return no('plus de 50 commits depuis la pause');
+  const same = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
+  const floor = state.lastDelivered || state.base;
+  if (!same(floor, from) || state.checkpoints > 0 || state.batch?.seq?.length) {
+    return no('l’exécution a des commits à elle, pas encore livrés, sous ceux de la branche : les replier emporterait ces commits');
+  }
+  const skip = new Set(generated);
+  const foreign = new Set(git(cwd, ['diff', '--name-only', '--no-renames', from, mv.head]).out.split('\n').filter(f => f && !skip.has(f)));
+  const files = [...new Set(pending.filter(f => foreign.has(f)))].sort();
+  if (files.length) return no('fichiers modifiés à la fois par l’exécution (non commités) et par les commits arrivés', files);
+  const onto = mv.head;
+  return {
+    ok: true, onto,
+    patch: {
+      base: same(state.base, from) ? onto : state.base,
+      lastDelivered: state.lastDelivered ? onto : state.lastDelivered,
+      pausedHead: null,
+      rebasedOnto: [...(state.rebasedOnto || []), { from, onto, commits: mv.commits.map(c => c.sha), releases: (state.releases || []).length, at: now }],
+    },
+  };
+}
+
+/**
+ * Files the run's steps changed and did not deliver yet (pure): a foreign
+ * commit may have swallowed them (`git add -A` on the shared copy), so the
+ * work tree alone does not say what the run still owns. Delivered items and
+ * set-aside items (re-applied later, with their own conflict check) are left out.
+ */
+export function undeliveredStepFiles(state) {
+  const s = state || {};
+  const done = new Set([...(s.delivered || []).map(d => d?.group), ...(s.aside || []).flatMap(a => [a?.group, a?.item?.n])].filter(v => v != null));
+  return [...new Set((s.steps || []).filter(st => !(st.item != null && done.has(st.item))).flatMap(st => st.changed || []))];
+}
+
+/** Paths of `git status --porcelain` lines (a rename gives both sides). */
+export const porcelainPaths = (lines) => lines.flatMap(l => l.slice(3).split(' -> ')).map(p => p.replace(/^"|"$/g, ''));
+
+/**
  * Soft reset to `target` only when it is an ancestor of HEAD, and never over a
  * commit another ref holds (`foreignTip`): the fold then stops on that commit —
  * only the commits above it, the caller's own, go back to the work tree.

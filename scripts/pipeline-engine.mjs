@@ -59,7 +59,7 @@ import * as Meeting from './meeting-check.mjs';
 import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
 import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
-import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles, foreignFiles, isAncestor as headIsAncestor } from './run-head-guard.mjs';
+import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles, foreignFiles, isAncestor as headIsAncestor, rebaseOnResume, porcelainPaths, undeliveredStepFiles, AUTO_COMMITS } from './run-head-guard.mjs';
 import { readFragments } from './lanes.mjs';
 import { DECLARED_RESOURCES } from './lane-rules.mjs';
 import * as Swarm from './swarm.mjs';
@@ -4181,15 +4181,21 @@ async function runPipelineInner(o) {
   if (needs.tests && !cfg.testCommand) {
     return refuse(64, `${pipelineLabel(pipeline, 'leger').replace(/ léger$/, '')} exige .orchestrateur/pipeline.json avec testCommand dans ${cwd} (critères de sortie vérifiés par le code).`);
   }
-  const base = state?.base || (isGit ? git(cwd, ['rev-parse', 'HEAD']).out : 'hors-git');
-  if (!base) return refuse(65, 'dépôt sans commit.');
   // 0.185.3: commits made on this copy by another turn during the pause — the
-  // run would fold or deliver over them. Nothing is touched; the run stays paused.
+  // run would fold or deliver over them. Unless it can follow the branch (below),
+  // nothing is touched and the run stays paused.
   if (state && isGit) {
     const mv = headMoved(cwd, state);
-    if (mv) {
+    // Chef's task 2026-11-27: another lane delivered on this copy meanwhile — the run follows
+    // the branch when nothing overlaps (rebaseOnResume), and is refused only on a real conflict.
+    const rb = mv ? rebaseOnResume(cwd, state, mv, { pending: [...porcelainPaths(uncommittedFiles(cwd)), ...undeliveredStepFiles(state)], generated: Object.values(AUTO_COMMITS).flatMap(k => k.files) }) : null;
+    if (rb?.ok) {
+      Object.assign(state, rb.patch);
+      writeEvent({ type: 'system', subtype: 'pipeline_head_rebased', pipeline: { run: state.run, pipeline: state.pipeline }, from: mv.expected, onto: rb.onto, commits: mv.commits.map(c => c.sha),
+        text: `↻ ${movedText(mv)} — aucun fichier en commun avec le travail de l’exécution : elle reprend par-dessus (${String(rb.onto).slice(0, 7)})` });
+    } else if (mv) {
       writeEvent({ type: 'system', subtype: 'pipeline_head_moved', pipeline: { run: state.run, pipeline: state.pipeline }, head: mv.head, expected: mv.expected, commits: mv.commits.map(c => c.sha), text: `⚠ ${movedText(mv)}` });
-      return refuse(65, `exécution ${state.run} : ${movedText(mv)}. Reprendre la ferait travailler, puis livrer, par-dessus un travail qui n’est pas le sien : reprise refusée, rien n’est modifié dans git. Répondez « abandonner » pour la clore sans rien déplacer (ce qu’elle a déjà livré reste livré), puis redemandez le reste séparément.`);
+      return refuse(65, `exécution ${state.run} : ${movedText(mv)} ; reprise par-dessus impossible : ${rb.why}${rb.files.length ? ` (${rb.files.slice(0, 10).join(', ')})` : ''}. Reprendre la ferait travailler, puis livrer, par-dessus un travail qui n’est pas le sien : reprise refusée, rien n’est modifié dans git. Répondez « abandonner » pour la clore sans rien déplacer (ce qu’elle a déjà livré reste livré), puis redemandez le reste séparément.`);
     }
     // 0.185.4: commits the orchestrator made on its own after the pause (test list refresh) — accepted, traced.
     const autos = acceptedAutoCommits(cwd, state);
@@ -4197,6 +4203,9 @@ async function runPipelineInner(o) {
       text: `ℹ ${autos.length} commit(s) automatique(s) de l’orchestrateur depuis la pause (${autos.map(c => `${c.sha.slice(0, 7)} ${c.kind}`).join(', ')}) : acceptés, l’exécution reprend` });
     state.pausedHead = null;
   }
+  // After the head check: a resume that followed the branch starts from its new base.
+  const base = state?.base || (isGit ? git(cwd, ['rev-parse', 'HEAD']).out : 'hors-git');
+  if (!base) return refuse(65, 'dépôt sans commit.');
   if (!state && needs.clean) {
     const dirty = uncommittedFiles(cwd);
     if (dirty.length) return refuse(65, `modifications non commitées (${dirty.length} fichier(s)) — l'étape Livrer doit produire UN commit propre. Commite ou range d'abord.`);
@@ -5898,7 +5907,9 @@ async function runPipelineInner(o) {
     ctx.releaseBase = state.itemDelivery && step.id === 'livrer' ? foldBase : null;
     ctx.release = ctx.releaseBase ? { delivered: (state.delivered || []).filter(d => !d.released), aside: state.aside || [] } : null;
     // Where this release's version bump is measured from: the run's previous release, else its start.
-    ctx.versionBase = ctx.releaseBase ? ((state.releases || []).at(-1)?.commit || base) : null;
+    // A resume over another lane's commits (rebasedOnto) starts the measure again from there.
+    const rebased = (state.rebasedOnto || []).at(-1);
+    ctx.versionBase = ctx.releaseBase ? (rebased && (state.releases || []).length <= rebased.releases ? rebased.onto : ((state.releases || []).at(-1)?.commit || base)) : null;
     ctx.prebump = ctx.releaseBase ? bumpedInRun(cwd, cfg, ctx.versionBase, ctx.releaseBase) : null;
     if (state.itemDelivery && step.id === 'livrer' && !state.releasePending) {
       const why = (state.delivered || []).length ? 'tous les items livrés sont déjà dans une version' : 'aucun item livré';

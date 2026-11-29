@@ -305,4 +305,16 @@ groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont
   (`system/pipeline_head_auto_commits`) ; lot replié à la clôture : le fichier généré revient
   comme l'exécution l'a laissé (`undoAutoFiles`). **Tout nouveau commit automatique sur la copie
   d'un projet va dans `AUTO_COMMITS` et écrit sa marque.**
+- **Reprise recalée sur la branche** (tâche du chef 2026-11-27, EN ATTENTE de l'accord de
+  l'utilisateur : elle change l'exigence du 2026-11-19 « la reprise est refusée ») : une exécution
+  en pause sur la copie principale, alors qu'un autre couloir a livré sur dev, reprend par-dessus
+  (`rebaseOnResume`, `system/pipeline_head_rebased`, `run.json.rebasedOnto`) quand AUCUN fichier
+  n'est en commun ; sa base / son dernier livré passent au nouveau HEAD, les commits de l'autre
+  couloir restent dessous, jamais repliés, réécrits ni revendiqués. Refus seulement sur conflit
+  réel, fichiers nommés : fichier changé à la fois par les commits arrivés et par l'exécution
+  (non commité, ou noté dans ses étapes non livrées — un `git add -A` étranger a pu l'avaler,
+  `undeliveredStepFiles`), commits provisoires non livrés sous la branche, historique divergent,
+  pause d'un ancien moteur. Les fichiers régénérés (`AUTO_COMMITS`) ne comptent pas ; les items
+  mis de côté gardent leur propre contrôle de conflit à la réapplication. La base de version d'une
+  release mesurée après un recalage part du commit recalé.
 - Redémarrage inutile (moteur, dispatch). Recette : `_test_run_head_guard.mjs`.
