@@ -712,7 +712,7 @@ export function suiteFailWhy(head, cmd, t, { code = true } = {}) {
     : left && (t.timedOut || t.heldOpen)
     ? `aucun test en échec dans la sortie : la suite ne se terminait pas parce que des processus qu’elle a lancés sont restés ouverts — ${left}${hasBrowser(t.leftovers) ? ' (navigateur headless jamais fermé)' : ''}. L’orchestrateur les a fermés. Le test qui les lance doit les fermer à sa fin ; relancer la suite telle quelle finirait de la même façon.`
     : t?.timedOut
-    ? 'aucun test en échec dans la sortie : la suite n’a pas fini dans son délai (un test qui ne se termine pas, un processus resté ouvert, une suite trop lente). Il n’y a pas d’échec précis à corriger.'
+    ? `aucun test en échec dans la sortie : la suite n’a pas fini dans son délai (une suite trop lente, un test qui ne se termine pas). Il n’y a pas d’échec précis à corriger.${left ? ` Tests encore en cours au délai, arrêtés avec elle : ${left}.` : ''}`
     : `aucun test en échec nommé dans la sortie${f.reason ? ` (${f.reason})` : ''}.`;
   const tail = f.tail.filter(l => !/^\s*(?:✔|ok \d+\b|PASS(?:ED)?\b)/.test(l)).slice(-8);
   return [first, none, ...(tail.length ? ['Dernières lignes de la sortie (hors tests réussis) :', ...tail] : [])].join('\n');
@@ -4628,8 +4628,9 @@ async function runPipelineInner(o) {
     state.targetedRuns = (state.targetedRuns || 0) + 1;
     writeEvent({ type: 'system', subtype: 'pipeline_suite_targeted', pipeline: { run, step: current?.id || ctx.suiteStep || null }, files: sel.files, requirement: sel.requirement, total: sel.total, ...(sel.why ? { why: sel.why } : {}),
       ...(sel.deferred?.length ? { deferred: sel.deferred } : {}),
+      ...(sel.capped?.length ? { capped: sel.capped.slice(0, 200) } : {}),
       ...(sel.refined ? { refined: { used: sel.refined.used, before: sel.refined.before, kept: sel.refined.kept, mapAt: sel.refined.mapAt, dropped: sel.refined.dropped.slice(0, 200), files: sel.refined.files, ...(sel.refined.why ? { why: sel.refined.why } : {}) } } : {}),
-      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length} atteint(s) seulement par imports indirects, laissé(s) à la suite complète` : ''}${refinedText(sel.refined)} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
+      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length - (sel.capped?.length || 0) ? `${sel.deferred.length - (sel.capped?.length || 0)} atteint(s) seulement par imports indirects` : ''}${sel.deferred.length - (sel.capped?.length || 0) && sel.capped?.length ? ', ' : ''}${sel.capped?.length ? `${sel.capped.length} au-delà du plafond de tests ciblés` : ''}, laissé(s) à la suite complète` : ''}${refinedText(sel.refined)} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
   };
   // 0.142.0 (idle-regression.mjs), frozen in run.json at the start: the test
   // command's targeted run never falls back to the full one (done later, while idle).

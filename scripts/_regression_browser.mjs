@@ -1440,7 +1440,9 @@ export async function browserChecks(sb, t) {
       const AA = await import(pathToFileURL(path.join(sb.root, 'scripts', 'auto-answer.mjs')).href);
       const { execFileSync } = await import('node:child_process');
       const logs = path.join(sb.root, 'logs');
-      const repo = path.join(sb.root, 'auto-answer-repo');
+      // One repo per try: a replayed check must be a real second try (its `commit init` failed on
+      // the first try's repo, « nothing to commit »).
+      const repo = fs.mkdtempSync(path.join(sb.root, 'auto-answer-repo-'));
       const git = (...a) => execFileSync(gitBinary(), ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
       fs.mkdirSync(repo, { recursive: true });
       git('init', '-q'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 'recette');
@@ -3723,6 +3725,55 @@ export async function browserChecks(sb, t) {
       await shot(m, 'texte-85-mobile');
       await m.click('#text-size [data-ts="0"]');
       assert(await rootPx(m) === 16, 'retour à 100 %');
+    });
+    // 2026-11-29 — « Je veux pouvoir être sûr de savoir s'il y a une activité du premier coup
+    // d'oeil » : the header counter fits the bar on one line, its panel opens on demand above
+    // the page and never pushes the chef thread; same on a phone.
+    await check(B, 'activity-glance', 'Activité du premier coup d’œil : compteur dans la barre du haut (une seule ligne, nombre et point, phrase en infobulle), volet « Activité en cours » ouvert au clic au-dessus de la page sans déplacer le fil du chef, fermé par Échap ; mobile : compteur ≥ 44 px, volet dans l’écran, ⋮ toujours cliquable', async () => {
+      if (!(await m.locator('#activity-count').count())) NA('compteur d’activité absent de cet état du code');
+      // This check runs in the mobile section: the desktop `page` (and its context) is already
+      // closed there, so the desktop half gets its own context, closed at the end.
+      const dctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, locale: 'fr-FR' });
+      try {
+      const page = await dctx.newPage();
+      wire(page);
+      await page.goto(`${sb.url}/?token=${sb.token}`);
+      await page.locator('.brand').waitFor();
+      await page.evaluate(() => window.ActivityBoard.poll());
+      const label = async (p) => (await p.getAttribute('#activity-count', 'aria-label').catch(() => '')) || '';
+      assert(await until(async () => /en cours|calme/.test(await label(page)), 8000), `compteur sans phrase : « ${await label(page)} »`);
+      const bar = await page.evaluate(() => { const t = document.querySelector('.topbar').getBoundingClientRect(); const c = document.getElementById('activity-count').getBoundingClientRect(); return { h: t.height, top: c.top, bottom: c.bottom, tTop: t.top, tBottom: t.bottom, w: c.width }; });
+      assert(bar.top >= bar.tTop && bar.bottom <= bar.tBottom && bar.h < 90 && bar.w < 90, `barre du haut : ${JSON.stringify(bar)}`);
+      assert(!(await visible(page, '#activity-board')), 'volet ouvert sans clic');
+      const cvBefore = await page.evaluate(() => document.querySelector('.cv-scroll, #conductor-view, .conductor-view')?.getBoundingClientRect().top ?? null);
+      await page.click('#activity-count');
+      assert(await until(async () => visible(page, '#activity-board'), 3000), 'le volet ne s’ouvre pas au clic');
+      assert(/en cours|calme|●|⏳|⇄|❓|◐|⚠/.test(await page.textContent('#activity-board .ab-body')), 'volet vide');
+      const fixed = await page.evaluate(() => getComputedStyle(document.getElementById('activity-board')).position);
+      const cvAfter = await page.evaluate(() => document.querySelector('.cv-scroll, #conductor-view, .conductor-view')?.getBoundingClientRect().top ?? null);
+      assert(fixed === 'fixed' && cvBefore === cvAfter, `le volet déplace la page : position ${fixed}, fil ${cvBefore} → ${cvAfter}`);
+      assert(await page.getAttribute('#activity-count', 'aria-expanded') === 'true', 'aria-expanded absent');
+      await shot(page, 'activite-volet');
+      await page.keyboard.press('Escape');
+      assert(await until(async () => !(await visible(page, '#activity-board')), 3000), 'Échap ne ferme pas le volet');
+      } finally { await dctx.close(); }
+      await setHash(m, '#/');
+      await m.evaluate(() => window.ActivityBoard.poll());
+      const cb = await m.locator('#activity-count').boundingBox();
+      assert(cb && cb.width >= 44 && cb.height >= 44 && cb.x + cb.width <= 390.5, `compteur mobile : ${cb && Math.round(cb.width)}×${cb && Math.round(cb.height)} px`);
+      assert(await overflowX(m) <= 0, `barre du haut mobile : débordement ${await overflowX(m)} px`);
+      await m.click('#activity-count');
+      assert(await until(async () => visible(m, '#activity-board'), 3000), 'mobile : le volet ne s’ouvre pas');
+      const box = await m.locator('#activity-board').boundingBox();
+      const vp = m.viewportSize();
+      assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + 0.5 && box.y + box.height <= vp.height + 0.5, `mobile : volet hors écran ${JSON.stringify(box)}`);
+      await shot(m, 'activite-volet-mobile');
+      await m.keyboard.press('Escape');
+      assert(await until(async () => !(await visible(m, '#activity-board')), 3000), 'mobile : Échap ne ferme pas le volet');
+      await m.click('#btn-menu', { timeout: 5000 });
+      assert(await until(async () => visible(m, '#topmenu'), 3000), 'mobile : ⋮ n’ouvre plus son menu');
+      await m.keyboard.press('Escape');
+      await m.evaluate(() => { const t = document.getElementById('topmenu'); if (t && !t.hidden) document.getElementById('btn-menu').click(); });
     });
     await check(B, 'kg-tab-mobile', 'Onglet « 🧠 Mémoire » (mobile 390 px) : panneau plein écran, revue lisible, boutons ≥ 44 px, validation possible, fenêtre de la source plein écran, aucun débordement', async () => {
       const fxFile = path.join(sb.root, 'tests', 'kg-fixture.mjs');

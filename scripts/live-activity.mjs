@@ -1,0 +1,318 @@
+// ============================================================================
+// scripts/live-activity.mjs — everything that works, per musician, in ONE place
+// ============================================================================
+//
+// User complaint (2026-11-26, verbatim): « J'ai l'impression que ce n'est pas la
+// première fois que l'on parle de ce problème : je dois voir tout ce qu'il se
+// passe. Ce n'est toujours pas le cas. Ce qui a été fait dans ce sens ne
+// suffisait pas ou est défaillant ? » — and: « Je veux pouvoir être sûr de
+// savoir s'il y a une activité du premier coup d'oeil ».
+//
+// At 21:18 three musicians were shown « au repos » while a detached
+// verification held 12 queued tasks and a GPU chain, started by a musician
+// through `cmd /c`, ran outside every register. Each source had its own panel
+// (Requêtes, verification band, background register) and the card read the
+// turn log only.
+//
+// THE rule (collectActivity, read-only): a musician is
+//   turn        a turn (main copy or lane) whose dispatch is alive;
+//   background  any other live work: a verification, a recorded background
+//               process (release, integration, the musician's own detached
+//               task through `bg.mjs run`), a running pipeline, an unrecorded
+//               long process found by the safety net;
+//   waiting     nothing alive, a pipeline paused for a decision;
+//   rest        nothing at all.
+// The queue held behind live work is said in the headline. Every source is
+// read with the identity of its process (pid + start time): a dead runner or a
+// reused pid is never « active ».
+//
+// Safety net (createProcessWatch): a long process that descends from a
+// musician's turn and outlives it, or that was started during a turn and names
+// the musician's folder (a chain detached through WMI / cmd /c), and is not
+// recorded, is shown « non inscrit ». The server feeds it the process table
+// asynchronously (proc-tree.mjs listProcessesAsync), never on its loop.
+// ============================================================================
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { readEntries as readBgEntries, KINDS as BG_KINDS } from './bg-processes.mjs';
+import { readJobs as readVerifyJobs } from './verify-job.mjs';
+import { holderAlive } from './process-identity.mjs';
+import { listProcessesAsync } from './proc-tree.mjs';
+
+export const STATES = Object.freeze(['turn', 'background', 'waiting', 'rest']);
+/** A process younger than this is not reported by the safety net (a short command). */
+export const MIN_UNREGISTERED_AGE_MS = 5 * 60_000;
+/** Ended turns remembered by the safety net (their detached children are attributed to them). */
+export const TURN_MEMORY_MS = 7 * 24 * 3600_000;
+/** Processes of the orchestrator itself, never a musician's work. */
+const HELPERS = /(?:permission-mcp|dispatch|notify|bg-run|bg-task|kill-stalled|verify-job|chef-action-deferred)\.mjs\b|\\claude(?:\.exe)?\b|[\\/]@anthropic-ai[\\/]|\bcodex(?:\.exe)?\b/i;
+const HELPER_NAMES = new Set(['conhost.exe', 'claude.exe', 'codex.exe', 'wmiprvse.exe']);
+
+const oneLine = (s, max = 200) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const mtimeIso = (f) => { try { return fs.statSync(f).mtime.toISOString(); } catch { return null; } };
+const ms = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? t : null; };
+
+function readConfig(root) { return readJson(path.join(root, 'config.json')) || { projects: [] }; }
+
+/** A pid file (logs/<p>.pid, logs/lanes/<p>/<k>.pid) whose process is still the one that wrote it. */
+function pidFileProcess(file, alive) {
+  let pid;
+  try { pid = Number(String(fs.readFileSync(file, 'utf8')).trim().split(/\s+/)[0]); } catch { return null; }
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const since = mtimeIso(file);
+  return alive({ pid, since }) ? { pid, since } : null;
+}
+
+function queueLength(root, project) {
+  const q = readJson(path.join(root, 'logs', 'queue', `${project}.json`));
+  const list = Array.isArray(q) ? q : Array.isArray(q?.queue) ? q.queue : [];
+  return list.length;
+}
+
+// run.json files re-read only when they change: the cache is confined to this module.
+const runCache = new Map();
+function runRecords(root) {
+  const dir = path.join(root, 'logs', 'runs');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => /^p-/.test(n)); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const f = path.join(dir, n, 'run.json');
+    let st;
+    try { st = fs.statSync(f); } catch { continue; }
+    const key = `${st.mtimeMs}:${st.size}`;
+    const hit = runCache.get(f);
+    if (hit?.key === key) { if (hit.run) out.push(hit.run); continue; }
+    const r = readJson(f);
+    const run = r && (r.status === 'running' || r.status === 'paused')
+      ? { run: r.run || n, project: r.project, pipeline: r.pipeline, mode: r.mode, status: r.status, pid: r.pid, startedAt: r.startedAt || r.createdAt, updatedAt: r.updatedAt, question: r.question || null, lane: r.lane || null }
+      : null;
+    runCache.set(f, { key, run });
+    if (run) out.push(run);
+  }
+  return out;
+}
+
+function since(iso, now) { const t = ms(iso); return t == null ? null : Math.max(0, now - t); }
+
+/**
+ * Every live work of the fleet (read-only). → { at, total, items, byProject: {name: {state,
+ * headline, items, waiting, queue}} }. `unregistered`: the safety net's findings
+ * (createProcessWatch().observe). `alive({pid, since})` for tests.
+ */
+export function collectActivity(root, { now = Date.now(), unregistered = [], config = null, alive = holderAlive } = {}) {
+  const cfg = config || readConfig(root);
+  const names = (cfg.projects || []).map(p => p.name).filter(Boolean);
+  const items = [];
+  const waiting = [];
+  const push = (it) => items.push(Object.freeze({ registered: true, ...it }));
+  const logs = path.join(root, 'logs');
+
+  // 1. Turns: main copy and lanes.
+  const turnPids = new Map();
+  for (const p of names) {
+    const t = pidFileProcess(path.join(logs, `${p}.pid`), alive);
+    if (t) { push({ id: `turn:${p}`, kind: 'turn', project: p, label: 'tour en cours', pid: t.pid, startedAt: t.since, sinceMs: since(t.since, now) }); turnPids.set(t.pid, p); }
+    let lanes = [];
+    try { lanes = fs.readdirSync(path.join(logs, 'lanes', p)).filter(f => /^\d+\.pid$/.test(f)); } catch { /* no lanes */ }
+    for (const f of lanes) {
+      const k = Number(f.split('.')[0]);
+      const lt = pidFileProcess(path.join(logs, 'lanes', p, f), alive);
+      if (lt) { push({ id: `lane:${p}:${k}`, kind: 'lane-turn', project: p, lane: k, label: `tour du couloir ${k}`, pid: lt.pid, startedAt: lt.since, sinceMs: since(lt.since, now) }); turnPids.set(lt.pid, p); }
+    }
+  }
+
+  // 2. Detached verifications (queued, waiting for the lock, running) whose runner is alive.
+  for (const j of readVerifyJobs(root, { alive: (pid) => Number.isInteger(pid) && alive({ pid }) , now })) {
+    if (!['queued', 'waiting', 'running'].includes(j.state)) continue;
+    const started = j.state === 'running' ? j.startedAt : j.createdAt;
+    push({ id: j.id, ref: j.id, kind: 'verify-job', project: j.project, label: `vérification « ${oneLine(j.label || j.command, 120)} »${j.state === 'running' ? '' : ' (en attente de son tour)'}`,
+      pid: j.runnerPid || null, startedAt: started, sinceMs: since(started, now), etaAt: j.expectedEndAt || null, verify: { label: oneLine(j.label || j.command, 120), state: j.state } });
+  }
+
+  // 3. Recorded background processes (bg-processes.mjs), the musicians' own detached tasks included.
+  const runsOfBg = new Set();
+  for (const e of readBgEntries(root)) {
+    if (e.state !== 'running' || !e.pid || !alive({ pid: e.pid, since: e.since })) continue;
+    if (e.kind === 'pipeline-run') { if (e.ref) runsOfBg.add(e.ref); if (turnPids.get(e.pid) === e.project) continue; }
+    const what = BG_KINDS[e.kind]?.label || e.kind;
+    push({ id: e.id, ref: e.id, kind: e.kind, project: e.project,
+      label: e.kind === 'musician-task' ? `tâche détachée « ${oneLine(e.label, 120)} »` : `${what}${e.label && e.label !== what ? ` « ${oneLine(e.label, 120)} »` : ''}`,
+      pid: e.pid, startedAt: e.createdAt, sinceMs: since(e.createdAt, now), progress: e.progress?.text || null, progressAt: e.progress?.at || null, etaAt: e.etaAt || null });
+  }
+
+  // 4. Pipeline runs: running (alive) = background, unless it is the turn itself; paused = waiting.
+  for (const r of runRecords(root)) {
+    if (!r.project) continue;
+    if (r.status === 'paused') {
+      waiting.push(Object.freeze({ id: r.run, ref: r.run, kind: 'pipeline-paused', project: r.project, label: `pipeline ${r.pipeline || ''} en pause — ta décision est attendue`.replace(/\s+/g, ' '), question: oneLine(r.question, 300), sinceMs: since(r.updatedAt, now) }));
+      continue;
+    }
+    if (!Number.isInteger(r.pid) || !alive({ pid: r.pid })) continue;
+    if (turnPids.get(r.pid) === r.project) continue;
+    push({ id: r.run, ref: r.run, kind: 'pipeline-run', project: r.project, label: `pipeline ${r.pipeline || ''}${r.mode ? ` (${r.mode})` : ''} en cours`, pid: r.pid, startedAt: r.startedAt, sinceMs: since(r.startedAt, now) });
+  }
+
+  // 5. The safety net: unrecorded long processes.
+  for (const u of unregistered || []) {
+    if (!u?.project) continue;
+    const started = u.created || null;
+    push({ id: `proc:${u.pid}`, kind: 'unregistered', project: u.project, registered: false, pid: u.pid,
+      label: `processus non inscrit : ${oneLine(u.cmd || u.name, 160)}`, startedAt: started, sinceMs: u.sinceMs ?? since(started, now) });
+  }
+
+  const byProject = {};
+  const projectsSeen = [...new Set([...names, ...items.map(i => i.project), ...waiting.map(w => w.project)])];
+  for (const p of projectsSeen) {
+    const mine = items.filter(i => i.project === p);
+    const wait = waiting.filter(w => w.project === p);
+    const queue = queueLength(root, p);
+    const state = mine.some(i => i.kind === 'turn' || i.kind === 'lane-turn') ? 'turn' : mine.length ? 'background' : wait.length ? 'waiting' : 'rest';
+    byProject[p] = Object.freeze({ state, headline: headlineOf(state, mine, wait, queue), items: mine, waiting: wait, queue });
+  }
+  return { at: new Date(now).toISOString(), total: items.length, items, waiting, byProject };
+}
+
+/** The one-line headline of a card (pure). */
+export function headlineOf(state, items, waiting, queue) {
+  const tasks = `${queue} tâche${queue > 1 ? 's' : ''}`;
+  const verify = items.find(i => i.kind === 'verify-job');
+  if (queue > 0 && state === 'background') {
+    return verify ? `file retenue par la vérification « ${verify.verify?.label || verify.label} », ${tasks}` : `file retenue par ${items[0].label}, ${tasks}`;
+  }
+  if (state === 'turn') return `${items.find(i => i.kind === 'turn' || i.kind === 'lane-turn').label}${items.length > 1 ? ` + ${items.length - 1} en fond` : ''}${queue ? ` · ${tasks} en file` : ''}`;
+  if (state === 'background') return `${items[0].label}${items.length > 1 ? ` + ${items.length - 1} autre${items.length > 2 ? 's' : ''}` : ''}`;
+  if (state === 'waiting') return waiting[0].label;
+  return 'au repos';
+}
+
+// ---------------------------------------------------------------------------
+// Safety net: long processes of a musician that nobody recorded
+// ---------------------------------------------------------------------------
+
+const norm = (s) => String(s || '').replace(/\//g, '\\').toLowerCase();
+/** Does a command line name the folder `dir` (with a boundary, so genIA never matches genIA2)? */
+export function namesDir(cmd, dir) {
+  const c = norm(cmd), d = norm(dir).replace(/\\+$/, '');
+  if (!d) return false;
+  let i = c.indexOf(d);
+  while (i >= 0) {
+    const next = c[i + d.length];
+    if (next === undefined || /[\\"'\s]/.test(next)) return true;
+    i = c.indexOf(d, i + 1);
+  }
+  return false;
+}
+
+/**
+ * The safety net. observe({processes, turns, registeredPids, now}) → [{pid, project, name, cmd,
+ * created, sinceMs, why}]. `processes`: the table (proc-tree.mjs: pid, ppid, created, name, cmd);
+ * `turns`: [{project, pid, startedAt, endedAt}] alive now or ended; `registeredPids`: pids of
+ * recorded work (their descendants are theirs). The watch remembers the turns it saw and the
+ * processes it attributed, so an orphan stays attributed after its turn has ended.
+ * State is confined to the returned object (it IS the memory of the net); `state()` / `restore()`
+ * let the server keep it across restarts.
+ */
+export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_AGE_MS } = {}) {
+  const turns = new Map();       // `${project}:${pid}:${startedAt}` → {project, pid, startedAt, endedAt}
+  const attributed = new Map();  // `${pid}:${created}` → {project, why}
+  const dirs = projects.filter(p => p?.name && p?.path).map(p => ({ name: p.name, dir: p.path }));
+
+  function observe({ processes = [], turns: seen = [], registeredPids = [], now = Date.now() } = {}) {
+    for (const t of seen) {
+      if (!t?.project || !t.pid) continue;
+      const k = `${t.project}:${t.pid}:${t.startedAt}`;
+      const prev = turns.get(k);
+      turns.set(k, { project: t.project, pid: t.pid, startedAt: t.startedAt, endedAt: t.endedAt || prev?.endedAt || null });
+    }
+    for (const [k, t] of turns) if (t.endedAt && now - ms(t.endedAt) > TURN_MEMORY_MS) turns.delete(k);
+    const byPid = new Map(processes.map(p => [p.pid, p]));
+    const created = (p) => ms(String(p.created || '').replace(/(\.\d{3})\d+/, '$1'));
+    const registered = new Set(registeredPids);
+    // Proven parent: alive in this table and created before the child (a stale ppid is not a parent).
+    const parentOf = (p) => { const q = byPid.get(p.ppid); return q && created(q) != null && created(p) != null && created(q) <= created(p) ? q : null; };
+    const ancestors = (p) => { const out = []; let q = parentOf(p); const seenPids = new Set(); while (q && !seenPids.has(q.pid)) { seenPids.add(q.pid); out.push(q); q = parentOf(q); } return out; };
+    const liveTurnPid = new Map([...turns.values()].filter(t => !t.endedAt).map(t => [t.pid, t]));
+    const classify = (p) => {
+      const key = `${p.pid}:${p.created}`;
+      if (attributed.has(key)) return attributed.get(key);
+      const anc = ancestors(p);
+      const turnAnc = anc.find(a => liveTurnPid.has(a.pid));
+      if (turnAnc) return { project: liveTurnPid.get(turnAnc.pid).project, why: 'descend d’un tour', inTurn: true };
+      const c = created(p);
+      for (const d of dirs) {
+        if (!namesDir(p.cmd, d.dir)) continue;
+        const during = [...turns.values()].some(t => t.project === d.name && c != null && c >= ms(t.startedAt) && (!t.endedAt || c <= ms(t.endedAt)));
+        if (during) return { project: d.name, why: 'lancé pendant un tour, dans le dossier du musicien' };
+      }
+      return null;
+    };
+    const found = new Map();
+    for (const p of processes) {
+      if (liveTurnPid.has(p.pid) || registered.has(p.pid)) continue;
+      if (HELPER_NAMES.has(String(p.name).toLowerCase()) || HELPERS.test(p.cmd || '')) continue;
+      if (ancestors(p).some(a => registered.has(a.pid))) continue;
+      const c = classify(p);
+      if (!c) continue;
+      // Remembered once seen (the turn may end before the next table).
+      attributed.set(`${p.pid}:${p.created}`, { project: c.project, why: c.why === 'descend d’un tour' ? 'resté après la fin de son tour' : c.why });
+      if (c.inTurn) continue; // the turn itself is the activity while it lives
+      found.set(p.pid, { p, c: attributed.get(`${p.pid}:${p.created}`) });
+    }
+    // Forget attributions of processes gone from the table.
+    const present = new Set(processes.map(p => `${p.pid}:${p.created}`));
+    for (const k of attributed.keys()) if (!present.has(k)) attributed.delete(k);
+    const out = [];
+    for (const { p, c } of found.values()) {
+      const age = created(p) != null ? now - created(p) : 0;
+      if (age < minAgeMs) continue;
+      // Only the top of a reported tree: its children are part of the same work.
+      if (ancestors(p).some(a => found.has(a.pid) && now - (created(a) ?? now) >= minAgeMs)) continue;
+      out.push(Object.freeze({ pid: p.pid, project: c.project, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age, why: c.why }));
+    }
+    return out;
+  }
+  const state = () => ({ turns: [...turns.values()], attributed: [...attributed] });
+  const restore = (s) => {
+    for (const t of s?.turns || []) if (t?.project && t.pid) turns.set(`${t.project}:${t.pid}:${t.startedAt}`, t);
+    for (const [k, v] of s?.attributed || []) if (k && v?.project) attributed.set(k, v);
+  };
+  return { observe, state, restore };
+}
+
+/** The turns the safety net needs, read from the pid files (alive now). */
+export function liveTurns(root, { config = null, alive = holderAlive } = {}) {
+  const cfg = config || readConfig(root);
+  const out = [];
+  const logs = path.join(root, 'logs');
+  for (const p of (cfg.projects || []).map(x => x.name).filter(Boolean)) {
+    const t = pidFileProcess(path.join(logs, `${p}.pid`), alive);
+    if (t) out.push({ project: p, pid: t.pid, startedAt: t.since, endedAt: null });
+    let lanes = [];
+    try { lanes = fs.readdirSync(path.join(logs, 'lanes', p)).filter(f => /^\d+\.pid$/.test(f)); } catch { /* none */ }
+    for (const f of lanes) { const lt = pidFileProcess(path.join(logs, 'lanes', p, f), alive); if (lt) out.push({ project: p, pid: lt.pid, startedAt: lt.since, endedAt: null }); }
+  }
+  return out;
+}
+
+/** Pids of recorded work (their descendants belong to them). */
+export function registeredPids(root) {
+  const pids = [];
+  for (const e of readBgEntries(root)) if (e.state === 'running' && e.pid) pids.push(e.pid);
+  for (const j of readVerifyJobs(root, { alive: () => true })) if (['queued', 'waiting', 'running'].includes(j.state) && j.runnerPid) pids.push(j.runnerPid);
+  return pids;
+}
+
+/**
+ * One pass of the safety net (the server, every minute): the process table read
+ * asynchronously (never on the event loop), then observe(). → findings, or null
+ * when the table could not be read (the previous findings are kept by the caller).
+ */
+export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync } = {}) {
+  const table = await listProcesses({ after: now - 1 });
+  if (!table) return null;
+  const processes = Array.isArray(table) ? table : table.processes || [];
+  return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), now: Date.now() });
+}

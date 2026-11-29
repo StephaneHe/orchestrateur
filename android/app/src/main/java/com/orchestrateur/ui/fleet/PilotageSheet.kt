@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.orchestrateur.data.ActivityRule
+import com.orchestrateur.data.FleetActivity
 import com.orchestrateur.data.Musician
 import com.orchestrateur.data.State as MState
 import com.orchestrateur.ui.theme.Palette
@@ -130,6 +132,7 @@ fun PilotageLine(musicians: List<Musician>, onOpen: () -> Unit, modifier: Modifi
 @Composable
 fun PilotageSheet(
     musicians: List<Musician>,
+    activity: FleetActivity = FleetActivity.EMPTY,
     onOpenMusician: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -141,9 +144,11 @@ fun PilotageSheet(
 
     // La sélection ne bouge pas pendant un geste : la liste est triée UNE fois
     // par composition (remember sur les clés d'état), pas à chaque recomposition.
-    val listed = remember(query, filter, active.map { it.name to it.state }) {
+    // 2026-11-26 — any live work (turn or background) is « en cours », never « au repos ».
+    val busy = { m: Musician -> ActivityRule.indicator(activity.of(m.name), m.state).state.let { it == "turn" || it == "background" } }
+    val listed = remember(query, filter, active.map { it.name to it.state }, activity) {
         val base = when (filter) {
-            PilotFilter.running -> active.filter { it.state == MState.live || it.state == MState.think }
+            PilotFilter.running -> active.filter { it.state == MState.live || it.state == MState.think || busy(it) }
             PilotFilter.examine -> active.filter {
                 it.state == MState.input || it.state == MState.error ||
                     it.stalled || it.deadInFlight || (it.state == MState.unread && it.awaitingChef)
@@ -214,7 +219,7 @@ fun PilotageSheet(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                items(listed, key = { it.name }) { m -> PilotRow(m) { onOpenMusician(m.name) } }
+                items(listed, key = { it.name }) { m -> PilotRow(m, activity) { onOpenMusician(m.name) } }
             }
         }
     }
@@ -241,12 +246,14 @@ private fun FilterChip(label: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PilotRow(m: Musician, onClick: () -> Unit) {
+private fun PilotRow(m: Musician, activity: FleetActivity, onClick: () -> Unit) {
     val c = stateColor(m.state)
     val health = healthNote(m)
+    val ind = ActivityRule.indicator(activity.of(m.name), m.state)
     val sub = buildList {
         when {
             health != null -> add(health.first)
+            ind.state == "background" && ind.headline.isNotBlank() && m.state != MState.input -> add(ind.headline.take(60))
             m.state == MState.live || m.state == MState.think -> {
                 m.activity?.takeIf { it.isNotBlank() }?.let { add(it.take(34)) }
                 m.turnElapsedMs?.let { add(fmtAgeShort(it)) }
@@ -278,6 +285,7 @@ private fun PilotRow(m: Musician, onClick: () -> Unit) {
                 fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            ActivityBadge(ind)
             Text(
                 "${stateGlyph(m)} ${stateLabel(m)}",
                 color = c, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1,

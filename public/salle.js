@@ -599,7 +599,10 @@
   // 0.32.0 : le bloc « En cours » a disparu, ce sont les cadres qui montrent les
   // tours en cours — EN TÊTE, explicitement : un musicien qui réfléchit
   // longtemps sans rien écrire ne doit pas glisser sous un musicien au repos.
-  const inFlight = (m) => m.state === "live" || m.state === "think";
+  // 2026-11-26 (« être sûr de savoir s'il y a une activité du premier coup d'oeil ») : une
+  // activité de fond (vérification, tâche détachée, intégration, pipeline…) compte comme un tour.
+  const activityOf = (m) => global.ActivityBoard?.of?.(m.name) || null;
+  const inFlight = (m) => m.state === "live" || m.state === "think" || ["turn", "background"].includes(activityOf(m)?.state);
   const byRecency = (a, b) => (inFlight(b) - inFlight(a)) ||
     (lastActivityMs(b) - lastActivityMs(a)) || a.name.localeCompare(b.name);
 
@@ -625,9 +628,13 @@
     else if (m.state === "input") line = r?.needsInput || m.lastLine || "";
     else if ((m.state === "live" || m.state === "think") && r?.activity) line = r.activity;
     else line = m.lastLine || r?.activity || r?.mission || "";
+    // Indicateur unique (public/activity-core.js) : actif / actif en fond / ta décision / au repos.
+    const ind = global.ActivityCore ? global.ActivityCore.indicator(activityOf(m), m.state) : null;
+    if (ind?.state === "background" && ind.headline && m.state !== "input") line = ind.headline;
     const lineHtml = m.state === "input" && line ? questionHtml(line, { name: m.name, max: 90 }) : esc(String(line).replace(/\s+/g, " ").slice(0, 90));
-    return `<button class="rail-row rail-card" type="button" data-state="${esc(m.state)}" data-kind="${esc(d.kind)}" data-name="${esc(m.name)}" data-last="${last || 0}">
-        <span class="rc-top"><span class="rr-dot"></span><span class="rr-name">${esc(m.name)}</span><span class="rc-age">${esc(age)}</span></span>
+    const indHtml = ind ? `<span class="act-ind" data-act="${esc(ind.state)}" title="${esc(ind.title + (ind.headline ? " — " + ind.headline : ""))}">${esc(ind.label)}</span>` : "";
+    return `<button class="rail-row rail-card" type="button" data-state="${esc(m.state)}" data-kind="${esc(d.kind)}" data-name="${esc(m.name)}" data-last="${last || 0}"${ind ? ` data-activity="${esc(ind.state)}"` : ""}>
+        <span class="rc-top"><span class="rr-dot"></span><span class="rr-name">${esc(m.name)}</span>${indHtml}<span class="rc-age">${esc(age)}</span></span>
         <span class="rr-state">${esc(d.glyph)} ${esc(d.word)}${q}${nr}</span>
         <span class="rc-line">${line ? lineHtml : "&nbsp;"}</span>
       </button>`;

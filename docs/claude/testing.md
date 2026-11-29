@@ -827,3 +827,19 @@ couverts » (commits de tests seuls).
   de mise en prod. Un parcours rejoué (0.211.0) doit être un vrai 2ᵉ essai : identifiants propres
   à l'essai (`toolUseId`), aucune demande laissée en attente par le 1ᵉʳ ; ses délais tiennent sur
   une machine chargée (contrôle de release, ~440 suites), sans changer ce qu'il vérifie.
+
+## Sélection ciblée d'une étape bornée ; délai dépassé ≠ processus resté ouvert (2026-11-27)
+
+Tâche directe du chef (p-20261126T225926-c2a62e et p-20261126T050519-84ec95, deux fois chacune) :
+le levier `targetedTests` liait 199 suites (toutes celles qui NOMMENT un fichier modifié) pour une
+étape de 30 min ; au délai, la suite en série alors en cours était tuée avec ses enfants, et la pause
+disait « processus jamais fermé » — seule, cette suite se termine sans rien laisser.
+
+- `capLinkedTests` / `leanMax` (`pipeline-speed.mjs`), en mode lean seulement (complète a
+  posteriori) : au plus `targetedMax` (`.orchestrateur/pipeline.json`, défaut 15) tests liés ; tests
+  modifiés, en échec à l'Incident, lecteurs et test dédié (`_test_<nom>`) jamais écartés ; ceux qui
+  importent avant ceux qui nomment ; le reste listé (`capped`, `deferred`, `pipeline_suite_targeted`).
+- `leakedLeftovers` (`test-process.mjs`) : « processus resté ouvert » seulement si la sortie a été
+  gardée ouverte après la fin, ou si un navigateur reste vivant ; des processus ordinaires vivants au
+  délai sont les tests en cours ⇒ `suite_timeout` (« suite trop longue »).
+- Recette : `_test_targeted_cap.mjs`.

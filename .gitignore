@@ -104,3 +104,4 @@ todo-order.json.tmp
 auto-answer-settings.json
 auto-answer-settings.json.tmp
 docs-site/
+.claude/worktrees/

@@ -388,6 +388,34 @@ export function failingTestFiles(tests, texts, out, code = 1) {
   return [...hit].sort();
 }
 
+/**
+ * Cap of the lean selection (2026-11-27, p-20261126T225926-c2a62e: a change of a few scripts
+ * linked 199 suites that NAME them — ~1 h 30 of tests for a 30 min step, stopped at its deadline
+ * twice). `.orchestrateur/pipeline.json` → `targetedMax` (1 to 200), else LEAN_MAX_TESTS.
+ */
+export const LEAN_MAX_TESTS = 15;
+export function leanMax(cfg = {}) {
+  const n = Number(cfg?.targetedMax);
+  return Number.isInteger(n) && n >= 1 && n <= 200 ? n : LEAN_MAX_TESTS;
+}
+
+/**
+ * Tests dropped by the cap (pure: reads `reasons` / `via`, returns the list). Never dropped:
+ * `keep` (failing at the Incident, changed tests, readers) and the dedicated test of a changed
+ * file (`_test_<name>`). The others, closest first: imports it, names it, indirect; then the
+ * test linked to more changed files; then by name. → [{file, reason}]
+ */
+export function capLinkedTests({ reasons, via, keep, sources, max }) {
+  const stems = sources.map(s => path.posix.basename(posix(s)).replace(/\.[^.]+$/, '').replace(/-/g, '_')).filter(Boolean);
+  const dedicated = (t) => stems.some(s => path.posix.basename(posix(t)).startsWith(`_test_${s}`));
+  const fixed = [...reasons.keys()].filter(t => keep.has(t) || dedicated(t));
+  const rank = (why) => /indirectement/.test(why) ? 2 : /^importe /.test(why) ? 0 : 1;
+  const rest = [...reasons].filter(([t]) => !fixed.includes(t))
+    .sort((a, b) => rank(a[1]) - rank(b[1]) || (via.get(b[0])?.length || 0) - (via.get(a[0])?.length || 0) || a[0].localeCompare(b[0]));
+  const room = Math.max(0, max - fixed.length);
+  return rest.slice(room).map(([file]) => ({ file, reason: `plafond de ${max} tests ciblés dépassé — reporté à la non-régression complète a posteriori` }));
+}
+
 /** Same selection for a given list of changed files (the bench reads them from real commits, read-only).
  *  `others`: changed files outside this zone, searched only for the tests that read them.
  *  `include`: test files that always run (the tests that failed when an Incident opened). */
@@ -469,11 +497,15 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
       ...(all ? { why: 'aucune suite n’exécute les lignes modifiées d’après la carte : sélection habituelle gardée' } : {}) };
   }
   const refinedOut = refined ? { refined } : {};
+  // lean: bounded like the targeted regression's cap (regression-targets.mjs capSuites);
+  // what is dropped runs in the full after-the-fact run, listed, never silent.
+  const capped = lean ? capLinkedTests({ reasons, via, keep: new Set([...include, ...changed, ...readers.keys()]), sources, max: leanMax(cfg) }) : [];
+  for (const c of capped) { reasons.delete(c.file); via.delete(c.file); indirect.add(c.file); }
   // lean (lever targetedTests): a changed file no test reaches no longer forces the
   // full suite at each step — the full run happens once, after the fact (idle regression).
   if (uncovered.length && !lean) return { targeted: false, why: `fichier modifié couvert par aucun test : ${uncovered.slice(0, 4).join(', ')}` };
   const files = [...reasons.keys()].sort();
-  const deferred = indirect.size ? { deferred: [...indirect].sort() } : {};
+  const deferred = indirect.size ? { deferred: [...indirect].sort(), ...(capped.length ? { capped } : {}) } : {};
   if (!files.length && lean) return { targeted: true, empty: true, command: null, files, reasons: {}, requirement: [], total: tests.length, uncovered, ...deferred, ...refinedOut };
   if (!files.length) return { targeted: false, why: 'aucun test touché par les fichiers modifiés' };
   const cmd = targetedCommand(cwd, cfg, files);

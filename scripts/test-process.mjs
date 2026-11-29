@@ -161,7 +161,21 @@ export function describeLeftovers(alive, known, { exclude = [], command = null }
  */
 export function cutAtDeadline(t) {
   const lg = t?.leftovers || [];
-  return !!t?.timedOut && lg.some(l => l.command) && !hasBrowser(lg);
+  // Without the command flag (its pid not seen among the leftovers), plain processes at
+  // the deadline are still the tests in progress unless the output was held open.
+  return !!t?.timedOut && lg.length > 0 && !hasBrowser(lg) && (lg.some(l => l.command) || !t.heldOpen);
+}
+
+/**
+ * Leftovers that prove a leak (pure): processes that kept the output open after the
+ * command exited, or a browser still alive. Plain processes alive when the command is
+ * stopped at its DEADLINE are the tests still running at that instant, not a leak
+ * (2026-11-27, p-20261126T225926-c2a62e: 199 suites for 30 min, the serial suite then
+ * running killed with its children and diagnosed « never closed »; alone it closes all).
+ */
+export function leakedLeftovers(t) {
+  const lg = Array.isArray(t?.leftovers) ? t.leftovers : [];
+  return lg.length > 0 && !cutAtDeadline(t) && (!!t.heldOpen || !!t.timedOut || hasBrowser(lg));
 }
 
 /** Line appended to the output when processes were closed (French, discussion language). */

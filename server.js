@@ -75,6 +75,7 @@ import { createSweepRunner } from './scripts/sweep-worker.mjs';
 import * as BgProcesses from './scripts/bg-processes.mjs';
 import * as PendingNotices from './scripts/pending-notices.mjs';
 import * as ProdLag from './scripts/prod-lag.mjs';
+import * as LiveActivity from './scripts/live-activity.mjs';
 import { createJournalCache, JOURNAL_KEEP as JOURNAL_KEEP_MAX } from './scripts/journal-cache.mjs';
 import { createServerLog, installProcessHooks } from './scripts/server-log.mjs';
 import { createStateWriter } from './scripts/state-writer.mjs';
@@ -4681,6 +4682,16 @@ app.get('/api/verify-jobs', (req, res) => {
   const slim = ({ tail, fingerprint, ...j }) => ({ ...j, ...(j.state === 'done' ? { tail } : {}) });
   res.json({ now: Date.now(), active: v.active.filter(keep).map(slim), recent: v.recent.filter(keep).map(slim) });
 });
+// 2026-11-26 (« je dois voir tout ce qu'il se passe »): every live work of the fleet, per musician
+// (scripts/live-activity.mjs) — turns, verifications, recorded background processes (the musicians'
+// own detached tasks included), running and paused pipelines, unrecorded long processes. Read-only.
+app.get('/api/activity', (req, res) => {
+  const want = String(req.query.project || '');
+  if (want && !config.projects.find(p => p.name === want)) return res.status(404).json({ error: `unknown project "${want}"` });
+  const a = LiveActivity.collectActivity(__dirname, { config, unregistered: activityWatch.found });
+  if (!want) return res.json({ ...a, watchAt: activityWatch.at });
+  res.json({ at: a.at, project: want, ...(a.byProject[want] || { state: 'rest', headline: 'au repos', items: [], waiting: [], queue: 0 }) });
+});
 app.get('/api/regressions', (req, res) => {
   const projects = [];
   for (const p of config.projects) {
@@ -6413,6 +6424,34 @@ function refreshProdLag() {
 }
 setTimeout(refreshProdLag, 20_000).unref?.();
 setInterval(refreshProdLag, Number(process.env.ORCH_PROD_LAG_MS) || 5 * 60_000).unref?.();
+// 2026-11-26 — safety net of /api/activity: long processes of a musician nobody recorded (a chain
+// detached by `cmd /c`, a child that outlived its turn). The process table is read asynchronously
+// (proc-tree.mjs), never on the loop; the net's memory (turns seen) survives a restart.
+const ACTIVITY_WATCH_FILE = path.join(LOGS_DIR, 'activity-watch.json');
+const activityWatch = { watch: null, found: [], at: null, busy: false };
+function activityWatchFor() {
+  if (!activityWatch.watch) {
+    activityWatch.watch = LiveActivity.createProcessWatch({ projects: config.projects.map(p => ({ name: p.name, path: p.path || p.cwd })) });
+    try { const st = JSON.parse(fs.readFileSync(ACTIVITY_WATCH_FILE, 'utf8')); activityWatch.watch.restore(st.state); activityWatch.found = st.found || []; activityWatch.at = st.at || null; } catch { /* first pass */ }
+  }
+  return activityWatch.watch;
+}
+async function sweepActivityWatch(why) {
+  if (activityWatch.busy) return;
+  activityWatch.busy = true;
+  try {
+    const found = await LiveActivity.scanUnregistered(__dirname, activityWatchFor(), { config });
+    if (!found) return;
+    const before = new Set(activityWatch.found.map(x => `${x.pid}:${x.created}`));
+    for (const x of found) if (!before.has(`${x.pid}:${x.created}`)) debugLog(`[activité] ${why} : processus non inscrit de ${x.project} (pid ${x.pid}, ${x.why}) : ${x.cmd}`);
+    activityWatch.found = found;
+    activityWatch.at = new Date().toISOString();
+    await fs.promises.writeFile(ACTIVITY_WATCH_FILE, JSON.stringify({ at: activityWatch.at, found, state: activityWatch.watch.state() }));
+  } catch (e) { debugLog(`[activité] ${why} : ${e.message}`); }
+  finally { activityWatch.busy = false; }
+}
+setTimeout(() => { sweepActivityWatch('démarrage'); }, 8000).unref?.();
+setInterval(() => { sweepActivityWatch('balayage'); }, Number(process.env.ORCH_ACTIVITY_WATCH_MS) || 60_000).unref?.();
 
 // 0.212.0 — queue posts a dispatch.mjs could not hand to the server (restarting,
 // or answering an error: scripts/queue-spool.mjs). Delivered through the server's

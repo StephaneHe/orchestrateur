@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.orchestrateur.data.Api
+import com.orchestrateur.data.fetchActivity
 import com.orchestrateur.data.FleetStream
 import com.orchestrateur.data.Musician
 import com.orchestrateur.data.PipelineChoice
@@ -238,6 +239,9 @@ class FleetViewModel(
         private set
     var rows: Map<String, com.orchestrateur.data.PupitreRow> by mutableStateOf(emptyMap())
         private set
+    // 2026-11-26 — everything that works, per musician (/api/activity): the card indicator and the header counter.
+    var activity by mutableStateOf(com.orchestrateur.data.FleetActivity.EMPTY)
+        private set
     fun prepareChefMessage(text: String) { chefDraft = text }
     fun markReportSeen() { newReportPending = false }
     fun signalNewReport() { newReportPending = true }
@@ -271,6 +275,7 @@ class FleetViewModel(
                     _telemetryFresh.value = true
                     _snapshotAt.value = System.currentTimeMillis()
                     refreshPermissions()
+                    api.fetchActivity()?.let { activity = it }
                 } catch (_: Exception) {
                     // Keep the last snapshot on screen, but flag it as stale.
                     _telemetryFresh.value = false

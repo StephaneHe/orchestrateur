@@ -11,6 +11,23 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.227.0] - 2026-11-29
+
+### Added
+- (server) Everything that works is visible at first glance (user complaint 2026-11-26: « je dois voir tout ce qu'il se passe »). `scripts/live-activity.mjs` gathers, per musician, every live work: turns (main copy and lanes), detached verifications, recorded background processes, running pipelines (paused ones = « your decision »), and unrecorded long processes. `GET /api/activity[?project=]`.
+- (server) `scripts/bg.mjs run --label … [--eta-min N] -- <command>`: a musician's long detached task (training, generation, long script) is recorded (kind `musician-task`, run by `bg-task.mjs` under the supervisor), shown with what / since when / progress (`bg.mjs progress`) / expected end, and its end is notified. The end-of-turn rule given to musicians now requires it (no bare `cmd /c` or WMI launch).
+- (server) Safety net: a long process that outlives the turn it descends from, or that was started during a turn and names the musician's folder, and is not recorded, is shown « processus non inscrit » (process table read asynchronously every 60 s, memory in `logs/activity-watch.json`; nothing is killed).
+- (dashboard) One indicator per card (`public/activity-core.js`): ● ACTIF / ◐ ACTIF EN FOND / ❓ TA DÉCISION / ○ au repos, colour + animation; a card with background work is never « au repos » and its line says what (« file retenue par la vérification X, N tâches »). Global view « Activité en cours » at the top and counter « N activités en cours » (0 = « tout est calme ») in the header.
+- (android) Same indicator on each musician row of the Pilotage sheet (« En cours » counts background work) and the global counter in the header (`data/Activity.kt`, `ui/fleet/ActivityViews.kt`); app 1.17.0 (versionCode 47).
+- (dashboard) The header counter fits the top bar on one line (count and dot, sentence in its tooltip); the « Activité en cours » panel opens on click above the page, never pushes the chef thread, closes with Escape; on a phone the counter is a ≥ 44 px target and the ⋮ menu stays reachable.
+
+### Fixed
+- (server) A step's targeted tests are bounded in lean mode (`targetedMax`, default 15; changed, failing, reader and dedicated tests always kept; the rest listed and left to the after-the-fact full run): a change of a few scripts selected 199 suites (~1 h 30) for a 30 min step, stopped at its deadline twice in two runs.
+- (server) A suite stopped at its deadline with ordinary processes still running is diagnosed « suite trop longue » (`suite_timeout`), no longer « un processus lancé par les tests n'a jamais été fermé »: those were the tests still running. A held-open output or a browser left alive stays `lingering_process`.
+- (test) `_test_pool_chef_dispatch.mjs` checks the end-of-turn rule's new detached launch (`bg.mjs run`, end notified to the addressee) instead of the former WMI + `notify.mjs` line; `_test_live_activity.mjs` now really runs the `bg-task.mjs` supervisor (command, log, exit code, ok / failed report) and renders the « Activité en cours » rows.
+- (test) Browser check `activity-glance` opens its own desktop context: it runs in the mobile section, where the shared desktop page is already closed (« Target page, context or browser has been closed » at both tries).
+- (server) The 0.226.2 commit had recorded the agent worktree `.claude/worktrees/activity` as a gitlink; it is removed and `.claude/worktrees/` is now ignored.
+
 ## [0.226.2] - 2026-11-29
 
 Lane task t-20261128T155514-98ba983a (empty brown lines in the chef thread), merged on dev by a direct task after 0.226.1 (first prepared as 0.224.1, then 0.226.1, renumbered in the real order of the commits).
@@ -10045,6 +10062,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.227.0]: ./
 [0.226.2]: ./
 [0.226.1]: ./
 [0.226.0]: ./

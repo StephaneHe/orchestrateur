@@ -76,6 +76,9 @@ export const KINDS = Object.freeze({
   'prod-jump-restart': Object.freeze({ label: 'redémarrage de la prod sur la release', script: 'prod-jump-restart.mjs', musician: 'none', deadlineMin: 26 * 60 }),
   'idle-regression': Object.freeze({ label: 'non-régression d’inactivité', script: 'idle-regression-runner.mjs', musician: 'none', deadlineMin: 6 * 60 }),
   'chef-action': Object.freeze({ label: 'action différée du chef', script: 'chef-action-deferred.mjs', musician: 'none', deadlineMin: 3 * 60 }),
+  // 2026-11-26 (« je dois voir tout ce qu'il se passe »): a long task a musician detaches itself
+  // (training, generation, long script) goes through `bg.mjs run -- <command>`, never cmd /c alone.
+  'musician-task': Object.freeze({ label: 'tâche détachée d’un musicien', script: 'bg-task.mjs', musician: 'wake', deadlineMin: 48 * 60 }),
 });
 
 /**
@@ -90,7 +93,7 @@ export const NOT_RECORDED = Object.freeze({
   'scripts/browser-rule.mjs': Object.freeze({ count: 1, why: 'gardien d’un navigateur partagé (ferme le navigateur à la mort de son lanceur)' }),
   'scripts/headless-browser.mjs': Object.freeze({ count: 1, why: 'gardien d’un navigateur sans écran' }),
   'scripts/chef-turn.mjs': Object.freeze({ count: 1, why: 'tour du chef en ombre : n’écrit que logs/chef-shadow/, aucun effet' }),
-  'scripts/dispatch.mjs': Object.freeze({ count: 3, why: 'balayages courts des essaims et des services (chacun rend compte au chef lui-même) ; consigne de fin de tour (texte) qui montre aux musiciens un lancement détaché suivi d’un notify.mjs au chef' }),
+  'scripts/dispatch.mjs': Object.freeze({ count: 2, why: 'balayages courts des essaims et des services (chacun rend compte au chef lui-même) ; la consigne de fin de tour impose désormais bg.mjs (2026-11-26)' }),
   'scripts/infra-retry.mjs': Object.freeze({ count: 1, why: 'relance d’un tour (dispatch.mjs) : sa fin est celle d’un tour' }),
   'scripts/pause-timeout.mjs': Object.freeze({ count: 1, why: 'reprise d’une pause (dispatch.mjs) : sa fin est celle d’un tour, donc d’une exécution inscrite' }),
   'scripts/pipeline-engine.mjs': Object.freeze({ count: 1, why: 'reprise décidée par le programme (dispatch.mjs) : sa fin est celle d’une exécution inscrite' }),
@@ -167,6 +170,10 @@ export function newEntry(spec, { now = Date.now(), id = newBgId(now) } = {}) {
     since: Number.isInteger(spec.pid) && spec.pid > 0 ? new Date(now).toISOString() : null,
     createdAt: new Date(now).toISOString(),
     deadlineAt: deadlineMin ? new Date(now + deadlineMin * 60_000).toISOString() : null,
+    // Expected end announced by the launcher (bg.mjs --eta-min), shown on the musician's card.
+    etaAt: Number(spec.etaMin) > 0 ? new Date(now + Number(spec.etaMin) * 60_000).toISOString() : null,
+    command: spec.command ? oneLine(spec.command, 500) : null,
+    progress: null,
     state: 'running',
   });
 }
@@ -287,6 +294,13 @@ export function attachPid(root, id, pid = process.pid, { now = Date.now() } = {}
   const e = readEntry(root, id);
   if (!e || e.state !== 'running') return e;
   return writeEntry(root, { ...e, pid, since: new Date(now).toISOString() });
+}
+
+/** Progress said by a running process (bg.mjs progress <id> "<text>"), shown on the card. */
+export function setProgress(root, id, text, { now = Date.now() } = {}) {
+  const e = readEntry(root, id);
+  if (!e || e.state !== 'running') return null;
+  return writeEntry(root, { ...e, progress: { text: oneLine(text, 200), at: new Date(now).toISOString() } });
 }
 
 /**

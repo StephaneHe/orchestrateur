@@ -177,6 +177,7 @@ fun JournalScreen(
     if (showPilotage) {
         PilotageSheet(
             musicians = vm.musicians,
+            activity = vm.activity,
             onOpenMusician = { showPilotage = false; onOpenMusician(it) },
             onDismiss = { showPilotage = false },
         )
@@ -208,6 +209,14 @@ private fun JournalHeader(
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
             )
             Spacer(Modifier.weight(1f))
+            // 2026-11-26 — global counter: « N activités en cours », 0 = tout est calme.
+            val activeN = vm.activity.total
+            Text(
+                com.orchestrateur.data.ActivityRule.counterText(activeN),
+                color = if (activeN > 0) Palette.StLive else Palette.Fg3, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                fontWeight = if (activeN > 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
             if (!connected) {
                 Text(
                     "↺", color = Palette.StInput, fontSize = 16.sp,

@@ -137,8 +137,12 @@ scenario("Règle de fin de tour injectée aux musiciens");
     path, ROOT, 'vuBox');
   const txt = backgroundRule('chef');
   ok(/TUÉE/.test(txt) && /JAMAIS un tour en comptant sur un process d'arrière-plan/.test(txt), 'interdit de finir un tour en comptant sur l’arrière-plan');
-  ok(/avant-plan/.test(txt) && /Win32_Process -MethodName Create/.test(txt), 'donne les deux issues : avant-plan, ou vraiment détaché (Win32_Process Create)');
-  ok(/notify\.mjs" chef /.test(txt) && /--source vuBox/.test(txt), 'le process détaché prévient lui-même le chef via notify.mjs');
+  // 0.227.0: the detached launch goes through bg.mjs run (registered, shown on the card),
+  // whose end wakes the musician and notifies the addressee — no notify.mjs to append.
+  ok(/avant-plan/.test(txt) && /DÉTACHÉ et INSCRIT/.test(txt) && /bg\.mjs" run --label/.test(txt) && /jamais cmd \/c, Start-Process ni un lancement par WMI seuls/.test(txt),
+    'donne les deux issues : avant-plan, ou vraiment détaché et inscrit (bg.mjs run)');
+  ok(/sa fin te réveille et prévient « chef »/.test(txt) && /bg\.mjs" progress <id>/.test(txt) && /verify-job\.mjs" launch vuBox/.test(txt),
+    'le process détaché prévient lui-même le chef à sa fin (bg.mjs), adressé au bon musicien');
   ok(/if \(projectName !== CONDUCTOR\) prompt = prompt \+ backgroundRule\(callbackProject \|\| CONDUCTOR\)/.test(D),
      'injectée pour tout musicien (pas le chef), adressée au callback ou au chef');
   const logIdx = D.indexOf('const promptForLog = prompt;');

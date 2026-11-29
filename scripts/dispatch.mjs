@@ -2289,14 +2289,16 @@ if (provider === 'claude' && PIPE_STEP && !DUAL_BRANCH && sessionId) {
 // fantôme au tour suivant. La consigne s'ajoute à tout dispatch de musicien
 // (pas au chef : c'est un routeur, il ne lance pas ce genre de process).
 function backgroundRule(notifyTo) {
-  const notifyPath = path.join(ROOT, 'scripts', 'notify.mjs');
   return `\n\n---\nRÈGLE DE FIN DE TOUR : ton tour s'arrête à ta dernière réponse et toute tâche d'arrière-plan ` +
     `(run_in_background, « & », Start-Job) est alors TUÉE — personne ne reprendra « quand elle aura fini ». ` +
     `Ne termine donc JAMAIS un tour en comptant sur un process d'arrière-plan. Soit tu l'exécutes en ` +
-    `avant-plan et tu attends son résultat dans ce tour ; soit, s'il est trop long, tu le lances réellement ` +
-    `DÉTACHÉ (PowerShell : Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments ` +
-    `@{CommandLine='cmd /c <ta commande> > <log> 2>&1 & node "${notifyPath}" ${notifyTo} "<projet> : <tâche> terminée, voir <log>" --source ${projectName}'}) ` +
-    `pour qu'il prévienne lui-même « ${notifyTo} » à la fin — et tu le dis explicitement dans ta réponse.` +
+    `avant-plan et tu attends son résultat dans ce tour ; soit, s'il est trop long (entraînement, génération, ` +
+    `script long), tu le lances DÉTACHÉ et INSCRIT, OBLIGATOIREMENT par : node "${path.join(ROOT, 'scripts', 'bg.mjs')}" run ` +
+    `--label "<ce que c'est>" [--eta-min <durée estimée en minutes>] -- <ta commande> ` +
+    `(jamais cmd /c, Start-Process ni un lancement par WMI seuls : une tâche non inscrite est signalée « non inscrite » sur ta carte). ` +
+    `Elle survit à ton tour, s'affiche sur ta carte (quoi, depuis quand, avancement, fin estimée ; avancement : ` +
+    `node "${path.join(ROOT, 'scripts', 'bg.mjs')}" progress <id> "<texte>"), et sa fin te réveille et prévient « ${notifyTo} » ` +
+    `(journal : logs/bg-processes/<id>.log de l'orchestrateur ; aucun notify.mjs à ajouter) — dis-le explicitement dans ta réponse.` +
     // 2026-11-24 (« Ne plus attendre en boucle »): a long verification never keeps a turn alive.
     `\nVÉRIFICATION LONGUE (tests, non-régression ciblée, build) : jamais de boucle d'attente (sleep, Monitor, sondage). ` +
     `Lance-la DÉTACHÉE : node "${path.join(ROOT, 'scripts', 'verify-job.mjs')}" launch ${projectName} [--label "<quoi>"] ` +

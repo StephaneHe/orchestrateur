@@ -794,3 +794,34 @@ de place ».
   « inconnue », jamais l'ancien chiffre.
 - Tests : `scripts/_test_usage_meter.mjs` (navigateur compris, `--shots <dir>` pour les captures),
   contrôle HTTP `usage-meter` de `regression.mjs`. App Android : ligne 82 de `ANDROID-PARITY.md`.
+
+## Toute activité visible du premier coup d'œil (2026-11-26)
+
+Plainte utilisateur : « je dois voir tout ce qu'il se passe. Ce n'est toujours pas le cas. Ce qui a
+été fait dans ce sens ne suffisait pas ou est défaillant ? », puis « Je veux pouvoir être sûr de savoir
+s'il y a une activité du premier coup d'oeil » (trois musiciens « au repos » pendant une vérification
+détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
+
+- **`scripts/live-activity.mjs`, seule règle** (`collectActivity`, lecture seule) : tours (copie
+  principale et couloirs, pid + heure de démarrage), vérifications détachées vivantes, processus de
+  fond inscrits (`bg-processes.mjs`), pipelines en cours (`waiting` s'ils sont en pause), processus
+  non inscrits du filet. État par musicien `turn | background | waiting | rest`, titre (« file
+  retenue par la vérification X, N tâches »), compteur `total` (travaux vivants ; une pause n'en est
+  pas un). **Toute nouvelle source d'activité y entre** (et dans `_test_live_activity.mjs`).
+- **Tâche détachée d'un musicien** : `node scripts/bg.mjs run --label "…" [--eta-min N] -- <commande>`
+  (type `musician-task`, `bg-task.mjs` sous le superviseur), `progress <id> "<texte>"`, `list`. Journal
+  `logs/bg-processes/<id>.log`, fin notifiée comme tout processus de fond. Consigne de fin de tour
+  (`backgroundRule` de `dispatch.mjs`) : obligatoire, plus de `cmd /c` ni WMI seul.
+- **Filet** (`createProcessWatch`, balayage du serveur toutes les 60 s, `ORCH_ACTIVITY_WATCH_MS`,
+  table lue par `listProcessesAsync`, jamais sur la boucle ; mémoire `logs/activity-watch.json`) : un
+  processus de plus de 5 min resté après la fin du tour dont il descend, ou lancé pendant un tour et qui
+  nomme le dossier du musicien, non inscrit (ni descendant d'un inscrit, ni auxiliaire de
+  l'orchestrateur) ⇒ « processus non inscrit » sur la carte. Rien n'est tué.
+- **Indicateur unique** `public/activity-core.js` (`ActivityCore.indicator`, miroir
+  `data/Activity.kt#ActivityRule`) : ● ACTIF (vert, animé) / ◐ ACTIF EN FOND (bleu, animé) /
+  ❓ TA DÉCISION (ambre) / ○ au repos. Cadres (`salle.js`, `data-activity`), vue « Activité en
+  cours » `#activity-board` et compteur `#activity-count` (`public/activity-board.js`, 10 s) ; app :
+  `PilotageSheet` (« En cours » compte le fond) et en-tête.
+- Route `GET /api/activity[?project=]`. Redémarrage nécessaire (route, filet) ; `bg.mjs` et la
+  consigne sont actifs tout de suite.
+- Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.
