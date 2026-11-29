@@ -21,6 +21,8 @@
 //   4. the shared browser is gone after the command;
 //   5. browsers counted by an inner command (a test project's) are not counted
 //      again two levels up;
+//   5b. the shared browser starts no extension (0.227.6: a service worker of
+//      Edge's component extensions made Playwright crash on connect);
 //   6. the one suite that cannot comply (_test_headless_browser_guard.mjs, it
 //      tests the launcher) is exempt at run time, and that is said.
 // ============================================================================
@@ -31,7 +33,7 @@ import os from 'node:os';
 import path from 'node:path';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readBrowserDecl, findBrowserExe, exemptionOf } from './browser-rule.mjs';
+import { readBrowserDecl, findBrowserExe, exemptionOf, startSharedBrowser, SHARED_BROWSER_ARGS } from './browser-rule.mjs';
 import { runTestCommandAsync } from './test-process.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -91,6 +93,30 @@ console.log('CDP ' + (process.env.ORCH_BROWSER_CDP || 'none'));
     try { await fetch(`${cdp}/json/version`, { signal: AbortSignal.timeout(2000) }); } catch { answered = false; }
     assert.equal(answered, false, 'the shared browser is closed after the command');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 0.227.6 — v0.227.3 was refused on this suite: Edge's component extensions started in the shared
+// browser, and one service worker attached without a browserContextId made playwright-core throw
+// (uncaught) inside connectOverCDP. The shared browser starts without any extension target.
+test('the shared browser starts no extension (Playwright cannot attach to their service workers)', { skip: !findBrowserExe(process.env) && 'NA : ni Edge ni Chrome' }, async () => {
+  assert.ok(SHARED_BROWSER_ARGS('x').includes('--disable-extensions') && SHARED_BROWSER_ARGS('x').includes('--disable-component-extensions-with-background-pages'));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-rule-ext-'));
+  const b = startSharedBrowser({ exe: findBrowserExe(process.env), profile, guard: false });
+  try {
+    assert.ok(!b.error, b.error);
+    const seen = new Set();
+    // Their workers start a moment after the browser (7 targets within 8 s without the flags).
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const list = await (await fetch(`${b.cdp}/json/list`, { signal: AbortSignal.timeout(3000) })).json();
+      for (const t of list) if (/^chrome-extension:/.test(t.url || '') || t.type === 'service_worker' || t.type === 'background_page') seen.add(`${t.type} ${t.url}`);
+    }
+    assert.deepEqual([...seen], [], 'extension targets in the shared browser');
+  } finally {
+    b.close?.();
+    // The killed browser's processes release the profile a moment later.
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch { /* temp folder, best effort */ }
+  }
 });
 
 // The 3 extra browsers of the 2026-11-28 measure: a test project's own command,

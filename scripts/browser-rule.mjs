@@ -165,6 +165,15 @@ const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e)
 const killTree = (pid, notAfter) => { try { killProvenTree(pid, { notAfter }); } catch { /* gone */ } };
 
 /**
+ * Command line of the shared browser. 0.227.6: no extension at all, as Playwright's own launch.
+ * Edge starts 7 component extensions otherwise; one of their service workers attached without a
+ * browserContextId crashes connectOverCDP (playwright-core assert in _onAttachedToTarget, an
+ * uncaught throw: the test process dies) — v0.227.3 refused on _test_browser_rule_own_repo.mjs.
+ */
+export const SHARED_BROWSER_ARGS = (profile) => Object.freeze(['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+  '--disable-background-networking', '--disable-component-update', '--disable-extensions', '--disable-component-extensions-with-background-pages', 'about:blank']);
+
+/**
  * Starts the shared headless browser of one test command (synchronous: both
  * launchers of test-process.mjs call it before spawning). `profile`: a folder
  * inside the command's private temp folder, removed with it. Guarded by
@@ -177,8 +186,7 @@ export function startSharedBrowser({ exe, profile, timeoutMs = 20_000, guard = t
   const portFile = path.join(profile, 'DevToolsActivePort');
   let child;
   try {
-    child = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-      '--disable-background-networking', '--disable-component-update', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+    child = spawn(exe, SHARED_BROWSER_ARGS(profile), { stdio: 'ignore', windowsHide: true });
     child.on('error', () => {});
     child.unref();
   } catch (e) { return { error: e.message }; }
