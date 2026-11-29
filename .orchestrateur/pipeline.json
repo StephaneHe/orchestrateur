@@ -15,7 +15,7 @@
   ],
   "changelog": "CHANGELOG.md",
   "requirements": "docs/USER_REQUIREMENTS.md",
-  "testTimeoutMin": 30,
+  "testTimeoutMin": 120,
   "lanes": {
     "dir": "../orchestrateur-dev-lanes",
     "copy": [

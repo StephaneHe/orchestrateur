@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.226.1] - 2026-11-29
+
+Chef decision (2026-11-29): a process setting, delivered before the queued fixes because the 30 min limit stopped two runs of the main checkout today.
+
+### Changed
+- (pipeline) orchestrateur-dev test timeout raised from 30 to 120 min (`testTimeoutMin` of its `.orchestrateur/pipeline.json`, the engine ceiling). Runs p-20261129T004416-548186 and p-20261129T095812-45b163 stopped at their vert step on the 30 min limit: a change touching the engine or `dispatch.mjs` selects 147 to 218 suites, about 70 to 105 min measured in `.regress/history.ndjson`. The engine default (10 min) of every other project is unchanged. The usual targeted run stays under 30 min (longest of 107 since 2026-11-22: 27 min).
+- (tests) `_test_dev_instance_pipelines.mjs` expects 120, checks the engine accepts it and that a project without the setting keeps 10 min. `docs/claude/dev-prod.md` gives the value and its reason.
+
 ## [0.226.0] - 2026-11-29
 
 Task t-20261128T230552-a44d43ae (usage gauges, user request 2026-11-28), done in lane 1 and merged on dev by hand after 0.225.0. Its fix of `_test_targeted_regression.mjs` (cap section with `refine: null`) was already on dev through 0.224.0, identical: nothing to reconcile.
@@ -10023,6 +10031,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.226.1]: ./
 [0.226.0]: ./
 [0.225.0]: ./
 [0.224.0]: ./

@@ -124,7 +124,10 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   phase 0 des pipelines (`pipeline-enforce.mjs on orchestrateur-dev`, depuis la
   prod). Quand elle est en service : `enforcement.projects` ; son
   `.orchestrateur/pipeline.json` déclare
-  `node scripts/regression.mjs --targeted --no-browser` et `testTimeoutMin: 30`
+  `node scripts/regression.mjs --targeted --no-browser` et `testTimeoutMin: 120`
+  (30 jusqu'au 2026-11-29 : une étape « vert » qui touche le moteur ou dispatch.mjs
+  sélectionne 147 à 218 suites, soit environ 70 à 105 min mesurées dans
+  `.regress/history.ndjson`, et deux exécutions s'arrêtaient au délai)
   (délai par projet de la commande de test, `testTimeoutMs` du moteur, défaut
   10 min, plafond 120). Depuis 0.115.0 (P9 en prod), ses exécutions de
   pipeline tournent en couloir, deux à la fois (`_test_dev_pipeline_lanes.mjs`).

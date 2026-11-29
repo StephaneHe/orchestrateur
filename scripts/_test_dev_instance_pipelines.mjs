@@ -20,7 +20,12 @@
 //      pipeline-enforce.mjs, then put back as it was (0.119.0: being in or out
 //      of the pipelines is the user's switch, never a failure; the real files
 //      are checked byte-identical) — and its .orchestrateur/pipeline.json
-//      declares the targeted regression without browser and testTimeoutMin 30.
+//      declares the targeted regression without browser and testTimeoutMin
+//      DEV_TEST_TIMEOUT_MIN (120 since the chef's request of 2026-11-29: the
+//      30 min of option A stopped two runs' « vert » step — p-20261129T004416-548186
+//      and p-20261129T095812-45b163 — whose selection of 147 and 218 suites
+//      needed about 70 to 105 min, measured in .regress/history.ndjson);
+//   4. the engine default of every other project stays 10 min.
 //
 //   node scripts/_test_dev_instance_pipelines.mjs
 // ============================================================================
@@ -38,6 +43,8 @@ import { realRoot, realOnly, readRealConfig, stateHashes, isolatedCopy } from '.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'tests', 'fake_claude', 'fake_claude.mjs');
 const DEV_TEST_COMMAND = 'node scripts/regression.mjs --targeted --no-browser';
+// Measured, not guessed: the longest step selection of this repo (≈105 min) plus margin.
+const DEV_TEST_TIMEOUT_MIN = 120;
 let pass = 0, fail = 0;
 const ok = (c, l, d) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗'} ${l}${!c && d ? `\n      ${String(d).slice(0, 900)}` : ''}`); };
 const section = (n) => console.log(`\n── ${n}`);
@@ -76,7 +83,8 @@ function realSection() {
       let pj = null;
       try { pj = JSON.parse(fs.readFileSync(path.join(d.path, '.orchestrateur', 'pipeline.json'), 'utf8')); } catch (e) { pj = { error: e.message }; }
       ok(pj?.testCommand === DEV_TEST_COMMAND, `${d.name} : testCommand « ${DEV_TEST_COMMAND} »`, JSON.stringify(pj));
-      ok(pj?.testTimeoutMin === 30 && testTimeoutMs(pj) === 30 * 60_000, `${d.name} : testTimeoutMin 30 (délai réel ${testTimeoutMs(pj || {}) / 60_000} min)`);
+      ok(pj?.testTimeoutMin === DEV_TEST_TIMEOUT_MIN && testTimeoutMs(pj) === DEV_TEST_TIMEOUT_MIN * 60_000,
+        `${d.name} : testTimeoutMin ${DEV_TEST_TIMEOUT_MIN}, durée mesurée de ses sélections d’étape (délai réel ${testTimeoutMs(pj || {}) / 60_000} min)`);
       ok(pj?.lanes && Array.isArray(pj.lanes.copy) && pj.lanes.copy.includes('config.json') && (pj.lanes.link || []).includes('node_modules'),
         `${d.name} : couloirs prêts pour la non-régression (config.json copié, node_modules lié)`);
     }
@@ -90,6 +98,9 @@ section('1. Délai de la commande de test : testTimeoutMin du projet');
 {
   ok(testTimeoutMs({}) === 10 * 60_000 && testTimeoutMs(null) === 10 * 60_000, 'sans réglage : 10 min (comportement d’avant)');
   ok(testTimeoutMs({ testTimeoutMin: 30 }) === 30 * 60_000, 'testTimeoutMin 30 : 30 min');
+  ok(DEV_TEST_TIMEOUT_MIN <= TEST_TIMEOUT_MAX_MIN && testTimeoutMs({ testTimeoutMin: DEV_TEST_TIMEOUT_MIN }) === DEV_TEST_TIMEOUT_MIN * 60_000,
+    `délai d’orchestrateur-dev (${DEV_TEST_TIMEOUT_MIN} min) accepté par le moteur (plafond ${TEST_TIMEOUT_MAX_MIN} min)`);
+  ok(testTimeoutMs({ testCommand: 'npm test' }) === 10 * 60_000, 'un autre projet sans testTimeoutMin garde le défaut de 10 min (réglage propre à orchestrateur-dev)');
   ok(testTimeoutMs({ testTimeoutMin: TEST_TIMEOUT_MAX_MIN }) === TEST_TIMEOUT_MAX_MIN * 60_000, `plafond accepté (${TEST_TIMEOUT_MAX_MIN} min)`);
   ok([0, -5, TEST_TIMEOUT_MAX_MIN + 1, 2.5, '30', true].every(v => testTimeoutMs({ testTimeoutMin: v }) === 10 * 60_000),
     'valeur invalide (0, négative, hors plafond, décimale, texte) : défaut de 10 min');
