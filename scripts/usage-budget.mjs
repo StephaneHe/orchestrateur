@@ -118,13 +118,34 @@ export function fiveHourOf(info) {
   return null;
 }
 
-/** Records one reading (only when it brings a five-hour figure). Never throws. */
+/** {utilization 0..1, resetsAt ms|null} of the weekly window in one rate_limit_info, or null. Pure. */
+export function sevenDayOf(info) {
+  if (!info || typeof info !== 'object') return null;
+  const w = info.unifiedWindows?.seven_day;
+  const sec = (v) => { const r = Number(v) * 1000; return Number.isFinite(r) && r > 0 ? r : null; };
+  if (w && Number.isFinite(Number(w.utilization))) return { utilization: Number(w.utilization), resetsAt: sec(w.resetsAt) };
+  if (info.rateLimitType === 'seven_day' && Number.isFinite(Number(info.utilization))) return { utilization: Number(info.utilization), resetsAt: sec(info.resetsAt) };
+  if (info.status === 'rejected' && info.rateLimitType === 'seven_day') return { utilization: 1, resetsAt: sec(info.resetsAt) };
+  return null;
+}
+
+/**
+ * Records one reading. The five-hour figure drives the budget; the weekly one
+ * (0.224: the topbar usage gauge, usage-meter.mjs) rides along in `sevenDay`
+ * and survives a reading that lacks it. Never throws.
+ */
 export function recordUsage(logsDir, info, now = Date.now()) {
   const f = fiveHourOf(info);
-  if (!f) return null;
-  const rec = { at: new Date(now).toISOString(), utilization: f.utilization, resetsAt: f.resetsAt ? new Date(f.resetsAt).toISOString() : null, status: info.status || null };
+  const s = sevenDayOf(info);
+  if (!f && !s) return null;
   const prev = readJson(path.join(logsDir, USAGE_FILE));
-  if (prev && prev.utilization === rec.utilization && prev.resetsAt === rec.resetsAt && now - Date.parse(prev.at || '') < 60_000) return prev;
+  const sevenDay = s ? { utilization: s.utilization, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null, at: new Date(now).toISOString() }
+    : prev?.sevenDay && Date.parse(prev.sevenDay.resetsAt || '') > now ? prev.sevenDay : undefined;
+  const rec = f
+    ? { at: new Date(now).toISOString(), utilization: f.utilization, resetsAt: f.resetsAt ? new Date(f.resetsAt).toISOString() : null, status: info.status || null, ...(sevenDay ? { sevenDay } : {}) }
+    : { ...(prev || {}), sevenDay };
+  if (f && prev && prev.utilization === rec.utilization && prev.resetsAt === rec.resetsAt && now - Date.parse(prev.at || '') < 60_000
+    && JSON.stringify(prev.sevenDay?.utilization) === JSON.stringify(rec.sevenDay?.utilization)) return prev;
   try {
     const file = path.join(logsDir, USAGE_FILE);
     writeFileAtomic(file, JSON.stringify(rec) + '\n', `${file}.${process.pid}.tmp`);

@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.226.0] - 2026-11-29
+
+Task t-20261128T230552-a44d43ae (usage gauges, user request 2026-11-28), done in lane 1 and merged on dev by hand after 0.225.0. Its fix of `_test_targeted_regression.mjs` (cap section with `refine: null`) was already on dev through 0.224.0, identical: nothing to reconcile.
+
+### Added
+- (server) Usage gauges in the dashboard topbar (user request 2026-11-28): for Claude and OpenAI (codex), two tiny gauges without text, the 5-hour window and the week, green / orange / red from 70 % and 90 %, with a thin mark of the time elapsed in the window. The figures (% and reset time) show on hover (title) or on touch/click (a small detail box). A window with no reading, or reset since the last reading, is drawn as a dashed outline and written « inconnu », never guessed. Two variants: bars (default, the most compact, about 33×23 px) and rings, switched from the detail box (`localStorage` `usageMeter.variant`, or `?jauge=anneaux`).
+- (server) `GET /api/usage-meter` (`scripts/usage-meter.mjs`): files already on disk only, no model call. Claude from `logs/claude-usage.json` (the CLI's `rate_limit_event`); codex from the tail of its newest rollout files (`<CODEX_HOME>/sessions/…`, `rate_limits.primary|secondary`), cached on size and mtime. `ORCH_USAGE_CODEX_HOME` overrides the folder (the regression sandbox points it at an empty one).
+- (tests) `_test_usage_meter.mjs` (recording, thresholds, unknown, codex formats, drawing, browser: colours at the thresholds, « inconnu », hover and touch detail, both variants) and the HTTP check `usage-meter` of `regression.mjs`.
+
+### Changed
+- (server) `usage-budget.mjs` `recordUsage` also keeps the weekly window (`sevenDay`) of the CLI's `rate_limit_event`, including a rejected `seven_day` limit; a reading without it keeps the last known week. The 5-hour figure used by the budget lever is unchanged.
+
 ## [0.225.0] - 2026-11-29
 
 Task t-20261128T215549-05baa9a2 (chef's wakes: merged duplicates, digest; user agreement 2026-11-28), done in lane 1 and merged on dev by hand alongside the stable failure codes of 0.224.0 (both behaviours kept in `verifyClosure`).
@@ -10011,6 +10023,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.226.0]: ./
 [0.225.0]: ./
 [0.224.0]: ./
 [0.223.2]: ./

@@ -444,6 +444,19 @@ async function apiChecks(sb) {
     assert(Number.isInteger(v.pid) && v.pid > 0 && v.pid !== process.pid, `pid ${v.pid}`);
     return `pid ${v.pid}`;
   });
+  // 0.224 — topbar usage gauges: Claude (logs/claude-usage.json) and codex (rollout files), 5 h and week.
+  await check(S, 'usage-meter', '/api/usage-meter : Claude et OpenAI, fenêtre de 5 h et semaine, « inconnu » sans relevé, jamais inventé', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'scripts', 'usage-meter.mjs'))) NA('jauge absente de cet état du code');
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    fs.writeFileSync(path.join(sb.root, 'logs', 'claude-usage.json'), JSON.stringify({ at: new Date().toISOString(), utilization: 0.62, resetsAt: new Date(reset * 1000).toISOString(), status: 'allowed' }) + '\n');
+    const d = await json('/api/usage-meter');
+    const [c, o] = d.providers || [];
+    assert(c?.provider === 'claude' && o?.provider === 'codex', `fournisseurs : ${JSON.stringify(d.providers?.map(p => p.provider))}`);
+    assert(c.fiveHour.known && c.fiveHour.pct === 62 && c.fiveHour.level === 'ok', `Claude 5 h : ${JSON.stringify(c.fiveHour)}`);
+    assert(!c.week.known && c.week.level === 'unknown', `Claude semaine sans relevé : ${JSON.stringify(c.week)}`);
+    assert(!o.fiveHour.known && !o.week.known, `codex sans journal (dossier isolé du bac à sable) : ${JSON.stringify(o)}`);
+    return `Claude 5 h ${c.fiveHour.pct} %, semaine inconnue, codex inconnu`;
+  });
   // 0.75.0 — TODO lists of the musicians, read-only (side panel).
   await check(S, 'todo-api', 'TODO des musiciens : GET /api/todo lit le disque (projets de config.json seulement), non faits puis faits, chacun du plus récent au plus ancien, nom du musicien sur les faits ; aucune route d’écriture ; un item coché par todo.mjs pendant un tour apparaît avec son nom', async () => {
     if (!fs.existsSync(path.join(sb.root, 'scripts', 'todo-core.mjs'))) NA('TODO absente de cet état du code');
