@@ -277,5 +277,29 @@ try {
   fs.rmSync(TMP, { recursive: true, force: true });
 }
 
+// 0.227.1 — the automatic commit never records a nested git repository (an agent worktree under
+// the checkout became a gitlink in 0.226.2; the release copy could not match the tag's tree).
+{
+  console.log('\n── commit d’office : jamais un dépôt git imbriqué (0.227.1)');
+  ok(V.nestedRepos(':000000 160000 0000000000000000000000000000000000000000 994aedc16e72f938179a733ee18d9b3a174b9a5b A\t.claude/worktrees/activity\n:000000 100644 0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 A\ta.txt').join() === '.claude/worktrees/activity', 'nestedRepos : seul le lien 160000 est relevé');
+  const R = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-jobs-nested-'));
+  const g = (cwd, ...a) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { encoding: 'utf8', windowsHide: true });
+  try {
+    g(R, 'init', '-q'); fs.writeFileSync(path.join(R, 'a.txt'), 'a\n'); g(R, 'add', '-A'); g(R, 'commit', '-q', '-m', 'a');
+    const sub = path.join(R, 'wt', 'x');
+    fs.mkdirSync(sub, { recursive: true });
+    g(sub, 'init', '-q'); fs.writeFileSync(path.join(sub, 'b.txt'), 'b\n'); g(sub, 'add', '-A'); g(sub, 'commit', '-q', '-m', 'b');
+    fs.writeFileSync(path.join(R, 'a.txt'), 'a2\n');
+    const before = g(R, 'rev-parse', 'HEAD').stdout.trim();
+    const c = V.commitWork({ cwd: R, commit: 'x' });
+    ok(c.ok === false && /dépôt git imbriqué/.test(c.why) && /wt\/x/.test(c.why), `dépôt imbriqué : commit refusé, chemin nommé (${c.why})`);
+    ok(g(R, 'rev-parse', 'HEAD').stdout.trim() === before, 'aucun commit fait');
+    fs.writeFileSync(path.join(R, '.gitignore'), 'wt/\n');
+    g(R, 'reset', '-q', '--', 'wt/x');
+    const c2 = V.commitWork({ cwd: R, commit: 'y' });
+    ok(c2.ok === true && !/wt\/x/.test(g(R, 'ls-tree', '-r', 'HEAD').stdout), 'dépôt imbriqué ignoré : le commit passe, sans lui');
+  } finally { fs.rmSync(R, { recursive: true, force: true }); }
+}
+
 console.log(`\n${passed} OK, ${failed} KO`);
 process.exit(failed ? 1 : 0);
