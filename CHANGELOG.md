@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.227.4] - 2026-11-29
+
+### Changed
+- (server) Fewer tests per pipeline step (user's question of 2026-11-28, « Pourquoi l'orchestrateur-dev en est à faire 141 tests ? »): with a base, a reader of the requirements register runs only when an added or removed register line names it (`ownRegistryReaders`), or when it declares reading the whole register (`// reads-output-of: docs/USER_REQUIREMENTS.md`, `declaredReaders` moved to `coverage-map.mjs`); without a base, all stay. The delivery gate keeps every reader. The step text gives the causes per changed file (`selectionCauses`) and « N cité(s) au registre des exigences », still with the count of suites beyond the targeted cap (0.227.2).
+- (server) The coverage map is recorded suite by suite during the a-posteriori full run (an interrupted run extends it), suites missing or changed since their entry first; its age is always stated (`mapAgeText`). Changed import / re-export lines no longer link every importer of a file (`withoutImportLines`). Test: `_test_selection_own_registry.mjs`. Merge of work/selection-lean.
+
 ## [0.227.3] - 2026-11-29
 
 ### Changed

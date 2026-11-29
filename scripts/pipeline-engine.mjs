@@ -822,8 +822,8 @@ export function refinedText(r) {
   if (!r) return '';
   const rough = (r.files || []).filter(f => !f.precise);
   const roughText = rough.length ? ` ; sans finesse : ${rough.slice(0, 3).map(f => `${f.file} (${f.why})`).join(', ')}${rough.length > 3 ? '…' : ''}` : '';
-  if (!r.used) return ` ; finesse non appliquée${r.why ? ` (${r.why})` : ''}${roughText}`;
-  return ` ; finesse par la carte de couverture${r.mapAt ? ` du ${String(r.mapAt).slice(0, 10)}` : ''} : ${r.kept} retenu(s) sur ${r.before}, ${r.dropped.length} n’exécutant aucune ligne modifiée laissé(s) à la complète a posteriori${roughText}`;
+  if (!r.used) return ` ; finesse non appliquée${r.why ? ` (${r.why})` : ''}${r.ageText && !rough.some(f => f.why === r.ageText) ? ` (${r.ageText})` : ''}${roughText}`;
+  return ` ; finesse par la ${r.ageText || `carte de couverture${r.mapAt ? ` du ${String(r.mapAt).slice(0, 10)}` : ''}`} : ${r.kept} retenu(s) sur ${r.before}, ${r.dropped.length} n’exécutant aucune ligne modifiée laissé(s) à la complète a posteriori${roughText}`;
 }
 
 function runSuite(ctx) {
@@ -4629,8 +4629,8 @@ async function runPipelineInner(o) {
     writeEvent({ type: 'system', subtype: 'pipeline_suite_targeted', pipeline: { run, step: current?.id || ctx.suiteStep || null }, files: sel.files, requirement: sel.requirement, total: sel.total, ...(sel.why ? { why: sel.why } : {}),
       ...(sel.deferred?.length ? { deferred: sel.deferred } : {}),
       ...(sel.capped?.length ? { capped: sel.capped.slice(0, 200) } : {}),
-      ...(sel.refined ? { refined: { used: sel.refined.used, before: sel.refined.before, kept: sel.refined.kept, mapAt: sel.refined.mapAt, dropped: sel.refined.dropped.slice(0, 200), files: sel.refined.files, ...(sel.refined.why ? { why: sel.refined.why } : {}) } } : {}),
-      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${sel.requirement.length ? ` (dont ${sel.requirement.length} d’exigence)` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length - (sel.capped?.length || 0) ? `${sel.deferred.length - (sel.capped?.length || 0)} atteint(s) seulement par imports indirects` : ''}${sel.deferred.length - (sel.capped?.length || 0) && sel.capped?.length ? ', ' : ''}${sel.capped?.length ? `${sel.capped.length} au-delà du plafond de tests ciblés` : ''}, laissé(s) à la suite complète` : ''}${refinedText(sel.refined)} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
+      ...(sel.refined ? { refined: { used: sel.refined.used, before: sel.refined.before, kept: sel.refined.kept, mapAt: sel.refined.mapAt, ageText: sel.refined.ageText || null, dropped: sel.refined.dropped.slice(0, 200), files: sel.refined.files, ...(sel.refined.why ? { why: sel.refined.why } : {}) } } : {}),
+      text: sel.targeted ? `tests ciblés : ${sel.files.length} fichier(s) de test sur ${sel.total}${Speed.selectionCauses(sel) ? ` (${Speed.selectionCauses(sel)})` : ''}${sel.requirement.length ? ` ; ${sel.requirement.length} cité(s) au registre des exigences` : ''}${sel.deferred?.length ? ` ; ${sel.deferred.length - (sel.capped?.length || 0) ? `${sel.deferred.length - (sel.capped?.length || 0)} atteint(s) seulement par imports indirects` : ''}${sel.deferred.length - (sel.capped?.length || 0) && sel.capped?.length ? ', ' : ''}${sel.capped?.length ? `${sel.capped.length} au-delà du plafond de tests ciblés` : ''}, laissé(s) à la suite complète` : ''}${refinedText(sel.refined)} — suite complète ${ctx.idleRegression ? 'a posteriori, pendant l’inactivité' : 'à Livrer'}` : `suite complète à cette étape : ${sel.why}` });
   };
   // 0.142.0 (idle-regression.mjs), frozen in run.json at the start: the test
   // command's targeted run never falls back to the full one (done later, while idle).

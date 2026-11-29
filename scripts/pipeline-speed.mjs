@@ -35,7 +35,7 @@ import { countTestCases } from './item-tests.mjs';
 import { attachedCase } from './item-review.mjs';
 import { parseTestOutput } from './test-failures.mjs';
 import { gitSync } from './git-run.mjs';
-import { refineLinks } from './coverage-map.mjs';
+import { refineLinks, declaredReaders } from './coverage-map.mjs';
 
 function git(cwd, args, opts = {}) {
   const r = gitSync(['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
@@ -361,6 +361,45 @@ export function codeOnly(text) {
 }
 
 /**
+ * Where a targeted selection comes from, for the step's text (2026-11-28: « dont 140 d'exigence »
+ * read as the cause, while 97 of the tests were there for one changed hub). Counts the selected
+ * tests per changed file that linked them (`via`), largest first. Pure.
+ */
+export function selectionCauses(sel, max = 3) {
+  const per = new Map();
+  for (const t of sel?.files || []) for (const f of sel.via?.[t] || []) per.set(f, (per.get(f) || 0) + 1);
+  const top = [...per].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, max);
+  return top.length ? `surtout ${top.map(([f, n]) => `${n} par ${f}`).join(', ')}` : '';
+}
+
+/** Lines added or removed in `file` since `from` (working tree included), or null when unknown. */
+export function changedLinesOf(cwd, file, from) {
+  if (!from) return null;
+  const r = git(cwd, ['diff', '-U0', from, '--', file]);
+  if (!r.ok) return null;
+  return r.out.split('\n').filter(l => /^[+-]/.test(l) && !/^(?:\+\+\+|---)\s/.test(l)).map(l => l.slice(1));
+}
+
+/**
+ * Readers of the requirements registry kept only for THEIR OWN line (2026-11-28, user:
+ * « Pourquoi l'orchestrateur-dev en est à faire 141 tests ? »): a requirement test reads the
+ * registry to find its own row, so a change of the registry selects it only when a changed
+ * line of the registry names it — never because the registry changes in general (same
+ * principle as the upkeep files, 0.219.1). A test that checks the whole registry declares it
+ * (`// reads-output-of: docs/USER_REQUIREMENTS.md`) and stays. Doubt (no `from`, git
+ * failed) keeps every reader. Returns a new Map; `readers` is not modified.
+ */
+export function ownRegistryReaders(cwd, cfg, from, texts, readers) {
+  if (!cfg?.requirements || !readers.size) return readers;
+  const reg = posix(cfg.requirements);
+  const lines = changedLinesOf(cwd, reg, from);
+  if (!lines) return readers;
+  const names = (t) => [t, path.posix.basename(t)];
+  const own = (t) => lines.some(l => names(t).some(n => l.includes(n))) || declaredReaders(texts.get(t) || '').map(posix).includes(reg);
+  return new Map([...readers].filter(([t, why]) => why !== `lit ${reg}` || own(t)));
+}
+
+/**
  * Tests to run for a change since `from`: the changed test files, then every
  * test whose import closure reaches a changed file or whose text names it.
  * A changed code file reached by no test, or no known command ⇒ the full suite.
@@ -441,7 +480,8 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
   const cache = new Map();
   const texts = readTexts(cwd, tests);
   // Tests that READ a changelog, registry, version or doc file, or a file of another zone (post-mortem A4).
-  const readers = readersOf(tests, texts, [...changed.filter(f => !isTest(f) && isNeutral(f, cfg)), ...others.filter(f => !isTest(f))], { strict: f => isUpkeep(f, cfg) });
+  const readers = ownRegistryReaders(cwd, cfg, from, texts,
+    readersOf(tests, texts, [...changed.filter(f => !isTest(f) && isNeutral(f, cfg)), ...others.filter(f => !isTest(f))], { strict: f => isUpkeep(f, cfg) }));
   const uncovered = [];
   const indirect = new Set();
   for (const src of sources) {
@@ -493,7 +533,7 @@ export function selectForChanged({ cwd, cfg, changed, isTest, tests = null, lean
     // Never refined down to nothing: no suite would check the step at all.
     const all = before > 0 && r.dropped.length >= before;
     if (!all) for (const d of r.dropped) { reasons.delete(d.test); via.delete(d.test); }
-    refined = { used: r.used && !all, before, kept: reasons.size, mapAt: r.map?.at || null, dropped: all ? [] : r.dropped, files: r.files,
+    refined = { used: r.used && !all, before, kept: reasons.size, mapAt: r.map?.at || null, ageText: r.ageText || null, dropped: all ? [] : r.dropped, files: r.files,
       ...(all ? { why: 'aucune suite n’exécute les lignes modifiées d’après la carte : sélection habituelle gardée' } : {}) };
   }
   const refinedOut = refined ? { refined } : {};

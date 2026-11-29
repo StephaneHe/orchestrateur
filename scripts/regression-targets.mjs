@@ -33,7 +33,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
-import { refineLinks } from './coverage-map.mjs';
+import { refineLinks, declaredReaders } from './coverage-map.mjs';
 
 /** Fast suites always run in targeted mode (a few seconds in total). */
 export const BASE_SUITES = ['_test_repo_hygiene.mjs', '_test_user_requirements.mjs', '_test_delivery_gate.mjs', '_test_targeted_regression.mjs', '_test_regression_perimeters.mjs'];
@@ -146,8 +146,9 @@ export function closeness(suite, file, direct) {
 // a READER of that module for the change: never capped, never dropped by the coverage
 // map (which cannot see a file read as text), so the delivery run plays it too.
 
-/** Header line a suite writes to declare that it reads a module's output (its report, format, schema). */
-export const READS_OUTPUT_RE = /^\s*\/\/\s*reads-output-of:\s*(.+?)\s*$/gm;
+// The declaration (« // reads-output-of: … ») and its reader live in coverage-map.mjs (2026-11-28:
+// the step selection of pipeline-speed.mjs reads it too, without loading the non-regression tooling).
+export { READS_OUTPUT_RE, declaredReaders } from './coverage-map.mjs';
 /** Length of a fragment of a changed line that, found in a suite's checks, makes it a reader. */
 export const READER_FRAGMENT = 30;
 // Lines of a suite that check text (regex `.test(`, `.includes(`, …): only there a fragment counts.
@@ -157,10 +158,6 @@ const normText = (s) => String(s).replace(/\\(.)/g, '$1').replace(/\s+/g, ' ');
 const JS_KEYWORDS_RE = /\b(?:catch|return|false|true|null|undefined|const|let|var|if|else|try|await|async|function|new|typeof|of|in|for)\b/g;
 const meaningful = (w) => w.replace(JS_KEYWORDS_RE, '').replace(/\W/g, '').length >= 8;
 
-/** Modules a suite declares it reads the output of (`// reads-output-of: a, b`). Pure. */
-export function declaredReaders(src) {
-  return [...String(src || '').matchAll(READS_OUTPUT_RE)].flatMap(m => m[1].split(/[,\s]+/)).map(s => s.trim().replace(/\\/g, '/')).filter(Boolean);
-}
 
 /**
  * The first fragment (READER_FRAGMENT characters) of a changed line that a suite's check
@@ -410,7 +407,7 @@ export function selectTargets(repo, changed, { since = 'HEAD', files = repoFiles
     if (r.dropped.length < links.size || !links.size) {
       for (const d of r.dropped) { picked.delete(path.posix.basename(d.test)); refineDropped.push({ file: path.posix.basename(d.test), reason: `${d.reason} — reportée à la non-régression complète a posteriori` }); }
     }
-    refined = { used: r.used && refineDropped.length > 0, before, kept: picked.size, mapAt: r.map?.at || null, files: r.files, dropped: refineDropped.length };
+    refined = { used: r.used && refineDropped.length > 0, before, kept: picked.size, mapAt: r.map?.at || null, ageText: r.ageText || null, files: r.files, dropped: refineDropped.length };
   }
   // 0.211.0: `cap: false` (--no-cap, the production jump's run): never the full run, nothing dropped either.
   const dropped = [...refineDropped, ...(noFull && cap ? capSuites(picked, rank, weight) : [])];

@@ -11,6 +11,9 @@
 //      et new-project.mjs qui les pose dans un projet neuf.
 //   3. Le registre de l'orchestrateur (docs/USER_REQUIREMENTS.md) : chaque
 //      test cité existe, aucun nom de projet privé (dépôt public).
+//
+// Checks every line of the registry, so any change of it selects this suite:
+// reads-output-of: docs/USER_REQUIREMENTS.md
 // ============================================================================
 
 import fs from 'node:fs';
