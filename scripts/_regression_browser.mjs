@@ -1847,6 +1847,51 @@ export async function browserChecks(sb, t) {
         });
       }
     });
+    // User, 2026-11-28: « A quoi correspondent ces lignes marron horizontales sur l'ui web de
+    // l'orchestrateur ? J'ai l'impression que ce sont des blocs qui manquent ». Once the thread
+    // overflows, flex shrank the results baskets (overflow:hidden ⇒ min-height 0) to their 2 px
+    // border; a markdown bubble in pre-wrap showed the newlines between its blocks as blank lines.
+    await check(B, 'chef-thread-no-flat-lines', 'Fil du chef qui déborde : aucune entrée écrasée en simple trait (paniers « Résultats reçus » à leur hauteur), messages de service masqués sans aucune trace, pas d’espace vide en tête d’un message du chef en liste', async () => {
+      await setHash(page, '#/');
+      await page.evaluate(() => {
+        window.__flatBackup = App.chat;
+        window.__flatShowService = App.showService;
+        App.showService = false;
+        const long = Array.from({ length: 12 }, (_, i) => `Ligne ${i + 1} du point de recette « traits ».`).join('\n\n');
+        const chat = [];
+        for (let i = 0; i < 14; i++) {
+          chat.push({ role: 'supervision', service: true, kind: 'reveil', label: 'réveil', summary: `réveil recette-traits ${i}`, text: '[CALLBACK_WAKE lot=1 gen=1]', ts: 1000 + i * 10 });
+          chat.push({ role: 'callback', service: true, source: 'kappa', text: `carte de service recette-traits ${i}`, ts: 1001 + i * 10 });
+          chat.push({ role: 'results', items: [{ source: 'kappa', outcome: 'done', summary: `Résultat kappa recette-traits ${i}` }, { source: 'eps', outcome: 'done', summary: `Résultat eps recette-traits ${i}` }], ts: 1002 + i * 10 });
+          chat.push({ role: 'conductor', text: i === 13 ? 'Deux avancées recette-traits :\n- **premier point**\n- second point' : long, ts: 1003 + i * 10 });
+        }
+        App.chat = chat;
+        App.renderChat();
+      });
+      try {
+        const scroll = page.locator('#cv-scroll');
+        assert(await until(async () => (await page.locator('#cv-scroll > .cv-results').count()) === 14, 5000), 'paniers de résultats absents');
+        const m = await scroll.evaluate(el => ({
+          overflow: el.scrollHeight > el.clientHeight + 40,
+          rows: [...el.children].map(c => ({ cls: c.className, h: c.getBoundingClientRect().height, sum: c.querySelector(':scope > summary')?.getBoundingClientRect().height || 0 })),
+          text: el.textContent,
+        }));
+        assert(m.overflow, 'le fil de recette ne déborde pas : le cas des traits n’est pas reproduit');
+        const flat = m.rows.filter(r => r.h < 16);
+        assert(!flat.length, `entrées écrasées en trait : ${flat.map(r => `${r.cls} ${Math.round(r.h)} px`).join(', ')}`);
+        const crushed = m.rows.filter(r => /cv-results/.test(r.cls) && r.h < r.sum);
+        assert(!crushed.length, `panier plus bas que sa ligne de titre : ${crushed.map(r => Math.round(r.h)).join(', ')} px`);
+        assert(!/carte de service recette-traits|réveil recette-traits/.test(m.text) && (await page.locator('#cv-scroll .cv-supervision').count()) === 0, 'message de service affiché alors qu’il est masqué');
+        // Hidden service messages leave nothing: one toggle + one node per visible entry.
+        assert(m.rows.length === 1 + 14 + 14 + (await page.locator('#cv-scroll > .cv-missions, #cv-scroll > .cv-thinking').count()), `${m.rows.length} éléments dans le fil (attendu : 1 bouton + 28 entrées)`);
+        const gap = await page.locator('#cv-scroll .cv-bubble.is-conductor .cv-body').filter({ hasText: 'Deux avancées recette-traits' })
+          .evaluate(b => b.querySelector('ul').getBoundingClientRect().top - b.querySelector('p').getBoundingClientRect().bottom);
+        assert(gap < 12, `espace vide de ${Math.round(gap)} px entre la phrase d’introduction et la liste`);
+        return `${m.rows.length} éléments, plus bas ${Math.round(Math.min(...m.rows.map(r => r.h)))} px ; 28 messages de service sans trace ; introduction → liste ${Math.round(gap)} px`;
+      } finally {
+        await page.evaluate(() => { App.chat = window.__flatBackup || []; App.setShowService(!!window.__flatShowService); });
+      }
+    });
     // User request 2026-11-15: « Orchestrateur : répondre doit être en-dessous des messages ».
     const replyBelow = async (pg, tag) => {
       await setHash(pg, '#/');

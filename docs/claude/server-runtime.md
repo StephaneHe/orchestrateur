@@ -18,6 +18,15 @@ demandées : `docs/REVUE-FABLE-5.2.md`.
   outils, app Android) : servi. `sameOriginOnly` reste sur ses routes.
   **Un client web servi par un autre hôte que le serveur est refusé : c'est
   voulu.**
+- **HTTPS sur le tailnet, port 8445** (0.226.2, tâche du chef 2026-11-29, micro de
+  l'Atelier depuis le téléphone : un navigateur n'ouvre le micro qu'en contexte sûr) :
+  `tailscale serve --bg --https=8445 http://127.0.0.1:7777`, tailnet seulement (jamais
+  `funnel`), persistant (état de tailscaled, survit au redémarrage), jamais de portproxy.
+  Retrait : `tailscale serve --https=8445 off`. Ports `serve` déjà pris par d'autres
+  projets, à ne pas toucher : 443, 80, 8443, 8444, 8765, 8766 (`tailscale serve status`).
+  Le serveur voit `127.0.0.1` (garde réseau satisfaite) et l'en-tête `Host` d'origine :
+  une écriture de la page servie en 8445 passe `crossSiteWriteGuard`, une origine
+  étrangère reste refusée (403), vérifié le 2026-11-29.
 - **Notification de bureau** : titre et texte passent par l'environnement
   (`ORCH_NOTIFY_TITLE`, `ORCH_NOTIFY_BODY`). **Ne jamais interpoler un texte
   dans une commande PowerShell** : ’ ‘ ‚ ‛ ferment aussi une chaîne.

@@ -388,8 +388,9 @@ ouvrir le fichier (local ou web) ».
 - **Depuis Tailscale et l'app Android** (0.175.0, demande « les fichiers qui peuvent
   s'ouvrir doivent pouvoir l'etre depuis Tailscale aussi pour être accessible de
   l'application ») : même serveur, même port 7777, joint par l'IP Tailscale (garde réseau) ;
-  **l'URL https `*.ts.net` publiée par `tailscale serve` n'est PAS l'orchestrateur**
-  (elle sert un autre projet). Racine ajoutée explicitement : `I:\Recovery` ; refus en plus :
+  l'URL https `*.ts.net` par défaut (port 443) publiée par `tailscale serve` n'est PAS
+  l'orchestrateur (elle sert un autre projet) ; **seul `https://<machine>.ts.net:8445`
+  l'est** (0.226.2, ci-dessous). Racine ajoutée explicitement : `I:\Recovery` ; refus en plus :
   tout segment contenant `cookie`. App 1.8.0 : `data/FileOpen.kt` (bloc `file` →
   `/api/file` texte, `/api/media` image / vidéo / son, `/api/file?download=1` remis à
   Android), `ui/common/FileViewer.kt` (visionneuse, `VideoPlayer` avec barre et plages
@@ -685,6 +686,17 @@ besoin de moi ».
 - Recettes : `_test_service_messages.mjs` (serveur réel), `_test_supervision_thread.mjs`,
   HTTP `chef-thread-supervision` / `chat-tags`, navigateur `chef-thread-supervision`, JVM
   `SupervisionRuleTest#serviceMessagesAreNotShown`.
+
+### Entries of the thread never shrink (2026-11-28)
+
+User: « A quoi correspondent ces lignes marron horizontales sur l'ui web de l'orchestrateur ?
+J'ai l'impression que ce sont des blocs qui manquent ». Not the service messages (they leave no
+node): `#cv-scroll` is a flex column, and once the thread overflowed flex shrank its entries; a
+« Résultats reçus » basket (`overflow: hidden` ⇒ min-height 0) fell to its 2 px border. Rule:
+`.cv-scroll > * { flex-shrink: 0 }` — never give a thread entry `overflow: hidden` without it.
+Same day: `.cv-body.md` is `white-space: normal` (pre-wrap showed the newlines between the
+rendered `<p>`/`<ul>`/`<li>` as a blank space at the head of a chef message). Browser check
+`chef-thread-no-flat-lines`.
 
 ## Onglet « Artefacts » d'un musicien (0.186.0)
 

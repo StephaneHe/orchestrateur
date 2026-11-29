@@ -11,6 +11,20 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.226.2] - 2026-11-29
+
+Lane task t-20261128T155514-98ba983a (empty brown lines in the chef thread), merged on dev by a direct task after 0.226.1 (first prepared as 0.224.1, then 0.226.1, renumbered in the real order of the commits).
+
+User question (2026-11-28): « A quoi correspondent ces lignes marron horizontales sur l'ui web de l'orchestrateur ? J'ai l'impression que ce sont des blocs qui manquent ».
+
+### Fixed
+- (server) Chef thread: the « Résultats reçus » baskets no longer collapse into empty brown lines. Once the thread overflowed, flex shrank every entry, and a basket (`overflow: hidden`, so a minimum height of 0) was crushed to its 2 px border: blocks seemed to be missing. Thread entries no longer shrink (`.cv-scroll > * { flex-shrink: 0 }`). Hidden service messages were not the cause: they already leave no node in the thread.
+- (server) A chef message holding a list no longer starts with a large blank space: markdown bubbles were laid out in `pre-wrap`, which showed the newlines between `<p>`, `<ul>` and `<li>` as blank lines. Rendered markdown now uses `white-space: normal` (code blocks keep `pre`).
+
+### Added
+- (docs) Network: the dashboard is also published over HTTPS on the tailnet, `tailscale serve --bg --https=8445 http://127.0.0.1:7777` (persistent, tailnet only, no portproxy), so the browser grants the microphone on a phone (secure context); noted in `docs/claude/server-runtime.md` with the ports already served for other projects. `docs/claude/dashboard.md` no longer says the `*.ts.net` URL is never the orchestrator.
+- (tests) Browser check `chef-thread-no-flat-lines`: an overflowing thread with baskets, chef replies and hidden service messages has no entry under 16 px, no basket lower than its title line, no trace of the service messages, and less than 12 px between a chef message's introduction and its list. Requirement line in `docs/USER_REQUIREMENTS.md`.
+
 ## [0.226.1] - 2026-11-29
 
 Chef decision (2026-11-29): a process setting, delivered before the queued fixes because the 30 min limit stopped two runs of the main checkout today.
@@ -10031,6 +10045,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.226.2]: ./
 [0.226.1]: ./
 [0.226.0]: ./
 [0.225.0]: ./

@@ -843,6 +843,10 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   scrollbar-width: thin;
   scrollbar-color: var(--card-border) transparent;
 }
+/* The thread scrolls, its entries never shrink: once the thread overflows, an entry
+   with overflow:hidden (results basket) has min-height 0 and was crushed to its
+   2 px border — the « lignes marron » of 2026-11-28. */
+.cv-scroll > * { flex-shrink: 0; }
 .cv-scroll::-webkit-scrollbar { width: 6px; }
 .cv-scroll::-webkit-scrollbar-thumb { background: var(--card-border); border-radius: 3px; }
 
@@ -1326,7 +1330,11 @@ a.pill { text-decoration: none; }   /* #btn-pupitre is an <a> styled as a pill *
   background: color-mix(in oklab, var(--fg-2) 5%, var(--card-bg));
 }
 
-/* Markdown inside conductor bubbles reuses the focused-panel styling. */
+/* Markdown inside conductor bubbles reuses the focused-panel styling.
+   Rendered HTML is laid out by its tags: pre-wrap (plain bubbles) showed the
+   newlines between <p>, <ul> and <li> as blank lines at the head of a message.
+   Code blocks keep their own `white-space: pre`. */
+.cv-body.md { white-space: normal; }
 .cv-body.md p { margin: 4px 0; }
 .cv-body.md p:first-child { margin-top: 0; }
 .cv-body.md p:last-child  { margin-bottom: 0; }
