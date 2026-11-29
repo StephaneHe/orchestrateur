@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runPool, runSuite, SERIAL_SUITES, RETRY_ONCE_SUITES, SUITE_TIMEOUT_MS, defaultJobs } from './suite-runner.mjs';
+import { runPool, runSuite, SERIAL_SUITES, ISOLATED_HEAVY_SUITES, RETRY_ONCE_SUITES, SUITE_TIMEOUT_MS, defaultJobs } from './suite-runner.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
@@ -112,11 +112,62 @@ console.log('\\n1 ok, 0 KO');
   }
   for (const s of ['_test_model_backoff.mjs', '_test_permission_prompt.mjs', '_test_neutral_stop.mjs', '_test_responses_shim.mjs', '_test_pool_chef_dispatch.mjs', '_test_pool_p0a.mjs', '_test_queue_api.mjs'])
     ok(SERIAL_SUITES.has(s) && fs.existsSync(path.join(ROOT, 'scripts', s)), `${s} reste en série (suite existante)`);
-  // 0.148.0: own cap of the suites known to run close to the default 300 s.
+  // 0.148.0: own cap of the suites known to run close to the default 300 s. Since the audit of
+  // 2026-11-29 such a suite is either serial or a declared long isolated suite of the pool.
   for (const [s, ms] of Object.entries(SUITE_TIMEOUT_MS))
-    ok(ms > 300_000 && SERIAL_SUITES.has(s) && fs.existsSync(path.join(ROOT, 'scripts', s)), `${s} : délai propre ${ms / 1000} s, en série, suite existante`);
+    ok(ms > 300_000 && (SERIAL_SUITES.has(s) || ISOLATED_HEAVY_SUITES.has(s)) && fs.existsSync(path.join(ROOT, 'scripts', s)), `${s} : délai propre ${ms / 1000} s, en série ou longue isolée déclarée, suite existante`);
   const runnerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'suite-runner.mjs'), 'utf8');
   ok(/runNode\(file, cwd, timeoutMs \?\? SUITE_TIMEOUT_MS\[path\.basename\(file\)\](?:, \w+)?\)/.test(runnerSrc),'runSuite applique ce délai propre (sinon 300 s)');
+
+  // Request relayed by the chef (2026-11-29): « l'utilisateur veut des vérifications plus courtes »
+  // — 40 of the 48 min of a targeted run were suites played one after the other. A suite serial
+  // only for its duration goes to the pool, longest first; a real shared resource keeps it serial.
+  console.log('\n── 6. Suites longues isolées : dans le lot parallèle, les plus longues d’abord');
+  {
+    const L = path.join(T, 'heavy.ndjson');
+    const timed = (name, ms) => fs.writeFileSync(path.join(T, name), `import fs from 'node:fs';
+const start = Date.now();
+setTimeout(() => { fs.appendFileSync(${JSON.stringify(L)}, JSON.stringify({ name: '${name}', start, end: Date.now() }) + '\\n'); console.log('\\n1 ok, 0 KO'); }, ${ms});
+`);
+    const ns = ['_test_h_a.mjs', '_test_h_b.mjs', '_test_h_long.mjs', '_test_h_c.mjs', '_test_h_s.mjs'];
+    timed('_test_h_a.mjs', 300); timed('_test_h_b.mjs', 300); timed('_test_h_long.mjs', 2500); timed('_test_h_c.mjs', 300); timed('_test_h_s.mjs', 200);
+    const order = [];
+    const t0 = Date.now();
+    const vals = await runPool(ns.map(n => ({ name: n, run: () => runSuite(path.join(T, n), T, {}) })),
+      { jobs: 2, serial: new Set(['_test_h_s.mjs']), weight: new Map([['_test_h_long.mjs', 600]]), onResult: (i) => order.push(i) });
+    const wall = Date.now() - t0;
+    const iv = fs.readFileSync(L, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    const at = (n) => iv.find(x => x.name === n);
+    const firstStart = Math.min(...iv.map(x => x.start));
+    ok(at('_test_h_long.mjs').start - firstStart < 400, 'la suite la plus longue démarre en premier, avant les autres de la liste alphabétique', iv);
+    ok(order.join() === '0,1,2,3,4' && vals.every(v => v.ok), `résultats toujours remis dans l’ordre d’origine (${order.join(',')})`);
+    ok(at('_test_h_s.mjs').start >= Math.max(...iv.filter(x => x.name !== '_test_h_s.mjs').map(x => x.end)), 'la suite « série » tourne seule, après le lot');
+    // In alphabetical order the long one would start only after _test_h_a ended, then overlap
+    // _test_h_c alone; started first, it runs alongside every short one on the other slot.
+    const longRun = at('_test_h_long.mjs');
+    const beside = ['_test_h_a.mjs', '_test_h_b.mjs', '_test_h_c.mjs'].filter(n => at(n).start < longRun.end && longRun.start < at(n).end);
+    ok(beside.length === 3, `les courtes tournent à côté de la longue, sur l’autre créneau (${beside.join(', ')} ; lot de ${wall} ms)`, iv);
+    const def = await runPool([{ name: 'x', run: async () => 1 }, { name: '_test_pipeline_gates.mjs', run: async () => 2 }], { jobs: 1 });
+    ok(def.join() === '1,2', 'poids par défaut (ISOLATED_HEAVY_SUITES) : ordre des résultats inchangé');
+  }
+  {
+    const both = [...ISOLATED_HEAVY_SUITES.keys()].filter(s => SERIAL_SUITES.has(s));
+    ok(!both.length, `aucune suite à la fois « série » et « longue isolée » (${both.join(', ')})`);
+    for (const [s, sec] of ISOLATED_HEAVY_SUITES) {
+      const file = path.join(ROOT, 'scripts', s);
+      const src = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+      // What made the others serial must be absent: a fixed listening port, the real repository
+      // root's logs/ or .regress/, a wall-clock assertion.
+      const isolated = /mkdtempSync\(/.test(src)
+        && !/\.listen\(\s*[1-9]\d{2,}/.test(src)
+        && !/path\.join\(\s*(ROOT|REPO)\s*,\s*'(logs|\.regress)'/.test(src)
+        && !/Date\.now\(\)\s*-\s*\w+\s*[<>]/.test(src);
+      ok(src && isolated && sec > 0 && (SUITE_TIMEOUT_MS[s] || 0) >= 600_000,
+        `${s} : suite existante, isolée (dossier temporaire, ni port fixe, ni racine du dépôt, ni mesure de durée), délai propre ≥ 600 s`);
+    }
+    const runner = fs.readFileSync(path.join(ROOT, 'scripts', 'suite-runner.mjs'), 'utf8');
+    ok(/weight = ISOLATED_HEAVY_SUITES/.test(runner), 'runPool part par défaut des durées de ISOLATED_HEAVY_SUITES (regression.mjs en profite sans option)');
+  }
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
 }

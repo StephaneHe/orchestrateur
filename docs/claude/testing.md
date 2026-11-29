@@ -53,6 +53,12 @@ arrière ».
   `--jobs 1` = l'ancien comportement. **Toute nouvelle suite sensible au
   temps ou qui écrit hors de son dossier temporaire va dans
   `SERIAL_SUITES`.** Recette : `_test_parallel_suites.mjs`.
+  Depuis 0.227.3 (accord de l'utilisateur du 2026-11-29, vérifications 47 → 22 min
+  mesurés) : une suite seulement LONGUE mais isolée (mkdtemp, port 0, ni racine du
+  dépôt, ni mesure de durée) n'est plus en série ; elle va dans
+  `ISOLATED_HEAVY_SUITES` (durée médiane seule, en secondes), a son délai propre
+  (`SUITE_TIMEOUT_MS`, ≥ 600 s) et démarre en premier dans le lot parallèle, les
+  plus longues d'abord. La durée seule ne justifie plus `SERIAL_SUITES`.
 - **Une suite exerce le code livré** (0.180.1, « vérifier l'utilité et la
   pertience des tests de non regressions, et de supprimer ceux qui sont
   inutiles ») : elle importe un module du projet ou situe le dépôt pour lire,

@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.227.3] - 2026-11-29
+
+### Changed
+- (server) Shorter verifications (user's agreement of 2026-11-29, « oui », measured 47 → 22 min on orchestrateur-dev): the 16 long but isolated suites (own mkdtemp root, port 0, no repository root, no wall-clock assertion) leave `SERIAL_SUITES` for the parallel pool (`ISOLATED_HEAVY_SUITES`, median duration alone), with their own cap (`SUITE_TIMEOUT_MS`, 600 s for the six that lacked one); `runPool` starts the parallel suites longest first, results still in the original order. Time-sensitive suites and suites sharing a resource stay serial. `_test_parallel_suites.mjs` accepts a long suite with its own cap when it is either serial or a declared long isolated suite, and checks each declared suite is really isolated. Requirement of 2026-10-12 (« Puis fait E ») partly replaced in `docs/USER_REQUIREMENTS.md`. Merge of work/serial-suites.
+
 ## [0.227.2] - 2026-11-29
 
 ### Fixed
@@ -10075,6 +10080,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.227.3]: ./
 [0.227.2]: ./
 [0.227.1]: ./
 [0.227.0]: ./
