@@ -467,6 +467,34 @@ async function apiChecks(sb) {
     assert(!o.fiveHour.known && !o.week.known, `codex sans journal (dossier isolé du bac à sable) : ${JSON.stringify(o)}`);
     return `Claude 5 h ${c.fiveHour.pct} %, semaine inconnue, codex inconnu`;
   });
+  // 2026-11-29 — Atelier vocal: the page, its voice/background selectors fed by the Models-page
+  // cases, the sheet on disk, the hand-off attachment for the chef; the key never read here.
+  await check(S, 'atelier', 'Atelier vocal : page /atelier, sélecteurs Voix et Fond (défauts de la page Models), fiche enregistrée, remise au chef préparée, clé OpenAI jamais lue par l’instance de test', async () => {
+    if (!fs.existsSync(path.join(sb.root, 'scripts', 'atelier-routes.mjs'))) NA('atelier absent de cet état du code');
+    const page = await get('/atelier');
+    const html = await page.text();
+    assert(page.ok && /id="at-voice"/.test(html) && /id="at-background"/.test(html) && /id="at-handoff"/.test(html), `page : HTTP ${page.status}`);
+    const cfg = await json('/api/atelier/config');
+    assert(cfg.voices.some(v => v.id === 'gpt-live-1.1') && ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5'].every(m => cfg.backgrounds.some(b => b.model === m)), 'voix ou fonds manquants');
+    assert(cfg.key.present === false, 'l’instance de test a trouvé une clé OpenAI');
+    const H2 = { ...H, 'Content-Type': 'application/json' };
+    const r1 = await fetch(`${sb.url}/api/model-routing/atelier.fond`, { method: 'PUT', headers: H2, body: JSON.stringify({ provider: 'anthropic', model: 'claude-sonnet-5-5' }) });
+    assert(r1.ok, `case atelier.fond : HTTP ${r1.status}`);
+    const cfg2 = await json('/api/atelier/config');
+    assert(cfg2.defaults.background.model === 'claude-sonnet-5-5', `défaut du fond : ${JSON.stringify(cfg2.defaults)}`);
+    const c = await (await post('/api/atelier/sessions', {})).json();
+    // The case goes back to its default only once the session has taken it.
+    await fetch(`${sb.url}/api/model-routing/atelier.fond`, { method: 'PUT', headers: H2, body: JSON.stringify({ default: true }) });
+    const id = c.session?.id;
+    assert(id && c.session.background.model === 'claude-sonnet-5-5', `session : ${JSON.stringify(c).slice(0, 200)}`);
+    const ed = await fetch(`${sb.url}/api/atelier/sessions/${id}`, { method: 'PATCH', headers: H2, body: JSON.stringify({ sheet: { titre: 'Essai', contraintes: ['hors ligne'] }, background: { provider: 'anthropic', model: 'claude-opus-5-5' } }) });
+    assert(ed.ok && fs.readFileSync(path.join(sb.root, 'logs', 'atelier', `${id}.json`), 'utf8').includes('hors ligne'), 'fiche non enregistrée');
+    const offer = await fetch(`${sb.url}/api/atelier/sessions/${id}/offer`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/sdp' }, body: 'v=0\r\nx' });
+    assert(offer.status === 409, `offre sans clé : HTTP ${offer.status}`);
+    const h = await (await post(`/api/atelier/sessions/${id}/handoff`, {})).json();
+    assert(h.project && h.videoPaths?.length === 1 && fs.readFileSync(h.videoPaths[0], 'utf8').includes('- hors ligne'), `remise : ${JSON.stringify(h).slice(0, 200)}`);
+    return `session ${id}, fond par défaut de la page Models, pièce jointe pour ${h.project}`;
+  });
   // 0.75.0 — TODO lists of the musicians, read-only (side panel).
   await check(S, 'todo-api', 'TODO des musiciens : GET /api/todo lit le disque (projets de config.json seulement), non faits puis faits, chacun du plus récent au plus ancien, nom du musicien sur les faits ; aucune route d’écriture ; un item coché par todo.mjs pendant un tour apparaît avec son nom', async () => {
     if (!fs.existsSync(path.join(sb.root, 'scripts', 'todo-core.mjs'))) NA('TODO absente de cet état du code');
@@ -2258,7 +2286,7 @@ async function apiChecks(sb) {
     // The Design pipeline (0.146.0) comes after Exploitation, before « kg ».
     // The Interface pipeline (0.180.0) comes after the generics, before Exploitation.
     // The Traduction pipeline (0.193.0) comes after Design, before « kg ».
-    assert(ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,traduction,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio', `pipelines : ${ids}`);
+    assert(ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,traduction,kg,atelier' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,traduction,kg' ||ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,design,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,exploitation,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,kg' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers' || ids === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio', `pipelines : ${ids}`);
     const steps = (p) => p.flow.flatMap(n => (n.kind === 'loop' ? n.steps : [n]));
     for (const p of v.pipelines) {
       assert(p.purpose && p.when, `${p.id} : bandeau incomplet`);
@@ -2290,7 +2318,10 @@ async function apiChecks(sb) {
     assert(c.providers.anthropic.models.every(m => m.caps.includes('vision') && !m.caps.includes('image-gen')), 'capacités Anthropic');
     // 0.46.0 : gpt-reserve retiré (étude comparative, demande utilisateur), les
     // annoncés ajoutés non sélectionnables. Avant : la liste brute de codex.
-    const oaiIds = c.providers.openai.models.map(m => m.id + (m.unavailable ? '(annoncé)' : '')).join(',');
+    // 2026-11-29: the Atelier vocal's real-time voices are added (cap voice-live only, never a text case).
+    const voices = c.providers.openai.models.filter(m => (m.caps || []).includes('voice-live'));
+    assert(voices.every(m => m.caps.join() === 'voice-live'), 'une voix temps réel proposée à une case texte');
+    const oaiIds = c.providers.openai.models.filter(m => !voices.includes(m)).map(m => m.id + (m.unavailable ? '(annoncé)' : '')).join(',');
     assert(oaiIds === (Array.isArray(c.removed) ? 'gpt-6-astra,gpt-5.6-sol,gpt-6.1-sol(annoncé),gpt-6-luna(annoncé)' : 'gpt-6-astra,gpt-reserve,gpt-5.6-sol'), `OpenAI : ${oaiIds}`);
     const nv = c.providers.nvidia.models;
     assert(nv[0].id === 'moonshotai/kimi-k3' && nv.some(m => m.missing) && !nv.some(m => /embed/.test(m.id)), 'NVIDIA : cascade, signalement, filtre');

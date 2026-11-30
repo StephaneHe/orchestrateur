@@ -128,7 +128,8 @@ import * as LaneCapacity from './scripts/lane-capacity.mjs';
 import { pidAlive as autoPidAlive } from './scripts/fleet-status-core.mjs';
 // Pipelines, phase 1 (0.41.0) : chaque entrée est classée et journalisée, sans effet.
 import { createObserver, TerminalLineBuffer, ENTRY_KINDS, explicitChoice } from './scripts/pipeline-observe.mjs';
-import { classifyEntry } from './scripts/pipeline-classify.mjs';
+import { classifyEntry, callerFor } from './scripts/pipeline-classify.mjs';
+import { mountAtelier } from './scripts/atelier-routes.mjs';
 import { readEnforcement, isEnforced, ENGINE_PIPELINES, RUN_RE } from './scripts/pipeline-engine.mjs';
 import { runView } from './scripts/pipeline-run-view.mjs';
 import { summarizeResult, fullReport, wakeItemBody } from './scripts/turn-report.mjs';
@@ -3583,6 +3584,19 @@ function sameOriginOnly(req, res, next) {
   }
   next();
 }
+// ---------- Atelier vocal (2026-11-29) ----------------------------------------
+// Talk a project through by voice: real-time voice (OpenAI, SDP exchanged here,
+// the key never leaves this process) + a background model via the CLI that keeps
+// the project sheet and feeds the voice; « Confier au chef » (scripts/atelier-routes.mjs).
+mountAtelier(app, {
+  express, root: __dirname, logsDir: LOGS_DIR, attachmentsDir: ATTACHMENTS_DIR,
+  publicDir: path.join(__dirname, 'public'), sameOriginOnly,
+  projects: () => config.projects, conductorName,
+  getCatalog: () => modelRouting.getCatalog({ refresh: false }),
+  readRouting: () => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'model-routing.json'), 'utf8')); } catch { return null; } },
+  caller: (provider) => callerFor(provider, { root: __dirname }),
+  log: (line) => console.log(line),
+});
 // ---------- Langue de discussion (0.51.0) ------------------------------------
 // Demande utilisateur : « La langue de la discussion doit pouvoir etre fixee et
 // tu dois t'y tenir. » Réglage global + override par projet + table « models ×

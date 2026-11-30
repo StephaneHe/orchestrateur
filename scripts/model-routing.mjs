@@ -29,6 +29,7 @@ import './no-window.cjs'; // no console window for child processes
 import { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS, slotsOf, applyCustom } from './model-pipelines.mjs';
 import { effectiveCustom } from './inert-custom.mjs';
 import { renameRetry } from './atomic-file.mjs';
+import { voiceCatalogEntries } from './atelier.mjs';
 import { withSlotPrompt, pruneSlotPrompts, promptProblem, modelOfPosition, positionsOf, cleanPromptText, POSITION_LABELS } from './slot-prompts.mjs';
 import { scanVenvTools } from './project-env.mjs';
 import { createSuggestionSource, suggestionStatus, suggestionsMeta, withDecision, withoutDecision, undoProblem } from './prompt-suggestions.mjs';
@@ -51,7 +52,8 @@ export const ANTHROPIC_VERIFIED = {
   models: [
     'claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8',
     'claude-sonnet-5-5', 'claude-sonnet-5',
-    'claude-fable-5-1', 'claude-fable-5',
+    // claude-fable-5-2: `claude -p … --model claude-fable-5-2` → modelUsage claude-fable-5-2, is_error false (2026-11-29).
+    'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5',
     'claude-haiku-5-5', 'claude-haiku-4-5-20251001',
   ],
 };
@@ -565,7 +567,8 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
           caps: ['text', ...((m.input_modalities || []).includes('image') ? ['vision'] : [])],
         }));
       return {
-        models: list,
+        // The real-time voices of the Atelier vocal: only its voice case accepts them (cap voice-live).
+        models: [...list, ...voiceCatalogEntries()],
         source: 'models_cache.json de codex (génération d’image, STT et TTS d’OpenAI : seulement via OpenRouter, sans clé OpenAI payante)',
         fetchedAt: j.fetched_at || null,
       };

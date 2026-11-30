@@ -41,7 +41,7 @@ const PROVIDER_OF = { anthropic: 'claude', openai: 'codex', nvidia: 'nvidia', op
 export const GENERIC_PIPELINES = ['operations', 'fichiers'];
 export const GENERIC_MODES = { redaction: ['document'], discussion: ['verification'], recherche: ['interne'] };
 // Never a destination of a request: the chef's Routage and the knowledge index's model cases (0.131.0).
-const NOT_ROUTED = new Set(['routage', 'kg']);
+const NOT_ROUTED = new Set(['routage', 'kg', 'atelier']);
 const CHOICES = PIPELINES.filter(p => !NOT_ROUTED.has(p.id) && !GENERIC_PIPELINES.includes(p.id) && p.id !== 'exploitation' && p.id !== 'design' && p.id !== 'interface' && p.id !== 'traduction');
 export const GENERIC_RULE = 'Specialised pipelines first, then the generic ones, then discussion for a pure question. ' +
   'operations = running ONE or a few operations on the project or its environment, no code to write: git push, git tag, push a tag, restore files to the last commit, prepare the production jump (plan only), publish the APK on the downloads page, install an APK on the device, restart a declared service, run a declared script → operations, never maintenance (maintenance upkeeps code) nor dev. ' +

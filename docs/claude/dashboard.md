@@ -825,3 +825,50 @@ détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
 - Route `GET /api/activity[?project=]`. Redémarrage nécessaire (route, filet) ; `bg.mjs` et la
   consigne sont actifs tout de suite.
 - Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.
+
+## Atelier vocal (2026-11-29)
+
+Demande : « avoir ce qui se raproche le plus d'une discussion orale avec toi. Je voudrais pouvoir te
+décrire un projet et que tu m'aides à le creuser et le facçonner », puis « fais en sorte qu'il soit
+facile de changer de modèle ».
+
+- Page autonome `/atelier` (`public/atelier.html`, `atelier.js`, `atelier.css`), lien dans le menu ⋮.
+  Aucune ressource externe ; s'ouvre aussi dans le navigateur du téléphone.
+- **Voix** : modèle temps réel OpenAI (`VOICE_MODELS` de `scripts/atelier.mjs` : gpt-live-1.1 par
+  défaut, gpt-live-1, gpt-realtime-2). Audio en WebRTC direct navigateur ↔ OpenAI ; l'offre SDP part
+  vers `POST /api/atelier/sessions/:id/offer`, le serveur la porte à OpenAI (`exchangeOffer`, repris de
+  `src/openai.mjs` de psyAI : `/v1/live/sessions` ou `/v1/realtime/calls`) et renvoie la réponse SDP.
+  **La clé n'est jamais envoyée au navigateur** (pas même un jeton éphémère), ni journalisée, ni mise
+  dans l'environnement d'un enfant : `loadOpenAiKey` lit `secrets/openai.key` de l'orchestrateur, sinon
+  le fichier de psyAI (`I:\psyprofile-data\psyai\openai.key`) ; l'instance de test (catalogue hors
+  ligne) ne lit que `ORCH_ATELIER_KEY_FILE`. Les erreurs d'OpenAI ne sont rendues que par leur statut
+  et leur code (`describeVoiceError`).
+- **Fond** : un modèle de réflexion (Claude Opus 5.5 par défaut ; Opus 5.5, Fable 5.2, Sonnet 5.5 par
+  le CLI — `oneShotClaude` — ou un modèle texte OpenAI par codex — `oneShotCodex`, via `callerFor`).
+  `POST …/analyze` lui donne la flotte (noms de `config.json` sans le chef), la doc README/CLAUDE.md
+  des projets qu'il a demandé à lire (`lire`), la fiche et la transcription (prompt borné à ~24 000
+  caractères, la fin gardée). Il répond en JSON : un correctif de fiche (`ajouter` / `retirer`) et au
+  plus deux notes `pour_la_voix`, envoyées à la voix sur le canal de données préfixées `[FOND]`
+  (`session.instructions.append` pour gpt-live, `conversation.item.create` système pour
+  gpt-realtime). Une note déjà soufflée ne l'est pas deux fois. Un tour à la fois par session (409).
+  Déclenché par la page à la fin d'un tour de parole de l'utilisateur, au plus toutes les 30 s, et par
+  « 💭 Réfléchir ».
+- **Changer de modèle** : sélecteurs Voix et Fond en tête de page. La voix change entre deux
+  conversations (409 pendant) ; le fond à tout moment (le tour suivant l'utilise). Défauts : cases
+  `atelier.voix` et `atelier.fond` de la page Models (onglet « Atelier vocal », `model-pipelines.mjs`),
+  lues par `atelierDefaults`. Les voix sont au catalogue OpenAI avec la seule capacité `voice-live`,
+  donc proposées dans la case voix et nulle part ailleurs. L'onglet n'est jamais un choix du Routage
+  (`NOT_ROUTED`).
+- **Fiche** : `normalizeSheet` / `applySheetPatch` (pures), corrigeable au clavier (`PATCH`), session
+  enregistrée dans `logs/atelier/<id>.json` (non versionné). Coût : minutes de voix
+  (`session.usage.updated` de gpt-live, sinon l'horloge du navigateur).
+- **Confier au chef** : `POST …/handoff` écrit fiche + transcription complète dans
+  `attachments/att-….md`, puis la page envoie au chef par `/api/dispatch` (la route du composer, pièce
+  jointe dans `videoPaths`) et confirme (`{confirm:true}`).
+- Micro : les navigateurs ne l'ouvrent qu'en HTTPS ou sur `127.0.0.1`. Depuis le téléphone :
+  `https://<machine>.ts.net:8445/atelier`, le port HTTPS du tailnet publié par
+  `tailscale serve --bg --https=8445 http://127.0.0.1:7777` (réglage de la machine hors du code,
+  voir « HTTPS sur le tailnet, port 8445 » de `server-runtime.md`) ; le port 443 par défaut du
+  `*.ts.net` sert un autre projet.
+- Tests : `scripts/_test_atelier.mjs` (navigateur avec un faux WebRTC compris, `--shots <dir>`), HTTP
+  `atelier` de `regression.mjs`. App Android : ligne 84 de `ANDROID-PARITY.md`.

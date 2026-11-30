@@ -23,6 +23,7 @@ export const CAPS = {
   'audio-in':  'écoute / transcription (audio en entrée)',
   'audio-out': 'synthèse vocale (audio en sortie)',
   'video-in':  'lecture de vidéo',
+  'voice-live': 'dialogue vocal temps réel (Atelier vocal)',
 };
 
 // Outils locaux connus. `bin` = exécutable cherché dans le PATH, `py` = module
@@ -677,6 +678,23 @@ export const PIPELINES = [
         example: '« Pour le développement de boxapp, router… » → la mémoire s’applique à boxapp (proposé).' },
       { id: 'juger', n: '2', title: 'Juger une paire suspecte', what: 'Deux règles actives visent la même cible : se contredisent-elles ? Le programme choisit la paire, le model juge, vous tranchez (« celle-ci vaut »).',
         example: '« Tout sur Opus 5.5 » et « boxapp avec Opus 5 » → contradiction possible, montrée dans la revue.' },
+    ],
+  },
+
+  // ── 20. Atelier vocal (2026-11-29) ────────────────────────────────────────
+  // Not a pipeline a request is routed to (excluded from classification): the
+  // default models of the /atelier page, changeable there before each session.
+  {
+    id: 'atelier', label: 'Atelier vocal', icon: '🎙',
+    purpose: 'Décrire un projet à voix haute et le creuser : une voix temps réel converse, un model de fond lit la transcription, tient la fiche projet et souffle à la voix les questions à creuser. Ces cases sont les défauts de la page /atelier, où l’on peut changer de model avant chaque conversation (et le fond pendant).',
+    when: 'Jamais pour une demande : seulement quand vous ouvrez l’Atelier vocal (menu ⋮).',
+    flow: [
+      { id: 'voix', n: '1', title: 'Voix (temps réel)', need: { llm: 'voice-live', local: [] },
+        what: 'Le model qui parle avec vous, audio en direct entre le navigateur et OpenAI. Défaut : gpt-live-1.1.',
+        example: '« Je voudrais une appli pour suivre les prêts de matériel au club » → « Qui emprunte, surtout : les membres, ou aussi des gens de passage ? »' },
+      { id: 'fond', n: '2', title: 'Fond (réflexion)',
+        what: 'Lit la transcription au fil de l’eau, met la fiche à jour, repère trous et contradictions et les confie à la voix. Claude (par le CLI) ou OpenAI (par codex) seulement. Défaut : claude-opus-5-5.',
+        example: 'La fiche dit « hors ligne » et l’utilisateur vient de parler de synchronisation en temps réel → question transmise à la voix.' },
     ],
   },
 ];

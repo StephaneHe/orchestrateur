@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier vocal — Orchestrateur</title>
+<link rel="stylesheet" href="./fonts/fonts.css">
+<link rel="stylesheet" href="./atelier.css?v=1">
+</head>
+<body data-palette="amber">
+<header class="at-top">
+  <a class="at-back" href="/" title="Retour au tableau de bord">← Tableau de bord</a>
+  <h1>🎙 Atelier vocal</h1>
+  <div class="at-models" role="group" aria-label="Modèles de l'atelier">
+    <label>Voix <select id="at-voice" aria-label="Modèle de la voix"></select></label>
+    <label>Fond <select id="at-background" aria-label="Modèle de fond"></select></label>
+    <a class="at-defaults" href="/#/models" title="Régler les modèles par défaut (page Models, onglet Atelier vocal)">défauts ⇄</a>
+  </div>
+  <div class="at-sessionbar">
+    <label>Session <select id="at-session" aria-label="Session de l'atelier"><option value="">— nouvelle —</option></select></label>
+    <span id="at-cost" class="at-cost" title="Coût de la session : minutes de voix temps réel">0 min de voix</span>
+  </div>
+</header>
+
+<div id="at-banner" class="at-banner" role="status" hidden></div>
+
+<main class="at-main">
+  <section class="at-talk" aria-label="Conversation">
+    <div class="at-controls">
+      <button id="at-start" class="at-btn at-btn-main" type="button">▶ Parler</button>
+      <button id="at-mute" class="at-btn" type="button" hidden aria-pressed="false">🎤 Micro coupé ?</button>
+      <button id="at-think" class="at-btn" type="button" title="Faire relire la conversation au fond maintenant">💭 Réfléchir</button>
+      <span id="at-status" class="at-status" role="status">Prêt.</span>
+    </div>
+    <ol id="at-transcript" class="at-transcript" aria-live="polite"></ol>
+    <div class="at-notes">
+      <h2>Soufflé à la voix par le fond</h2>
+      <ul id="at-notes"></ul>
+    </div>
+    <audio id="at-audio" autoplay></audio>
+  </section>
+
+  <section class="at-sheet" aria-label="Fiche projet">
+    <div class="at-sheet-head">
+      <h2>Fiche projet</h2>
+      <span id="at-thinking" class="at-thinking" hidden>le fond réfléchit…</span>
+    </div>
+    <label class="at-field">Titre <input id="at-titre" type="text" maxlength="120" placeholder="nom provisoire du projet"></label>
+    <label class="at-field">But <textarea id="at-but" rows="3" maxlength="1200" placeholder="ce que le projet doit permettre"></textarea></label>
+    <div id="at-lists"></div>
+    <div class="at-handoff">
+      <button id="at-handoff" class="at-btn at-btn-main" type="button">📨 Confier au chef</button>
+      <span id="at-handoff-status" class="at-status"></span>
+    </div>
+  </section>
+</main>
+
+<script src="./atelier.js?v=1"></script>
+</body>
+</html>

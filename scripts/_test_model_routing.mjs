@@ -40,7 +40,7 @@ const stepsOf = (p) => p.flow.flatMap(n => (n.kind === 'loop' ? n.steps : [n]));
 
 console.log('\n── 1. Les 14 pipelines');
 // Pipelines phase 1 (decision 4 of 2026-10-20): the generics « operations » and « fichiers » come last.
-t('21 pipelines dans l’ordre demandé (traduction depuis 0.193.0, reunion depuis 0.110.0, génériques depuis la phase 1 des pipelines, exploitation depuis 0.141.0, design depuis 0.146.0, mémoire depuis la phase 1 du graphe, interface depuis 0.180.0)', PIPELINES.map(p => p.id).join() === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,traduction,kg');
+t('22 pipelines dans l’ordre demandé (traduction depuis 0.193.0, reunion depuis 0.110.0, génériques depuis la phase 1 des pipelines, exploitation depuis 0.141.0, design depuis 0.146.0, mémoire depuis la phase 1 du graphe, interface depuis 0.180.0, atelier vocal depuis 2026-11-29)', PIPELINES.map(p => p.id).join() === 'dev,discussion,routage,incident,recherche,audit,maintenance,nouveau,donnees,redaction,reunion,images,video,audio,operations,fichiers,interface,exploitation,design,traduction,kg,atelier');
 t('chaque pipeline a un bandeau (à quoi il sert, quand)', PIPELINES.every(p => p.purpose && p.when));
 const incomplete = PIPELINES.flatMap(p => stepsOf(p).filter(s => !s.title || !s.what || !s.example || !s.n).map(s => `${p.id}.${s.id}`));
 t('chaque étape a numéro, titre, quand/quoi et exemple', !incomplete.length, incomplete.join(', '));
@@ -77,8 +77,8 @@ console.log('\n── 2. Catalogue et capacités');
   const mr = make(dir);
   const c = await mr.getCatalog({ refresh: true });
   // 0.46.0 : claude-haiku-5-5 ajouté (demande utilisateur, étude comparative).
-  t('Anthropic : 9 models dont claude-haiku-5-5, vision, sans génération d’image', c.providers.anthropic.models.length === 9 && c.providers.anthropic.models.some(m => m.id === 'claude-haiku-5-5') && c.providers.anthropic.models.every(m => m.caps.includes('vision') && !m.caps.includes('image-gen')));
-  t('OpenAI : models_cache de codex, vision lue dans input_modalities', c.providers.openai.models.map(m => m.id).join() === 'gpt-6-astra' && c.providers.openai.models[0].caps.includes('vision'));
+  t('Anthropic : 10 models dont claude-haiku-5-5 et claude-fable-5-2 (2026-11-29), vision, sans génération d’image', c.providers.anthropic.models.length === 10 && c.providers.anthropic.models.some(m => m.id === 'claude-haiku-5-5') && c.providers.anthropic.models.some(m => m.id === 'claude-fable-5-2') &&c.providers.anthropic.models.every(m => m.caps.includes('vision') && !m.caps.includes('image-gen')));
+  t('OpenAI : models_cache de codex, vision lue dans input_modalities, puis les voix temps réel de l’Atelier vocal (case voix seulement)', c.providers.openai.models.map(m => m.id).join() === 'gpt-6-astra,gpt-live-1.1,gpt-live-1,gpt-realtime-2' && c.providers.openai.models[0].caps.includes('vision') && c.providers.openai.models.slice(1).every(m => m.caps.join() === 'voice-live'));
   const nv = c.providers.nvidia.models;
   t('NVIDIA : la cascade du failover en tête', nv[0].id === 'moonshotai/kimi-k3' && nv[0].cascade === 1);
   t('NVIDIA : model de la cascade absent du catalogue signalé', nv.some(m => m.cascade && m.missing));

@@ -75,7 +75,8 @@ ok(Tr.outOfScope('HORS_TRADUCTION: il faut changer le générateur') === 'il fau
 
 section('2. Page Models, plan, interrupteur, préfixe, classement');
 const pdef = PIPELINES.find(p => p.id === 'traduction');
-ok(pdef && PIPELINES.map(p => p.id).slice(-3).join() === 'design,traduction,kg', 'page Models : onglet Traduction, après Design, avant Mémoire');
+// The Atelier vocal tab (2026-11-29) comes after Mémoire: the three are still consecutive.
+ok(pdef && PIPELINES.map(p => p.id).join().includes('design,traduction,kg'),'page Models : onglet Traduction, après Design, avant Mémoire');
 const slots = slotsOf().filter(s => s.id.startsWith('traduction.')).map(s => s.id).sort().join();
 ok(slots === 'traduction.corriger,traduction.relire,traduction.traduire', `trois cases de model (traduire, relire, corriger) ; Livrer par le programme (${slots})`);
 ok(E.ENGINE_PIPELINES.includes('traduction') && E.planSteps('traduction', { mode: 'complet' }).map(s => s.id).join() === 'traduire,relire,livrer', 'plan : Traduire → Relire → Livrer, « Corriger » seulement par la boucle');

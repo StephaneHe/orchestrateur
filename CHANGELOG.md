@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.230.0] - 2026-11-30
+
+Task t-20261129T102733-e7e42072 (Atelier vocal, user request of 2026-11-29), done on branch lane/1/t-20261129T102733-e7e42072 and merged onto dev in a work tree; the 6 reds of its release check are fixed (see Fixed).
+
+### Added
+- (server) « Atelier vocal » (`/atelier`, menu ⋮): describe a project out loud and shape it. A real-time OpenAI voice (gpt-live-1.1 by default; gpt-live-1, gpt-realtime-2) talks with you over WebRTC, the SDP offer being exchanged by the server so the OpenAI key never reaches the browser; a background model (Claude Opus 5.5 by default; Fable 5.2, Sonnet 5.5 through the CLI, or an OpenAI model through codex) reads the transcript, keeps a living project sheet (goal, users, constraints, ideas, open questions, decisions) and hands the voice the questions worth asking. Voice and background selectors on the page (background switchable mid-session), defaults on the Models page (new tab « Atelier vocal », cases `atelier.voix` / `atelier.fond`). Sheet editable by voice or keyboard, saved under `logs/atelier/`; « Confier au chef » sends the sheet and full transcript to the chef as an attachment; cost shown in voice minutes. From the phone: `https://<machine>.ts.net:8445/atelier` (the tailnet HTTPS port, `docs/claude/dashboard.md`).
+- (server) `claude-fable-5-2` in the verified Claude model list of the Models page.
+- (server) Suggestions of the two new cases in `data/model-recommendations.json` (extrapolated, outside the study): `atelier.voix` gpt-live-1.1 (alternative gpt-realtime-2), `atelier.fond` Claude Opus 5.5 like the Discussion (alternative Sonnet 5.5).
+
+### Fixed
+- (tests) The 6 reds of the lane's release check: HTTP `atelier` reset the `atelier.fond` case to its default before opening the session it expected to carry Sonnet (reset now after); HTTP `model-reco`, browser `models-reco` / `models-reco-mobile` and `_test_model_reco.mjs` wanted a suggestion on every case (145 now, the two Atelier cases had none); browser `models-view` / `models-mobile` / `models-reco-mobile` accept the 22nd tab (older counts kept). Atelier row of `docs/ANDROID-PARITY.md` renumbered 84 (83 is the activity row merged meanwhile).
+
 ## [0.229.2] - 2026-11-30
 
 Chef's task t-fccd4b (2026-11-27), done on branch work/lane-integrate-front (680564c) and carried onto dev: 0.219.3 already merges a lane integration again on a moved integration branch (at most 10 times); when those attempts run out, the integration now goes in front at the main checkout's next free interval instead of giving up.

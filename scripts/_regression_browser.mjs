@@ -2393,11 +2393,13 @@ export async function browserChecks(sb, t) {
     const TABS_20 = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio,Opérations,Fichiers,Interface,Exploitation,Design,Mémoire (graphe)';
     // The Traduction pipeline (0.193.0) comes after Design, before « Mémoire (graphe) ».
     const TABS_21 = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio,Opérations,Fichiers,Interface,Exploitation,Design,Traduction,Mémoire (graphe)';
+    // The Atelier vocal (0.230.0) comes last, after « Mémoire (graphe) ».
+    const TABS_22 = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio,Opérations,Fichiers,Interface,Exploitation,Design,Traduction,Mémoire (graphe),Atelier vocal';
     const TABS_18 = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio,Opérations,Fichiers,Exploitation,Mémoire (graphe)';
     const TABS_17 = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio,Opérations,Fichiers,Mémoire (graphe)';
     const TABS_16 = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio,Opérations,Fichiers';
     const TABS_OLD = 'Développement,Discussion,Routage (chef),Incident,Recherche,Audit sécurité,Maintenance,Nouveau projet,Données,Rédaction,Compte rendu de réunion,Images,Vidéo,Audio';
-    await check(B, 'models-view', 'Models par tâche : 21 onglets de pipeline (20 avant la traduction, 19 avant l’interface, 18 avant le design, 17 avant l’exploitation, 16 avant la mémoire, 14 avant les génériques), bandeau, légende, chaque étape a titre + quand/quoi + exemple + menu (variantes repliables), boucles et retours dessinés, étape optionnelle distincte, renvois, menus par capacité (outils locaux), conseils, choix enregistré puis relu après rechargement, historique', async () => {
+    await check(B, 'models-view', 'Models par tâche : 22 onglets de pipeline (21 avant l’Atelier vocal, 20 avant la traduction, 19 avant l’interface, 18 avant le design, 17 avant l’exploitation, 16 avant la mémoire, 14 avant les génériques), bandeau, légende, chaque étape a titre + quand/quoi + exemple + menu (variantes repliables), boucles et retours dessinés, étape optionnelle distincte, renvois, menus par capacité (outils locaux), conseils, choix enregistré puis relu après rechargement, historique', async () => {
       if (!(await hasModels(page))) NA('vue absente de cet état du code');
       await setHash(page, '#/');
       await page.click('#btn-models');
@@ -2406,8 +2408,8 @@ export async function browserChecks(sb, t) {
       if (!(await page.locator('#models .mr-tab').count())) NA('structure en pipelines absente de cet état du code');
       assert(!(await visible(page, '#rail')) && !(await visible(page, '#conductor-view')), 'le fil ou le rail reste affiché');
       const tabs = await page.$$eval('#models .mr-tab', els => els.map(e => e.textContent.replace(/\d+\/\d+/, '').replace(/^\W+/u, '').trim()));
-      assert(tabs.length === 21 || tabs.length === 20 || tabs.length === 19 || tabs.length === 18 || tabs.length === 17 || tabs.length === 16 || tabs.length === 14, `${tabs.length} onglets : ${tabs.join(', ')}`);
-      assert(tabs.join(',') === TABS_21 || tabs.join(',') === TABS_20 || tabs.join(',') === TABS || tabs.join(',') === TABS_18 || tabs.join(',') === TABS_17 || tabs.join(',') === TABS_16 || tabs.join(',') === TABS_OLD, `onglets : ${tabs.join(',')}`);
+      assert(tabs.length === 22 || tabs.length === 21 || tabs.length === 20 || tabs.length === 19 || tabs.length === 18 || tabs.length === 17 || tabs.length === 16 || tabs.length === 14, `${tabs.length} onglets : ${tabs.join(', ')}`);
+      assert(tabs.join(',') === TABS_22 || tabs.join(',') === TABS_21 || tabs.join(',') === TABS_20 || tabs.join(',') === TABS || tabs.join(',') === TABS_18 || tabs.join(',') === TABS_17 || tabs.join(',') === TABS_16 || tabs.join(',') === TABS_OLD, `onglets : ${tabs.join(',')}`);
       assert(await page.locator('#models .mr-legend li').count() >= 7, 'légende incomplète');
       for (const sym of ['→', '↻', '↩', '⤳', '◇']) assert((await page.textContent('#models .mr-legend')).includes(sym), `légende sans ${sym}`);
       // Chaque onglet : bandeau, et chaque étape complète.
@@ -2813,7 +2815,7 @@ export async function browserChecks(sb, t) {
       assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
       if (!(await until(async () => (await page.locator('#models .mr-reco-box').count()) > 0, 6000))) NA('suggestions absentes de cet état du code');
       const box = await page.textContent('#models .mr-reco-box');
-      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(143 cases sur 143|142 cases sur 142|109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136|132 cases sur 132|138 cases sur 138|139 cases sur 139)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
+      assert(/8 octobre 2026/.test(box) && /a8c5cc2/.test(box) && /(145 cases sur 145|143 cases sur 143|142 cases sur 142|109 cases sur 109|122 cases sur 122|123 cases sur 123|125 cases sur 125|126 cases sur 126|130 cases sur 130|136 cases sur 136|132 cases sur 132|138 cases sur 138|139 cases sur 139)/.test(box), `encadré : ${box.replace(/\s+/g, ' ').slice(0, 200)}`);
       // Sur CHAQUE pipeline, chaque étape et chaque variante a son bloc de suggestion.
       const tabs = await page.$$eval('#models .mr-tab', ts => ts.map(t => t.dataset.pipeline));
       let seen = 0;
@@ -2825,7 +2827,7 @@ export async function browserChecks(sb, t) {
         assert(r.length && !bad.length, `${id} : bloc absent ou incomplet pour ${bad.join(', ')}`);
         seen += r.length;
       }
-      assert(seen === 143 || seen === 142 || seen === 139 || seen === 138 || seen === 132 || seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 143 (142 avant la relecture des tests, 139 avant la traduction, 138 avant le second chercheur, 132 avant l’interface, 136 avant les « Outil » du 2026-11-09, 130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
+      assert(seen === 145 || seen === 143 || seen === 142 || seen === 139 || seen === 138 || seen === 132 || seen === 136 || seen === 130 || seen === 126 || seen === 109 || seen === 122 || seen === 123 || seen === 125, `${seen} blocs au lieu de 145 (143 avant l’Atelier vocal, 142 avant la relecture des tests, 139 avant la traduction, 138 avant le second chercheur, 132 avant l’interface, 136 avant les « Outil » du 2026-11-09, 130 avant le montage vidéo, 126 avant le design, 125 avant l’exploitation, 123 avant la mémoire, 122 avant routage.chef, 109 avant les génériques)`);
       await page.click('#models .mr-tab[data-pipeline="discussion"]');
       assert(await page.locator('#models .mr-panel .mr-reco-und').count() > 0, '« non tranché » non signalé (Discussion)');
       await page.click('#models .mr-tab[data-pipeline="dev"]');
@@ -3841,7 +3843,7 @@ export async function browserChecks(sb, t) {
       if (!(await hasModels(m))) NA('vue absente de cet état du code');
       await m.setViewportSize({ width: 390, height: 844 });
       await setHash(m, '#/models');
-      assert(await until(async () => [14, 16, 17, 18, 19, 20, 21].includes(await m.locator('#models .mr-tab').count()), 10_000), 'onglets');
+      assert(await until(async () => [14, 16, 17, 18, 19, 20, 21, 22].includes(await m.locator('#models .mr-tab').count()), 10_000), 'onglets');
       if (!(await until(async () => (await m.locator('#models .mr-reco-box').count()) > 0, 6000))) NA('suggestions absentes de cet état du code');
       await m.click('#models .mr-tab[data-pipeline="dev"]');
       await sleep(300);
@@ -3920,7 +3922,7 @@ export async function browserChecks(sb, t) {
       if (!(await hasModels(m))) NA('vue absente de cet état du code');
       await m.setViewportSize({ width: 390, height: 844 });
       await setHash(m, '#/models');
-      assert(await until(async () => [14, 16, 17, 18, 19, 20, 21].includes(await m.locator('#models .mr-tab').count()) && (await m.locator('#models .mr-panel .mr-card').count()) > 0, 10_000), 'onglets ou cartes');
+      assert(await until(async () => [14, 16, 17, 18, 19, 20, 21, 22].includes(await m.locator('#models .mr-tab').count()) && (await m.locator('#models .mr-panel .mr-card').count()) > 0, 10_000), 'onglets ou cartes');
       await m.click('#models .mr-tab[data-pipeline="dev"]');
       await sleep(300);
       const g = await m.evaluate(() => ({
