@@ -139,7 +139,7 @@ section('4. Entrées : /montage, --mode montage, mode choisi par le model de cla
   const choices = PIPELINES.filter(p => ['video', 'discussion', 'dev'].includes(p.id));
   ok(parseClassification('{"pipeline":"video","mode":"montage","raison":"r"}', {}, choices)?.mode === 'montage', 'le model de classement peut choisir le mode « montage » (par le sens)');
   ok(parseClassification('{"pipeline":"discussion","mode":"montage","raison":"r"}', {}, choices)?.mode === 'complet', '« montage » hors Vidéo : ramené au mode ordinaire');
-  ok(E.pipelineLabel('video', 'montage') === 'Vidéo — montage d’après une référence' && E.pipelineLabel('video', 'complet') === 'Vidéo', 'libellé de la variante');
+  ok(E.pipelineLabel('video', 'montage') === 'Montage vidéo — d’après une référence' && E.pipelineLabel('video', 'complet') === 'Montage vidéo', 'libellé de la variante (pipeline renommé « Montage vidéo », 2026-11-30)');
   const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', 'x', '--mode', 'n-importe'], { encoding: 'utf8', env: { ...process.env, DISPATCH_ROOT_FOR_TESTS: T } });
   ok(/montage/.test(r.stderr + r.stdout), '--mode accepte « montage » (et le dit dans son aide)');
 }
@@ -227,7 +227,7 @@ let dir = repo();
 let x = say(['monte mes deux prises comme la vidéo de référence', '--pipeline', 'video', '--mode', 'montage']);
 ok(x.code === 2 && x.st?.mode === 'montage' && x.st.pausedLimit === 'montage_plan' && ids(x.st) === 'reference:ok style:ok rushes:ok plan:ok', `enchaînement jusqu’au plan, puis pause « plan de montage » (${ids(x.st)})`, x.out.slice(-1500));
 ok(/valider le plan/.test(x.result) && /corriger le plan/.test(x.result) && /2 séquence\(s\)/.test(x.result) && /plan-montage\.json/.test(x.result), 'question claire : le plan résumé, son fichier, « valider le plan » ou « corriger le plan »', x.result.slice(0, 1500));
-ok(x.evs.some(e => e.type === 'user_prompt' && /montage d’après une référence/.test(JSON.stringify(e.pipeline || {}))) || x.evs.some(e => e.subtype === 'pipeline_start' && /montage d’après une référence/.test(e.text)), 'frise : « Vidéo — montage d’après une référence »');
+ok(x.evs.some(e => e.type === 'user_prompt' && /d’après une référence/.test(JSON.stringify(e.pipeline || {}))) || x.evs.some(e => e.subtype === 'pipeline_start' && /d’après une référence/.test(e.text)), 'frise : « Montage vidéo — d’après une référence »');
 ok(x.st.steps.find(s => s.id === 'plan')?.served === 'claude-opus-5-5', 'le plan est écrit par le model de sa case (video.plan)');
 const envs = fs.readFileSync(ENVDUMP, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(e => e.step);
 const venvBin = path.join(dir, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin');

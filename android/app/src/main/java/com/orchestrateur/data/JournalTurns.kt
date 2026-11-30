@@ -83,7 +83,7 @@ data class JournalPipeline(
         val PIPE_LABEL = mapOf(
             "discussion" to "Discussion", "incident" to "Incident", "recherche" to "Recherche", "audit" to "Audit sécurité",
             "maintenance" to "Maintenance", "nouveau" to "Nouveau projet", "donnees" to "Données", "redaction" to "Rédaction",
-            "reunion" to "Compte rendu de réunion", "routage" to "Routage (chef)", "images" to "Images", "video" to "Vidéo", "audio" to "Audio",
+            "reunion" to "Compte rendu de réunion", "routage" to "Routage (chef)", "images" to "Images", "video" to "Montage vidéo", "audio" to "Audio",
         )
         val STEP_STATUS = mapOf(
             "ok" to "✓", "refused" to "✕ refusé", "failed" to "✕ échec", "model_unavailable" to "⏸ model indisponible",

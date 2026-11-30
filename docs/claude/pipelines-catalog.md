@@ -67,6 +67,16 @@ The sections below were moved verbatim from `CLAUDE.md`, in their original langu
   en-tête MP4) ; `FAKE_PIPE_TRANSCRIPT`.
 - Recettes : `_test_pipeline_media.mjs`, HTTP `pipeline-media`.
 
+## Pipeline « video » affiché « Montage vidéo » (2026-11-30)
+
+Demande utilisateur (2026-11-26) : « Alors il faut peut-être renommer le pipline video en
+quelque chose de plus explicite. » Seul le libellé change : « Montage vidéo » (catalogue,
+onglet Models, frise, page Activité, app Android), variante « Montage vidéo — d’après une
+référence ». L'identifiant reste `video` : préfixes `/video`, `/vidéo`, `/montage`, cases
+`video.<étape>` de la page Models, `run.json` des exécutions passées, catégorie « Vidéo » des
+recommandations de models (un domaine, pas le pipeline). Recette :
+`_test_video_pipeline_name.mjs`.
+
 ## Vidéo : montage d'après une référence (0.172.0)
 
 Accord utilisateur (2026-11-09) : « 7. oui » à « Variante du pipeline Vidéo : votre

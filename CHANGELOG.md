@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.235.0] - 2026-11-30
+
+Point 12 of the chef's series: the video pipeline is called « Montage vidéo ».
+
+### Changed
+- (server) The `video` pipeline is shown as « Montage vidéo » in the catalogue, the Models tab, the run timeline and the Activity page; its reference variant reads « Montage vidéo — d’après une référence ». The identifier stays `video`: the `/video`, `/vidéo` and `/montage` prefixes, the `video.<step>` cases of the Models page and the `run.json` of past runs keep working.
+- (android) Same label in the journal timeline and the pipeline picker; app 1.17.1 (versionCode 48).
+- (docs) Parity line 8 names « Montage vidéo » and app 1.17.1 (server 0.235.0).
+
 ## [0.234.0] - 2026-11-30
 
 Point 11 of the chef's series: no console window for the fleet.
@@ -10197,6 +10206,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.235.0]: ./
 [0.234.0]: ./
 [0.233.0]: ./
 [0.232.0]: ./

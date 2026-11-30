@@ -153,7 +153,7 @@ const MODE_LABEL = { document: 'document existant', verification: 'vérification
 export function pipelineLabel(pipeline, mode) {
   if (pipeline === 'dev') return mode === 'complet' ? 'Développement complet' : 'Développement léger';
   if (GENERIC_MODES[pipeline]?.includes(mode)) return `${pipeline === 'discussion' ? 'Discussion' : PIPELINES.find(p => p.id === pipeline)?.label || pipeline} — ${MODE_LABEL[mode]}`;
-  if (pipeline === 'video' && mode === Montage.MONTAGE_MODE) return `Vidéo — ${Montage.MONTAGE_LABEL}`;
+  if (pipeline === 'video' && mode === Montage.MONTAGE_MODE) return `${PIPELINES.find(p => p.id === 'video')?.label || 'Montage vidéo'} — d’après une référence`;
   if (pipeline === 'discussion') return 'Discussion';
   return PIPELINES.find(p => p.id === pipeline)?.label || pipeline;
 }

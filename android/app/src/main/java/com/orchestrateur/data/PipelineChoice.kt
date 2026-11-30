@@ -30,7 +30,7 @@ enum class PipelineChoice(val label: String, val pipeline: String?, val mode: St
     DONNEES("Données", "donnees", null),
     REDACTION("Rédaction", "redaction", null),
     IMAGES("Images", "images", null),
-    VIDEO("Vidéo", "video", null),
+    VIDEO("Montage vidéo", "video", null),
     AUDIO("Audio", "audio", null),
     CHEF_DISCUSSION("💬 Discuter avec le chef", null, null, "/chef-discussion");
 

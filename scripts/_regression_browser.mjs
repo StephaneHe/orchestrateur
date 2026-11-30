@@ -2409,7 +2409,12 @@ export async function browserChecks(sb, t) {
       assert(!(await visible(page, '#rail')) && !(await visible(page, '#conductor-view')), 'le fil ou le rail reste affiché');
       const tabs = await page.$$eval('#models .mr-tab', els => els.map(e => e.textContent.replace(/\d+\/\d+/, '').replace(/^\W+/u, '').trim()));
       assert(tabs.length === 22 || tabs.length === 21 || tabs.length === 20 || tabs.length === 19 || tabs.length === 18 || tabs.length === 17 || tabs.length === 16 || tabs.length === 14, `${tabs.length} onglets : ${tabs.join(', ')}`);
-      assert(tabs.join(',') === TABS_22 || tabs.join(',') === TABS_21 || tabs.join(',') === TABS_20 || tabs.join(',') === TABS || tabs.join(',') === TABS_18 || tabs.join(',') === TABS_17 || tabs.join(',') === TABS_16 || tabs.join(',') === TABS_OLD, `onglets : ${tabs.join(',')}`);
+      // 2026-11-30 (« renommer le pipline video en quelque chose de plus explicite »): the tab of
+      // pipeline `video` reads « Montage vidéo » in a code state that renamed it, « Vidéo » before.
+      const renamed = /label: 'Montage vidéo'/.test(fs.readFileSync(path.join(sb.root, 'scripts', 'model-pipelines.mjs'), 'utf8'));
+      assert(tabs.includes(renamed ? 'Montage vidéo' : 'Vidéo') && !tabs.includes(renamed ? 'Vidéo' : 'Montage vidéo'), `onglet du pipeline video : ${tabs.join(',')}`);
+      const seenTabs = tabs.map(t => (t === 'Montage vidéo' ? 'Vidéo' : t)).join(',');
+      assert(seenTabs === TABS_22 || seenTabs === TABS_21 || seenTabs === TABS_20 || seenTabs === TABS || seenTabs === TABS_18 || seenTabs === TABS_17 || seenTabs === TABS_16 || seenTabs === TABS_OLD, `onglets : ${tabs.join(',')}`);
       assert(await page.locator('#models .mr-legend li').count() >= 7, 'légende incomplète');
       for (const sym of ['→', '↻', '↩', '⤳', '◇']) assert((await page.textContent('#models .mr-legend')).includes(sym), `légende sans ${sym}`);
       // Chaque onglet : bandeau, et chaque étape complète.

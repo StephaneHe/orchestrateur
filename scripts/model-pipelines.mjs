@@ -416,9 +416,9 @@ export const PIPELINES = [
     ],
   },
 
-  // ── 13. Vidéo ─────────────────────────────────────────────────────────────
+  // ── 13. Montage vidéo (id kept « video » for prefixes, cases, past runs) ──
   {
-    id: 'video', label: 'Vidéo', icon: '🎬',
+    id: 'video', label: 'Montage vidéo', icon: '🎬',
     purpose: 'Récupérer, analyser et monter des vidéos, puis vérifier le résultat avant de le livrer.',
     when: 'Séances enregistrées, extraits, sous-titres, chapitres, captures.',
     flow: [

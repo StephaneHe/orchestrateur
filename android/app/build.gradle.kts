@@ -12,8 +12,8 @@ android {
         applicationId = "com.orchestrateur"
         minSdk = 29
         targetSdk = 34
-        versionCode = 47
-        versionName = "1.17.0"
+        versionCode = 48
+        versionName = "1.17.1"
     }
 
     buildTypes {
