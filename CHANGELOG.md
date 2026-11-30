@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.229.1] - 2026-11-30
+
+### Fixed
+- (server) Removing a worktree never follows a junction (chef's urgent task of 2026-11-30). Removing two delivered worktrees whose `node_modules` was a junction to the dev's emptied `I:\Dev\orchestrateur-dev\node_modules` at 00:04Z: the 7 reds at the v0.228.0 tag (no test instance could load `express`, no capture could load `playwright-core`) and the first refusal of v0.229.0 came from there; restored by `npm ci`. On Windows, `git worktree remove` walks into junctions with or without `--force` (reproduced by the new test). New single path `scripts/worktree-remove.mjs`: `unlinkLinks` unlinks every junction or symbolic link of the folder without entering it, `removeWorktreeSafely` then lets git remove the worktree and leaves it in place when a link cannot be unlinked; CLI `node scripts/worktree-remove.mjs <worktree>` for removals by hand. Used by `dual-run.mjs` (its branches' `node_modules` junction), `clean-copy-check.mjs` `removeWorktree` and `release-check.mjs` `dropWorktree` (any link a suite left in the copy). Tests: `_test_worktree_remove.mjs`, and one case each in `_test_clean_copy_check.mjs`, `_test_release_check.mjs`, `_test_dual_model.mjs`.
+
 ## [0.229.0] - 2026-11-30
 
 Task t-20261129T004436-b259b654 (cancel a detached verification, chef's proposal of 2026-11-29), done on branch lane/1/t-20261129T004436-b259b654 and carried onto dev by hand.
