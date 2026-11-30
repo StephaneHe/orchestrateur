@@ -283,6 +283,12 @@ du chef à l'utilisateur relayées au musicien → Discussions parasites).
   nouveau » (plus de doublons en file) ; clé d'alerte propre (`run:n:queued:id`) :
   si l'entrée disparaît sans que la pause soit tranchée, la pause est de nouveau
   signalée comme non appliquée.
+  **Relais par la file** (0.231.1, cause de la 1re réponse « non appliquée » du 2026-11-24) : le relais
+  (`maybeRelayChefAnswer`) avait trouvé le couloir 0 pris 4 s plus tôt et attendait sur place (pas de
+  `--queue-if-busy`), invisible pour le balayage, d'où l'alerte et une seconde réponse appliquée à la
+  main. Il est lancé avec `queueIfBusy` (→ `--queue-if-busy`) ; `queuedAnswer` reconnaît aussi une
+  entrée dont le texte porte `[RELAIS: pause <run> n° <n>]` (`relayTag`). Test :
+  `_test_chef_pause_deadlocks.mjs` (3b).
 - Redémarrage nécessaire (relais, balayage) ; `dispatch.mjs` est actif tout de
   suite. Recette : `_test_chef_pause_relay.mjs`.
 

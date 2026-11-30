@@ -2620,7 +2620,14 @@ async function finishLane(code, opts = {}) {
   // A limit hold asks nothing but is no failure: the lane is kept for the relaunch, nothing told to the chef.
   const limitHeld = pipelinePaused && !!res.limit_hold;
   const end = opts.end || (asked || limitHeld ? 'input' : !res || res.is_error || code !== 0 ? 'error' : 'done');
-  const laneLog = (ev) => { try { fs.appendFileSync(logPath, JSON.stringify({ orch_turn: TURN_ID, ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {} };
+  const notifySpoolMod = await import('./notify-spool.mjs').catch(() => null);
+  const laneLog = (ev) => {
+    try { fs.appendFileSync(logPath, JSON.stringify({ orch_turn: TURN_ID, ...ev, timestamp: new Date().toISOString() }) + '\n'); } catch {}
+    // finishTask waits synchronously: the lane_main_held notice goes through the spool (the server delivers it within 30 s).
+    if (ev.subtype === 'lane_main_held' && notifySpoolMod) {
+      try { notifySpoolMod.spoolNotify(LOGS, { project: CONDUCTOR, source: 'lane-integration', text: ev.text, about: projectName }); } catch {}
+    }
+  };
   // 0.219.0: the end of the TURN is told before the integration (release check, 20–60 min):
   // the server wakes the awaiting chef with this report now (scripts/report-wake.mjs).
   laneMainLog(lanesMod.laneTurnEndMarker({ lane: LANE, end, report: text, callback: callbackProject, turnId: TURN_ID, limitHeld,

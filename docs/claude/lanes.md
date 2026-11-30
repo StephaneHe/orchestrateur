@@ -86,6 +86,14 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
   l'intégration attend (jusqu'à `waitMs`) qu'aucun fichier que l'avance rapide écrirait n'ait de
   modification locale dans la copie principale (`mainBlockingFiles`) ; branche d'intégration avancée
   pendant l'attente ⇒ nouvelle fusion ; délai ⇒ pause `main-dirty`, contrôle jamais lancé.
+  **Attente signalée** (0.231.1, interblocage du 2026-11-24 : un couloir a attendu 70 min une copie
+  principale tenue par une exécution EN PAUSE dont la reprise attendait ce couloir) : après
+  `ORCH_LANE_HELD_SIGNAL_MS` (3 min par défaut), PENDANT l'attente et une seule fois, `finishTask` écrit
+  `system/lane_main_held` `{run, files, waitedMs, text}` (`run` = l'exécution en pause du couloir 0,
+  `mainHolderRun`, par `run-index.mjs`) ; `mainHeldText` donne la sortie (`--pipeline-resume <run>`
+  « continuer » ou « abandonner », ou commiter les modifications). `dispatch.mjs` (`laneLog`) le met dans la
+  file des notifications au chef (`spoolNotify`, source `lane-integration`) : l'attente étant synchrone,
+  le serveur le livre au plus tard 30 s après. Test : `_test_chef_pause_deadlocks.mjs`.
   `memoizedReleaseCheck` : un contrôle VERT est gardé (`logs/lanes/<p>/<task>.release-check.json`) et
   réutilisé tant que l'arbre de la release (donc branche et dev) et la commande sont les mêmes ; jamais
   un rouge ; commit de version refusé après réutilisation ⇒ relancé une fois pour de bon.

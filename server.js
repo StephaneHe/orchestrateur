@@ -1027,6 +1027,7 @@ function spawnDirectDispatch(name, prompt, attachmentPaths = [], videoPaths = []
   // libre. Sans ce flag, un `slot` hérité réactive --queue-if-busy dans le fils,
   // qui se re-postait en file (voir drainAttempt).
   if (opts.noQueueIfBusy) args.push('--no-queue-if-busy');
+  else if (opts.queueIfBusy) args.push('--queue-if-busy');
   // Session neuve demandée (0.27.0) : le flag a voyagé avec l'entrée de file.
   if (opts.newSession) args.push('--new-session');
   // Calibrated context (0.99.0): the task's « same task » mark travels too.
@@ -5017,7 +5018,9 @@ function maybeRelayChefAnswer(parsedEv) {
   if (relayedChefTurns.has(r.key)) return;
   relayedChefTurns.add(r.key);
   console.log(`[chef→${r.musician}] relay${r.pause ? ` (pause n° ${r.pause.n} de ${r.pause.run})` : ''} : ${parsedEv.result.replace(/^\s*\[ANSWER\]\s*/i, '').trim().slice(0, 80)}…`);
-  spawnDirectDispatch(r.musician, r.prompt, [], [], { observeAs: 'relais-vers-musicien' });
+  // 2026-11-24: a relay that found the musician's copy busy waited in place, unseen by the
+  // unapplied-answer watch (« pas appliquée depuis 2 min »): it now goes to the queue.
+  spawnDirectDispatch(r.musician, r.prompt, [], [], { observeAs: 'relais-vers-musicien', queueIfBusy: true });
 }
 
 // 0.137.0: a chef answer to a process pause that is still not applied after

@@ -1182,6 +1182,7 @@
         "_test_suite_cache.mjs",
         "_test_inert_cleanup.mjs",
         "_test_failure_codes.mjs",
+        "_test_chef_pause_deadlocks.mjs",
         "_test_smart_pause.mjs",
         "_test_chef_process_pauses.mjs",
         "_test_fewer_pauses.mjs",
@@ -1250,7 +1251,6 @@
         {
           "perimeter": "dispatch",
           "suites": [
-            "_test_failure_codes.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1258,6 +1258,7 @@
             "_test_browser_rule_own_repo.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_callback_chain.mjs",
+            "_test_chef_pause_deadlocks.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
@@ -1273,6 +1274,7 @@
             "_test_discussion_followup.mjs",
             "_test_exploitation.mjs",
             "_test_exploitation_scope.mjs",
+            "_test_failure_codes.mjs",
             "_test_fewer_pauses.mjs",
             "_test_fix_steps_targeted.mjs",
             "_test_fold_keeps_lane_history.mjs",
@@ -1289,7 +1291,6 @@
             "_test_item_review.mjs",
             "_test_item_tests.mjs",
             "_test_lean_test_volume.mjs",
-            "_test_selection_own_registry.mjs",
             "_test_limit_never_refusal.mjs",
             "_test_limit_pause_cause.mjs",
             "_test_live_activity.mjs",
@@ -1333,6 +1334,7 @@
             "_test_run_head_guard.mjs",
             "_test_run_index.mjs",
             "_test_sci_sources.mjs",
+            "_test_selection_own_registry.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
             "_test_stale_tests.mjs",
@@ -1367,13 +1369,12 @@
         {
           "perimeter": "noyau",
           "suites": [
-            "_test_failure_codes.mjs",
-            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_callback_chain.mjs",
+            "_test_chef_pause_deadlocks.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
@@ -1384,6 +1385,7 @@
             "_test_direct_call_prompts.mjs",
             "_test_discussion_followup.mjs",
             "_test_exploitation.mjs",
+            "_test_failure_codes.mjs",
             "_test_fewer_pauses.mjs",
             "_test_fix_steps_targeted.mjs",
             "_test_generic_document.mjs",
@@ -1405,6 +1407,7 @@
             "_test_no_escalate.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pending_notices.mjs",
             "_test_pipeline_catalog.mjs",
             "_test_pipeline_close_truth.mjs",
             "_test_pipeline_corpus.mjs",
@@ -1431,6 +1434,7 @@
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
+            "_test_stale_tests.mjs",
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
             "_test_test_process.mjs",
@@ -1438,8 +1442,7 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_pending_notices.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
@@ -1472,13 +1475,12 @@
         {
           "perimeter": "panneaux",
           "suites": [
-            "_test_failure_codes.mjs",
-            "_test_stale_tests.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_callback_chain.mjs",
+            "_test_chef_pause_deadlocks.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
@@ -1489,6 +1491,7 @@
             "_test_direct_call_prompts.mjs",
             "_test_discussion_followup.mjs",
             "_test_exploitation.mjs",
+            "_test_failure_codes.mjs",
             "_test_fewer_pauses.mjs",
             "_test_fix_steps_targeted.mjs",
             "_test_generic_document.mjs",
@@ -1510,6 +1513,7 @@
             "_test_no_escalate.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pending_notices.mjs",
             "_test_pipeline_catalog.mjs",
             "_test_pipeline_close_truth.mjs",
             "_test_pipeline_corpus.mjs",
@@ -1535,6 +1539,7 @@
             "_test_sci_sources.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
+            "_test_stale_tests.mjs",
             "_test_step_key_3digits.mjs",
             "_test_suite_cache.mjs",
             "_test_test_process.mjs",
@@ -1542,20 +1547,19 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_pending_notices.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
           "perimeter": "routage",
           "suites": [
-            "_test_failure_codes.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_callback_chain.mjs",
+            "_test_chef_pause_deadlocks.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
@@ -1569,6 +1573,7 @@
             "_test_direct_call_prompts.mjs",
             "_test_discussion_followup.mjs",
             "_test_exploitation.mjs",
+            "_test_failure_codes.mjs",
             "_test_fewer_pauses.mjs",
             "_test_fix_steps_targeted.mjs",
             "_test_fold_keeps_lane_history.mjs",
@@ -1650,6 +1655,7 @@
             "_test_bg_registry_static.mjs",
             "_test_chef_alerts.mjs",
             "_test_chef_callback_chain.mjs",
+            "_test_chef_pause_deadlocks.mjs",
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_exploitation.mjs",
@@ -1660,6 +1666,7 @@
             "_test_live_activity.mjs",
             "_test_model_reco.mjs",
             "_test_no_lexical_routing.mjs",
+            "_test_pending_notices.mjs",
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_entries.mjs",
             "_test_pipeline_observe.mjs",
@@ -1670,8 +1677,7 @@
             "_test_smart_pause.mjs",
             "_test_typed_operations.mjs",
             "_test_verify_jobs.mjs",
-            "_test_video_montage.mjs",
-            "_test_pending_notices.mjs"
+            "_test_video_montage.mjs"
           ]
         }
       ],

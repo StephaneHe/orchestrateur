@@ -157,7 +157,8 @@ function queuedAnswer(logsDir, project, run) {
   let q;
   try { q = JSON.parse(fs.readFileSync(path.join(logsDir, 'queue', `${project}.json`), 'utf8')); } catch { return null; }
   const list = Array.isArray(q) ? q : (Array.isArray(q?.entries) ? q.entries : []);
-  const e = list.find(x => x && x.pipelineResume === run);
+  // A relayed answer ([CHEF_ANSWER] … [RELAIS: pause <run> n° <n>]) queued because the copy was busy counts too.
+  const e = list.find(x => x && (x.pipelineResume === run || relayTag(x.prompt)?.run === run));
   return e ? { id: e.id, enqueuedAt: e.enqueuedAt || null } : null;
 }
 

@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.231.1] - 2026-11-30
+
+Point 8 of the chef's series: the defects of 2026-11-24 (request of run p-20261129T095812-45b163, red test saved on work/run-45b163-rouge).
+
+### Fixed
+- (server) A lane waiting to integrate into a main checkout with local changes on its files is no longer silent. After `ORCH_LANE_HELD_SIGNAL_MS` (3 min by default), while it waits and once, `finishTask` (`scripts/lanes.mjs`) writes `system/lane_main_held`. The event names the paused run of the main checkout that holds it (`mainHolderRun`) and the way out (`--pipeline-resume <run>` « continuer » or « abandonner »). `dispatch.mjs` puts that notice in the chef's notification spool, so it arrives within 30 s even though the wait is synchronous. On 2026-11-24 a lane waited 70 min behind a paused run whose resume waited for that lane.
+- (server) The chef's answer to a process pause is relayed with `--queue-if-busy`. On 2026-11-24 the first `[ANSWER]` found lane 0 taken 4 s earlier and waited in place, unseen by the watch. The watch reported it « pas appliquée depuis 2 min » and the chef applied it a second time by hand. `queuedAnswer` (`scripts/chef-relay.mjs`) now also recognises a queued relayed answer (`[RELAIS: pause <run> n° <n>]`) and reports it « en file ».
+
+### Added
+- (tests) `_test_chef_pause_deadlocks.mjs` covers the four points of the request. Points 2 (a resume with no step done follows the current head), 3 (`[ANSWER]` relayed, not shown) and 4 (a chef-addressed process pause is never a question for the user) were already guaranteed by the code (`rebaseOnResume`, `chefReplyShown`, `chefPauses`) and are kept under test.
+
 ## [0.231.0] - 2026-11-30
 
 Point 7 of the chef's series (failure codes): the UNDELIVERED_WORK fix saved on work/codes-erreur-suite (871fcda) carried onto dev and finished, then behaviours 4 to 8 left by run p-20261128T125647-4de969 (`reste.md`) protected by tests.

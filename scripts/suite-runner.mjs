@@ -62,6 +62,7 @@ export function keepFailedOutput({ dir, suite, code, out, durationS }) {
 // ---------------------------------------------------------------------------
 export const SERIAL_SUITES = new Set([
   '_test_model_backoff.mjs',       // timing windows (back-off waits, 300 ms notice)
+  '_test_chef_pause_deadlocks.mjs', // a signal timed WHILE an 8 s lane wait runs, real dispatch.mjs runs
   '_test_run_index.mjs',           // 1 000 run.json pass measured against ~1 s
   '_test_server_single_instance.mjs', // real server.js and restart script, process kills, waits
   '_test_restart_no_loss.mjs',     // private real server restarted by the restart script, timed waits

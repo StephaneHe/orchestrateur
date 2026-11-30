@@ -42,6 +42,7 @@ import { refreshTestList, guardTestList, TEST_LIST_FILE } from './test-catalog.m
 import { gitSync } from './git-run.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { holderAlive } from './process-identity.mjs';
+import { pausedRunEntries } from './run-index.mjs';
 
 export const HARD_CAP = 4;
 // User decision Q1 (2026-10-15): « Q1: defaut a 2, et on monitore pour verifier
@@ -342,13 +343,17 @@ export function mainBlockingFiles(mainDir, dir, base) {
  * the files of the task, at most waitMs. The integration branch moving meanwhile
  * ends the wait (`moved`): the caller merges again.
  */
-export function waitMainClean({ mainDir, dir, base, integration, waitMs, pollMs = Number(process.env.ORCH_LANE_MAIN_POLL_MS) || 2000 }) {
+export function waitMainClean({ mainDir, dir, base, integration, waitMs, pollMs = Number(process.env.ORCH_LANE_MAIN_POLL_MS) || 2000,
+  heldAfterMs = Infinity, onHeld = () => {} }) {
   const t0 = Date.now();
   const first = mainBlockingFiles(mainDir, dir, base);
   let files = first;
+  let told = false;
   while (files.length) {
     if (git(mainDir, ['rev-parse', integration]).out !== base) break;
     if (Date.now() - t0 >= waitMs) return { clean: false, files, waitedMs: Date.now() - t0 };
+    // 2026-11-24: a 70-min silent wait on a main checkout held by a paused run. Told once, while waiting.
+    if (!told && Date.now() - t0 >= heldAfterMs) { told = true; onHeld({ files, waitedMs: Date.now() - t0 }); }
     sleepSync(pollMs);
     files = mainBlockingFiles(mainDir, dir, base);
   }
@@ -356,6 +361,33 @@ export function waitMainClean({ mainDir, dir, base, integration, waitMs, pollMs 
   // Clean because the main checkout committed its changes: the release tree is stale, merge again.
   if (git(mainDir, ['rev-parse', integration]).out !== base) return { clean: false, moved: true, files: first, waitedMs };
   return { clean: true, files: first, waitedMs };
+}
+
+/** Delay before a lane waiting for the main checkout is told to the chef (ORCH_LANE_HELD_SIGNAL_MS, default 3 min). */
+export const laneHeldSignalMs = (env = process.env) => {
+  const v = Number(env.ORCH_LANE_HELD_SIGNAL_MS);
+  return Number.isFinite(v) && v >= 0 && env.ORCH_LANE_HELD_SIGNAL_MS !== '' ? v : 3 * 60_000;
+};
+
+/** The paused run of `project` on its main checkout (lane 0), most recent first, or null. */
+export function mainHolderRun(logsDir, project) {
+  try {
+    return pausedRunEntries(path.join(logsDir, 'runs')).find(e => e.project === project && !e.lane)?.run || null;
+  } catch { return null; }
+}
+
+/** The chef's notice of a lane held by the main checkout: who holds it and the way out. */
+export function mainHeldText({ project, k, task, title, run, files, waitedMs, waitMs }) {
+  const min = (ms) => Math.max(1, Math.round(ms / 60_000));
+  const what = `[COULOIR BLOQUÉ] ${project}, couloir ${k} — « ${String(title || task).slice(0, 120)} » attend depuis ${min(waitedMs)} min de s'intégrer à la copie principale`;
+  const files_ = (files || []).slice(0, 8).join(', ');
+  if (run) {
+    return `${what}, tenue par l'exécution EN PAUSE ${run} (modifications non commitées sur ${files_}). `
+      + `Si sa reprise attend ce couloir, c'est un interblocage. Sortie : reprendre l'exécution (dispatch.mjs ${project} --pipeline-resume ${run} "continuer") `
+      + `ou l'abandonner (--pipeline-resume ${run} "abandonner") ; sinon le couloir se met en pause dans ${min(Math.max(0, waitMs - waitedMs))} min, sans rien écraser.`;
+  }
+  return `${what} : elle a des modifications locales non commitées sur ${files_}, sans exécution en pause connue. `
+    + `Sortie : commiter ou abandonner ces modifications ; sinon le couloir se met en pause dans ${min(Math.max(0, waitMs - waitedMs))} min, sans rien écraser.`;
 }
 
 /**
@@ -1057,7 +1089,12 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
       // 0.216.0: the fast-forward would fail on local changes of the main checkout:
       // wait for it to be clean BEFORE the release check, never holding the suite
       // lock (the main checkout's own verification is what makes it clean).
-      const wait = waitMainClean({ mainDir: project.path, dir, base: mb, integration: t.integration, waitMs });
+      const onHeld = ({ files, waitedMs }) => {
+        const holder = mainHolderRun(logsDir, project.name);
+        log({ type: 'system', subtype: 'lane_main_held', lane: k, task: t.task, run: holder, files, waitedMs,
+          text: mainHeldText({ project: project.name, k, task: t.task, title: title || t.title || '', run: holder, files, waitedMs, waitMs }) });
+      };
+      const wait = waitMainClean({ mainDir: project.path, dir, base: mb, integration: t.integration, waitMs, heldAfterMs: laneHeldSignalMs(), onHeld });
       if (wait.waitedMs || !wait.clean) log({ type: 'system', subtype: 'lane_main_dirty_wait', lane: k, task: t.task, files: wait.files, waitedMs: wait.waitedMs, clean: wait.clean, ...(wait.moved ? { moved: true } : {}) });
       if (!wait.clean) {
         git(dir, ['reset', '-q', '--hard']);
