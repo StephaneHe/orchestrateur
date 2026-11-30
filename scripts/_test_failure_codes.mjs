@@ -20,7 +20,13 @@
 //      automatic and safe no longer pauses, only its code is logged;
 //   3. the same cause surviving its automatic remedy pauses, the message starts
 //      with the code and gives the remedy;
-//   4. an unknown cause keeps the pause of before.
+//   4. an unknown cause keeps the pause of before;
+//   5. (2026-11-30) behaviours 4 to 8 of run p-20261128T125647-4de969: PROCESS_LEAK
+//      and VERSION_FILE_MISMATCH pauses coded and kept, LIMIT_REACHED without a
+//      question, SUITE_TIMEOUT in a verify-job notice, a lane notice starting with
+//      its code (unknown reason: unchanged), TESTLIST_STALE never refusing a delivery;
+//   6. UNDELIVERED_WORK: a run never ends « terminée » with its work out of git, and
+//      its summary names its own commits, never the branch HEAD.
 //
 //   node scripts/_test_failure_codes.mjs
 // ============================================================================
@@ -77,6 +83,90 @@ ok(VJ.jobCode({ outcome: 'error', interrupted: true }) === 'VERIFY_INTERRUPTED' 
   'verify-job en erreur : VERIFY_INTERRUPTED si interrompue, VERIFY_LAUNCH_FAILED sinon, jamais RUN_INTERRUPTED (« reprendre l’exécution »)');
 ok(mod?.codeFor('verify', 'error') === null && mod?.codeFor('verify', 'refused') === 'PAUSED_RUN_FILES' && mod?.codeFor('lane', 'main-dirty') === 'DIRTY_MAIN_COPY',
   'registre : « refused » → PAUSED_RUN_FILES, la copie principale modifiée d’un couloir reste DIRTY_MAIN_COPY');
+
+// ---------------------------------------------------------------------------
+// Behaviours 4 to 8 of run p-20261128T125647-4de969 (« reste.md »), each on the
+// shipped function that writes the message.
+section('1b. Comportements 4 à 8 : chaque message porte son code et son remède');
+const PD = await import(pathToFileURL(path.join(ROOT, 'scripts', 'pause-diagnosis.mjs')).href);
+const startsWithCode = (text, code) => text.startsWith(`${code} — `) && text.split('\n')[1] === `Remède : ${codes[code]?.remedy} (tranché par : ${codes[code]?.decider})`;
+{
+  // 4. A process left open by a test, a version mention left behind: coded, remedy on one line, still a pause.
+  const leak = PD.diagnosePause({ limit: 'vert', step: { id: 'vert' }, why: 'la suite ne se termine pas', test: { heldOpen: true, leftovers: [{ name: 'chrome.exe', pid: 4242, browser: true }] } });
+  const leakCode = mod?.engineCode({ kind: leak.kind });
+  ok(leak.kind === 'lingering_process' && leakCode === 'PROCESS_LEAK' && startsWithCode(mod.codeHead(leakCode), 'PROCESS_LEAK') && codes.PROCESS_LEAK.decider !== 'programme',
+    'n° 4 : processus laissé ouvert → PROCESS_LEAK en tête, remède en une ligne, reste une pause (tranché par le chef)', { kind: leak.kind, leakCode });
+  const stale = PD.diagnosePause({ limit: 'livrer', step: { id: 'livrer' }, why: 'mention de version', codeDelivery: { from: '1.0.0', to: '1.1.0', stale: [{ file: 'README.md', line: 3, found: '1.0.0' }] } });
+  const staleCode = mod?.engineCode({ kind: stale.kind });
+  ok(stale.kind === 'version_stale' && staleCode === 'VERSION_FILE_MISMATCH' && startsWithCode(mod.codeHead(staleCode), 'VERSION_FILE_MISMATCH') && codes.VERSION_FILE_MISMATCH.decider !== 'programme',
+    'n° 4 : mention de version non alignée → VERSION_FILE_MISMATCH en tête, remède en une ligne, reste une pause', { kind: stale.kind, staleCode });
+  // 5. A usage limit never asks: the engine logs LIMIT_REACHED (auto) and its result starts with the code.
+  const engineSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'pipeline-engine.mjs'), 'utf8');
+  const limitBlock = engineSrc.slice(engineSrc.indexOf("if (infra.cause === 'limit') {"), engineSrc.indexOf('const kind = INFRA_KIND'));
+  ok(codes.LIMIT_REACHED?.decider === 'programme' && /code: 'LIMIT_REACHED', auto: true/.test(limitBlock) && /result: `\$\{codeHead\('LIMIT_REACHED'\)\}/.test(limitBlock) && !/pauseWith|NEEDS_(USER|CHEF)_INPUT/.test(limitBlock),
+    'n° 5 : limite atteinte → reprise sans question, code LIMIT_REACHED journalisé et en tête du message');
+  // 6. A verify-job whose suite ran past its deadline: SUITE_TIMEOUT and its remedy in the end notice.
+  const tText = VJ.wakeText({ id: 'v-x', label: 'essai', command: 'node t.mjs', cwd: 'I:/x', outcome: 'timeout', code: null, tail: 'délai dépassé', logFile: 'x.log' });
+  ok(VJ.jobCode({ outcome: 'timeout' }) === 'SUITE_TIMEOUT' && tText.split('\n')[1] === `SUITE_TIMEOUT — ${codes.SUITE_TIMEOUT?.cause}` && tText.includes(`Remède : ${codes.SUITE_TIMEOUT?.remedy}`),
+    'n° 6 : avis de fin d’une vérification au délai dépassé → SUITE_TIMEOUT et son remède', tText.slice(0, 400));
+  // 7. A lane's non-integration notice starts with the code of its reason; an unknown reason keeps its notice.
+  const LW = await import(pathToFileURL(path.join(ROOT, 'scripts', 'lane-end-wake.mjs')).href);
+  const laneEv = (reason) => ({ type: 'system', subtype: 'lane_task', lane: 1, task: 't-x', state: 'paused', reason, why: 'copie principale modifiée', branch: 'lane/1/t-x', title: 'essai' });
+  const dirty = LW.laneEndWakeItem(laneEv('main-dirty'), { project: 'p', root: 'I:/x' });
+  const unknown = LW.laneEndWakeItem(laneEv('zorglub-inconnu'), { project: 'p', root: 'I:/x' });
+  ok(!!dirty && startsWithCode(dirty.report, 'DIRTY_MAIN_COPY'), 'n° 7 : avis de non-intégration (copie principale modifiée) → commence par DIRTY_MAIN_COPY', dirty?.report.slice(0, 300));
+  ok(!!unknown && unknown.report.startsWith('Tâche du couloir 1') && !Object.keys(codes).some(c => unknown.report.includes(c)), 'n° 7 : raison inconnue → l’avis actuel, sans code', unknown?.report.slice(0, 300));
+  // 8. The delivery gate regenerates a stale test list: the code is said, the delivery is not refused for it.
+  const DG = await import(pathToFileURL(path.join(ROOT, 'scripts', 'delivery-gate.mjs')).href);
+  const line = DG.testListNotice({ changed: true });
+  const report = { tree: 'avant', results: [{ id: 'suite:a', status: 'OK' }] };
+  ok(/TESTLIST_STALE →/.test(line) && codes.TESTLIST_STALE?.decider === 'programme' && DG.testListNotice({}) === '',
+    'n° 8 : liste des tests régénérée → le message cite TESTLIST_STALE (remède du programme)', line);
+  ok(DG.checkReport(report, { tree: ['après', 'avant'] }).ok === true, 'n° 8 : la livraison n’est pas refusée pour la liste régénérée (le rapport du contenu d’avant compte)');
+}
+
+// ---------------------------------------------------------------------------
+// UNDELIVERED_WORK (run p-20261128T125647-4de969): Livrer skipped « aucun item livré »
+// while item 0 sat uncommitted, and the summary named an older HEAD as its commit.
+section('1c. Travail non livré : jamais « terminée » avec du travail hors de git, résumé avec ses propres commits');
+{
+  const E = await import(pathToFileURL(path.join(ROOT, 'scripts', 'pipeline-engine.mjs')).href);
+  const R = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-undelivered-'));
+  const g = (...a) => gitSync(['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: R, encoding: 'utf8' });
+  const sha = () => g('rev-parse', 'HEAD').stdout.trim();
+  fs.writeFileSync(path.join(R, 'a.txt'), 'a\n'); g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'base');
+  const base = sha();
+  ok(JSON.stringify(E.undeliveredWork(R, base)) === JSON.stringify({ files: [], commits: [] }), 'copie propre, rien au-dessus du départ : rien à livrer');
+  fs.mkdirSync(path.join(R, '.orchestrateur', 'runs', 'p-x'), { recursive: true });
+  fs.writeFileSync(path.join(R, '.orchestrateur', 'runs', 'p-x', 'rouge.md'), 'x\n');
+  ok(E.undeliveredWork(R, base).files.length === 0, 'les artefacts locaux de l’exécution ne comptent pas comme travail');
+  fs.writeFileSync(path.join(R, 'a.txt'), 'a modifié\n');
+  ok(E.undeliveredWork(R, base).files.join() === 'a.txt', 'un fichier du projet modifié non commité est du travail non livré', E.undeliveredWork(R, base));
+  g('checkout', '-q', '--', 'a.txt');
+  fs.writeFileSync(path.join(R, 'b.txt'), 'b\n'); g('add', 'b.txt'); g('commit', '-q', '-m', 'commit de l’exécution');
+  const own = sha();
+  ok(JSON.stringify(E.undeliveredWork(R, base).commits) === JSON.stringify([own]), 'un commit de l’exécution au-dessus de la dernière livraison est non livré');
+  // A lane release made from the base, tagged, then merged into the run's branch: not the run's.
+  const branch = g('symbolic-ref', '--short', 'HEAD').stdout.trim();
+  g('checkout', '-q', '-b', 'lane-x', base);
+  fs.writeFileSync(path.join(R, 'c.txt'), 'c\n'); g('add', 'c.txt'); g('commit', '-q', '-m', 'release d’un couloir'); g('tag', 'v9.9.9');
+  const lane = sha();
+  g('checkout', '-q', branch); g('merge', '-q', '--no-edit', 'v9.9.9');
+  const left = E.undeliveredWork(R, base).commits;
+  ok(left.includes(own) && !left.includes(lane), 'un commit qu’une autre référence tient (étiquette d’un couloir) n’est pas celui de l’exécution', { left, own, lane });
+  ok(E.leftoverGroup({ item: { n: 3 } }) === 3 && E.leftoverGroup({ reviewGroup: 2 }) === 2 && E.leftoverGroup({ itemReviewRounds: { 1: 1, 2: 1 }, delivered: [{ group: 2 }] }) === 1 && E.leftoverGroup({}) === 0,
+    'groupe du travail restant : l’item ouvert, sinon le dernier relu non livré, sinon le travail d’avant la montée (0)');
+  ok(JSON.stringify(E.runOwnCommits({ base, delivered: [{ commit: own }], releases: [{ commit: own }], deliveryCommit: null })) === JSON.stringify([own]), 'commits propres : items livrés, versions, sans doublon');
+  ok(E.ownCommitsLine(R, { base }) === 'Aucun commit de cette exécution (rien n’a été livré dans git)', 'aucun commit propre → « Aucun commit de cette exécution », jamais le HEAD de la branche');
+  ok(E.ownCommitsLine(R, { base, deliveryCommit: own }) === `Commit : ${own.slice(0, 7)} commit de l’exécution`.replace(own.slice(0, 7), g('log', '-1', '--format=%h', own).stdout.trim()), 'un seul commit propre : c’est lui que nomme le résumé, pas le HEAD', E.ownCommitsLine(R, { base, deliveryCommit: own }));
+  const d = PD.diagnosePause({ limit: 'undelivered', step: { id: 'livrer' }, why: '1 fichier(s) modifié(s) non commité(s) (a.txt)', extra: { files: ['a.txt'] } });
+  ok(d.kind === 'undelivered_work' && mod?.engineCode({ kind: d.kind }) === 'UNDELIVERED_WORK' && startsWithCode(mod.codeHead('UNDELIVERED_WORK'), 'UNDELIVERED_WORK'), 'pause du travail non livré → code UNDELIVERED_WORK et son remède', d);
+  const menu = PD.smartMenu(d, {});
+  const deliver = (menu.options || []).find(o => o.key === 'livrer ce qui est fait');
+  ok(!!deliver && deliver.effect?.deliverLeftover === true && menu.recommend?.key === 'livrer ce qui est fait' && PD.OPTION_KEYS['livrer ce qui est fait'] === 'resume',
+    'menu : « livrer ce qui est fait » recommandé, il reprend l’exécution et livre ce travail', menu);
+  try { fs.rmSync(R, { recursive: true, force: true }); } catch { /* Windows: a file may still be open */ }
+}
 
 // ---------------------------------------------------------------------------
 // Real dispatch.mjs, real engine, fake claude, throwaway root (never 7777).

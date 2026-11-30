@@ -104,6 +104,7 @@ export const CAUSE_KINDS = Object.freeze({
   items_blocked: 'des items ont été mis de côté',
   aside_conflict: 'un item mis de côté ne s’applique plus',
   git_commit: 'git a refusé le commit',
+  undelivered_work: 'du travail de l’exécution reste non livré alors qu’il ne reste rien à livrer d’après elle',
   interrupted: 'l’exécution a été interrompue (processus arrêté)',
   repeated: 'la même erreur se répète d’un essai à l’autre',
   structural: 'l’étape ne peut pas réussir par construction : le travail exige des fichiers qu’elle n’a pas le droit de toucher',
@@ -460,6 +461,7 @@ export function diagnosePause(input = {}) {
     return out('review_defects', `La relecture relève encore ${ds.length || 'des'} défaut(s) précis après ${input.extra?.rounds || 'plusieurs'} tour(s) de corrections${ds.length ? ` : ${ds.slice(0, 3).join(' ; ')}` : ` : ${clean(motif.replace(/^la revue relève encore\s*:\s*/i, ''), 240)}`}.`, { defects: ds });
   }
   if (input.limit === 'item_commit') return out('git_commit', `git a refusé le commit de l’item : ${clean(motif.replace(/^.*a échoué\s*:\s*/, ''), 220)}.`);
+  if (input.limit === 'undelivered') return out('undelivered_work', `L’exécution n’a plus d’item à livrer, mais la copie contient du travail non livré : ${clean(motif, 260)}.`, { files: input.extra?.files || [] });
   if (input.limit === 'precondition') {
     if (input.extra?.environment) return out('network', `Les tests du projet échouent avant toute modification pour une raison d’environnement (${clean(input.extra.environment, 160)}), pas d’un test cassé.`);
     return out('base_red', `Les tests du projet échouent déjà avant toute modification${input.extra?.failing ? ` (${clean(input.extra.failing, 200)})` : ''} : impossible de vérifier qu’un nouveau test échoue à cause de lui seul.`);
@@ -523,7 +525,7 @@ export const OPTION_KEYS = Object.freeze({
   'autoriser': 'resume', 'relancer l’opération': 'resume', 'allonger le délai': 'resume', 'chercher le blocage': 'resume', 'corriger la fermeture': 'resume',
   'valider le plan': 'resume', 'corriger le plan': 'resume', 'valider le montage': 'resume', 'corriger le montage': 'resume',
   'valider la maquette': 'resume', 'corriger la maquette': 'resume', 'décider à ma place': 'resume',
-  'tâche directe': 'resume',
+  'tâche directe': 'resume', 'livrer ce qui est fait': 'resume',
   'accepter': 'accept', 'tout supprimer': 'deleteDoubts',
   'abandonner': 'abandon', 'simplifier': 'abandon', 'livrer sans eux': 'abandon', 'arrêter en conservant les commits provisoires': 'abandon',
   'tester le model': 'test', 'changer le model': 'model',
@@ -842,6 +844,10 @@ export function smartMenu(d, ctx = {}) {
     case 'git_commit':
       add('refaire le commit', 'vous avez corrigé ce que git refuse (crochet, identité, verrou) : je refais le commit de l’item.');
       rec = ['refaire le commit', 'le travail est relu et prêt : seul le commit a échoué.'];
+      break;
+    case 'undelivered_work':
+      add('livrer ce qui est fait', 'je commite ce travail dans son propre commit, puis je fais la version (même vérification : suite verte, hook de livraison).', { deliverLeftover: true });
+      rec = ['livrer ce qui est fait', 'laissé hors de git, ce travail bloquerait la copie principale ; sa livraison repasse par la même vérification qu’une autre.'];
       break;
     default:
       add('relancer l’étape', `je relance « ${step} » en lui donnant le motif exact du refus, pour qu’elle agisse dessus.`, { message: `MOTIF À CORRIGER : ${d.cause}` });

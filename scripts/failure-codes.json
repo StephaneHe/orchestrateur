@@ -44,6 +44,7 @@
     "INFO_MISSING": { "cause": "Une information de l’utilisateur est nécessaire.", "remedy": "répondre à la question posée", "decider": "utilisateur", "match": { "engine": ["missing_info"] } },
     "ITEMS_SET_ASIDE": { "cause": "Des items ont été mis de côté.", "remedy": "choisir de les reprendre ou de les abandonner", "decider": "chef", "match": { "engine": ["items_blocked"] } },
     "ASIDE_CONFLICT": { "cause": "Un item mis de côté ne s’applique plus.", "remedy": "refaire cet item sur le code actuel", "decider": "chef", "match": { "engine": ["aside_conflict"] } },
+    "UNDELIVERED_WORK": { "cause": "L’exécution n’a plus rien à livrer d’après elle, mais du travail reste non commité dans la copie : elle ne se déclare pas terminée.", "remedy": "« livrer ce qui est fait » (commit du travail puis version), ou abandonner", "decider": "chef", "match": { "engine": ["undelivered_work"] } },
     "GIT_COMMIT_REFUSED": { "cause": "git a refusé le commit.", "remedy": "lire le message de git, corriger, puis relancer", "decider": "chef", "match": { "engine": ["git_commit"] } },
     "RUN_INTERRUPTED": { "cause": "L’exécution a été interrompue.", "remedy": "reprendre l’exécution", "decider": "chef", "match": { "engine": ["interrupted"] } },
     "SAME_ERROR_REPEATED": { "cause": "La même erreur se répète d’un essai à l’autre.", "remedy": "changer d’approche ou découper", "decider": "chef", "match": { "engine": ["repeated"] } },

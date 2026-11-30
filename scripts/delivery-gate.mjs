@@ -234,6 +234,12 @@ async function armAutoRelease(repo) {
  * sync-staged`, the hook's env passed on, GIT_INDEX_FILE included), only when the list is
  * staged: this file stays import-free and a repository without the list never needs it.
  */
+/** The gate's line about the test list: a regenerated list is settled here, said by its code (failure-codes.json), never a refusal. */
+export function testListNotice(r = {}) {
+  if (r.changed) return '[delivery-gate] TESTLIST_STALE → liste des tests (docs/TESTS.md) régénérée sur le contenu indexé et ajoutée au commit de version';
+  return r.skipped ? `[delivery-gate] liste des tests non vérifiée : ${r.skipped}` : '';
+}
+
 async function syncTestList(repo) {
   if (!git(repo, ['cat-file', '-e', ':docs/TESTS.md']).ok) return { skipped: 'liste absente' };
   try {
@@ -241,8 +247,8 @@ async function syncTestList(repo) {
     if (!fs.existsSync(cli)) throw new Error('générateur absent');
     const p = spawnSync(process.execPath, [cli, 'sync-staged', repo], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 120_000 });
     const r = JSON.parse(String(p.stdout || '').trim().split('\n').pop() || '{}');
-    if (r.changed) console.error('[delivery-gate] TESTLIST_STALE → liste des tests (docs/TESTS.md) régénérée sur le contenu indexé et ajoutée au commit de version');
-    else if (r.skipped) console.error(`[delivery-gate] liste des tests non vérifiée : ${r.skipped}`);
+    const line = testListNotice(r);
+    if (line) console.error(line);
     return r;
   } catch (e) {
     console.error(`[delivery-gate] liste des tests non vérifiée : ${e.message}`);

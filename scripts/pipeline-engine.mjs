@@ -59,7 +59,7 @@ import * as Meeting from './meeting-check.mjs';
 import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
 import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
-import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles, foreignFiles, isAncestor as headIsAncestor, rebaseOnResume, porcelainPaths, undeliveredStepFiles, AUTO_COMMITS } from './run-head-guard.mjs';
+import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles, foreignFiles, foreignCommits, isAncestor as headIsAncestor, rebaseOnResume, porcelainPaths, undeliveredStepFiles, AUTO_COMMITS } from './run-head-guard.mjs';
 import { readFragments } from './lanes.mjs';
 import { DECLARED_RESOURCES } from './lane-rules.mjs';
 import * as Swarm from './swarm.mjs';
@@ -458,6 +458,48 @@ const RUNS_PREFIX = '.orchestrateur/runs/';
 export function isLocalOnly(f) {
   const p = String(f).replace(/^"|"$/g, '').split('\\').join('/');
   return p.startsWith(RUNS_PREFIX) || p === '.claude' || p === '.claude/' || p.startsWith('.claude/');
+}
+
+/**
+ * Work of the run not delivered yet: changed project files (local-only paths
+ * excepted) and the run's own commits above `since` (commits another ref holds
+ * — a lane, a tagged release — are someone else's). Run p-20261128T125647-4de969:
+ * Livrer was skipped (« aucun item livré ») while item 0 sat uncommitted.
+ */
+export function undeliveredWork(cwd, since) {
+  // Every untracked file listed: a collapsed `?? .orchestrateur/` would hide the run's own artefacts from isLocalOnly.
+  const files = git(cwd, ['status', '--porcelain', '--untracked-files=all']).out.split('\n').map(l => l.slice(3).replace(/^.* -> /, '')).filter(f => f && !isLocalOnly(f));
+  const chain = since ? git(cwd, ['rev-list', `${since}..HEAD`]).out.split('\n').filter(Boolean) : [];
+  const foreign = new Set(chain.length ? foreignCommits(cwd, since, headOf(cwd)) : []);
+  return { files, commits: chain.filter(c => !foreign.has(c)) };
+}
+
+/** Group the undelivered work belongs to: the open item, else the last one reviewed and not delivered, else the pre-escalation work (0). */
+export function leftoverGroup(state) {
+  const delivered = new Set((state.delivered || []).map(d => String(d.group)));
+  if (state.item?.n != null) return state.item.n;
+  if (state.reviewGroup != null && state.reviewGroup !== 'global') return state.reviewGroup;
+  const reviewed = Object.keys(state.itemReviewRounds || {}).filter(k => !delivered.has(k)).map(Number).filter(Number.isFinite);
+  return reviewed.length ? reviewed.at(-1) : 0;
+}
+
+/**
+ * The commits a run can call its own in its summary: the items it delivered,
+ * its releases, the single commit of its Livrer — never the branch's HEAD as
+ * such (run p-20261128T125647-4de969 showed 672811e, older than its work).
+ */
+export function runOwnCommits(state) {
+  const all = [...(state.delivered || []).map(d => d.commit), ...(state.releases || []).map(r => r.commit), state.deliveryCommit]
+    .filter(c => typeof c === 'string' && c && c !== state.base);
+  return [...new Set(all)];
+}
+
+/** The summary's commit line: the run's own commits (newest one with its subject), or « Aucun commit » said plainly. */
+export function ownCommitsLine(cwd, state) {
+  const own = runOwnCommits(state);
+  if (!own.length) return 'Aucun commit de cette exécution (rien n’a été livré dans git)';
+  const last = git(cwd, ['log', '-1', '--format=%h %s', own.at(-1)]).out || own.at(-1).slice(0, 7);
+  return own.length === 1 ? `Commit : ${last}` : `Commits de cette exécution : ${own.map(c => c.slice(0, 7)).join(', ')} (dernier : ${last})`;
 }
 
 /** Regenerates an EXISTING docs/TESTS.md before a delivery commit or check (never created; test roots untouched). */
@@ -4373,6 +4415,11 @@ async function runPipelineInner(o) {
       writeEvent({ type: 'system', subtype: 'pipeline_model_deliver', pipeline: { run }, cause: state.diagnosis?.cause || null,
         text: 'livraison confiée au model pour cette exécution (choix fait à la pause) : il écrit lui-même version, mentions de version, CHANGELOG et commit, avec la consigne précise' });
     }
+    if (eff.deliverLeftover && state.pausedLimit === 'undelivered') {
+      state.deliverLeftover = true;
+      writeEvent({ type: 'system', subtype: 'pipeline_leftover_accepted', pipeline: { run },
+        text: 'livraison du travail non livré décidée à la pause : il part dans son propre commit avant la version' });
+    }
     if (eff.message) {
       state.resumeMessages = [...(state.resumeMessages || []), { at: new Date().toISOString(), step: state.plan?.[state.index] || null, pausedLimit: state.pausedLimit || null, from: 'diagnostic', text: eff.message }];
     }
@@ -5898,6 +5945,34 @@ async function runPipelineInner(o) {
       saveState();
       continue;
     }
+    // Per-item delivery with nothing pending, yet work left in the copy (run
+    // p-20261128T125647-4de969, split after item 0, Livrer skipped, item 0 left
+    // uncommitted): a split promised « je livre ce qui est déjà fait », so that
+    // work is delivered now; without a split, the run stops and says it.
+    if (state.itemDelivery && step.id === 'livrer' && !state.releasePending && isGit) {
+      const left = undeliveredWork(cwd, state.lastDelivered || base);
+      if (left.files.length || left.commits.length) {
+        const what = [left.files.length ? `${left.files.length} fichier(s) modifié(s) non commité(s) (${left.files.slice(0, 6).join(', ')}${left.files.length > 6 ? ', …' : ''})` : '',
+          left.commits.length ? `${left.commits.length} commit(s) de l’exécution non livré(s) (${left.commits.slice(0, 4).map(c => c.slice(0, 7)).join(', ')})` : ''].filter(Boolean).join(' et ');
+        if (state.splitOff?.length || state.deliverLeftover) {
+          const g = leftoverGroup(state);
+          const why0 = state.splitOff?.length ? 'découpage' : 'choix fait à la pause';
+          state.deliverLeftover = false;
+          const c = deliverGroup(g);
+          if (!c.ok) return pauseForLimit({ limit: 'item_commit', value: g, step: stepDefs.livrer, why: `le commit de ${groupLabel(g)} a échoué : ${String(c.err).split('\n')[0]}` });
+          if (!c.empty) {
+            writeEvent({ type: 'system', subtype: 'pipeline_leftover_delivered', pipeline: { run, item: g }, commit: c.commit, cause: why0, files: left.files.slice(0, 30),
+              text: `📦 ${groupLabel(g)} (fait avant le ${why0}) livré dans son propre commit ${c.commit.slice(0, 7)} : ${what}` });
+          }
+          state.reviewGroup = null; state.item = ctx.item = null;
+          saveState();
+        } else {
+          return pauseWith({ limit: 'undelivered', notice: `⏸ ${projectName} : du travail de l’exécution n’est pas livré`,
+            what: `il ne reste aucun item à livrer d’après l’exécution, mais la copie contient ${what}. Je ne déclare pas l’exécution terminée sans commit de ce travail.`,
+            input: { step: stepDefs.livrer, why: what, extra: { files: left.files.slice(0, 30), commits: left.commits.length } } });
+        }
+      }
+    }
     // Un seul commit à la livraison : points d'étape du mode double, commits de
     // sa relecture… tout ce qui a été commité depuis le départ est replié.
     const delivering = step.id === 'livrer' || step.kind === 'deliver';
@@ -6304,6 +6379,10 @@ async function runPipelineInner(o) {
       state.lastDelivered = headOf(cwd);
       state.releases = [...(state.releases || []), { commit: state.lastDelivered, version: last.crit?.version || null, items: (state.delivered || []).filter(d => !d.released).map(d => d.group) }];
       state.delivered = (state.delivered || []).map(d => ({ ...d, released: true }));
+    } else if ((step.id === 'livrer' || step.kind === 'deliver') && isGit) {
+      // The commit this run's single delivery made: what its summary names (never a bare HEAD).
+      const h = headOf(cwd);
+      if (h && h !== ctx.headAtStep) state.deliveryCommit = h;
     }
     if (step.crit === 'vert') ctx.suiteRedAtStart = state.suiteRedAtStart = false;
     // n° 18: changes made in the chef's folder during the step, by someone
@@ -6677,8 +6756,9 @@ async function runPipelineInner(o) {
         : '';
       return `${body || '(rapport vide)'}${acts}${handTxt}${waitTxt}${horsTxt}${ext}${q && !/NEEDS_USER_INPUT:/.test(body) ? `\n\nNEEDS_USER_INPUT: ${q}` : ''}`;
     }
+    // The model makes this commit: HEAD counts only when it descends from the run's base.
     const head = git(cwd, ['rev-parse', 'HEAD']).out;
-    const delivered = head && head !== base ? git(cwd, ['log', '-1', '--format=%h %s']).out : null;
+    const delivered = head && head !== base && headIsAncestor(cwd, base, head) ? git(cwd, ['log', '-1', '--format=%h %s']).out : null;
     const skipped = state.steps.filter(s => s.status === 'skipped');
     return `✓ ${projectName} — pipeline ${label} terminé (${run}).\n\n` +
       `- Étapes : ${state.steps.filter(s => s.status === 'ok').map(s => `${s.title.replace(/^\d+[a-z]?\s+/, '')} (${s.model || (s.source === 'code' ? 'programme' : 'défaut')})`).join(' → ')}\n` +
@@ -6698,9 +6778,8 @@ async function runPipelineInner(o) {
   } else if (catalog) {
     result = catalogResult();
   } else {
-    const head = git(cwd, ['log', '-1', '--format=%h %s']).out;
     result = `✓ ${projectName} — pipeline ${pipelineLabel(pipeline, state.mode)} terminé (${run}).\n\n` +
-      `- Commit : ${head}\n` +
+      `- ${ownCommitsLine(cwd, state)}\n` +
       `- Étapes : ${state.steps.filter(s => s.status === 'ok').map(s => `${s.title.split(' ')[0]} ${s.model || 'défaut'}`).join(' → ')}\n` +
       (state.mode === 'complet' ? `- TDD : ${state.itemsDone || 0} item(s) de la liste de tests, un à la fois (4a → 4b → 4c)\n` : '') +
       ((state.delivered || []).length ? `- Livraison par item : ${state.delivered.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} → ${d.commit.slice(0, 7)}`).join(' ; ')}, puis la version (${(state.releases || []).map(r => `${r.version || '?'} ${r.commit.slice(0, 7)}`).join(', ')})\n` : '') +

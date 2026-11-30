@@ -1450,6 +1450,7 @@
             "_test_cleanup_proven_tree.mjs",
             "_test_coverage_refine.mjs",
             "_test_dev_instance_pipelines.mjs",
+            "_test_failure_codes.mjs",
             "_test_git_hang.mjs",
             "_test_headless_browser_guard.mjs",
             "_test_launcher_execution_proof.mjs",

@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.231.0] - 2026-11-30
+
+Point 7 of the chef's series (failure codes): the UNDELIVERED_WORK fix saved on work/codes-erreur-suite (871fcda) carried onto dev and finished, then behaviours 4 to 8 left by run p-20261128T125647-4de969 (`reste.md`) protected by tests.
+
+### Added
+- (server) Failure code `UNDELIVERED_WORK`. A Development run delivered item by item no longer ends « terminée » with its work out of git: when Livrer has no item pending, `undeliveredWork` (`scripts/pipeline-engine.mjs`) looks for changed project files and the run's own commits above the last delivery (commits another ref holds, such as a tagged lane release, excepted). After a split that work goes in its own commit (`pipeline_leftover_delivered`) before the release, as the split promised; otherwise the run pauses with the code, and « livrer ce qui est fait » delivers it.
+- (tests) `_test_failure_codes.mjs` section 1b: behaviours 4 to 8 on the shipped functions. PROCESS_LEAK and VERSION_FILE_MISMATCH pauses start with their code and remedy and stay pauses; a usage limit resumes without a question under LIMIT_REACHED; a verify-job past its deadline says SUITE_TIMEOUT and its remedy; a lane non-integration notice starts with DIRTY_MAIN_COPY, an unknown reason keeps its notice; the delivery gate says TESTLIST_STALE and does not refuse the delivery for it. Section 1c: undelivered work, the group it belongs to, the run's own commits, the pause and its menu.
+
+### Changed
+- (server) A pipeline summary names only the run's own commits (`ownCommitsLine`: delivered items, releases, the single Livrer commit), or « Aucun commit de cette exécution », never the branch's HEAD (the run had shown 672811e, older than its work). The catalogue summary counts HEAD only when it descends from the run's base.
+- (server) `testListNotice` (`scripts/delivery-gate.mjs`): the gate's line about the regenerated test list, now exported and tested.
+
+### Fixed
+- (server) `undeliveredWork` lists every untracked file: git collapses a new folder into `?? .orchestrateur/`, which hid the run's own artefacts from the local-only filter and counted them as work to deliver (found by the new test).
+
 ## [0.230.0] - 2026-11-30
 
 Task t-20261129T102733-e7e42072 (Atelier vocal, user request of 2026-11-29), done on branch lane/1/t-20261129T102733-e7e42072 and merged onto dev in a work tree; the 6 reds of its release check are fixed (see Fixed).

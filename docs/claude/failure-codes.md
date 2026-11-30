@@ -15,7 +15,7 @@ a code is never renamed.
   `ERR_ASSERTION`, a script's `✗` line) is not retried nor coded, a real red is never hidden.
 - Automatic, safe remedies (no pause, `auto: true`): `TEMP_DIR_BUSY` (the engine's suite is run
   again once, never more) and `LIMIT_REACHED` (the run waits for the reset).
-  `TESTLIST_STALE` is settled by the delivery gate, which says the code.
+  `TESTLIST_STALE` is settled by the delivery gate, which says the code (`testListNotice`) and never refuses a delivery for it.
 - verify-job: the end notice carries the code (`jobCode`); no automatic rerun there. A green job
   has none. A job that is not green gets `TEMP_DIR_BUSY` when the end of its output (`job.tail`)
   shows a temporary directory Windows refused to remove, otherwise the code of its outcome
@@ -27,6 +27,16 @@ a code is never renamed.
   is `CONTENT_CHANGED` (the content changed during the run, stale result) or `COMMIT_REFUSED`
   (any other refusal).
 - Lane delivery: the non-integration notice starts with the code (`match.lane`).
+- `UNDELIVERED_WORK` (run p-20261128T125647-4de969): in a Development delivered item by item,
+  Livrer with no item pending first looks for undelivered work (`undeliveredWork`: changed
+  project files, the run's own commits above the last delivery, foreign commits excepted).
+  After a split (« découper », `splitOff`) that work is delivered in its own commit
+  (`pipeline_leftover_delivered`, group `leftoverGroup`) before the release, as the split option
+  promised; without a split the run pauses with this code, and « livrer ce qui est fait »
+  (`effect.deliverLeftover`) delivers it. A run never ends « terminée » with its work out of git.
+  Its summary names only its own commits (`runOwnCommits`: delivered items, releases, the
+  single Livrer commit `deliveryCommit`), never the branch HEAD; none → « Aucun commit de cette
+  exécution ».
 
 ## Registry
 
@@ -77,6 +87,7 @@ Causes and remedies are quoted from the registry (French: they are shown to the 
 | `INFO_MISSING` | Une information de l’utilisateur est nécessaire. | répondre à la question posée | utilisateur |
 | `ITEMS_SET_ASIDE` | Des items ont été mis de côté. | choisir de les reprendre ou de les abandonner | chef |
 | `ASIDE_CONFLICT` | Un item mis de côté ne s’applique plus. | refaire cet item sur le code actuel | chef |
+| `UNDELIVERED_WORK` | L’exécution n’a plus rien à livrer d’après elle, mais du travail reste non commité dans la copie : elle ne se déclare pas terminée. | « livrer ce qui est fait » (commit du travail puis version), ou abandonner | chef |
 | `GIT_COMMIT_REFUSED` | git a refusé le commit. | lire le message de git, corriger, puis relancer | chef |
 | `RUN_INTERRUPTED` | L’exécution a été interrompue. | reprendre l’exécution | chef |
 | `SAME_ERROR_REPEATED` | La même erreur se répète d’un essai à l’autre. | changer d’approche ou découper | chef |
