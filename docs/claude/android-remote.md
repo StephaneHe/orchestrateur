@@ -1,6 +1,6 @@
 # Android companion app parity and updates; remote Chrome on another machine
 
-Page of the orchestrator's development notes, split out of `CLAUDE.md` (2026-11-26). Read it when touching android/, ANDROID-PARITY.md, app updates or remote-browser.mjs. `CLAUDE.md` keeps the rules that apply to every turn and the index of these pages.
+Page of the orchestrator's development notes, split out of `CLAUDE.md` (2026-11-26). Read it when touching ANDROID-PARITY.md, the app's API contract, app-publish / app updates or remote-browser.mjs. `CLAUDE.md` keeps the rules that apply to every turn and the index of these pages.
 
 The sections below were moved verbatim from `CLAUDE.md`, in their original language and order; each heading keeps the version that introduced it.
 
@@ -13,8 +13,10 @@ statut de chaque fonctionnalité : `docs/ANDROID-PARITY.md`.
 - **Toute nouvelle fonctionnalité du dashboard** ajoute sa ligne dans
   `docs/ANDROID-PARITY.md` (écran `chemin#Symbole` + test `jvm:Classe#méthode`,
   ou `partiel` / `non applicable` et la raison), et toute nouvelle route `/api`
-  est appelée par l'app ou listée dans « Routes sans écran ». Sinon
-  `scripts/_test_android_parity.mjs` (statique, sans Gradle) échoue.
+  est au contrat d'API de l'app ou listée dans « Routes sans écran ». Sinon
+  `scripts/_test_android_parity.mjs` (statique, sans Gradle) échoue. Les écrans, tests
+  et sections cités sont vérifiés dans le dépôt de l'app (`tests/_test_parity.mjs`), et
+  la version de l'app n'a plus à figurer dans le document (0.238.0).
 - Architecture : `data/Rest.kt` (accès JSON générique, lecteurs tolérants),
   `ui/common/Common.kt` (`LocalEnv` : api, préférences, voix, navigation,
   `prepareChef`, `openId`), `ui/more/Sections.kt` (une route par section),
@@ -27,6 +29,34 @@ statut de chaque fonctionnalité : `docs/ANDROID-PARITY.md`.
   supprimer », et pour le chef).
 - Recettes : `_test_android_parity.mjs`, `_test_pipeline_run_view.mjs`, HTTP
   `pipeline-runs-pause`.
+
+## Dépôt séparé de l'app et contrat d'API (0.238.0)
+
+Décision de l'utilisateur (2026-11-30), « oui » à : « Je lance la séparation de l'app Android
+dans son propre dépôt, avec un musicien dédié « orchestrateur-android », un contrat d'API
+testé côté serveur et l'historique git conservé ? ».
+
+- **Dépôt** : `I:\Dev\orchestrateur-android` (historique de `android/` repris par
+  `git filter-repo --subdirectory-filter android`, branche `master`), musicien
+  `orchestrateur-android` déclaré par le chef (`new-project.mjs`). Il se construit seul
+  (`gradlew assembleDebug`), a sa version (1.17.1 / 48 à la séparation), son CHANGELOG, son
+  CLAUDE.md, son registre d'exigences et ses tests (JVM + `node tests/run.mjs`). Ce dépôt
+  n'a plus de `android/` ; un musicien du serveur n'écrit jamais dans celui de l'app.
+- **Contrat d'API** : `api-contract.json` du dépôt de l'app (canonique : routes appelées et
+  champs indispensables), copie identique ici `docs/android-api-contract.json`.
+  `scripts/android-contract.mjs` (chargement, routes du serveur, `missingFields`) ;
+  `_test_android_contract.mjs` (chaque route encore déclarée, copie identique quand le
+  dépôt de l'app est là, `ORCH_ANDROID_ROOT`) ; parcours HTTP `android-contract` (champs
+  servis par une instance). **Ne jamais retirer une route du contrat ni l'un de ses champs**
+  tant que l'app l'utilise : faire évoluer l'app d'abord, puis recopier son contrat ici.
+- **Tests déplacés** : les six `_test_android_*.mjs` et la partie Android de dix suites du
+  serveur (`tests/_test_dashboard_mirrors.mjs` de l'app). Le registre d'ici les cite
+  `android:suite:<fichier>` (vérifié quand le dépôt de l'app est présent).
+- **Publication** : par les releases de l'app (crochet `post-commit` du dépôt de l'app →
+  `bg.mjs run -- app-publish.mjs release` de la prod), plus par les bonds du serveur ; voir
+  [downloads.md](downloads.md).
+- Recettes : `_test_android_contract.mjs`, `_test_android_parity.mjs`, `_test_app_publish.mjs`,
+  HTTP `android-contract`.
 
 ## Chrome d'une autre machine (rog) piloté depuis stephane (0.176.0)
 
@@ -82,10 +112,11 @@ vérification de mise à jour disponible ».
   et le même jeton dans le cache, puis installeur d'Android via `FileProvider`,
   l'utilisateur confirme), `ui/common/UpdateViews.kt` (bandeau du fil, carte de
   Réglages).
-- **Publication automatique** (0.236.0) : chaque mise en prod construit et publie l'APK si
-  la publiée est en retard sur le versionCode (`app-publish.mjs`, voir downloads.md) ; sinon
-  `APK_BEHIND` réveille le chef.
-- **Publier une APK suffit** (`copy-build.mjs orchestrateur` → `latest.apk`) : les
+- **Publication automatique** (0.236.0, déclencheur changé en 0.238.0) : chaque release de
+  l'app construit et publie l'APK si la publiée est en retard sur le versionCode
+  (`app-publish.mjs release`, voir downloads.md) ; sinon `APK_BEHIND` réveille le chef.
+- **Publier une APK suffit** (`copy-build.mjs orchestrateur` → `latest.apk`, lue dans le dépôt
+  de l'app) : les
   apps 1.11.0 et suivantes la proposent d'elles-mêmes. Toujours monter
   `versionCode` (+1 strict) : c'est lui qui décide.
 - Recettes : `_test_apk_version.mjs`, HTTP `app-update`, JVM `AppUpdateTest`.

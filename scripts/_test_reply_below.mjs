@@ -48,20 +48,7 @@ console.log('2. Tableau de bord web : visible au clavier, au toucher, sur télé
 
 console.log('3. App Android : sous la bulle (parité)');
 {
-  const kt = read('android/app/src/main/java/com/orchestrateur/ui/fleet/MainPane.kt');
-  const s = kt.indexOf('private fun ChatBubble(');
-  const e = kt.indexOf('\n}\n', s);
-  const bubble = kt.slice(s, e);
-  const markdown = bubble.indexOf('Markdown(msg.text)');
-  const chefFooter = bubble.indexOf('ChefBubbleFooter(msg, onReply)');
-  const otherFooter = bubble.indexOf('FooterAction("↩ répondre")');
-  ok(markdown > 0 && chefFooter > markdown && otherFooter > markdown, 'pied de bulle (« répondre ») placé après le contenu de la bulle');
-  const label = bubble.indexOf('Text(\n                label,');
-  ok(label > 0 && !/répondre/.test(bubble.slice(label, markdown).replace(/\/\/[^\n]*/g, '')), 'aucun « répondre » au-dessus de la bulle');
-  const fs2 = kt.indexOf('private fun ChefBubbleFooter(');
-  const footer = kt.slice(fs2, kt.indexOf('\n}\n', fs2));
-  ok(/FooterAction\("↩ répondre"\) \{ onReply\(msg\) \}/.test(footer), 'pied de la bulle du chef : « ↩ répondre »');
-  ok(/heightIn\(min = 36\.dp\)\.clickable\(onClick = onClick\)/.test(kt), 'action du pied de bulle : cible tactile ≥ 36 dp');
+  // App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
   const parity = read('docs/ANDROID-PARITY.md');
   ok(/sous chaque message/.test(parity) && /suite:_test_reply_below\.mjs/.test(parity), 'ligne de parité Android à jour');
 }

@@ -2830,6 +2830,22 @@ async function apiChecks(sb) {
     }
     return 'v1.11.0 (40) puis v1.12.0 (41) lues dans l’APK ; app inconnue 404';
   });
+  await check(S, 'android-contract', 'Contrat d’API de l’app Android : chaque route GET du contrat qui porte des champs répond, avec ces champs (dépôt de l’app séparé, 2026-11-30)', async () => {
+    const { loadContract, missingFields } = await import('./android-contract.mjs');
+    // Sandbox values for the routes the app calls with a query (the published app of the fixtures is « alpha »).
+    const QUERY = { '/api/app-update': '?app=alpha', '/api/conductor-chat': '?n=20' };
+    const probed = loadContract().routes.filter(r => r.method === 'GET' && r.fields?.length && !r.path.includes(':'));
+    assert(probed.length >= 5, `seulement ${probed.length} route(s) GET avec champs au contrat`);
+    const bad = [];
+    for (const r of probed) {
+      const res = await get(r.path + (QUERY[r.path] || ''));
+      if (!res.ok) { bad.push(`${r.path} → HTTP ${res.status}`); continue; }
+      const lack = missingFields(await res.json(), r.fields);
+      if (lack.length) bad.push(`${r.path} sans ${lack.join(', ')}`);
+    }
+    assert(!bad.length, `l’app ne trouverait pas ce dont elle dépend : ${bad.join(' ; ')}`);
+    return `${probed.length} routes, ${probed.reduce((n, r) => n + r.fields.length, 0)} champs servis : ${probed.map(r => r.path).join(', ')}`;
+  });
   await check(S, 'ws-gate', 'WebSocket /ws/pty refusé sans jeton', async () => {
     // Gate coupé : l'ouvrir lancerait un VRAI claude.exe interactif — on s'abstient.
     if (!gateOn) NA('gate désactivé dans server.js : une connexion lancerait un vrai claude.exe');

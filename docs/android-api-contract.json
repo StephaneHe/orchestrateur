@@ -1,0 +1,438 @@
+{
+  "description": "Routes and response fields the Android app depends on. Canonical copy in orchestrateur-android (api-contract.json), checked against the app code there; the server keeps an identical copy (docs/android-api-contract.json) and checks it in its non-regression.",
+  "app": "com.orchestrateur",
+  "fieldSyntax": "a = key of the response object; a[].b = key b of every element of array a; [].b = key b of every element of a top-level array",
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/api/ack/:project"
+    },
+    {
+      "method": "GET",
+      "path": "/api/activity",
+      "fields": [
+        "total",
+        "items",
+        "byProject"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/api-keys"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/api-keys/:name"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/api-keys/:name"
+    },
+    {
+      "method": "POST",
+      "path": "/api/api-keys/:name/test"
+    },
+    {
+      "method": "GET",
+      "path": "/api/app-update",
+      "fields": [
+        "published",
+        "versionName",
+        "versionCode",
+        "download"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/attach/image",
+      "fields": [
+        "path"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auto-answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auto-answer/:id/undo"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auto-answer/dismiss"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auto-answer/presented"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auto-answer/seen"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auto-answer/settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/claude-limit/clear"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conductor"
+    },
+    {
+      "method": "GET",
+      "path": "/api/conductor-chat",
+      "fields": [
+        "[].role"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/config",
+      "fields": [
+        "projects",
+        "projects[].name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/config/provider"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dispatch"
+    },
+    {
+      "method": "GET",
+      "path": "/api/file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/git-graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/git-graph/:project"
+    },
+    {
+      "method": "GET",
+      "path": "/api/identify"
+    },
+    {
+      "method": "GET",
+      "path": "/api/identify/vocab"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kg/decision"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kg/review"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kg/rules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kg/source"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kg/stats"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kg/status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/language"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/language"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/language/project/:name"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mark-read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/media"
+    },
+    {
+      "method": "GET",
+      "path": "/api/model-catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/model-languages"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/model-languages/:model"
+    },
+    {
+      "method": "POST",
+      "path": "/api/model-languages/test"
+    },
+    {
+      "method": "GET",
+      "path": "/api/model-recommendations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/model-routing"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/model-routing/:task"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/model-routing/:task/prompt"
+    },
+    {
+      "method": "POST",
+      "path": "/api/model-routing/:task/suggestion"
+    },
+    {
+      "method": "GET",
+      "path": "/api/model-routing/:task/suggestions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/model-routing/apply-suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/model-tests/:name"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/todo/:project/:id"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/order/todo"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/permission-rules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/permission-rules"
+    },
+    {
+      "method": "POST",
+      "path": "/api/permission-rules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/permission/:id"
+    },
+    {
+      "method": "POST",
+      "path": "/api/permission/:id/decide"
+    },
+    {
+      "method": "GET",
+      "path": "/api/permission/:id/details"
+    },
+    {
+      "method": "GET",
+      "path": "/api/permissions",
+      "fields": [
+        "pending",
+        "pending[].id",
+        "pending[].project",
+        "pending[].tool"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipeline-gaps"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipeline-gaps"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipeline-gaps/:key/accept"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipeline-gaps/:key/reject"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipeline-health"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipeline-observe"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipeline-runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipeline-runs/:run/backoff"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pool/interrupt/:slot"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/pool/queue/:ticket"
+    },
+    {
+      "method": "POST",
+      "path": "/api/project/:name/add-tool"
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/:name/artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/:name/artifacts/file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/project/:name/denials/ack"
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/:name/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/:name/journal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/:name"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/:name/attach"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/attach"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:name/sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/sessions/new"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/candidates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pupitre",
+      "fields": [
+        "now",
+        "fleet",
+        "fleet[].name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/question/:project/resolve"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/queue/:project"
+    },
+    {
+      "method": "GET",
+      "path": "/api/queue/:project"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/queue/:project/:id"
+    },
+    {
+      "method": "POST",
+      "path": "/api/queue/:project/:id"
+    },
+    {
+      "method": "POST",
+      "path": "/api/queue/:project/order"
+    },
+    {
+      "method": "GET",
+      "path": "/api/regressions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/regressions/:project"
+    },
+    {
+      "method": "POST",
+      "path": "/api/reject/todo/:project/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/release"
+    },
+    {
+      "method": "GET",
+      "path": "/api/release/:project"
+    },
+    {
+      "method": "GET",
+      "path": "/api/requests"
+    },
+    {
+      "method": "GET",
+      "path": "/api/requests/:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sse/fleet"
+    },
+    {
+      "method": "GET",
+      "path": "/api/todo"
+    },
+    {
+      "method": "POST",
+      "path": "/api/user-activity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/version",
+      "fields": [
+        "version"
+      ]
+    }
+  ]
+}

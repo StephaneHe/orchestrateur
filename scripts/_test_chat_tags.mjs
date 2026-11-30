@@ -207,11 +207,9 @@ ok(/tagEvents\(chatEvents/.test(srv) && /projects \}/.test(srv) && /entry\.wake 
 ok(/ev\.about = aboutName/.test(srv), 'server: /api/notify keeps `about` when it names a fleet project');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 ok(/if \(m\.wake\)/.test(app) && /scheduleChatTagRefresh\(\)/.test(app), 'web: wake reply takes its results; live entries re-tagged after each turn');
-const kt = fs.readFileSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur', 'ui', 'fleet', 'ChatFilterRule.kt'), 'utf8');
-ok(/projects/.test(kt), 'Android: the filter reads the server tags');
+// App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 ok(srv.includes('readConductorChatEvents(logPath, n, project') && srv.includes('taggedWith(m.projects, project)'), 'server: ?project= widens the window and keeps only that musician');
 ok(app.includes('&project=${encodeURIComponent(name)}') && app.includes('applyWithOlder'), 'web: filtered history fetched and shown before the thread');
-ok(/applyWithOlder/.test(kt), 'Android: older filtered history shown before the thread');
 
 console.log(`\n${pass} ok, ${fail} KO`);
 process.exit(fail ? 1 : 0);

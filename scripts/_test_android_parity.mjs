@@ -1,39 +1,33 @@
 #!/usr/bin/env node
 // User requirement (2026-10-20): « Fais une nouvelle application android
 // Orchestrateur, qui prend en compte toutes les fonctionalites » — the Android
-// app (android/, 1.0.0) must keep parity with the web dashboard.
+// app must keep parity with the web dashboard.
 //
-// Static check of docs/ANDROID-PARITY.md against the code, no Gradle needed:
-//  1. every feature row has a status (oui | partiel | non applicable) and a
-//     reason when it is not « oui »;
-//  2. every « Où » reference (path#Symbol) exists in the app sources;
-//  3. every « Test » reference (jvm:Class#method) exists in the JVM tests;
-//  4. every dashboard script of public/ is covered by at least one row;
-//  5. every /api route of the server is called by the app, or listed in the
-//     « Routes sans écran » table with a reason;
-//  6. every section of ui/more/Sections.kt is named in the document;
-//  7. the app is a major version (>= 1.0.0) with an integer versionCode.
+// Since 0.238.0 the app has its own repository (I:\Dev\orchestrateur-android, user
+// decision of 2026-11-30, « oui »). docs/ANDROID-PARITY.md stays here as the coverage
+// list; the checks that need the app's code (screens path#Symbol, JVM tests, « Plus »
+// sections, version) moved to the app repo (tests/_test_parity.mjs). The app's version
+// no longer has to be quoted here: it never blocks a server delivery.
 //
-// Own test of the app and of its parity document: the targeted run always plays it
-// when one of them changes, never capped (targeted selection, 2026-11-29).
-// owns: android/, docs/ANDROID-PARITY.md
+// Static check of docs/ANDROID-PARITY.md against the server, no Gradle needed:
+//  1. every feature row has a status (oui | partiel | non applicable), a reason when it
+//     is not « oui », and a screen reference unless it is « non applicable »;
+//  2. every dashboard script of public/ is covered by at least one row;
+//  3. every /api route of the server is on the app's API contract
+//     (docs/android-api-contract.json), or listed in « Routes sans écran » with a reason;
+//  4. every route listed « sans écran » still exists on the server.
+//
+// owns: docs/ANDROID-PARITY.md
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadContract, serverRoutes } from './android-contract.mjs';
 
 const ROOT = process.env.ORCH_PARITY_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DOC = path.join(ROOT, 'docs', 'ANDROID-PARITY.md');
-const MAIN = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur');
-const TEST = path.join(ROOT, 'android', 'app', 'src', 'test', 'java', 'com', 'orchestrateur');
 
 let ok = 0, ko = 0;
 const t = (name, cond, extra = '') => { if (cond) ok++; else { ko++; console.log(`  KO  ${name}${extra ? ` — ${extra}` : ''}`); } };
-
-const walk = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
-const kt = walk(MAIN).filter(f => f.endsWith('.kt'));
-const ktText = new Map(kt.map(f => [f, fs.readFileSync(f, 'utf8')]));
-const allKt = [...ktText.values()].join('\n');
-const tests = walk(TEST).filter(f => f.endsWith('.kt'));
 
 if (!fs.existsSync(DOC)) { console.log('  KO  docs/ANDROID-PARITY.md absent'); process.exit(1); }
 const doc = fs.readFileSync(DOC, 'utf8');
@@ -60,69 +54,30 @@ t('table des fonctionnalités présente et fournie', features.length >= 40, `${f
 const STATUS = new Set(['oui', 'partiel', 'non applicable']);
 const refs = (cell) => (cell.match(/`([^`]+)`/g) || []).map(s => s.slice(1, -1));
 const sources = new Set();
-for (const [num, feat, src, status, where, test, note = ''] of features) {
+for (const [num, feat, src, status, where, , note = ''] of features) {
   const label = `n° ${num} « ${feat} »`;
   t(`${label} : statut connu`, STATUS.has(status), status);
   if (status !== 'oui') t(`${label} : raison donnée pour « ${status} »`, note.replace(/[—-]/g, '').trim().length >= 10);
   refs(src).forEach(s => sources.add(s));
-  if (status === 'non applicable') continue;
-  const w = refs(where);
-  t(`${label} : au moins un écran référencé`, w.length > 0);
-  for (const r of w) {
-    const [file, sym] = r.split('#');
-    const f = path.join(MAIN, ...file.split('/'));
-    const exists = fs.existsSync(f);
-    t(`${label} : fichier ${file}`, exists);
-    if (exists && sym) {
-      const re = new RegExp(`(fun|class|object|enum class|val|var)\\s+(<[^>]+>\\s*)?([\\w.]+\\.)?${sym}\\b|^\\s*${sym}\\(`, 'm');
-      t(`${label} : symbole ${sym} dans ${file}`, re.test(fs.readFileSync(f, 'utf8')));
-    }
-  }
-  for (const r of refs(test).filter(x => x.startsWith('jvm:'))) {
-    const [cls, method] = r.slice(4).split('#');
-    const f = tests.find(x => path.basename(x) === `${cls}.kt`);
-    t(`${label} : test ${cls}`, !!f);
-    if (f && method) t(`${label} : test ${cls}#${method}`, new RegExp(`fun\\s+\`?${method}\\b`).test(fs.readFileSync(f, 'utf8')));
-  }
+  if (status !== 'non applicable') t(`${label} : au moins un écran référencé`, refs(where).length > 0);
 }
 
-// ---- 4. every dashboard script is covered -----------------------------------
-// Libraries without a feature of their own (fonts, vendor) are not scripts of public/.
+// ---- 2. every dashboard script is covered -----------------------------------
 const scripts = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js'));
 for (const s of scripts) t(`script public/${s} couvert par au moins une ligne`, sources.has(s) || sources.has(`public/${s}`));
 
-// ---- 5. every /api route used by the app or listed with a reason -------------
-const serverFiles = [path.join(ROOT, 'server.js'), ...walk(path.join(ROOT, 'scripts')).filter(f => /\.mjs$/.test(f) && !/_test_|_regression/.test(path.basename(f)))];
-const routes = new Set();
-for (const f of serverFiles) {
-  const src = fs.readFileSync(f, 'utf8');
-  for (const m of src.matchAll(/\bapp\.(get|post|put|delete|patch)\(\s*['"`](\/api\/[^'"`]+)['"`]/g)) routes.add(`${m[1].toUpperCase()} ${m[2]}`);
-}
+// ---- 3. every /api route on the app's contract or listed with a reason --------
+const routes = serverRoutes(ROOT);
+const contract = new Set(loadContract(ROOT).routes.map(r => `${r.method} ${r.path}`));
 const listed = new Map(routesNoScreen.map(([r, why = '']) => [r.replace(/`/g, ''), why]));
 const SKIP = /^(GET|POST) \/api\/llm-gateway\//; // internal gateway of codex runs (scripts/responses-gateway.mjs)
 for (const r of routes) {
   if (SKIP.test(r)) continue;
-  const p = r.split(' ')[1];
-  const pieces = p.split(/\/:[\w]+/).filter(Boolean).map(x => x.replace(/\/$/, ''));
-  const used = [...ktText.values()].some(src => pieces.every(x => src.includes(x)));
-  if (used) { ok++; continue; }
+  if (contract.has(r)) { ok++; continue; }
   const why = listed.get(r);
-  t(`route ${r} : appelée par l'app ou listée dans « Routes sans écran » avec sa raison`, why !== undefined && why.trim().length >= 10);
+  t(`route ${r} : au contrat d'API de l'app (docs/android-api-contract.json) ou listée dans « Routes sans écran » avec sa raison`, why !== undefined && why.trim().length >= 10);
 }
 for (const r of listed.keys()) t(`route listée ${r} : existe encore côté serveur`, routes.has(r));
-
-// ---- 6. every app section is in the document --------------------------------
-const sections = fs.readFileSync(path.join(MAIN, 'ui', 'more', 'Sections.kt'), 'utf8');
-for (const m of sections.matchAll(/^\s+([A-Z_]+)\("([\w-]+)",/gm)) t(`section ${m[1]} (« ${m[2]} ») nommée dans le document`, doc.includes(`\`${m[2]}\``));
-
-// ---- 7. major version --------------------------------------------------------
-const gradle = fs.readFileSync(path.join(ROOT, 'android', 'app', 'build.gradle.kts'), 'utf8');
-const vn = gradle.match(/versionName\s*=\s*"(\d+)\.(\d+)\.(\d+)"/);
-const vc = gradle.match(/versionCode\s*=\s*(\d+)/);
-t('versionName semver >= 1.0.0', vn && Number(vn[1]) >= 1, vn?.[0]);
-t('versionCode entier', !!vc);
-t('applicationId inchangé (com.orchestrateur)', /applicationId\s*=\s*"com\.orchestrateur"/.test(gradle));
-t('document à jour de la version de l’app', vn && doc.includes(`${vn[1]}.${vn[2]}.${vn[3]}`), 'la version de l’app doit figurer dans docs/ANDROID-PARITY.md');
 
 console.log(`\n${ok} ok, ${ko} KO`);
 process.exit(ko ? 1 : 0);

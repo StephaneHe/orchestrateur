@@ -39,7 +39,7 @@ Index (one line per page: what it covers — when to read it):
 - [Interactive permission requests and automatic answers while the user is away](docs/claude/permissions-auto-answer.md) — read when touching permission-mcp/permission-store, permission rules or auto-answer.mjs.
 - [Server runtime: single instance, restart survival, sweeps, server logs, git calls, consoles, security review](docs/claude/server-runtime.md) — read when touching server.js boot/restart, sweeps, server logs, git-run.mjs, no-window.cjs or request origin checks.
 - [Knowledge graph (Memory tab)](docs/claude/kg.md) — read when touching kg.mjs, the Memory tab or its switches.
-- [Android companion app parity and updates; remote Chrome on another machine](docs/claude/android-remote.md) — read when touching android/, ANDROID-PARITY.md, app updates or remote-browser.mjs.
+- [Android companion app parity and updates; remote Chrome on another machine](docs/claude/android-remote.md) — read when touching ANDROID-PARITY.md, the app's API contract, app-publish / app updates or remote-browser.mjs.
 
 Other references: `docs/DEV-PROD.md` (dev/prod workflow), `docs/USER_REQUIREMENTS.md`
 (requirements register), `docs/ANDROID-PARITY.md`, `docs/TESTS.md` (generated list of
@@ -49,21 +49,21 @@ tests), the `docs/*-SYNTHESE.md` and `docs/PLAN-*.md` design documents.
 
 ## Règles standing du fleet (instaurées 2026-04-30)
 
-Ce projet est hybride : **serveur Node.js** (`server.js` + `public/`) + **app Android compagnon** (`android/`). Les règles s'appliquent aux deux artefacts.
+Ce dépôt est le **serveur Node.js** (`server.js` + `public/`). L'**app Android compagnon** a son propre dépôt depuis 0.238.0 (`I:\Dev\orchestrateur-android`, musicien `orchestrateur-android`, décision de l'utilisateur du 2026-11-30) : sa version, son CHANGELOG et ses tests y vivent ; ici restent son contrat d'API (`docs/android-api-contract.json`) et la liste de parité.
 
 **1 — Versioning.** Toute release/build doit avoir un numéro visible et incrémenté.
 
 - **Node** : champ `version` dans `package.json`. Doit être à la fois :
   - exposé via `GET /api/version` (token-gated comme le reste), et
   - affiché dans le footer du dashboard (`public/index.html`, alimenté par `/api/version` au chargement).
-- **Android** : `versionName` (semver) + `versionCode` (entier, **+1 strict** à chaque build poussé) dans `android/app/build.gradle.kts`. `versionName` doit être affiché dans l'UI (actuellement dans le header de `FleetScreen`, via `BuildConfig.VERSION_NAME`).
+- **Android** : dans le dépôt de l'app (`app/build.gradle.kts`, `versionName` + `versionCode` +1 strict, affiché dans l'UI) ; sa release fait publier l'APK sur `/downloads` (`app-publish.mjs release`).
 - **Bump** : `patch` (fix), `minor` (feature), `major` (breaking change). Démarrage à `1.0.0` pour les nouveaux artefacts ; ce projet a commencé sous `0.x` et n'est pas remis à `1.0.0` rétroactivement.
 
 **2 — Changelog.** `CHANGELOG.md` à la racine, format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Sections : `Added`, `Changed`, `Fixed`, `Removed`, `Deprecated`, `Security`.
 - En-tête entrée : `## [X.Y.Z] - YYYY-MM-DD`.
-- **Couplage strict** : aucune release sans bump de version **ET** entrée changelog correspondante. Les changements Node et Android partagent le même fichier ; préfixer si utile (`(server)`, `(android)`).
+- **Couplage strict** : aucune release sans bump de version **ET** entrée changelog correspondante. Jusqu'à 0.237.0 les changements de l'app y étaient préfixés `(android)` ; depuis 0.238.0 l'app a son propre `CHANGELOG.md`.
 
 ---
 
@@ -296,7 +296,9 @@ with `NEEDS_USER_INPUT: <reformulated>` instead of `[ANSWER]`.
   final content. Long checks: `verify-job.mjs launch`, never a wait loop
   ([turns-queue.md](docs/claude/turns-queue.md)).
 - A new dashboard feature adds its line to `docs/ANDROID-PARITY.md`; every new `/api` route is
-  called by the app or listed there ([android-remote.md](docs/claude/android-remote.md)).
+  on the app's API contract (`docs/android-api-contract.json`, a copy of the app repo's) or listed
+  there; a contract route is never removed or stripped of a contract field while the app uses it
+  ([android-remote.md](docs/claude/android-remote.md)).
 
 **Mandatory passages** — one owner each; never a second path (details in the linked page).
 - git → `scripts/git-run.mjs` (`gitSync`, `gitBinary`) ([server-runtime.md](docs/claude/server-runtime.md)).

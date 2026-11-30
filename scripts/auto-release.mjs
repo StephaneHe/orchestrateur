@@ -24,9 +24,10 @@
 //      never forced. Once per tag (logs/auto-release/<tag>.json). One rollout at a
 //      time per instance (logs/auto-release/rollout.lock, 0.227.5): a second one
 //      abstains ('busy'); a watcher waits for the running one to finish.
-//   4. (0.236.0) after a jump, the companion app's APK is built and published when the
-//      published one lags the prod checkout's versionCode (app-publish.mjs); a failure
-//      wakes the chef with APK_BEHIND. The rollout's outcome never depends on it.
+//   4. (0.236.0 to 0.237.0) a jump also published the companion app's APK. Since 0.238.0
+//      the app has its own repository and its releases trigger the publication
+//      (app-publish.mjs release, from the app repo's post-commit hook): a server jump
+//      never builds nor publishes the APK.
 //
 // Never pushes anything (GitHub push stays the user's decision). Disabled by
 // ORCH_AUTO_RELEASE=0 (set by suite-runner for every suite) and under
@@ -211,7 +212,7 @@ export function acquireRolloutLock(main, { tag = null, pid = process.pid, alive 
  * the tests. → { status: 'disabled'|'no-release'|'in-prod'|'busy'|'done-before'|'jumped'|'refused', tag?, … }
  * 'busy': another rollout of this instance is running; nothing touched (not even the claim of --retry).
  */
-export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, wake = defaultWake, publish = defaultPublish, apkWake = defaultApkWake, log = (l) => journal(main, l), lockOptions = {}, quietBusy = false }) {
+export function rollout({ main, prod, branch = 'dev', retry = false, env = process.env, jump = defaultJump, notify = defaultNotify, wake = defaultWake, log = (l) => journal(main, l), lockOptions = {}, quietBusy = false }) {
   const off = disabledReason(env);
   if (off) return { status: 'disabled', why: off };
   const ref = `refs/heads/${branch}`;
@@ -228,57 +229,11 @@ export function rollout({ main, prod, branch = 'dev', retry = false, env = proce
     return { status: 'busy', tag, tags, holder: lock.holder || null };
   }
   if (lock.tookOver) log(`${tag} : verrou de mise en prod abandonné repris (${lock.tookOver.tag || '?'}, pid ${lock.tookOver.pid ?? '?'})`);
-  try { return rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify, wake, log, publish, apkWake }); }
+  try { return rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify, wake, log }); }
   finally { lock.release(); }
 }
 
-/**
- * Default APK publication after a jump: the prod checkout's own app-publish.mjs (the tag's
- * code), as a child, only for a checkout that has the companion app. → its JSON result or null.
- */
-export function defaultPublish({ prod }) {
-  const script = path.join(prod, 'scripts', 'app-publish.mjs');
-  if (!fs.existsSync(path.join(prod, 'android', 'app', 'build.gradle.kts')) || !fs.existsSync(script)) return null;
-  const r = spawnSync(process.execPath, [script, 'publish', '--checkout', prod, '--root', prod],
-    { cwd: prod, encoding: 'utf8', windowsHide: true, timeout: 40 * 60_000, maxBuffer: 16 * 1024 * 1024 });
-  try { return JSON.parse(String(r.stdout || '').trim()); }
-  catch { return { status: 'failed', code: 'APK_BEHIND', why: `app-publish.mjs sans résultat lisible (code ${r.status ?? '?'}${r.error ? `, ${r.error.message}` : ''})`, tail: String(r.stderr || '').slice(-1500) }; }
-}
-
-/** The chef's line about a publication outcome. */
-export function apkNotice(r, { tag = '' } = {}) {
-  if (r.status === 'published') return `[app] ${tag ? `${tag} : ` : ''}${r.why} sur /downloads (latest.apk), proposée par la vérification de mise à jour de l'app.`;
-  return `[app] APK_BEHIND → ${tag ? `${tag} : ` : ''}${r.why}. Remède : construire puis publier (node scripts/app-publish.mjs publish dans la prod).${r.tail ? `\n\nFin de la sortie de Gradle :\n${String(r.tail).slice(-600)}` : ''}`;
-}
-
-/** APK_BEHIND wakes the chef like a refusal (register of the serving orchestrator), once per tag. */
-export function defaultApkWake({ prod, main, tag, text }) {
-  try {
-    const e = registerProcess(prod, { kind: 'auto-release', project: projectForDir(prod, main, path.basename(main)), label: `APK de l'app non publiée pour ${tag}`, ref: tag, pid: process.pid, chefWakeKey: `apk-behind:${tag}` });
-    const c = closeProcess(prod, e.id, { outcome: 'failed', cause: `APK_BEHIND : l'APK publiée de l'app reste en retard sur son code après la mise en prod de ${tag}`,
-      next: 'construire puis publier : node I:\\orchestrateur\\scripts\\app-publish.mjs publish', details: text, chefWakeKey: `apk-behind:${tag}` }, { by: 'auto-release' });
-    return c?.state === 'closed' ? e.id : null;
-  } catch { return null; }
-}
-
-/**
- * 0.236.0 — every delivered versionCode bump of the app is built and published (incident of
- * 2026-11-30: code 1.17.1, APK served 1.15.1). Runs on the prod checkout, now at the tag.
- * Never changes the rollout's outcome: every error is reported, none thrown.
- */
-export function publishAfterJump({ prod, main, tag, publish = defaultPublish, notify = defaultNotify, apkWake = defaultApkWake, log = () => {} }) {
-  let r;
-  try { r = publish({ prod, main, tag }); } catch (e) { r = { status: 'failed', code: 'APK_BEHIND', why: e.message }; }
-  if (!r) return null;
-  if (r.status === 'up-to-date') { log(`${tag} : APK de l'app déjà à jour (${r.why})`); return r; }
-  const text = apkNotice(r, { tag });
-  if (r.status === 'published') { log(`${tag} : ${r.why}`); notify({ prod, text }); return r; }
-  const woken = apkWake({ prod, main, tag, text });
-  log(`${tag} : APK_BEHIND — ${r.why} — ${woken ? `chef réveillé (${woken})` : (notify({ prod, text }) ? 'chef prévenu par notification' : 'chef non prévenu')}`);
-  return { ...r, woken };
-}
-
-function rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify, wake, log, publish, apkWake }) {
+function rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify, wake, log }) {
   fs.mkdirSync(stateDir(main), { recursive: true });
   const claim = path.join(stateDir(main), `${tag}.json`);
   if (retry) { try { fs.unlinkSync(claim); } catch { /* none */ } }
@@ -290,8 +245,7 @@ function rolloutLocked({ main, prod, newest, tag, tags, retry, env, jump, notify
   fs.writeFileSync(claim, JSON.stringify(record, null, 2));
   if (r.code === 0) {
     log(`${tag} : prod avancée, redémarrage confié à l'attente détachée de prod-jump (elle prévient le chef avec la version servie)`);
-    const app = publishAfterJump({ prod, main, tag, publish, notify, apkWake, log });
-    return { status: 'jumped', tag, tags, out: r.out, app };
+    return { status: 'jumped', tag, tags, out: r.out };
   }
   const text = refusalText({ tag, code: r.code, out: r.out });
   const woken = wake({ prod, main, tag, text, code: r.code });

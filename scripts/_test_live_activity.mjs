@@ -282,7 +282,7 @@ try {
     ok(/^3 activités en cours/.test(C.counterText(3)) && /^1 activité en cours/.test(C.counterText(1)) && /calme/i.test(C.counterText(0)), 'compteur global de l’en-tête', [C.counterText(3), C.counterText(0)]);
   });
 
-  await section('6. Branché : route, tableau de bord, app Android, consigne des musiciens', () => {
+  await section('6. Branché : route, tableau de bord, consigne des musiciens', () => {
     const server = read('server.js');
     ok(server.includes("'/api/activity'") && server.includes('live-activity.mjs'), 'le serveur sert GET /api/activity par ce module');
     const html = read('public/index.html');
@@ -290,7 +290,7 @@ try {
     ok(html.includes('id="activity-board"'), 'vue globale « Activité en cours »');
     ok(html.includes('id="activity-count"'), 'compteur global dans l’en-tête');
     const walk = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
-    ok(walk(path.join(ROOT, 'android', 'app', 'src', 'main')).filter(f => f.endsWith('.kt')).some(f => fs.readFileSync(f, 'utf8').includes('/api/activity')), 'l’app Android lit la même activité');
+    // App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
     ok(/bg\.mjs/.test(read('scripts/dispatch.mjs')), 'la consigne des musiciens impose bg.mjs pour une tâche détachée');
   });
 } finally {

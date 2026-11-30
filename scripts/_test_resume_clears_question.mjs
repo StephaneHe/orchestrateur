@@ -158,15 +158,7 @@ section('5. Les clients appliquent la règle');
   ok(/this\.turnStartMs = Number\(project\.lastTurnStartAt\)/.test(app), 'app.js : /api/config (rechargement) donne le dernier début de tour');
   ok(/r\.lastTurnStartAt\)\s*>\s*\(m\.turnStartMs/.test(app), 'app.js : /api/pupitre le met à jour');
   ok(/isTurnStart\(raw\) && App\.chat\.some\(b => b\.role === "question"/.test(app), 'app.js : un début de tour en direct redessine la bulle');
-  const A = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur');
-  const pane = fs.readFileSync(path.join(A, 'ui', 'fleet', 'MainPane.kt'), 'utf8');
-  ok(/QuestionRule\.isOpen\(msg\.ts, m\?\.lastTurnStartMs\)/.test(pane) && /PLUS DE RÉPONSE ATTENDUE/.test(pane), 'Android : la bulle applique QuestionRule');
-  const mus = fs.readFileSync(path.join(A, 'data', 'Musician.kt'), 'utf8');
-  ok(/QuestionRule\.isTurnStart\(raw\.type, raw\.subtype, raw\.source\)/.test(mus) && /noteTurnStart\(row\.lastTurnStartAt/.test(mus), 'Android : Musician note chaque début de tour (flux et pupitre)');
-  const vm = fs.readFileSync(path.join(A, 'ui', 'fleet', 'FleetViewModel.kt'), 'utf8');
-  ok(/noteTurnStart\(p\.lastTurnStartAt/.test(vm), 'Android : /api/config aussi');
-  const rule = fs.readFileSync(path.join(A, 'data', 'QuestionRule.kt'), 'utf8');
-  ok(/pipeline_start/.test(rule) && /dual_start/.test(rule), 'Android : mêmes ouvertures de tour que TurnCore.isTurnStart');
+  // App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 }
 
 srv.close();

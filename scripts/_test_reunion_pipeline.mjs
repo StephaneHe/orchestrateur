@@ -67,8 +67,7 @@ ok(explicitChoice({ text: '/reunion range la réunion du 16' }).pipeline === 're
 ok(pipelineOptsFrom({ pipeline: 'reunion' }).pipeline === 'reunion' && withPipelinePrefix('range', { pipeline: 'reunion' }) === '/reunion range' && withPipelinePrefix('/réunion range', { pipeline: 'reunion' }) === '/réunion range', 'sélecteur : accepté par le serveur, préfixe vers le chef');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 ok(/<option value="reunion">Réunion<\/option>/.test(html), 'sélecteur du dashboard : option « Réunion »');
-const kt = fs.readFileSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur', 'data', 'PipelineChoice.kt'), 'utf8');
-ok(/REUNION\("Réunion", "reunion", null\)/.test(kt), 'sélecteur de l’app Android : choix « Réunion »');
+// App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 
 // ---------------------------------------------------------------------------
 section('2. Classement : une demande de compte rendu de réunion va dans « reunion »');

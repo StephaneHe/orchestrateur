@@ -84,14 +84,8 @@ ok(PD.toolAllowed('Read,Edit,Write,Bash,WebFetch', 'Bash') === true, 'Bash déj�
 ok(PD.toolAllowed('Read,Bash(git:*)', 'Bash') === true, 'Bash(git:*) compte pour Bash');
 ok(PD.toolAllowed('Read,Edit', 'Agent') === false, 'Agent absent → bouton');
 
-console.log('\n── Web et Android : mêmes motifs');
-const KT = fs.readFileSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur', 'data', 'Musician.kt'), 'utf8');
-const ktBlock = KT.slice(KT.indexOf('val DENIAL_PATTERNS'), KT.indexOf(')\n', KT.indexOf('val DENIAL_PATTERNS')));
-const ktSources = [...ktBlock.matchAll(/Regex\("((?:[^"\\]|\\.)*)"/g)].map(m => m[1].replace(/\\\\/g, '\\'));
-const jsSources = PD.DENIAL_PATTERNS.map(r => r.source);
-ok(ktSources.length === jsSources.length, `même nombre de motifs (${ktSources.length}/${jsSources.length})`);
-ok(ktSources.every((s, i) => s === jsSources[i]), 'motifs identiques un à un');
-ok(/b\.isError == true/.test(KT) && !/contains\("requires approval"/.test(KT), 'Android exige is_error et n\'utilise plus la sous-chaîne');
+console.log('\n── Web : plus de sous-chaîne');
+// App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 const APP = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 ok(!/includes\("requires approval"\)/.test(APP), 'public/app.js n\'utilise plus la sous-chaîne');
 

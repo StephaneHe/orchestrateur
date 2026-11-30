@@ -53,8 +53,7 @@ ok(m.pipeline === 'video' && m.mode === 'montage', '« /montage » → video, mo
 
 // 3. Other screens.
 ok(/video:\s*"Montage vidéo"/.test(read('public/activite.js')), 'page Activité : video → « Montage vidéo »');
-ok(/"video" to "Montage vidéo"/.test(read('android/app/src/main/java/com/orchestrateur/data/JournalTurns.kt')), 'app Android (journal) : video → « Montage vidéo »');
-ok(/VIDEO\("Montage vidéo", "video"/.test(read('android/app/src/main/java/com/orchestrateur/data/PipelineChoice.kt')), 'app Android (choix du pipeline) : « Montage vidéo » → video');
+// App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 
 console.log(failed ? `\n${failed} KO` : '\nTout est OK');
 process.exit(failed ? 1 : 0);

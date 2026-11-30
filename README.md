@@ -327,7 +327,10 @@ they are turned on per project or for the whole fleet with
 
 ### Android companion app (1.10.0)
 
-Kotlin + Jetpack Compose, following the dashboard feature by feature (the
+Kotlin + Jetpack Compose, in its own repository since server 0.238.0
+(`orchestrateur-android`; this repository keeps its API contract,
+[`docs/android-api-contract.json`](docs/android-api-contract.json), checked at every
+server delivery). It follows the dashboard feature by feature (the
 inventory, with what is still partial, is in
 [`docs/ANDROID-PARITY.md`](docs/ANDROID-PARITY.md)): fleet overview and live
 states, chat with the conductor (thread filter by agent, whole questions,
@@ -479,7 +482,6 @@ ssh-server.js          read-only SFTP access to published builds
 src/                   message routing, classifier, interrupt policy
 scripts/               dispatch, fleet tools, queue, regression harness
 public/                web viewer (app.js, projets.js, vendored xterm, fonts)
-android/               Kotlin + Jetpack Compose companion app
 templates/project/     scaffold used by new-project.mjs
 tests/                 fake claude CLI and fixtures for the test sandbox
 docs/                  design docs, specs, design-system handoff
@@ -561,10 +563,11 @@ the before/after reports, so any regression is visible and revertible.
   the server once the fleet is idle and checks the version served. Rollback:
   `git reset --hard prod-before-vX.Y.Z`, restart. Regression runs are never
   launched in the production checkout.
-- **Android app**: from `android/`, `./gradlew assembleDebug` (JDK 17). The
-  APK lands in `app/build/outputs/apk/debug/`. In the app, enter the server
-  URL and, only if the token gate is on, the token. Details in
-  [`android/README.md`](android/README.md).
+- **Android app**: its own repository (`orchestrateur-android`), `./gradlew
+  assembleDebug` (JDK 17). The APK lands in `app/build/outputs/apk/debug/`. In the
+  app, enter the server URL and, only if the token gate is on, the token. A release
+  of the app (versionCode raised) has the orchestrator publish its APK on
+  `/downloads` (`node scripts/app-publish.mjs release`).
 - **Publishing builds to `/downloads`**: `node scripts/copy-build.mjs <Project>`,
   then add the app to `downloads.json`.
 
@@ -574,7 +577,8 @@ the before/after reports, so any regression is visible and revertible.
 version is in `package.json`, exposed by `GET /api/version` and shown in the
 dashboard footer; the Android app has its own `versionName`/`versionCode`.
 Every release has a matching entry in [`CHANGELOG.md`](CHANGELOG.md)
-(Keep a Changelog format, server and Android in the same file).
+(Keep a Changelog format; Android entries up to 0.237.0, the app has its own
+changelog since).
 
 ## Roadmap
 

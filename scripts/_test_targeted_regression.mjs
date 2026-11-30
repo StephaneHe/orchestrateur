@@ -54,10 +54,12 @@ ok(unk.full && /n'est couvert par aucune suite/.test(unk.reason), `fichier non c
 // qu'aucun ne lui correspondent » — android/ is outside the non-regression scope.
 // 2026-11-29 (chef's decision, 0.227.2): the own test of android/ (`// owns:`, the parity
 // test) also runs; nothing else beyond the base, never the full run, no HTTP nor browser.
+// 0.238.0: android/ left this repository (own repo I:\Dev\orchestrateur-android), so no
+// suite owns android/ any more: a stray android/ path selects the base alone.
 const andr = T.selectTargets(ROOT, ['android/app/src/main/java/X.kt', 'android/app/build.gradle.kts'], { files });
 const andrOwn = (n) => andr.suites.find(s => s.file === n)?.reasons.every(r => /^test propre de android\//.test(r));
-ok(!andr.full && names(andr).every(n => T.BASE_SUITES.includes(n) || andrOwn(n)) && names(andr).includes('_test_android_parity.mjs') && !andr.http && !andr.browser,
-  `code Android : PAS la complète, rien au-delà du socle sauf son test propre (${andr.full ? andr.reason : names(andr).join(', ')})`);
+ok(!andr.full && names(andr).every(n => T.BASE_SUITES.includes(n) || andrOwn(n)) && !andr.http && !andr.browser,
+  `code Android : PAS la complète, rien au-delà du socle (${andr.full ? andr.reason : names(andr).join(', ')})`);
 ok(andr.outOfScope?.length === 2 && andr.outOfScope.every(o => /code Android : hors périmètre de la non-régression/.test(o.reason)),
   'code Android : raison explicite pour chaque fichier (« hors périmètre de la non-régression »)', JSON.stringify(andr.outOfScope));
 const andrMix = T.selectTargets(ROOT, ['android/app/src/main/java/X.kt', 'scripts/pipeline-engine.mjs'], { files });

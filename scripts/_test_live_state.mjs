@@ -93,20 +93,7 @@ console.log('3. Dashboard: the snapshot rule is applied to every card');
   check('the live reducer opens a turn on pipeline_start (TurnCore.isTurnStart)', /else if \(window\.TurnCore\.isTurnStart\(raw\)\)/.test(app));
 }
 
-console.log('4. Android: same turn starts, same snapshot rule, re-read on return');
-{
-  const kt = 'android/app/src/main/java/com/orchestrateur/';
-  const rule = read(kt + 'data/LiveStateRule.kt');
-  const mus = read(kt + 'data/Musician.kt');
-  const vm = read(kt + 'ui/fleet/FleetViewModel.kt');
-  check('LiveStateRule.stateAtTurnStart: idle, unread, input, error → live', /State\.idle, State\.unread, State\.input, State\.error -> State\.live/.test(rule));
-  check('LiveStateRule.fromSnapshot mirrors snapshotState', /busy\(server\) && newerTurn\) return server/.test(rule) && /streak >= 1\) server else null/.test(rule));
-  check('Musician.ingest opens a turn on QuestionRule.isTurnStart (pipeline_start included)', /isTurnStart\(raw\.type, raw\.subtype, raw\.source\)\)[\s\S]{0,400}state = LiveStateRule\.stateAtTurnStart\(state\)/.test(mus));
-  check('Musician.applyPupitre applies the snapshot rule', /LiveStateRule\.fromSnapshot\(state, server,/.test(mus));
-  check('QuestionRule.isTurnStart knows pipeline_start and dual_start', /pipeline_start/.test(read(kt + 'data/QuestionRule.kt')) && /dual_start/.test(read(kt + 'data/QuestionRule.kt')));
-  check('resumeStream re-reads /api/config on a live-looking stream', /fun resumeStream\(\)[\s\S]{0,500}syncFromConfig\(\)/.test(vm));
-  check('JVM test LiveStateRuleTest exists', fs.existsSync(path.join(ROOT, 'android/app/src/test/java/com/orchestrateur/data/LiveStateRuleTest.kt')));
-}
+// App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 
 console.log(`\n${ok} OK, ${ko} KO`);
 process.exit(ko ? 1 : 0);

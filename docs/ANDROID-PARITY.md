@@ -4,30 +4,33 @@ Demande utilisateur du 2026-10-20 : « Fais une nouvelle application android
 Orchestrateur, qui prend en compte toutes les fonctionalites. Une fois faite,
 mets la sur la page d'exposition des applications http://stephane:7777/downloads ».
 
-App **1.14.0** (`versionCode` 44 ; onglet « Artefacts » d'un musicien depuis 1.14.0 ; documents en pièce jointe depuis 1.12.0 ; vérifie elle-même ses mises à jour depuis 1.11.0), même `applicationId` (`com.orchestrateur`) :
-elle s'installe par-dessus la 1.0.0 et la 0.13.0. Serveur **0.161.0**
-(`/api/media` sert aussi les sons, lus par le lecteur audio de l'app 1.4.0) ;
-le serveur 0.131.0 a apporté l'onglet « 🧠 Mémoire » (graphe de connaissances
-phase 1, routes `/api/kg/*`) ; la 1.0.0
-allait avec le serveur 0.127.0 (menu des pauses dans `/api/pipeline-runs`).
+**Depuis le serveur 0.238.0, l'app a son propre dépôt** : `I:\Dev\orchestrateur-android`
+(musicien `orchestrateur-android`, historique git de `android/` conservé ; décision de
+l'utilisateur du 2026-11-30, « oui »). Ce document reste ici comme **liste de couverture** :
+une ligne par fonctionnalité du dashboard, avec son écran et son test dans l'app. Même
+`applicationId` (`com.orchestrateur`) depuis la 1.0.0.
 
-Ce document est vérifié par `scripts/_test_android_parity.mjs` (non-régression,
-exigence permanente) :
+Vérifié des deux côtés (non-régression, exigence permanente) :
 
-- chaque ligne a un statut : `oui`, `partiel` ou `non applicable`, avec une
-  raison dès que ce n'est pas `oui` ;
-- chaque écran cité (`chemin#Symbole`, sous
-  `android/app/src/main/java/com/orchestrateur/`) existe ;
-- chaque test cité (`jvm:Classe#méthode`, sous `android/app/src/test/`) existe ;
-- chaque script de `public/` est couvert par au moins une ligne ;
-- chaque route `/api` du serveur est appelée par l'app, ou listée plus bas avec
-  sa raison ;
-- chaque section de l'écran « Plus » (`ui/more/Sections.kt`) est nommée ici ;
-- la version de l'app figure ici.
+- ici, par `scripts/_test_android_parity.mjs` (sans le code de l'app) :
+  - chaque ligne a un statut : `oui`, `partiel` ou `non applicable`, avec une
+    raison dès que ce n'est pas `oui`, et un écran dès que ce n'est pas `non applicable` ;
+  - chaque script de `public/` est couvert par au moins une ligne ;
+  - chaque route `/api` du serveur est au **contrat d'API de l'app**
+    (`docs/android-api-contract.json`, copie de `api-contract.json` du dépôt de l'app,
+    vérifié par `scripts/_test_android_contract.mjs` et le parcours HTTP
+    `android-contract`), ou listée plus bas avec sa raison ;
+- dans le dépôt de l'app, par `tests/_test_parity.mjs` : chaque écran cité
+  (`chemin#Symbole`, sous `app/src/main/java/com/orchestrateur/`), chaque test cité
+  (`jvm:Classe#méthode`, sous `app/src/test/`) et chaque section de l'écran « Plus »
+  (`ui/more/Sections.kt`) existe.
 
-**Ajouter une fonctionnalité au dashboard** : ajouter sa ligne ici, avec son
-écran dans l'app et son test JVM (ou `partiel` / `non applicable` et la
-raison). Sinon la non-régression échoue.
+La version de l'app n'a plus à figurer ici (elle ne bloque plus une livraison du serveur) ;
+elle est dans le dépôt de l'app (`app/build.gradle.kts`, `CHANGELOG.md`).
+
+**Ajouter une fonctionnalité au dashboard** : ajouter sa ligne ici (écran dans l'app et
+test JVM, ou `partiel` / `non applicable` et la raison). **Ajouter une route** : elle est
+au contrat de l'app si l'app l'appelle, sinon listée dans « Routes sans écran ».
 
 Navigation de l'app : le fil du chef (racine), le détail d'un musicien
 (`musicien/{name}`), l'écran « Plus » (`plus`) et une destination par
@@ -150,7 +153,6 @@ Routes `/api` que l'app n'appelle pas directement, avec la raison (le test
 | `GET /api/swarms` | essaims en cours d’un musicien (0.178.0), lus par le chef (`swarm.mjs list`) et les tests ; le dashboard web ne les affiche pas encore |
 | `GET /api/verify-jobs` | file des vérifications détachées (2026-11-24), lue par la bande `#verify-band` du dashboard web et par `verify-job.mjs list` ; pas encore d’écran dans l’app (ligne 78) |
 | `GET /api/sci/search` | bases scientifiques du pipeline Recherche (0.187.0), appelées par `sci-search.mjs` depuis le tour d’un musicien ; aucun écran, ni web ni app |
-| `GET /api/model-tests/:name` | ouverte dans le navigateur par le lien « voir le journal du test » (URL construite à partir du nom) |
 | `GET /api/pipeline-enforcement` | état de mise en service lu par les scripts du chef ; non affiché par le web |
 | `GET /api/regressions/:project/report/:id` | URL fournie telle quelle par `/api/regressions` (champ `report`) et lue par l'écran Non-régressions |
 | `POST /api/queue-held` | appelée seulement par `dispatch.mjs` pour remettre en file une tâche que son couloir ne peut pas prendre (0.144.0) ; l'app lit `heldBy` dans `/api/queue/:project` |
@@ -160,8 +162,6 @@ Routes `/api` que l'app n'appelle pas directement, avec la raison (le test
 | `PATCH /api/projects/:name/tools` | réglage d'administration des outils d'un projet, sans écran dans le web |
 | `POST /api/permission/:id/expire` | appelée par le serveur MCP d'autorisation à l'échéance, jamais par une interface |
 | `POST /api/permission/request` | appelée par le serveur MCP d'autorisation pour poser une demande, jamais par une interface |
-| `POST /api/pipeline-gaps/:key/accept` | appelée par la page Models avec un chemin construit (`ModelsState.kt`, accepter ou rejeter) |
-| `POST /api/pipeline-gaps/:key/reject` | appelée par la page Models avec un chemin construit (`ModelsState.kt`, accepter ou rejeter) |
 | `GET /api/project/:name/tests` | liste des tests de non-régression d’un projet (onglet « Tests » du volet web, 0.181.0) ; pas encore d’écran dans l’app, la liste est aussi dans le dépôt de chaque projet (docs/TESTS.md) |
 | `POST /api/project/:name/provider` | surcharge du fournisseur par projet, sans écran dans le web (le réglage global est dans Réglages) |
 | `POST /api/ssh/register-key` | enregistrement de clé SSH, sans écran dans le web ni usage dans la flotte actuelle |

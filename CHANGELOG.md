@@ -11,6 +11,49 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.238.0] - 2026-11-30
+
+User decision (2026-11-30), « oui » to « Je lance la séparation de l'app Android dans son propre
+dépôt, avec un musicien dédié « orchestrateur-android », un contrat d'API testé côté serveur et
+l'historique git conservé ? ».
+
+### Removed
+- (android) `android/` leaves this repository: the companion app lives in
+  `I:\Dev\orchestrateur-android` with its git history (`git filter-repo --subdirectory-filter
+  android`), builds alone, keeps 1.17.1 (versionCode 48), its CHANGELOG, CLAUDE.md, requirement
+  register and tests. The six `_test_android_*.mjs` static suites moved there, and the app side
+  of ten server suites (chat filter and tags, quota lift, activity, live state, denial patterns,
+  reply below, superseded question, Réunion, « Montage vidéo ») went to its
+  `tests/_test_dashboard_mirrors.mjs`; the server keeps their dashboard side.
+
+### Added
+- (server) API contract of the app: `docs/android-api-contract.json` (copy of the app repo's
+  `api-contract.json`: the 99 routes the app calls and the response fields it cannot do
+  without), `scripts/android-contract.mjs`, suite `_test_android_contract.mjs` (every contract
+  route still declared, copy identical to the app's when its repo is there) and HTTP journey
+  `android-contract` (the fields served by a running instance): a server change can no longer
+  break the app silently.
+- (server) `app-publish.mjs release`: publication of an app release (chef told; `APK_BEHIND`
+  wakes it), refused on an app checkout with uncommitted tracked files. The app repo's
+  `post-commit` hook calls it through `bg.mjs` after a commit that raises versionCode.
+- (server) Requirement register: `android:suite:<file>` references a suite of the app repo
+  (checked when that repo is present).
+
+### Changed
+- (server) The APK is published by the app's releases, no longer by the server's jumps:
+  `auto-release.mjs` neither builds nor publishes it; `app-publish.mjs` and `copy-build.mjs`
+  read the app repo (`ORCH_ANDROID_ROOT`, gradle at its root); the `/downloads` card reads the
+  version in `I:\Dev\orchestrateur-android\app\build.gradle.kts`.
+- (server) `_test_android_parity.mjs`: `docs/ANDROID-PARITY.md` stays here as the coverage list;
+  a route is covered when it is on the app's contract or listed « sans écran »; the screens,
+  JVM tests and sections it cites are checked in the app repo; the app's version no longer has
+  to be quoted (it never blocks a server delivery).
+- (server) `_test_targeted_regression.mjs`: a stray `android/` path no longer has to select
+  `_test_android_parity.mjs` (its `// owns:` no longer declares `android/`, which left the repo);
+  it still selects the base alone, never the full run (user decision of 2026-10-12 kept).
+- (docs) CLAUDE.md fleet rules, `docs/claude/android-remote.md` (new section), `downloads.md`,
+  `failure-codes` (`APK_BEHIND`), README.
+
 ## [0.237.0] - 2026-11-30
 
 The usage spreading decided by the user on 2026-11-28 (« oui » to the chef's three decisions). It was delivered on lane branch `lane/1/t-20261128T182620-f934515d` (11a0c18) but never integrated, so only the five-hour thresholds were active. This release integrates it.
@@ -10235,6 +10278,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.238.0]: ./
 [0.236.0]: ./
 [0.235.1]: ./
 [0.235.0]: ./

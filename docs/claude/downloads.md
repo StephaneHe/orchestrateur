@@ -59,10 +59,16 @@ que le numéro est bien suivit sur l'affichage ? » — code en 1.17.1 (48), APK
 - `scripts/app-publish.mjs` : `status [--checkout] [--root]` (exit 1 si l'APK publiée est en
   retard sur le versionCode du gradle), `publish` (APK déjà construite à ce versionCode, sinon
   `gradlew assembleDebug`, puis copie versionnée `orchestrateur-v<version>-<date>.apk` et
-  `latest.apk` remplacé par renommage ; jamais de rétrogradation), `publish --apk <fichier>`.
-- Après chaque bond automatique en prod, `auto-release.mjs` lance `app-publish.mjs publish` de
-  la copie de prod (le code du tag) si l'APK publiée est en retard ; échec ⇒ chef réveillé avec
-  `APK_BEHIND`. L'issue de la mise en prod n'en dépend jamais.
+  `latest.apk` remplacé par renommage ; jamais de rétrogradation), `publish --apk <fichier>`,
+  `release` (publication d'une release de l'app : chef informé, `APK_BEHIND` le réveille).
+- **Depuis 0.238.0, l'app a son propre dépôt** (`I:\Dev\orchestrateur-android`,
+  `ORCH_ANDROID_ROOT` ; décision de l'utilisateur du 2026-11-30, « oui ») : `--checkout` vaut ce
+  dépôt par défaut (gradle à sa racine, `app/build.gradle.kts`). La publication suit les
+  **releases de l'app** : le crochet `post-commit` du dépôt de l'app (`tools/release-hook.mjs`)
+  lance, détaché par `bg.mjs`, `app-publish.mjs release` de l'orchestrateur de prod après un
+  commit qui monte `versionCode`. Une copie de l'app modifiée (fichiers suivis non commités)
+  est refusée (`APK_BEHIND`). Un bond du serveur ne construit ni ne publie plus l'APK
+  (0.236.0 à 0.237.0 seulement).
 - `copy-build.mjs` refuse (exit 2) une APK plus ancienne que la publiée ; `--apk <fichier>`.
 - La carte de `/downloads` montre la version de l'APK servie, et « code en vX, APK pas encore
   publiée » quand le code est en avance (`cardVersion`).

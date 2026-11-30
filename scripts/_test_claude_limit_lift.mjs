@@ -190,8 +190,7 @@ if (process.env.STUB_LIMIT === '1') {
   ok(/data-claude-limit-clear/.test(src) && /\/api\/claude-limit\/clear/.test(src), 'bouton « Quota rétabli » branché sur POST /api/claude-limit/clear');
   const SRV = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   ok(/app\.post\('\/api\/claude-limit\/clear', sameOriginOnly/.test(SRV) && /onClaudeLimitLifted/.test(SRV), 'route serveur protégée (même origine) et relance de ce qui attendait');
-  const KT = fs.readFileSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur', 'ui', 'fleet', 'FleetScreen.kt'), 'utf8');
-  ok(/Quota rétabli/.test(KT) && /clearClaudeLimit\(env\.api\)/.test(KT), 'app Android : même bouton');
+  // App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
 }

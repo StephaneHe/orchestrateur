@@ -104,4 +104,4 @@ Causes and remedies are quoted from the registry (French: they are shown to the 
 | `LANE_FRAGMENT_INVALID` | Le fragment changelog.d de la tâche est invalide. | corriger le fragment, puis relivrer | chef |
 | `CONTENT_CHANGED` | Le contenu a changé pendant la vérification : résultat périmé. | relancer la vérification sur le contenu final | chef |
 | `COMMIT_REFUSED` | La vérification est verte mais le commit automatique a été refusé. | git status, puis commiter à la main ou relancer la vérification | chef |
-| `APK_BEHIND` | L’APK publiée de l’app compagnon (/downloads, /api/app-update) est en retard sur le versionCode de son code après une mise en prod. | construire puis publier l’APK (node scripts/app-publish.mjs publish dans la prod), lire la sortie de Gradle en cas d’échec | chef |
+| `APK_BEHIND` | L’APK publiée de l’app compagnon (/downloads, /api/app-update) est en retard sur le versionCode d’une release de l’app (son dépôt I:\Dev\orchestrateur-android). | construire puis publier l’APK (node I:\orchestrateur\scripts\app-publish.mjs release), lire la sortie de Gradle en cas d’échec | chef |

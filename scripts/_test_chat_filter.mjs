@@ -58,11 +58,7 @@ const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 ok(/ChatFilter\.apply\(this\.chat, filter\)/.test(app), 'renderMainPane applies the filter');
 ok(/localStorage\.setItem\("chat\.filter"/.test(app), 'choice remembered per browser');
 
-console.log('3. Android mirror');
-const kt = path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'orchestrateur', 'ui', 'fleet', 'ChatFilterRule.kt');
-ok(fs.existsSync(kt), 'ui/fleet/ChatFilterRule.kt exists');
-const ktTest = path.join(ROOT, 'android', 'app', 'src', 'test', 'java', 'com', 'orchestrateur', 'ui', 'fleet', 'ChatFilterRuleTest.kt');
-ok(fs.existsSync(ktTest), 'JVM test ChatFilterRuleTest exists');
+// App side (Android) moved on 2026-11-30 to the app repository: orchestrateur-android tests/_test_dashboard_mirrors.mjs.
 
 console.log(`\n${pass} ok, ${fail} KO`);
 process.exit(fail ? 1 : 0);

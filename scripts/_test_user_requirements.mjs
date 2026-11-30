@@ -24,6 +24,7 @@ import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ANDROID_REPO = path.resolve(process.env.ORCH_ANDROID_ROOT || 'I:\\Dev\\orchestrateur-android');
 let pass = 0, fail = 0;
 const ok = (c, l) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗'} ${l}`); };
 const section = (n) => console.log(`\n── ${n}`);
@@ -130,10 +131,12 @@ let refs = 0;
 for (const row of rows) {
   const cells = row.split('|').map(s => s.trim());
   const testCell = cells[3] || '';
-  const found = [...testCell.matchAll(/`(suite|http|nav):([^`\s]+)`/g)];
+  // android:suite:<file> (0.238.0): a suite of the app's own repository, checked when it is present.
+  const found = [...testCell.matchAll(/`(suite|http|nav|android:suite):([^`\s]+)`/g)];
   if (!found.length) missing.push(`(aucun test) ${cells[2].slice(0, 50)}`);
   for (const [, kind, id] of found) {
     refs++;
+    if (kind === 'android:suite' && fs.existsSync(ANDROID_REPO) && !fs.existsSync(path.join(ANDROID_REPO, 'tests', id))) missing.push(`android:suite:${id}`);
     if (kind === 'suite' && !fs.existsSync(path.join(ROOT, 'scripts', id))) missing.push(`suite:${id}`);
     if (kind === 'http' && !httpIds.has(id)) missing.push(`http:${id}`);
     if (kind === 'nav' && !navIds.has(id)) missing.push(`nav:${id}`);

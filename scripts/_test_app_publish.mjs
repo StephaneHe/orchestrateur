@@ -11,8 +11,10 @@
 //   2. ensurePublished reuses an APK already built at the code's versionCode, builds one
 //      otherwise, publishes it (versioned copy + latest.apk), never downgrades, and reports
 //      APK_BEHIND when the build fails or produces another version;
-//   3. the automatic rollout publishes after a jump and wakes the chef with APK_BEHIND on
-//      failure, without changing the rollout's outcome;
+//   3. an app release publishes (publishRelease, from the app repo's post-commit hook since
+//      0.238.0, user decision of 2026-11-30: « la publication est déclenchée par les releases
+//      de l'app, plus par les mises en prod du serveur ») and wakes the chef with APK_BEHIND
+//      on failure; a server jump no longer builds nor publishes the APK;
 //   4. copy-build.mjs refuses to replace the published APK by an older one, and --apk works;
 //   5. the /downloads card shows the version of the APK served and the code's version
 //      only when it is ahead;
@@ -26,7 +28,7 @@ import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { buildApk } from '../tests/apk-fixture.mjs';
 import * as AP from './app-publish.mjs';
-import { publishAfterJump, defaultPublish } from './auto-release.mjs';
+import { gitSync } from './git-run.mjs';
 import { cardVersion, createDownloadsRegistry } from './downloads-registry.mjs';
 import { FAILURE_CODES } from './failure-codes.mjs';
 import { readApkVersion } from './apk-version.mjs';
@@ -38,7 +40,7 @@ const ok = (c, l, d) => { if (!c) fail++; console.log(`  ${c ? '✓' : '✗'} ${
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-app-publish-'));
 const gradle = (name, code) => `android {\n    defaultConfig {\n        versionCode = ${code}\n        versionName = "${name}"\n    }\n    buildTypes { debug { versionNameSuffix = "-debug" } }\n}\n`;
 function checkout(dir, name, code) {
-  fs.mkdirSync(path.join(dir, 'android', 'app'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'app'), { recursive: true });
   fs.writeFileSync(path.join(dir, AP.GRADLE_FILE), gradle(name, code));
   return dir;
 }
@@ -88,29 +90,34 @@ try {
   const down = AP.publishApk({ apk: putApk(path.join(T, 'old.apk'), '1.0.0', 10), root: co3 });
   ok(!down.ok && /rétrograder/.test(down.why), 'publishApk refuse de rétrograder', down);
 
-  console.log('3. rollout: publication after the jump');
+  console.log('3. publication by an app release, never by a server jump');
   const notes = [], wakes = [];
   const notify = ({ text }) => { notes.push(text); return true; };
-  const apkWake = ({ text }) => { wakes.push(text); return 'b-1'; };
-  r = publishAfterJump({ prod: co, main: co, tag: 'v0.236.0', publish: () => ({ status: 'published', why: 'APK 1.17.1 (48) publiée' }), notify, apkWake });
-  ok(r.status === 'published' && notes.length === 1 && /v0\.236\.0.*1\.17\.1 \(48\) publiée/.test(notes[0]) && !wakes.length, 'publiée ⇒ le chef en est informé, sans réveil', notes);
-  r = publishAfterJump({ prod: co, main: co, tag: 'v0.236.0', publish: () => ({ status: 'failed', code: 'APK_BEHIND', why: 'construction en échec' }), notify, apkWake });
-  ok(r.woken === 'b-1' && wakes.length === 1 && /^\[app\] APK_BEHIND → v0\.236\.0/.test(wakes[0]), 'échec ⇒ chef réveillé avec APK_BEHIND', wakes);
-  r = publishAfterJump({ prod: co, main: co, tag: 'v0.236.0', publish: () => { throw new Error('boom'); }, notify, apkWake });
-  ok(r.code === 'APK_BEHIND' && wakes.length === 2, 'une exception devient APK_BEHIND, jamais une erreur de la mise en prod', r);
+  const apkWake = async ({ text }) => { wakes.push(text); return 'b-1'; };
+  r = await AP.publishRelease({ checkout: co, root: co, publish: () => ({ status: 'published', why: 'APK 1.17.1 (48) publiée' }), notify, apkWake });
+  ok(r.status === 'published' && notes.length === 1 && /app 1\.17\.1 \(48\).*1\.17\.1 \(48\) publiée/.test(notes[0]) && !wakes.length, 'publiée ⇒ le chef en est informé, sans réveil', notes);
+  r = await AP.publishRelease({ checkout: co, root: co, publish: () => ({ status: 'failed', code: 'APK_BEHIND', why: 'construction en échec' }), notify, apkWake });
+  ok(r.woken === 'b-1' && wakes.length === 1 && /^\[app\] APK_BEHIND → app 1\.17\.1 \(48\)/.test(wakes[0]), 'échec ⇒ chef réveillé avec APK_BEHIND', wakes);
+  r = await AP.publishRelease({ checkout: co, root: co, publish: () => { throw new Error('boom'); }, notify, apkWake });
+  ok(r.code === 'APK_BEHIND' && wakes.length === 2, 'une exception devient APK_BEHIND, jamais une erreur', r);
   const before = notes.length + wakes.length;
-  ok(publishAfterJump({ prod: co, main: co, tag: 'v', publish: () => null, notify, apkWake }) === null && notes.length + wakes.length === before, 'pas d\'app dans la copie ⇒ rien');
-  // The real default: the prod checkout's own app-publish.mjs, run as a child.
-  const P = checkout(path.join(T, 'prodchild'), '1.17.1', 48);
-  fs.mkdirSync(path.join(P, 'scripts'), { recursive: true });
-  for (const f of ['app-publish.mjs', 'apk-version.mjs', 'atomic-file.mjs', 'no-window.cjs']) fs.copyFileSync(path.join(HERE, f), path.join(P, 'scripts', f));
-  putApk(AP.publishedApkPath(P, 'orchestrateur'), '1.15.1', 46);
-  putApk(builtPath(P), '1.17.1', 48);
-  r = defaultPublish({ prod: P });
-  ok(r && r.status === 'published' && readApkVersion(AP.publishedApkPath(P, 'orchestrateur')).versionCode === 48, 'defaultPublish : app-publish.mjs de la prod lancé en enfant, APK 1.17.1 publiée', r);
-  ok(defaultPublish({ prod: path.join(T, 'reg') }) === null, 'defaultPublish : copie sans app ⇒ null');
+  r = await AP.publishRelease({ checkout: co, root: co, publish: () => ({ status: 'up-to-date', why: 'à jour' }), notify, apkWake });
+  ok(r.status === 'up-to-date' && notes.length + wakes.length === before, 'déjà à jour ⇒ rien à dire au chef');
+  // The real default on a git checkout with an uncommitted tracked change: refused, the chef woken.
+  const G = checkout(path.join(T, 'apprepo'), '1.17.1', 48);
+  const git = (...a) => gitSync(['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: G, encoding: 'utf8' });
+  git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'init');
+  ok(Array.isArray(AP.uncommittedAppChanges(G)) && AP.uncommittedAppChanges(G).length === 0, 'copie propre ⇒ aucun changement non commité');
+  fs.appendFileSync(path.join(G, AP.GRADLE_FILE), '// wip\n');
+  r = await AP.publishRelease({ checkout: G, root: G, notify, apkWake });
+  ok(r.code === 'APK_BEHIND' && /non commité/.test(r.why) && !fs.existsSync(AP.publishedApkPath(G, 'orchestrateur')), 'copie de l\'app modifiée ⇒ rien construit ni publié, APK_BEHIND', r);
+  // The app repo is the default checkout; the CLI knows the release command the app's hook calls.
+  ok(AP.APP_REPO === path.resolve(process.env.ORCH_ANDROID_ROOT || 'I:\\Dev\\orchestrateur-android'), 'dépôt de l\'app par défaut : I:\\Dev\\orchestrateur-android (ORCH_ANDROID_ROOT)', AP.APP_REPO);
+  ok(AP.GRADLE_FILE === path.join('app', 'build.gradle.kts') && AP.APK_OUTPUTS[0] === path.join('app', 'build', 'outputs', 'apk', 'debug'), 'gradle et sorties lus à la racine du dépôt de l\'app');
+  const cliHelp = spawnSync(process.execPath, [path.join(HERE, 'app-publish.mjs')], { encoding: 'utf8', windowsHide: true });
+  ok(cliHelp.status === 64 && /status\|publish\|release/.test(cliHelp.stderr), 'CLI : commande release disponible', cliHelp.stderr);
   const src = fs.readFileSync(path.join(HERE, 'auto-release.mjs'), 'utf8');
-  ok(/if \(r\.code === 0\) \{[\s\S]{0,300}publishAfterJump\(/.test(src), 'auto-release : publishAfterJump est appelé sur un bond réussi');
+  ok(!/app-publish|publishAfterJump|ensurePublished/.test(src.replace(/^\/\/.*$/gm, '')), 'auto-release : un bond du serveur ne construit ni ne publie plus l\'APK');
 
   console.log('4. copy-build: no downgrade, --apk');
   const R = path.join(T, 'root');

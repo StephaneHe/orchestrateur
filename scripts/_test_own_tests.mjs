@@ -15,8 +15,9 @@
 //      still applies to the other covering suites;
 //   2. the test named after a changed code file (`_test_<stem>.mjs`) is kept even when the
 //      suites that are never capped already fill the cap;
-//   3. on this repository, `_test_android_parity.mjs` owns android/ and the parity
-//      document, and the selection of the v0.227.0 change set keeps it.
+//   3. on this repository, `_test_android_parity.mjs` owns the parity document and
+//      `_test_android_contract.mjs` the app's API contract (android/ left for the app's own
+//      repository in 0.238.0), and the selection of a change of both keeps them.
 //
 //   node scripts/_test_own_tests.mjs
 // ============================================================================
@@ -95,12 +96,16 @@ try {
   ok(pick(selF, '_test_writer.mjs')?.reasons.includes('test propre de scripts/writer.mjs') && !dropped(selF, '_test_writer.mjs'), '_test_writer.mjs, test propre de scripts/writer.mjs, est joué', selF.dropped?.filter(d => d.file === '_test_writer.mjs'));
   ok(selF.suites.filter(s => /^_test_cov_/.test(s.file)).length === 0, 'les suites seulement couvrantes sont écartées (plafond plein)', selF.suites.map(s => s.file));
 
-  section('3. Ce dépôt : le test de parité Android est le test propre de android/ et du document de parité');
-  const parity = fs.readFileSync(path.join(HERE, '_test_android_parity.mjs'), 'utf8');
-  const owned = RT.declaredOwned(parity);
-  ok(owned.includes('android/') && owned.includes('docs/ANDROID-PARITY.md'), '_test_android_parity.mjs déclare « owns: android/, docs/ANDROID-PARITY.md »', owned);
-  const real = RT.selectTargets(ROOT, ['android/app/build.gradle.kts', 'docs/ANDROID-PARITY.md'], { since: 'HEAD', noFull: true, refine: null });
-  ok(pick(real, '_test_android_parity.mjs')?.reasons.includes('test propre de docs/ANDROID-PARITY.md') && !dropped(real, '_test_android_parity.mjs'), 'versionCode de l’app et document de parité modifiés : le test de parité est joué', real.suites.map(s => s.file));
+  // Since 0.238.0 the app's code lives in its own repository (orchestrateur-android): android/
+  // left this one; the parity document and the app's API contract stay, each with its own test.
+  section('3. Ce dépôt : le document de parité et le contrat d’API de l’app ont chacun leur test propre');
+  const owned = RT.declaredOwned(fs.readFileSync(path.join(HERE, '_test_android_parity.mjs'), 'utf8'));
+  ok(owned.includes('docs/ANDROID-PARITY.md'), '_test_android_parity.mjs déclare « owns: docs/ANDROID-PARITY.md »', owned);
+  const ownedContract = RT.declaredOwned(fs.readFileSync(path.join(HERE, '_test_android_contract.mjs'), 'utf8'));
+  ok(ownedContract.includes('docs/android-api-contract.json'), '_test_android_contract.mjs déclare « owns: docs/android-api-contract.json »', ownedContract);
+  const real = RT.selectTargets(ROOT, ['docs/android-api-contract.json', 'docs/ANDROID-PARITY.md'], { since: 'HEAD', noFull: true, refine: null });
+  ok(pick(real, '_test_android_parity.mjs')?.reasons.includes('test propre de docs/ANDROID-PARITY.md') && !dropped(real, '_test_android_parity.mjs'), 'document de parité modifié : le test de parité est joué', real.suites.map(s => s.file));
+  ok(pick(real, '_test_android_contract.mjs')?.reasons.includes('test propre de docs/android-api-contract.json') && !dropped(real, '_test_android_contract.mjs'), 'contrat d’API de l’app modifié : le test du contrat est joué', real.suites.map(s => s.file));
 } finally {
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* temp */ }
 }

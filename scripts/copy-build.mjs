@@ -16,8 +16,8 @@
  *   I:\Dev\<project>\android\app\build\outputs\apk\release\*.apk
  *   I:\Dev\<project>\app\build\outputs\apk\debug\*.apk            (standard Android projects)
  *   I:\Dev\<project>\app\build\outputs\apk\release\*.apk
- *   I:\orchestrateur\android\app\build\outputs\apk\debug\*.apk   (special: orchestrateur app)
- *   I:\orchestrateur\android\app\build\outputs\apk\release\*.apk
+ *   I:\Dev\orchestrateur-android\app\build\outputs\apk\debug\*.apk   (special: orchestrateur app, its own
+ *   I:\Dev\orchestrateur-android\app\build\outputs\apk\release\*.apk   repository since 0.238.0, ORCH_ANDROID_ROOT)
  */
 
 import fs from 'fs';
@@ -25,6 +25,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { registerDownloadApp } from './downloads-register.mjs';
 import { readApkVersion } from './apk-version.mjs';
+import { APP_REPO, APK_OUTPUTS } from './app-publish.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Test roots only (never set in prod): orchestrator root and projects root.
@@ -40,10 +41,7 @@ if (!project) {
 
 // Search paths for APK
 const searchPaths = project === 'orchestrateur'
-  ? [
-    path.join(__dirname, '..', 'android', 'app', 'build', 'outputs', 'apk', 'debug'),
-    path.join(__dirname, '..', 'android', 'app', 'build', 'outputs', 'apk', 'release'),
-  ]
+  ? APK_OUTPUTS.map(rel => path.join(APP_REPO, rel))
   : [
     path.join(DEV_ROOT, project, 'android', 'app', 'build', 'outputs', 'apk', 'debug'),
     path.join(DEV_ROOT, project, 'android', 'app', 'build', 'outputs', 'apk', 'release'),
@@ -82,7 +80,7 @@ const versionOf = (f) => { try { return readApkVersion(f); } catch { return null
 const srcVersion = versionOf(apkSrc);
 const pubVersion = fs.existsSync(path.join(destDir, 'latest.apk')) ? versionOf(path.join(destDir, 'latest.apk')) : null;
 if (srcVersion && pubVersion && srcVersion.packageName === pubVersion.packageName && srcVersion.versionCode < pubVersion.versionCode) {
-  console.error(`[copy-build] refused: ${apkSrc} is ${srcVersion.versionName} (${srcVersion.versionCode}), older than the published ${pubVersion.versionName} (${pubVersion.versionCode}). Build the current version first${project === 'orchestrateur' ? ' (node scripts/app-publish.mjs publish)' : ''}.`);
+  console.error(`[copy-build] refused: ${apkSrc} is ${srcVersion.versionName} (${srcVersion.versionCode}), older than the published ${pubVersion.versionName} (${pubVersion.versionCode}). Build the current version first${project === 'orchestrateur' ? ' (node scripts/app-publish.mjs release)' : ''}.`);
   process.exit(2);
 }
 fs.mkdirSync(destDir, { recursive: true });

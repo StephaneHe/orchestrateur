@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Shared with other apps of the phone, read-only and per intent:
-     the downloaded update APK (Android installer) and an artifact the user
-     chose to open with another app (PDF reader, office app, APK installer). -->
-<paths>
-    <cache-path name="updates" path="updates/" />
-    <cache-path name="artifacts" path="artifacts/" />
-</paths>
