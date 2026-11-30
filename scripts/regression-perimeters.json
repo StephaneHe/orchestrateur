@@ -269,6 +269,7 @@
         "scripts/downloads-registry.mjs",
         "scripts/downloads-register.mjs",
         "scripts/apk-version.mjs",
+        "scripts/app-publish.mjs",
         "tests/apk-fixture.mjs",
         "scripts/api-keys.mjs",
         "scripts/permission-store.mjs",
@@ -333,7 +334,8 @@
         "_test_server_log_order.mjs",
         "_test_server_log_no_block.mjs",
         "_test_server_log_scope.mjs",
-        "_test_state_writer.mjs"
+        "_test_state_writer.mjs",
+        "_test_app_publish.mjs"
       ],
       "uses": [
         {
@@ -353,6 +355,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
@@ -390,6 +393,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
@@ -419,6 +423,7 @@
         {
           "perimeter": "outillage",
           "suites": [
+            "_test_app_publish.mjs",
             "_test_media_route.mjs",
             "_test_permission_prompt.mjs",
             "_test_phase2_5_integrated.mjs",
@@ -433,6 +438,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
@@ -464,6 +470,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
@@ -498,6 +505,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_api_keys.mjs",
+            "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
@@ -578,11 +586,11 @@
         {
           "perimeter": "dispatch",
           "suites": [
+            "_test_atelier.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_usage_meter.mjs",
-            "_test_atelier.mjs"
+            "_test_usage_meter.mjs"
           ]
         },
         {
@@ -615,12 +623,12 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_atelier.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
             "_test_tts_text.mjs",
-            "_test_usage_meter.mjs",
-            "_test_atelier.mjs"
+            "_test_usage_meter.mjs"
           ]
         },
         {
@@ -629,16 +637,15 @@
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_usage_meter.mjs",
-            "_test_atelier.mjs"
+            "_test_usage_meter.mjs"
           ]
         },
         {
           "perimeter": "serveur",
           "suites": [
+            "_test_atelier.mjs",
             "_test_projects_view.mjs",
-            "_test_usage_meter.mjs",
-            "_test_atelier.mjs"
+            "_test_usage_meter.mjs"
           ]
         }
       ],
@@ -797,9 +804,8 @@
             "_test_lane_changelog_rule.mjs",
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
-            "_test_report_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_integration_moving.mjs",
+            "_test_lane_limit_resume.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -809,16 +815,16 @@
             "_test_limit_pause_signal.mjs",
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
-            "_test_lane_limit_resume.mjs",
             "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
+            "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
-            "_test_queue_dirty_release.mjs",
             "_test_queue_verify_hold.mjs",
+            "_test_report_wake.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_test_catalog.mjs",
@@ -831,12 +837,12 @@
         {
           "perimeter": "outillage",
           "suites": [
-            "_test_orphan_worktree.mjs",
             "_test_clean_copy_check.mjs",
             "_test_copy_setup.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_limit_pause_signal.mjs",
+            "_test_orphan_worktree.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_order.mjs",
             "_test_test_catalog.mjs"
@@ -860,9 +866,8 @@
             "_test_lane_changelog_rule.mjs",
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
-            "_test_report_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_integration_moving.mjs",
+            "_test_lane_limit_resume.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -872,16 +877,16 @@
             "_test_limit_pause_signal.mjs",
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
-            "_test_lane_limit_resume.mjs",
             "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
+            "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
-            "_test_queue_dirty_release.mjs",
             "_test_queue_verify_hold.mjs",
+            "_test_report_wake.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_test_catalog.mjs",
@@ -894,11 +899,10 @@
         {
           "perimeter": "pipelines",
           "suites": [
-            "_test_chef_wake_triage.mjs",
-            "_test_orphan_worktree.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_busy_never_ready.mjs",
+            "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_claude_md_index.mjs",
             "_test_clean_copy_check.mjs",
@@ -914,9 +918,9 @@
             "_test_lane_changelog_rule.mjs",
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
-            "_test_report_wake.mjs",
             "_test_lane_integration_lands.mjs",
             "_test_lane_integration_moving.mjs",
+            "_test_lane_limit_resume.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_release_check_wait.mjs",
@@ -928,16 +932,17 @@
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
-            "_test_lane_limit_resume.mjs",
             "_test_orphan_hold_release.mjs",
+            "_test_orphan_worktree.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
+            "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
-            "_test_queue_dirty_release.mjs",
             "_test_queue_verify_hold.mjs",
+            "_test_report_wake.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
@@ -970,9 +975,8 @@
             "_test_lane_changelog_rule.mjs",
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
-            "_test_report_wake.mjs",
             "_test_lane_integration_lands.mjs",
-            "_test_lane_integration_moving.mjs",
+            "_test_lane_limit_resume.mjs",
             "_test_lane_pipeline.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_lane_rules.mjs",
@@ -983,16 +987,16 @@
             "_test_maxparallel_default.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
-            "_test_lane_limit_resume.mjs",
             "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
             "_test_question_full.mjs",
+            "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
-            "_test_queue_dirty_release.mjs",
             "_test_queue_verify_hold.mjs",
+            "_test_report_wake.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
@@ -1017,19 +1021,19 @@
             "_test_explicit_model.mjs",
             "_test_lane_dead_task_closed.mjs",
             "_test_lane_end_wake.mjs",
-            "_test_report_wake.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_less_interruptions.mjs",
             "_test_limit_pause_signal.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
             "_test_question_full.mjs",
+            "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_held.mjs",
             "_test_queue_order.mjs",
             "_test_queue_requeue.mjs",
-            "_test_queue_dirty_release.mjs",
             "_test_queue_verify_hold.mjs",
+            "_test_report_wake.mjs",
             "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_report.mjs",
@@ -1430,7 +1434,6 @@
             "_test_model_routing.mjs",
             "_test_no_escalate.mjs",
             "_test_no_lexical_routing.mjs",
-            "_test_occupancy.mjs",
             "_test_orphaned_run.mjs",
             "_test_pending_notices.mjs",
             "_test_pipeline_catalog.mjs",
@@ -1483,8 +1486,8 @@
             "_test_headless_browser_guard.mjs",
             "_test_launcher_execution_proof.mjs",
             "_test_live_activity.mjs",
-            "_test_occupancy.mjs",
             "_test_model_reco.mjs",
+            "_test_occupancy.mjs",
             "_test_own_tests.mjs",
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_entries.mjs",
@@ -1539,7 +1542,6 @@
             "_test_model_routing.mjs",
             "_test_no_escalate.mjs",
             "_test_no_lexical_routing.mjs",
-            "_test_occupancy.mjs",
             "_test_orphaned_run.mjs",
             "_test_pending_notices.mjs",
             "_test_pipeline_catalog.mjs",
@@ -1698,7 +1700,6 @@
             "_test_live_activity.mjs",
             "_test_model_reco.mjs",
             "_test_no_lexical_routing.mjs",
-            "_test_occupancy.mjs",
             "_test_pending_notices.mjs",
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_entries.mjs",

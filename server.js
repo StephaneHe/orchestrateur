@@ -2190,7 +2190,8 @@ function downloadsPageHtml(entries) {
   const cards = entries.map((e) => {
     const icon = e.apk ? ANDROID_ICON_SVG : DOC_ICON_SVG;
     const platform = e.platform ? `<span class="app-plat">${escHtml(e.platform)}</span>` : '';
-    const version = e.version ? `<p class="app-version">v${escHtml(e.version)}</p>` : '';
+    // 0.236.0: version of the APK served; the code's version only when the APK lags it.
+    const version = e.version ? `<p class="app-version">v${escHtml(e.version)}${e.behind ? ` <span class="app-behind">· code en v${escHtml(e.behind)}, APK pas encore publiée</span>` : ''}</p>` : '';
     const description = e.description ? `<p class="app-desc">${escHtml(e.description)}</p>` : '';
     // Un APK absent n'est plus un bouton qui mène à une 404 : on le dit.
     const apkBtn = !e.apk ? ''
@@ -2286,6 +2287,7 @@ function downloadsPageHtml(entries) {
       font-family: 'JetBrains Mono', 'Consolas', monospace;
       letter-spacing: 0.05em;
     }
+    .app-behind { color: #e0a040; font-size: 0.75rem; }
     .app-plat {
       display: inline-block;
       margin-left: 8px;

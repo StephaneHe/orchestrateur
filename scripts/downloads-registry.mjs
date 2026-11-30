@@ -20,6 +20,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createApkVersionCache } from './apk-version.mjs';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$/;
 const SLUG_RE = /^[a-z0-9][a-z0-9_\-]{0,63}$/;
@@ -102,6 +103,21 @@ export function validateRegistry(raw) {
   return errors.length ? { errors } : { value: { apps, docs } };
 }
 
+const baseName = (n) => String(n || '').replace(/-(debug|release)$/i, '');
+
+/**
+ * Version shown on a /downloads card (0.236.0, incident 2026-11-30: the card said v1.17.1,
+ * read in the gradle, while the APK served was 1.15.1). Pure.
+ * → { version: version of the published APK (or of the code when unreadable/absent),
+ *     apkVersion, behind: the code's version when it differs from the APK's, else null }
+ */
+export function cardVersion({ codeVersion, apk }) {
+  const code = codeVersion && codeVersion !== 'unknown' ? codeVersion : null;
+  const apkVersion = apk && apk.ok && apk.versionName ? baseName(apk.versionName) : null;
+  if (!apkVersion) return { version: codeVersion ?? null, apkVersion: null, behind: null };
+  return { version: apkVersion, apkVersion, behind: code && baseName(code) !== apkVersion ? code : null };
+}
+
 /**
  * Registre rechargé à chaud. `log(msg)` reçoit les erreurs de validation (une
  * fois par version du fichier) et les rechargements réussis.
@@ -109,6 +125,7 @@ export function validateRegistry(raw) {
 export function createDownloadsRegistry({ file, buildsDir, log = () => {} }) {
   let good = EMPTY;          // dernière version valide
   let key = null;            // mtime:size de la dernière version LUE (valide ou non)
+  const apkInfo = createApkVersionCache();
 
   function current() {
     let st;
@@ -157,9 +174,11 @@ export function createDownloadsRegistry({ file, buildsDir, log = () => {} }) {
         const e = ensure(a.name);
         e.label = a.label;
         e.description = a.description;
-        e.version = readAppVersion(a);
+        e.codeVersion = readAppVersion(a);
         e.apk = true;
         e.apkAvailable = fs.existsSync(path.join(buildsDir, a.name, 'latest.apk'));
+        // 0.236.0: the card shows what the APK really is; the code's version only when it is ahead.
+        Object.assign(e, cardVersion({ codeVersion: e.codeVersion, apk: e.apkAvailable ? apkInfo(path.join(buildsDir, a.name, 'latest.apk')) : null }));
         e.platform = a.platform;
       }
       for (const d of reg.docs) ensure(d.project).docs.push({ id: d.id, title: d.title });

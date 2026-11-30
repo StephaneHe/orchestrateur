@@ -3765,7 +3765,16 @@ export async function browserChecks(sb, t) {
       const bar = await page.evaluate(() => { const t = document.querySelector('.topbar').getBoundingClientRect(); const c = document.getElementById('activity-count').getBoundingClientRect(); return { h: t.height, top: c.top, bottom: c.bottom, tTop: t.top, tBottom: t.bottom, w: c.width }; });
       assert(bar.top >= bar.tTop && bar.bottom <= bar.tBottom && bar.h < 90 && bar.w < 90, `barre du haut : ${JSON.stringify(bar)}`);
       assert(!(await visible(page, '#activity-board')), 'volet ouvert sans clic');
-      const cvBefore = await page.evaluate(() => document.querySelector('.cv-scroll, #conductor-view, .conductor-view')?.getBoundingClientRect().top ?? null);
+      // The page keeps filling in after `.brand` (late banners, chef thread): measure the thread
+      // only once its position holds still, so the check judges the panel and nothing else.
+      const cvTop = () => page.evaluate(() => document.querySelector('.cv-scroll, #conductor-view, .conductor-view')?.getBoundingClientRect().top ?? null);
+      let cvBefore = await cvTop();
+      for (let i = 0, same = 0; i < 40 && same < 3; i += 1) {
+        await sleep(250);
+        const next = await cvTop();
+        same = next === cvBefore ? same + 1 : 0;
+        cvBefore = next;
+      }
       await page.click('#activity-count');
       assert(await until(async () => visible(page, '#activity-board'), 3000), 'le volet ne s’ouvre pas au clic');
       assert(/en cours|calme|●|⏳|⇄|❓|◐|⚠/.test(await page.textContent('#activity-board .ab-body')), 'volet vide');

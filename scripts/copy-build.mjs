@@ -7,7 +7,9 @@
  * can download it via SFTP.
  *
  * Usage:
- *   node copy-build.mjs <projectName>
+ *   node copy-build.mjs <projectName> [--apk <file>]
+ *
+ * Refuses (exit 2) an APK whose versionCode is below the published one.
  *
  * APK search paths (tried in order):
  *   I:\Dev\<project>\android\app\build\outputs\apk\debug\*.apk   (projects with android/ subdir, e.g. BookHaven)
@@ -22,6 +24,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { registerDownloadApp } from './downloads-register.mjs';
+import { readApkVersion } from './apk-version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Test roots only (never set in prod): orchestrator root and projects root.
@@ -57,8 +60,11 @@ function findLatestApk(dir) {
   return apks.length ? path.join(dir, apks[0].name) : null;
 }
 
-let apkSrc = null;
-for (const dir of searchPaths) {
+// --apk <file>: publish that APK (0.236.0, e.g. one built in another checkout).
+const apkOpt = process.argv.indexOf('--apk');
+let apkSrc = apkOpt > 0 && process.argv[apkOpt + 1] ? path.resolve(process.argv[apkOpt + 1]) : null;
+if (apkSrc && !fs.existsSync(apkSrc)) { console.error(`[copy-build] APK not found: ${apkSrc}`); process.exit(1); }
+for (const dir of apkSrc ? [] : searchPaths) {
   apkSrc = findLatestApk(dir);
   if (apkSrc) break;
 }
@@ -70,6 +76,15 @@ if (!apkSrc) {
 }
 
 const destDir = path.join(BUILDS_ROOT, project);
+// Never a downgrade (2026-11-30: the prod checkout's own build output was a 1.x APK of
+// 2026-10-09 while 1.15.1 was published): an older versionCode than the published one is refused.
+const versionOf = (f) => { try { return readApkVersion(f); } catch { return null; } };
+const srcVersion = versionOf(apkSrc);
+const pubVersion = fs.existsSync(path.join(destDir, 'latest.apk')) ? versionOf(path.join(destDir, 'latest.apk')) : null;
+if (srcVersion && pubVersion && srcVersion.packageName === pubVersion.packageName && srcVersion.versionCode < pubVersion.versionCode) {
+  console.error(`[copy-build] refused: ${apkSrc} is ${srcVersion.versionName} (${srcVersion.versionCode}), older than the published ${pubVersion.versionName} (${pubVersion.versionCode}). Build the current version first${project === 'orchestrateur' ? ' (node scripts/app-publish.mjs publish)' : ''}.`);
+  process.exit(2);
+}
 fs.mkdirSync(destDir, { recursive: true });
 
 // Destination: timestamped copy + latest.apk symlink/copy

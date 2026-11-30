@@ -1,0 +1,151 @@
+// _test_app_publish.mjs — protects « the published APK of the companion app never lags its
+// code » (0.236.0). User question of 2026-11-30: « quelle est la version de l'App
+// Orchestrateur ? est-ce que le numéro est bien suivit sur l'affichage ? » — the code was at
+// 1.17.1 (versionCode 48) while builds/orchestrateur/latest.apk, served by /downloads and
+// /api/app-update, was still 1.15.1 (46): the 1.16.x / 1.17.x bumps were never built nor
+// published, and the /downloads card showed v1.17.1 (read in the gradle).
+//
+// Protected, on shipped code (scripts/app-publish.mjs, auto-release.mjs, copy-build.mjs,
+// downloads-registry.mjs), with APKs built in a temporary folder (tests/apk-fixture.mjs):
+//   1. the lag verdict is decided by the versionCode;
+//   2. ensurePublished reuses an APK already built at the code's versionCode, builds one
+//      otherwise, publishes it (versioned copy + latest.apk), never downgrades, and reports
+//      APK_BEHIND when the build fails or produces another version;
+//   3. the automatic rollout publishes after a jump and wakes the chef with APK_BEHIND on
+//      failure, without changing the rollout's outcome;
+//   4. copy-build.mjs refuses to replace the published APK by an older one, and --apk works;
+//   5. the /downloads card shows the version of the APK served and the code's version
+//      only when it is ahead;
+//   6. APK_BEHIND is a registered failure code.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
+import { fileURLToPath } from 'node:url';
+import { buildApk } from '../tests/apk-fixture.mjs';
+import * as AP from './app-publish.mjs';
+import { publishAfterJump, defaultPublish } from './auto-release.mjs';
+import { cardVersion, createDownloadsRegistry } from './downloads-registry.mjs';
+import { FAILURE_CODES } from './failure-codes.mjs';
+import { readApkVersion } from './apk-version.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+let fail = 0;
+const ok = (c, l, d) => { if (!c) fail++; console.log(`  ${c ? '✓' : '✗'} ${l}${!c && d !== undefined ? `\n      ${String(typeof d === 'string' ? d : JSON.stringify(d)).slice(0, 600)}` : ''}`); };
+
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-app-publish-'));
+const gradle = (name, code) => `android {\n    defaultConfig {\n        versionCode = ${code}\n        versionName = "${name}"\n    }\n    buildTypes { debug { versionNameSuffix = "-debug" } }\n}\n`;
+function checkout(dir, name, code) {
+  fs.mkdirSync(path.join(dir, 'android', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(dir, AP.GRADLE_FILE), gradle(name, code));
+  return dir;
+}
+function putApk(file, name, code) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, buildApk({ versionName: `${name}-debug`, versionCode: code }));
+  return file;
+}
+const builtPath = (co) => path.join(co, AP.APK_OUTPUTS[0], 'app-debug.apk');
+
+try {
+  console.log('1. verdict by versionCode');
+  ok(JSON.stringify(AP.gradleVersionOf(gradle('1.17.1', 48))) === '{"versionName":"1.17.1","versionCode":48}', 'gradle : versionName et versionCode lus (versionNameSuffix ignoré)');
+  const lag = AP.apkLag({ code: { versionName: '1.17.1', versionCode: 48 }, published: { versionName: '1.15.1-debug', versionCode: 46 } });
+  ok(lag.behind && /1\.15\.1 \(46\).*1\.17\.1 \(48\)/.test(lag.why), 'cas réel du 30/11 : 1.15.1 (46) publiée, code 1.17.1 (48) ⇒ en retard', lag);
+  ok(!AP.apkLag({ code: { versionName: '1.17.1', versionCode: 48 }, published: { versionName: '1.17.1-debug', versionCode: 48 } }).behind, 'même versionCode ⇒ à jour');
+  ok(AP.apkLag({ code: { versionName: '1.0.0', versionCode: 1 }, published: null }).behind, 'aucune APK publiée ⇒ en retard');
+
+  console.log('2. ensurePublished');
+  const co = checkout(path.join(T, 'prod'), '1.17.1', 48);
+  putApk(AP.publishedApkPath(co, 'orchestrateur'), '1.15.1', 46);
+  ok(AP.appStatus({ checkout: co, root: co }).behind, 'appStatus : 1.15.1 publiée sous un code 1.17.1 ⇒ en retard');
+  let builds = 0;
+  const fakeBuild = (name, code, okBuild = true) => (dir) => { builds++; if (okBuild) putApk(builtPath(dir), name, code); return { ok: okBuild, code: okBuild ? 0 : 1, tail: okBuild ? '' : 'BUILD FAILED' }; };
+  // An old APK in the build output (the prod checkout's 2026-10-09 one): never reused.
+  putApk(builtPath(co), '1.0.0', 30);
+  let r = AP.ensurePublished({ checkout: co, root: co, build: fakeBuild('1.17.1', 48), now: new Date('2026-11-30T12:00:00Z') });
+  ok(r.status === 'published' && builds === 1 && r.built, 'APK construite absente à la bonne version ⇒ construction, puis publication', r);
+  ok(readApkVersion(AP.publishedApkPath(co, 'orchestrateur')).versionCode === 48, 'latest.apk porte désormais 48');
+  ok(fs.existsSync(path.join(co, 'builds', 'orchestrateur', 'orchestrateur-v1.17.1-2026-11-30T12-00-00.apk')), 'copie versionnée orchestrateur-v1.17.1-<date>.apk');
+  r = AP.ensurePublished({ checkout: co, root: co, build: fakeBuild('9.9.9', 99) });
+  ok(r.status === 'up-to-date' && builds === 1, 'déjà à jour ⇒ ni construction ni publication', r);
+
+  const co2 = checkout(path.join(T, 'prod2'), '1.18.0', 49);
+  putApk(AP.publishedApkPath(co2, 'orchestrateur'), '1.17.1', 48);
+  putApk(builtPath(co2), '1.18.0', 49);
+  r = AP.ensurePublished({ checkout: co2, root: co2, build: () => { throw new Error('ne doit pas construire'); } });
+  ok(r.status === 'published' && !r.built, 'APK déjà construite au bon versionCode ⇒ publiée sans reconstruire', r);
+
+  const co3 = checkout(path.join(T, 'prod3'), '1.19.0', 50);
+  putApk(AP.publishedApkPath(co3, 'orchestrateur'), '1.17.1', 48);
+  r = AP.ensurePublished({ checkout: co3, root: co3, build: fakeBuild('x', 0, false) });
+  ok(r.status === 'failed' && r.code === 'APK_BEHIND' && /construction en échec/.test(r.why), 'construction en échec ⇒ APK_BEHIND', r);
+  r = AP.ensurePublished({ checkout: co3, root: co3, build: fakeBuild('1.18.9', 49) });
+  ok(r.status === 'failed' && r.code === 'APK_BEHIND' && /pas en 50/.test(r.why), 'APK construite à une autre version ⇒ APK_BEHIND, rien publié', r);
+  ok(readApkVersion(AP.publishedApkPath(co3, 'orchestrateur')).versionCode === 48, 'la publication précédente reste servie');
+  const down = AP.publishApk({ apk: putApk(path.join(T, 'old.apk'), '1.0.0', 10), root: co3 });
+  ok(!down.ok && /rétrograder/.test(down.why), 'publishApk refuse de rétrograder', down);
+
+  console.log('3. rollout: publication after the jump');
+  const notes = [], wakes = [];
+  const notify = ({ text }) => { notes.push(text); return true; };
+  const apkWake = ({ text }) => { wakes.push(text); return 'b-1'; };
+  r = publishAfterJump({ prod: co, main: co, tag: 'v0.236.0', publish: () => ({ status: 'published', why: 'APK 1.17.1 (48) publiée' }), notify, apkWake });
+  ok(r.status === 'published' && notes.length === 1 && /v0\.236\.0.*1\.17\.1 \(48\) publiée/.test(notes[0]) && !wakes.length, 'publiée ⇒ le chef en est informé, sans réveil', notes);
+  r = publishAfterJump({ prod: co, main: co, tag: 'v0.236.0', publish: () => ({ status: 'failed', code: 'APK_BEHIND', why: 'construction en échec' }), notify, apkWake });
+  ok(r.woken === 'b-1' && wakes.length === 1 && /^\[app\] APK_BEHIND → v0\.236\.0/.test(wakes[0]), 'échec ⇒ chef réveillé avec APK_BEHIND', wakes);
+  r = publishAfterJump({ prod: co, main: co, tag: 'v0.236.0', publish: () => { throw new Error('boom'); }, notify, apkWake });
+  ok(r.code === 'APK_BEHIND' && wakes.length === 2, 'une exception devient APK_BEHIND, jamais une erreur de la mise en prod', r);
+  const before = notes.length + wakes.length;
+  ok(publishAfterJump({ prod: co, main: co, tag: 'v', publish: () => null, notify, apkWake }) === null && notes.length + wakes.length === before, 'pas d\'app dans la copie ⇒ rien');
+  // The real default: the prod checkout's own app-publish.mjs, run as a child.
+  const P = checkout(path.join(T, 'prodchild'), '1.17.1', 48);
+  fs.mkdirSync(path.join(P, 'scripts'), { recursive: true });
+  for (const f of ['app-publish.mjs', 'apk-version.mjs', 'atomic-file.mjs', 'no-window.cjs']) fs.copyFileSync(path.join(HERE, f), path.join(P, 'scripts', f));
+  putApk(AP.publishedApkPath(P, 'orchestrateur'), '1.15.1', 46);
+  putApk(builtPath(P), '1.17.1', 48);
+  r = defaultPublish({ prod: P });
+  ok(r && r.status === 'published' && readApkVersion(AP.publishedApkPath(P, 'orchestrateur')).versionCode === 48, 'defaultPublish : app-publish.mjs de la prod lancé en enfant, APK 1.17.1 publiée', r);
+  ok(defaultPublish({ prod: path.join(T, 'reg') }) === null, 'defaultPublish : copie sans app ⇒ null');
+  const src = fs.readFileSync(path.join(HERE, 'auto-release.mjs'), 'utf8');
+  ok(/if \(r\.code === 0\) \{[\s\S]{0,300}publishAfterJump\(/.test(src), 'auto-release : publishAfterJump est appelé sur un bond réussi');
+
+  console.log('4. copy-build: no downgrade, --apk');
+  const R = path.join(T, 'root');
+  putApk(path.join(R, 'builds', 'Demo', 'latest.apk'), '1.17.1', 48);
+  const DEV = path.join(T, 'dev');
+  putApk(path.join(DEV, 'Demo', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'), '1.0.0', 30);
+  fs.writeFileSync(path.join(R, 'downloads.json'), JSON.stringify({ apps: [{ name: 'Demo' }], docs: [] }));
+  const env = { ...process.env, DISPATCH_ROOT_FOR_TESTS: R, ORCH_DEV_ROOT_FOR_TESTS: DEV };
+  let cb = spawnSync(process.execPath, [path.join(HERE, 'copy-build.mjs'), 'Demo'], { env, encoding: 'utf8', windowsHide: true });
+  ok(cb.status === 2 && /older than the published/.test(cb.stderr), 'APK plus ancienne que la publiée ⇒ refus (exit 2)', cb.stderr);
+  ok(readApkVersion(path.join(R, 'builds', 'Demo', 'latest.apk')).versionCode === 48, 'la publiée reste en 48');
+  const newer = putApk(path.join(T, 'elsewhere', 'app-debug.apk'), '1.18.0', 49);
+  cb = spawnSync(process.execPath, [path.join(HERE, 'copy-build.mjs'), 'Demo', '--apk', newer], { env, encoding: 'utf8', windowsHide: true });
+  ok(cb.status === 0 && readApkVersion(path.join(R, 'builds', 'Demo', 'latest.apk')).versionCode === 49, '--apk <fichier> : cette APK est publiée', cb.stderr);
+
+  console.log('5. /downloads card');
+  let v = cardVersion({ codeVersion: '1.17.1', apk: { ok: true, versionName: '1.15.1-debug', versionCode: 46 } });
+  ok(v.version === '1.15.1' && v.behind === '1.17.1', 'cas réel : la carte montre v1.15.1 (servie) et le code en 1.17.1', v);
+  v = cardVersion({ codeVersion: '1.17.1', apk: { ok: true, versionName: '1.17.1-debug', versionCode: 48 } });
+  ok(v.version === '1.17.1' && v.behind === null, 'à jour : v1.17.1, aucun retard', v);
+  v = cardVersion({ codeVersion: '2.0.0', apk: null });
+  ok(v.version === '2.0.0' && v.behind === null, 'aucune APK : version du code (carte « APK pas encore publié »)', v);
+  const B = path.join(T, 'reg');
+  putApk(path.join(B, 'builds', 'orchestrateur', 'latest.apk'), '1.15.1', 46);
+  fs.writeFileSync(path.join(B, 'downloads.json'), JSON.stringify({ apps: [{ name: 'orchestrateur', version: { file: path.join(co3, AP.GRADLE_FILE) } }], docs: [] }));
+  const e = createDownloadsRegistry({ file: path.join(B, 'downloads.json'), buildsDir: path.join(B, 'builds') }).entries()[0];
+  ok(e.version === '1.15.1' && e.behind === '1.19.0' && e.codeVersion === '1.19.0', 'registre : version de l\'APK servie, retard du code signalé', e);
+  const server = fs.readFileSync(path.join(HERE, '..', 'server.js'), 'utf8');
+  ok(/e\.behind \? `[^`]*app-behind[^`]*APK pas encore publiée/.test(server), 'server.js : la carte affiche le retard (« APK pas encore publiée »)');
+
+  console.log('6. failure code');
+  ok(FAILURE_CODES.APK_BEHIND && FAILURE_CODES.APK_BEHIND.decider === 'chef', 'APK_BEHIND enregistré (décide : chef)', FAILURE_CODES.APK_BEHIND);
+} finally {
+  fs.rmSync(T, { recursive: true, force: true });
+}
+
+console.log(fail ? `\n${fail} échec(s)` : '\nOK');
+process.exit(fail ? 1 : 0);

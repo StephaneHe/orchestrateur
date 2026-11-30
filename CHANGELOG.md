@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.236.0] - 2026-11-30
+
+### Added
+- (server) The companion app's published APK can no longer lag its code without anyone knowing. On 2026-11-30 the user asked « quelle est la version de l'App Orchestrateur ? est-ce que le numéro est bien suivit sur l'affichage ? »: the app's code was at 1.17.1 (versionCode 48) in dev and in prod, but `builds/orchestrateur/latest.apk`, served by `/downloads` and `/api/app-update`, was still 1.15.1 (46) of 2026-11-21. The 1.16.x and 1.17.x bumps were delivered and never built nor published, and the `/downloads` card said v1.17.1 because it read the gradle file. New `scripts/app-publish.mjs`: `status` compares the checkout's versionCode with the published APK's (exit 1 when behind); `publish` reuses an APK already built at that versionCode or runs `gradlew assembleDebug`, then publishes it (versioned copy `orchestrateur-v<version>-<date>.apk` and `latest.apk` replaced by rename), and never downgrades. After every automatic jump to production, `auto-release.mjs` runs the prod checkout's own `app-publish.mjs publish` when the published APK lags. The chef is told when it is published; a failure wakes it with the new failure code `APK_BEHIND`. The rollout's outcome never depends on this step.
+
+### Changed
+- (server) The `/downloads` card of an app shows the version of the APK actually served. When the code is ahead it adds « code en vX, APK pas encore publiée » (`cardVersion` in `scripts/downloads-registry.mjs`). Needs a server restart.
+- (server) `copy-build.mjs` refuses (exit 2) to replace the published APK with an older versionCode: the prod checkout's own build output still held a 2026-10-09 APK. It also accepts `--apk <file>` to publish an APK built in another checkout.
+
+### Fixed
+- (tooling) The browser check `activity-glance` measures the chef thread only once the page has stopped moving. The thread was measured right after the header appeared, and content that loaded later pushed it down 29.5 px: the check blamed the activity panel, which is `position: fixed` and moves nothing.
+
 ## [0.235.1] - 2026-11-30
 
 ### Fixed
@@ -10211,6 +10223,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.236.0]: ./
 [0.235.1]: ./
 [0.235.0]: ./
 [0.234.0]: ./

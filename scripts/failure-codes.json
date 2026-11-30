@@ -60,6 +60,7 @@
     "LANE_VERSION_EDITED": { "cause": "La tâche a modifié la version ou le CHANGELOG directement.", "remedy": "remplacer la modification par un fragment changelog.d", "decider": "chef", "match": { "lane": ["lane-version-edited"] } },
     "LANE_FRAGMENT_INVALID": { "cause": "Le fragment changelog.d de la tâche est invalide.", "remedy": "corriger le fragment, puis relivrer", "decider": "chef", "match": { "lane": ["lane-fragment-invalid"] } },
     "CONTENT_CHANGED": { "cause": "Le contenu a changé pendant la vérification : résultat périmé.", "remedy": "relancer la vérification sur le contenu final", "decider": "chef" },
-    "COMMIT_REFUSED": { "cause": "La vérification est verte mais le commit automatique a été refusé.", "remedy": "git status, puis commiter à la main ou relancer la vérification", "decider": "chef" }
+    "COMMIT_REFUSED": { "cause": "La vérification est verte mais le commit automatique a été refusé.", "remedy": "git status, puis commiter à la main ou relancer la vérification", "decider": "chef" },
+    "APK_BEHIND": { "cause": "L’APK publiée de l’app compagnon (/downloads, /api/app-update) est en retard sur le versionCode de son code après une mise en prod.", "remedy": "construire puis publier l’APK (node scripts/app-publish.mjs publish dans la prod), lire la sortie de Gradle en cas d’échec", "decider": "chef" }
   }
 }

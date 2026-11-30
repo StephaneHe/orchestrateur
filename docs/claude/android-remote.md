@@ -82,6 +82,9 @@ vérification de mise à jour disponible ».
   et le même jeton dans le cache, puis installeur d'Android via `FileProvider`,
   l'utilisateur confirme), `ui/common/UpdateViews.kt` (bandeau du fil, carte de
   Réglages).
+- **Publication automatique** (0.236.0) : chaque mise en prod construit et publie l'APK si
+  la publiée est en retard sur le versionCode (`app-publish.mjs`, voir downloads.md) ; sinon
+  `APK_BEHIND` réveille le chef.
 - **Publier une APK suffit** (`copy-build.mjs orchestrateur` → `latest.apk`) : les
   apps 1.11.0 et suivantes la proposent d'elles-mêmes. Toujours monter
   `versionCode` (+1 strict) : c'est lui qui décide.
