@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.240.2] - 2026-11-30
+
+### Changed
+- (docs) `docs/ANDROID-PARITY.md`: the « TODO classées par musicien » line goes from `partiel` to
+  `oui`: the companion app 1.18.0 (orchestrateur-android commit `13e2e65`) groups its TODO screen by
+  musician like the dashboard since 0.240.0; it cites `TodoLogic.kt#groupTodoByMusician`,
+  `TodoLogic.kt#todoGroupsFor` and the JVM tests `TodoLogicTest#todoListIsGroupedByMusician`,
+  `TodoLogicTest#moveKeepsThePartAndMergesIntoTheWholeOrder`.
+
 ## [0.240.1] - 2026-11-30
 
 Refusal of the v0.239.1 production jump on 2026-11-30: v0.238.0 stopped tracking `android/`, the
@@ -10368,6 +10377,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.240.2]: ./
 [0.240.1]: ./
 [0.240.0]: ./
 [0.239.1]: ./
