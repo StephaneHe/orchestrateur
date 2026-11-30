@@ -26,6 +26,10 @@
       "reason": "seul lanceur de git, partagé par tous les périmètres"
     },
     {
+      "glob": "scripts/worktree-remove.mjs",
+      "reason": "seule suppression de worktree (liens retirés d'abord), partagée par l'outillage, le dispatch et le serveur"
+    },
+    {
       "glob": "scripts/no-window.cjs",
       "reason": "chargé par tout fichier qui lance des processus (fenêtre cachée), partagé par tous les périmètres"
     },
@@ -738,6 +742,7 @@
         "_test_new_project_service.mjs",
         "_test_downloads_register.mjs",
         "_test_clean_copy_check.mjs",
+        "_test_worktree_remove.mjs",
         "_test_copy_setup.mjs",
         "_test_less_interruptions.mjs",
         "_test_task_reconcile.mjs"

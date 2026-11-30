@@ -40,6 +40,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
+import { removeWorktreeSafely } from './worktree-remove.mjs';
 
 export const ROLES = ['principal', 'second'];
 const OPENAI_RE = /^(gpt|o\d|codex)\b/i;
@@ -228,13 +229,14 @@ export function recoverInterrupted({ projectPath, projectName, logsDir, writeEve
     const base = git(projectPath, ['merge-base', 'HEAD', br]).out;
     const diff = base ? git(projectPath, ['diff', `${base}..${br}`], { maxBuffer: 64 * 1024 * 1024 }).out : '';
     fs.writeFileSync(path.join(dir, `${role}.interrupted.diff`), diff ? diff + '\n' : '');
-    if (fs.existsSync(wt)) git(projectPath, ['worktree', 'remove', '--force', wt]);
+    // Its node_modules is a junction to the project's: git alone would empty the project's.
+    if (fs.existsSync(wt)) removeWorktreeSafely({ repo: projectPath, wt });
     git(projectPath, ['branch', '-D', br]);
     recovered.push({ run, role, diffBytes: diff.length });
   }
   for (const role of ROLES) {
     const wt = path.join(wtRoot, role);
-    if (fs.existsSync(wt)) { git(projectPath, ['worktree', 'remove', '--force', wt]); try { fs.rmSync(wt, { recursive: true, force: true }); } catch {} }
+    if (fs.existsSync(wt)) removeWorktreeSafely({ repo: projectPath, wt });
   }
   git(projectPath, ['worktree', 'prune']);
   for (const run of runs) {
@@ -322,8 +324,7 @@ export async function runDual(o) {
   }));
   const cleanupWorktrees = () => {
     for (const b of branches) {
-      if (fs.existsSync(b.wt)) git(project.path, ['worktree', 'remove', '--force', b.wt]);
-      try { fs.rmSync(b.wt, { recursive: true, force: true }); } catch {}
+      if (fs.existsSync(b.wt)) removeWorktreeSafely({ repo: project.path, wt: b.wt });
     }
     git(project.path, ['worktree', 'prune']);
   };

@@ -123,6 +123,26 @@ l'erreur doit remonter clairement au lieu de figer le tour. »
 - Redémarrage inutile (moteur, dispatch) ; le serveur lit git par `git-graph-core.mjs` et
   `id-resolve.mjs`, servis après redémarrage. Recette : `_test_git_hang.mjs`.
 
+## Suppression d'un worktree : les liens d'abord (0.229.1)
+
+Tâche urgente du chef (2026-11-30) : la suppression de deux worktrees livrés, dont `node_modules`
+était une jonction vers celui de la dev, a vidé `I:\Dev\orchestrateur-dev\node_modules` (7 rouges au
+tag v0.228.0, vérification de v0.229.0 refusée : aucune instance de test ne trouvait `express`).
+Sous Windows, `git worktree remove` — **avec ou sans `--force`** — supprime le contenu ignoré en
+entrant dans les jonctions (déjà arrivé le 2026-10-30).
+
+- Seul chemin : `scripts/worktree-remove.mjs`. `unlinkLinks(dir)` retire chaque jonction ou lien
+  symbolique du dossier (sans jamais y entrer ni toucher sa cible, `.git` ignoré) ;
+  `removeWorktreeSafely({repo, wt})` le fait, puis `git worktree remove --force`, le reste du dossier
+  et `prune` ; un lien impossible à retirer laisse le worktree en place (jamais de suppression qui le
+  suivrait). À la main : `node scripts/worktree-remove.mjs <worktree> [--repo <copie principale>]`
+  (refuse la copie principale ; la branche reste).
+- Appelants : `dual-run.mjs` (jonction `node_modules` des deux branches), `clean-copy-check.mjs`
+  `removeWorktree` (après ses `PIPELINE_LINKS`), `release-check.mjs` `dropWorktree` (après ses
+  `LOCAL_LINK`, pour tout lien laissé par une suite).
+- Tests : `_test_worktree_remove.mjs` (la cause, reproduite sur une vraie jonction ; module ; CLI),
+  `_test_clean_copy_check.mjs`, `_test_release_check.mjs`, `_test_dual_model.mjs`.
+
 ## Aucune fenêtre console visible (0.196.0)
 
 Demande utilisateur (2026-11-23) : « Il y a plein de fenetres node qui s'ouvrent et se ferment, de

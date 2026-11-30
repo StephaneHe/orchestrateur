@@ -19,7 +19,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseVerdict, releaseArgs, isRedStep, RELEASE_TESTS_RULE, ensureReleaseCheck, reportName } from './release-check.mjs';
+import { spawnSync } from 'node:child_process';
+import './no-window.cjs'; // no console window for child processes
+import { releaseVerdict, releaseArgs, isRedStep, RELEASE_TESTS_RULE, ensureReleaseCheck, reportName, dropWorktree } from './release-check.mjs';
 import { runCheck, recurringUnstable, recordFlaky, unstableLines, retryable } from './flaky-tests.mjs';
 import { selectTargets, MAX_COVERING_SUITES } from './regression-targets.mjs';
 
@@ -122,6 +124,26 @@ try {
   const all = selectTargets(T, ['src/x.mjs'], { files, noFull: true, cap: false });
   ok(capped.dropped.length > 0 && all.dropped.length === 0 && all.suites.length === MAX_COVERING_SUITES + 3, '--no-cap : toutes les suites qui couvrent le changement sont gardées', `${capped.suites.length}/${all.suites.length}`);
 } finally { fs.rmSync(T, { recursive: true, force: true }); }
+
+// 0.229.1 (chef's task 2026-11-30): 7 reds at the v0.228.0 tag — a junction followed by
+// `git worktree remove` emptied the dev's node_modules. dropWorktree unlinks EVERY link first,
+// not only its own LOCAL_LINK (here a junction a suite made deeper in the copy).
+console.log('dropWorktree never follows a junction');
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-link-'));
+  const dev = path.join(root, 'dev'), target = path.join(root, 'target'), dir = path.join(dev, '.regress', 'release', 'v9.9.9');
+  try {
+    fs.mkdirSync(dev); fs.mkdirSync(target); fs.writeFileSync(path.join(target, 'keep.js'), '1');
+    fs.writeFileSync(path.join(dev, '.gitignore'), '.regress/\nnode_modules\nlinks/\n'); fs.writeFileSync(path.join(dev, 'a.txt'), 'a');
+    const g = (...a) => spawnSync('git', ['-C', dev, ...a], { encoding: 'utf8', windowsHide: true });
+    g('init', '-q'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init');
+    g('worktree', 'add', '-q', '--detach', dir);
+    fs.mkdirSync(path.join(dir, 'links'));
+    fs.symlinkSync(target, path.join(dir, 'links', 'nm'), 'junction');
+    dropWorktree({ dev, dir });
+    ok(!fs.existsSync(dir) && fs.existsSync(path.join(target, 'keep.js')), 'copie de release supprimée, cible d’une jonction imbriquée intacte');
+  } finally { try { fs.unlinkSync(path.join(dir, 'links', 'nm')); } catch {} fs.rmSync(root, { recursive: true, force: true }); }
+}
 
 console.log(`\n${pass} ok, ${fail} KO`);
 process.exit(fail ? 1 : 0);

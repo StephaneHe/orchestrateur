@@ -183,5 +183,12 @@ console.log('\n── 7. Câblage');
   t('dossier de travail d’une branche : seulement sous logs/dual/wt/', /wanted\.startsWith\(wtRoot\)/.test(dsp));
 }
 
+// 0.229.1 (chef's task 2026-11-30): the branches' worktrees hold a node_modules junction to the
+// project's; a bare `git worktree remove` would empty the project's node_modules.
+{
+  const src = fs.readFileSync(path.join(ROOT, 'scripts', 'dual-run.mjs'), 'utf8');
+  t('dual-run removes its worktrees through removeWorktreeSafely only (links first)', !/'worktree', 'remove'/.test(src) && /removeWorktreeSafely\(/.test(src));
+}
+
 console.log(`\n${ok} ok, ${ko} KO`);
 process.exit(ko ? 1 : 0);

@@ -29,7 +29,7 @@ import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { parseTestOutput, describeFailures, koIds, failureLines } from './test-failures.mjs';
-import { checkCleanCopy, readCleanChecks, cleanCheckNeeded, USER_AGREEMENT } from './clean-copy-check.mjs';
+import { checkCleanCopy, readCleanChecks, cleanCheckNeeded, USER_AGREEMENT, removeWorktree } from './clean-copy-check.mjs';
 import { onboardProject, serviceNewProject } from './pipeline-onboard.mjs';
 import * as IR from './idle-regression.mjs';
 import { runStep } from './idle-regression-runner.mjs';
@@ -252,6 +252,24 @@ section('7. Registre des exigences');
 {
   const reg = fs.readFileSync(path.join(ROOT, 'docs', 'USER_REQUIREMENTS.md'), 'utf8');
   ok(USER_AGREEMENT === 'oui' && reg.includes('suite:_test_clean_copy_check.mjs') && /2026-10-24/.test(reg), 'ligne du registre : date, accord « oui », ce test');
+}
+
+// 0.229.1 (chef's task 2026-11-30): a worktree holding a junction (node_modules → elsewhere) is
+// removed without emptying the junction's target — git alone follows it.
+console.log('removeWorktree never follows a junction');
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clean-copy-link-'));
+  const repo = path.join(root, 'repo'), target = path.join(root, 'target'), wt = path.join(root, 'wt');
+  try {
+    fs.mkdirSync(repo); fs.mkdirSync(target); fs.writeFileSync(path.join(target, 'keep.js'), '1');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+    const g = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true });
+    g('init', '-q'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init');
+    g('worktree', 'add', '-q', '--detach', wt);
+    fs.symlinkSync(target, path.join(wt, 'node_modules'), 'junction');
+    removeWorktree(repo, wt, { log: () => {} });
+    ok(!fs.existsSync(wt) && fs.existsSync(path.join(target, 'keep.js')), 'worktree supprimé, cible de la jonction node_modules intacte');
+  } finally { try { fs.unlinkSync(path.join(wt, 'node_modules')); } catch {} fs.rmSync(root, { recursive: true, force: true }); }
 }
 
 console.log(`\n${pass} OK, ${fail} KO`);

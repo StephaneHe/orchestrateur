@@ -29,6 +29,7 @@ import './no-window.cjs'; // no console window for child processes
 import fs from 'node:fs';
 import path from 'node:path';
 import { gitSync } from './git-run.mjs';
+import { unlinkLinks } from './worktree-remove.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { recordFlaky } from './flaky-tests.mjs';
 
@@ -133,6 +134,8 @@ export function prepareWorktree({ dev, tag }) {
 /** Links removed FIRST (a forced removal would follow the junction and empty node_modules), then the worktree. */
 export function dropWorktree({ dev, dir }) {
   for (const f of LOCAL_LINK) { const p = path.join(dir, f); if (fs.existsSync(p) || fs.lstatSync(p, { throwIfNoEntry: false })) removeLink(p); }
+  // Any link a suite made inside the copy too: a single one left would be followed by git.
+  if (unlinkLinks(dir).failed.length) return;
   git(dev, ['worktree', 'remove', '--force', dir]);
   git(dev, ['worktree', 'prune']);
   if (fs.existsSync(dir) && !LOCAL_LINK.some(f => fs.lstatSync(path.join(dir, f), { throwIfNoEntry: false }))) fs.rmSync(dir, { recursive: true, force: true });

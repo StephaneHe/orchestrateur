@@ -34,6 +34,7 @@ import { runCopySetup, setupFailures } from './copy-setup.mjs';
 import { acquireSuiteLock, suiteLockDir, sharedRoot, projectKey } from './suite-lock.mjs';
 import { readTuningValues } from './pipeline-tuning.mjs';
 import { gitSync } from './git-run.mjs';
+import { unlinkLinks } from './worktree-remove.mjs';
 
 export const USER_AGREEMENT = 'oui';
 export const DEFAULT_TIMEOUT_MIN = 30;
@@ -65,6 +66,9 @@ export function removeWorktree(main, wt, { log = (m) => console.warn(m) } = {}) 
       const f = path.join(wt, rel);
       try { if (fs.lstatSync(f).isSymbolicLink()) fs.unlinkSync(f); } catch { /* absent */ }
     }
+    // Any other link too (node_modules junction…): git and rmSync below would follow it.
+    const left = unlinkLinks(wt).failed;
+    if (left.length) { log(`[clean-copy] ${wt} — lien impossible à retirer (${left.join(', ')}) : worktree laissé en place`); return; }
     run(['worktree', 'unlock', wt], /is not locked|is not a working tree/);
     const remove = () => run(['worktree', 'remove', '--force', wt], /is not a working tree/);
     const removed = remove();
