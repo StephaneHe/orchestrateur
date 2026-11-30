@@ -169,7 +169,16 @@ export function defaultWake({ prod, main, tag, text, code }) {
 
 /** Text sent to the chef when the automatic jump is refused (the cause, then what to do). */
 export function refusalText({ tag, code, out }) {
-  const reasons = String(out || '').split('\n').filter(l => /^\s+- |REFUSÉE|échec|ÉCHEC/.test(l)).slice(0, 8).join('\n') || String(out || '').slice(-800);
+  // 0.240.1: a bullet's indented continuation lines are kept too — the v0.239.1 refusal
+  // ended on « modifications non commitées : » because the file list was on the next lines.
+  const kept = [];
+  let inBullet = false;
+  for (const l of String(out || '').split('\n')) {
+    if (/^\s+- |REFUSÉE|échec|ÉCHEC/.test(l)) { kept.push(l); inBullet = /^\s+- /.test(l); }
+    else if (inBullet && /^\s{3,}\S/.test(l)) kept.push(l);
+    else inBullet = false;
+  }
+  const reasons = kept.slice(0, 16).join('\n') || String(out || '').slice(-800);
   return [`Mise en prod automatique de ${tag} REFUSÉE par prod-jump (code ${code}) — rien n'a été forcé, la prod reste où elle est.`,
     reasons,
     `La release suivante retentera d'elle-même ; relance à la main après correction : node I:\\Dev\\orchestrateur-dev\\scripts\\auto-release.mjs rollout --retry`].join('\n');

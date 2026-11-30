@@ -124,6 +124,14 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   `prod-before-vX.Y.Z` (`keptOnDisk`). Un commit de la prod absent de la dev
   bloque le bond : `git fetch prod` puis le fusionner dans `dev` avant le tag.
   Recette : `_test_todo_untracked.mjs`.
+- **Restes d'un dossier retiré** (0.240.1, refus du bond v0.239.1 par les restes non suivis
+  de `android/` retiré en 0.238.0) : un chemin non suivi dont l'historique de la prod a
+  supprimé du contenu suivi (`isRemovedLeftover`) n'est pas un refus ; `prod-jump --apply`
+  le DÉPLACE (jamais supprimé) dans `logs/prod-jump-leftovers/<tag>-<horodatage>/` avant
+  l'avance rapide, et range de même, après elle, les restes des dossiers que le tag retire.
+  Tout autre fichier modifié ou non suivi reste un refus, qui nomme chaque fichier sur sa
+  propre ligne (`describeDirty`) ; `refusalText` d'auto-release garde aussi les lignes de
+  suite indentées. Recette : `_test_prod_jump_leftovers.mjs`.
 - Contrôle : `node scripts/dev-split.mjs check`. Recette :
   `_test_dev_split.mjs`.
 - **La dev peut être en service dans les pipelines** (0.113.0, « Il faut que

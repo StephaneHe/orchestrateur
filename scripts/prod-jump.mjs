@@ -102,6 +102,67 @@ export function keptOnDisk({ dev = DEV, prodHead, commit }) {
   return gone.filter(f => git(dev, ['check-ignore', '-q', '--no-index', f]).ok);
 }
 
+/** `git status --porcelain -z` of a checkout → [{ code, path }] (a rename gives its new path), or null when git fails. */
+export function dirtyEntries(repo) {
+  const r = gitSync(['-C', repo, 'status', '--porcelain', '-z', '--untracked-files=normal'], { encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) return null;
+  const parts = String(r.stdout || '').split('\0');
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (!parts[i]) continue;
+    const code = parts[i].slice(0, 2);
+    out.push({ code, path: parts[i].slice(3) });
+    if (/[RC]/.test(code)) i++; // with -z, a rename's source is the next field
+  }
+  return out;
+}
+
+const dirtyLabel = (code) => code === '??' ? 'non suivi' : /U|AA|DD/.test(code) ? 'en conflit' : /D/.test(code) ? 'supprimé'
+  : /R/.test(code) ? 'renommé' : /A/.test(code) ? 'ajouté' : 'modifié';
+
+/** One line naming the blocking files: « android/ (non suivi), a.txt (modifié), +3 autre(s) ». */
+export function describeDirty(entries, max = 10) {
+  const shown = entries.slice(0, max).map(e => `${e.path} (${dirtyLabel(e.code)})`).join(', ');
+  return entries.length > max ? `${shown}, +${entries.length - max} autre(s)` : shown;
+}
+
+// 0.240.1 (incident 2026-11-30): v0.238.0 stopped tracking android/ (the app left for its own
+// repository); the fast-forward deleted its tracked files but its untracked and formerly ignored
+// content (201 MB: build outputs, emulator captures, local.properties — the android/.gitignore went
+// with the folder) stayed in production, and the jump to v0.239.1 was refused as « modifications
+// non commitées ». Such a rest is moved (never deleted) into the production's ignored logs/.
+export const LEFTOVERS_DIR = 'logs/prod-jump-leftovers';
+
+/** An untracked path some commit of HEAD's history deleted tracked content from: the rest of a removed folder or file. */
+export function isRemovedLeftover(repo, entry) {
+  if (entry.code !== '??') return false;
+  const p = entry.path.replace(/\/$/, '');
+  return !!p && git(repo, ['log', '-1', '--format=%H', '--diff-filter=D', 'HEAD', '--', p]).out !== '';
+}
+
+/** Can the production hold leftovers without making itself dirty (LEFTOVERS_DIR ignored by git)? */
+export function leftoversIgnored(prod) {
+  return git(prod, ['check-ignore', '-q', '--no-index', `${LEFTOVERS_DIR}/x`]).ok;
+}
+
+/** Moves each leftover path into <prod>/LEFTOVERS_DIR/<tag>-<stamp>/<path>; never deletes. → { ok, moved: [{path, to}], err? } */
+export function tidyLeftovers({ prod, tag, paths = [], stamp = new Date().toISOString().replace(/[:.]/g, '-') }) {
+  if (!paths.length) return { ok: true, moved: [] };
+  if (!leftoversIgnored(prod)) return { ok: false, moved: [], err: `${LEFTOVERS_DIR} n'est pas ignoré par git dans la prod : rien déplacé` };
+  const base = path.join(prod, ...LEFTOVERS_DIR.split('/'), `${tag}-${stamp}`);
+  const moved = [];
+  for (const p of paths) {
+    const rel = p.replace(/\/$/, '');
+    const to = path.join(base, ...rel.split('/'));
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(path.join(prod, ...rel.split('/')), to);
+      moved.push({ path: rel, to });
+    } catch (e) { return { ok: false, moved, err: `${rel} : ${e.message}` }; }
+  }
+  return { ok: true, moved };
+}
+
 /** Idle-time policy on for the jump: --unit, or the switch of the production (read only). */
 export function unitPolicy({ prod, unit = false } = {}) {
   if (unit) return { on: true, why: '--unit' };
@@ -323,11 +384,22 @@ export function preflight({ dev = DEV, prod, tag, from = 'origin', turnLock = nu
     if (!found) warnings.push(`aucun rapport de tests sur ${tag} : avertissement seulement, la non-régression a posteriori (pendant l’inactivité) s’en charge`);
     else if (!v.ok) warnings.push(`rapport de tests non vert sur ${tag} (${path.basename(found.f)}) : ${v.reasons.slice(0, 3).map(r => r.replace(/\s*—\s*relancer.*$/, '')).join(' ; ')} — avertissement seulement, la non-régression a posteriori s’en charge`);
   }
-  let keep = [];
+  let keep = [], leftovers = [];
   if (!prod || !fs.existsSync(path.join(prod, '.git'))) problems.push(`dépôt de prod introuvable : ${prod}`);
   else {
-    const dirty = git(prod, ['status', '--porcelain']).out;
-    if (dirty) problems.push(`la prod a des modifications non commitées :\n${dirty.split('\n').slice(0, 6).join('\n')}`);
+    // 0.240.1: the blocking files are named on the problem's own line (the refusal sent to the chef keeps only that line).
+    const entries = dirtyEntries(prod);
+    if (!entries) problems.push('état git de la prod illisible (git status a échoué)');
+    else {
+      const rest = entries.filter(e => isRemovedLeftover(prod, e));
+      const dirty = entries.filter(e => !rest.includes(e));
+      if (dirty.length) problems.push(`la prod a des modifications non commitées (${dirty.length}) : ${describeDirty(dirty)} — à commiter ou à ranger hors de la prod, jamais supprimer sans accord`);
+      if (rest.length && !leftoversIgnored(prod)) problems.push(`la prod a des restes non suivis de dossiers retirés (${describeDirty(rest)}) et ${LEFTOVERS_DIR} n'y est pas ignoré : les ranger à la main`);
+      else if (rest.length) {
+        leftovers = rest.map(e => e.path.replace(/\/$/, ''));
+        warnings.push(`restes non suivis de dossier(s) retiré(s) par une version précédente : ${describeDirty(rest)} — rangés (déplacés, jamais supprimés) dans ${LEFTOVERS_DIR}/ avant l'avance rapide`);
+      }
+    }
     const lock = turnLock || path.join(prod, 'logs', 'orchestrateur.turnlock');
     if (fs.existsSync(lock)) problems.push(`un tour de l'orchestrateur est en cours (${lock}) : attendre qu'il finisse`);
     if (commit) {
@@ -342,8 +414,8 @@ export function preflight({ dev = DEV, prod, tag, from = 'origin', turnLock = nu
       keep = keptOnDisk({ dev, prodHead: head, commit });
     }
   }
-  const plan = jumpPlan({ prod, tag, from, keep, unit: policy.on });
-  return { ok: !problems.length, problems, warnings, plan, report, tree, commit, keep };
+  const plan = jumpPlan({ prod, tag, from, keep, leftovers, unit: policy.on });
+  return { ok: !problems.length, problems, warnings, plan, report, tree, commit, keep, leftovers };
 }
 
 // 0.125.0, user rule (2026-10-20): « Aucune non regression ne doit se lancer
@@ -354,27 +426,40 @@ export const AFTER_APPLY = 'Reste : redémarrage par le chef quand la flotte est
 export const AFTER_APPLY_UNIT = 'Reste : redémarrage par le chef quand la flotte est au repos. La non-régression complète tourne a posteriori, pendant l’inactivité, sur orchestrateur-dev (idle-regression.mjs) — jamais en prod.';
 
 /** The printed plan: git steps in production, then the restart; no test there. */
-export function jumpPlan({ prod, tag, from = 'origin', keep = [], unit = false }) {
+export function jumpPlan({ prod, tag, from = 'origin', keep = [], leftovers = [], unit = false }) {
   return [
     `git -C ${prod} tag -a prod-before-${tag} -m "production before the jump to ${tag}"`,
     `git -C ${prod} fetch ${from} tag ${tag}`,
+    ...leftovers.map(p => `ranger ${p} (reste non suivi d'un dossier retiré) : déplacé dans ${LEFTOVERS_DIR}/${tag}-<horodatage>/, jamais supprimé`),
     `git -C ${prod} merge --ff-only ${tag}`,
     ...keep.map(f => `remettre ${f} sur le disque (n'est plus suivi par git depuis ${tag}) : contenu de prod-before-${tag}:${f}`),
+    `ranger les restes non suivis des dossiers que ${tag} retire (déplacés dans ${LEFTOVERS_DIR}/, jamais supprimés), pour que la prod reste propre`,
     unit ? 'redémarrage par le chef quand la flotte est au repos ; la non-régression complète tourne a posteriori, pendant l’inactivité, sur orchestrateur-dev (jamais en prod)'
       : 'redémarrage par le chef quand la flotte est au repos, puis non-régression sur orchestrateur-dev (jamais en prod)',
   ];
 }
 
-/** Steps 1-3 of the plan (tag, fetch, fast-forward), then the kept files; never restarts anything. */
-export function applyJump({ prod, tag, from = 'origin', keep = [] }) {
+/**
+ * The plan's git steps (tag, fetch, leftovers of earlier removals moved, fast-forward), then the
+ * kept files, then the leftovers of what the tag removes moved; never restarts anything.
+ */
+export function applyJump({ prod, tag, from = 'origin', keep = [], leftovers = [], stamp = new Date().toISOString().replace(/[:.]/g, '-') }) {
   const steps = [
     ['tag', ['tag', '-a', `prod-before-${tag}`, '-m', `production before the jump to ${tag}`]],
     ['fetch', ['fetch', from, 'tag', tag, '--no-tags']],
+    ['ranger', null],
     ['merge', ['merge', '--ff-only', tag]],
   ];
+  const tidied = [];
   for (const [name, args] of steps) {
+    if (!args) {
+      const t = tidyLeftovers({ prod, tag, paths: leftovers, stamp });
+      tidied.push(...t.moved);
+      if (!t.ok) return { ok: false, step: name, err: t.err, tidied };
+      continue;
+    }
     const r = git(prod, args);
-    if (!r.ok) return { ok: false, step: name, err: r.err };
+    if (!r.ok) return { ok: false, step: name, err: r.err, tidied };
   }
   const restored = [];
   for (const f of keep) {
@@ -386,7 +471,11 @@ export function applyJump({ prod, tag, from = 'origin', keep = [] }) {
     fs.writeFileSync(to, r.stdout);
     restored.push(f);
   }
-  return { ok: true, restored };
+  // The jump is done: a failure here only leaves the rest for the next jump's preflight, which tidies it.
+  const rest = (dirtyEntries(prod) || []).filter(e => isRemovedLeftover(prod, e)).map(e => e.path.replace(/\/$/, ''));
+  const after = tidyLeftovers({ prod, tag, paths: rest, stamp });
+  tidied.push(...after.moved);
+  return { ok: true, restored, tidied, ...(after.ok ? {} : { tidyError: after.err }) };
 }
 
 export const USAGE = `usage: prod-jump.mjs --tag vX.Y.Z --prod <chemin du dépôt de prod> [--from <chemin>|origin] [--unit] [--apply [--restart-when-idle]]
@@ -438,7 +527,8 @@ async function main() {
   console.log(`[prod-jump] parcours instables récurrents (14 jours, information) :\n${unstableLines(unstable).join('\n')}`);
   if (p.problems.length) {
     console.error(`[prod-jump] MISE EN PROD REFUSÉE (${tag}) :`);
-    for (const x of p.problems) console.error(`  - ${x}`);
+    // Continuation lines stay indented: auto-release's refusal text keeps a bullet and its indented lines.
+    for (const x of p.problems) console.error(`  - ${String(x).replace(/\n/g, '\n    ')}`);
     process.exit(1);
   }
   if (p.report.green) console.log(`[prod-jump] ${tag} : tests verts (${path.basename(p.report.file)}, mode ${p.report.mode}) — information, jamais une condition`);
@@ -447,9 +537,11 @@ async function main() {
   console.log(p.plan.map((s, i) => `  ${i + 1}. ${s}`).join('\n'));
   console.log(`[prod-jump] retour arrière : ${rollbackCommand({ prod: path.resolve(prod), tag })}`);
   if (!argv.includes('--apply')) { console.log('[prod-jump] plan seulement (ajouter --apply ; chaque release part en prod d’elle-même par auto-release.mjs)'); return; }
-  const r = applyJump({ prod: path.resolve(prod), tag, from, keep: p.keep });
+  const r = applyJump({ prod: path.resolve(prod), tag, from, keep: p.keep, leftovers: p.leftovers });
+  for (const m of r.tidied || []) console.log(`[prod-jump] rangé (reste non suivi d'un dossier retiré, déplacé, rien supprimé) : ${m.path} → ${m.to}`);
   if (!r.ok) { console.error(`[prod-jump] échec à l'étape ${r.step} : ${r.err}`); process.exit(1); }
   for (const f of r.restored) console.log(`[prod-jump] ${f} remis sur le disque (non suivi par git, contenu de prod-before-${tag})`);
+  if (r.tidyError) console.log(`[prod-jump] AVERTISSEMENT : restes non suivis non rangés (${r.tidyError}) ; le prochain bond les rangera avant l'avance rapide`);
   if (!release) {
     console.log(`[prod-jump] prod avancée sur ${tag} (retour : ${rollbackCommand({ prod: path.resolve(prod), tag })}). ${p.report.unit ? AFTER_APPLY_UNIT : AFTER_APPLY}`);
     return;

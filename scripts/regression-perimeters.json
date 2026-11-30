@@ -156,7 +156,8 @@
         "_test_no_prod_regression.mjs",
         "_test_idle_regression.mjs",
         "_test_prod_jump_release.mjs",
-        "_test_android_contract.mjs"
+        "_test_android_contract.mjs",
+        "_test_prod_jump_leftovers.mjs"
       ],
       "uses": [
         {
@@ -175,6 +176,7 @@
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
             "_test_no_prod_regression.mjs",
+            "_test_prod_jump_leftovers.mjs",
             "_test_prod_jump_release.mjs",
             "_test_regression_files.mjs",
             "_test_regression_live.mjs",
@@ -219,6 +221,7 @@
             "_test_idle_regression.mjs",
             "_test_no_prod_regression.mjs",
             "_test_parallel_suites.mjs",
+            "_test_prod_jump_leftovers.mjs",
             "_test_prod_jump_release.mjs",
             "_test_ref_snapshot.mjs",
             "_test_regression_files.mjs",

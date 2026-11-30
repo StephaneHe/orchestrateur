@@ -11,6 +11,26 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.240.1] - 2026-11-30
+
+Refusal of the v0.239.1 production jump on 2026-11-30: v0.238.0 stopped tracking `android/`, the
+fast-forward removed its tracked files but left its untracked and formerly ignored content (201 MB:
+build outputs, emulator captures, `local.properties`; `android/.gitignore` went with the folder),
+and the next jump was refused as « modifications non commitées : » with no file named. The chef
+moved the folder out by hand.
+
+### Fixed
+- (server) `prod-jump.mjs`: an untracked path whose tracked content a commit of the production's
+  history removed (`isRemovedLeftover`) is no longer a refusal: `--apply` moves it, never deletes
+  it, into the production's ignored `logs/prod-jump-leftovers/<tag>-<stamp>/` before the
+  fast-forward, and tidies the same way, after it, the rest of the folders the tag removes, so a
+  release that drops a tracked folder leaves the production clean. Refused when `logs/` is not
+  ignored there. Any other modified or untracked file still refuses the jump.
+- (server) The refusal names each blocking file with its state on the problem's own line
+  (« a.txt (modifié), notes/ (non suivi), +N autre(s) »); `auto-release.mjs` `refusalText` also keeps
+  a bullet's indented continuation lines, so the chef's notice is never cut after « : ».
+  Test: `_test_prod_jump_leftovers.mjs`.
+
 ## [0.240.0] - 2026-11-30
 
 User request of 2026-11-24, « je voudrais que les todo lists soient classées par musicien », left
@@ -10348,6 +10368,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.240.1]: ./
 [0.240.0]: ./
 [0.239.1]: ./
 [0.239.0]: ./
