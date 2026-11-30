@@ -99,6 +99,17 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
   `integrateMaxMoves()` fois (10, `ORCH_LANE_INTEGRATE_MAX_MOVES`), puis pause `retries` qui le dit.
   Les attentes « copie principale modifiée » ont leur propre compte (3). Recette :
   `_test_lane_integration_moving.mjs`.
+- **Essais épuisés : l'intégration passe devant le couloir 0** (tâche du chef t-fccd4b, 2026-11-27).
+  Le DERNIER essai autorisé (le `integrateMaxMoves()`ᵉ) ne se contente pas d'attendre la fin du tour
+  du couloir 0 : `takeLane0Front` prend le verrou de tour du couloir 0 (`<projet>.turnlock`, info
+  `{ integration, lane }`) à son prochain intervalle libre, au plus `waitMs`. Tant qu'il est tenu,
+  aucun tour du couloir 0 ne démarre (un dispatch attend ou se met en file, une tâche prend un autre
+  couloir, dont l'intégration attend le verrou d'intégration) : la tête ne bouge plus sous le contrôle
+  de release. Tracé `lane_integration_front` (`held`, `waitedMs`), rendu dans le `finally` (seul notre
+  propre verrou est retiré). Pause `retries` seulement si la tête bouge encore (un autre processus que
+  les tours du couloir 0 a commité, la raison le dit) ou si le couloir 0 n'a laissé aucun intervalle
+  libre en `waitMs` (la raison le dit, son verrou n'est jamais touché). Recette : cas 2, 4 et 5 de
+  `_test_lane_integration_moving.mjs`.
 - **Tâche de couloir au processus disparu : close d'elle-même** (0.200.0, question
   « Pourquoi [projet] a toujours un processus perdu d'affiché ? » : tâche tuée par
   le chef, restée « running » jusqu'à la reprise de CE couloir, alerte à chaque tour).

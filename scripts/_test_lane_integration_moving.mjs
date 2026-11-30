@@ -20,15 +20,25 @@
 //      reason naming the limit, nothing integrated;
 //   3. integrateMaxMoves: default 10, env override, invalid values ignored.
 //
+// Chef's task t-fccd4b (2026-11-27): when the attempts run out, the integration
+// goes in front at lane 0's next free interval instead of giving up — its last
+// allowed attempt holds lane 0's turn lock, so no lane 0 turn moves the head:
+//   4. lane 0 commits at every check but respects its turn lock: integrated on
+//      the last attempt, in front, lock released afterwards;
+//   5. lane 0 never frees its lock (a live process holds it): pause « retries »
+//      saying no free interval came, the foreign lock untouched.
+// Case 2 (lane 0 ignoring its lock) also checks the front was taken and released.
+//
 //   node scripts/_test_lane_integration_moving.mjs
 // ============================================================================
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import * as lanes from './lanes.mjs';
+import { killExact } from './proc-tree.mjs';
 
 process.env.ORCH_TEST_LIST = '0';
 process.env.ORCH_LANE_MAIN_POLL_MS = '200';
@@ -44,22 +54,25 @@ const write = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel
 const frag = (bump, body) => `---\nbump: ${bump}\n---\n\n${body}\n`;
 
 // The release check: counts its runs; during the first <moves> runs it commits a
-// new line of main.txt on the main checkout (lane 0 committing on dev).
+// new line of main.txt on the main checkout (lane 0 committing on dev). With a
+// lock path, lane 0 respects its turn lock: no commit while someone holds it.
 const CHECK = path.join(T, 'check.cjs');
-write(T, 'check.cjs', `const fs=require('fs'),path=require('path'),cp=require('child_process');const [counter,main,moves]=process.argv.slice(2);
+write(T, 'check.cjs', `const fs=require('fs'),path=require('path'),cp=require('child_process');const [counter,main,moves,lock]=process.argv.slice(2);
 fs.appendFileSync(counter,'run\\n');const n=fs.readFileSync(counter,'utf8').split('\\n').filter(Boolean).length;
-if(n<=Number(moves)){fs.appendFileSync(path.join(main,'main.txt'),'lane0 '+n+'\\n');
+if(n<=Number(moves)&&!(lock&&fs.existsSync(lock))){fs.appendFileSync(path.join(main,'main.txt'),'lane0 '+n+'\\n');
 cp.spawnSync('git',['-c','user.name=t','-c','user.email=t@localhost','commit','-qam','lane0 '+n],{cwd:main});}process.exit(0);`);
 const runs = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
 
-function makeRepo(name, moves) {
+const lane0Lock = (name) => lanes.laneFiles(LOGS, name, 0).lock;
+function makeRepo(name, moves, { respectLock = false } = {}) {
   const dir = path.join(T, name);
   const counter = path.join(T, `${name}.runs`);
   fs.mkdirSync(dir, { recursive: true });
   write(dir, 'package.json', JSON.stringify({ name: name.toLowerCase(), version: '1.0.0' }, null, 2) + '\n');
   write(dir, 'CHANGELOG.md', '# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-10-01\n\n### Added\n\n- start\n');
   write(dir, 'main.txt', 'main\n');
-  write(dir, '.orchestrateur/pipeline.json', JSON.stringify({ lanes: { releaseCheck: ['node', CHECK, counter, dir, String(moves)] } }, null, 2) + '\n');
+  const check = ['node', CHECK, counter, dir, String(moves), ...(respectLock ? [lane0Lock(name)] : [])];
+  write(dir, '.orchestrateur/pipeline.json', JSON.stringify({ lanes: { releaseCheck: check } }, null, 2) + '\n');
   g(dir, 'init', '-q', '-b', 'dev'); g(dir, 'add', '-A'); g(dir, 'commit', '-q', '-m', 'init');
   return { name, path: dir, counter };
 }
@@ -102,7 +115,49 @@ section('2. dev avance à chaque contrôle, limite 3 : pause « retries » qui n
   ok(!fs.existsSync(path.join(P.path, 'feature.txt')), 'la tâche n’est pas sur dev');
   const after = g(P.path, 'log', '--oneline').stdout.split('\n').filter(Boolean).length;
   ok(after === before + 4, `seuls les commits du couloir 0 sont sur dev (${after - before})`);
+  const front = events.filter(e => e.subtype === 'lane_integration_front');
+  ok(front.length === 1 && front[0].held === true && /passant devant le couloir 0/.test(r.why), 'dernier essai fait devant le couloir 0, dit dans la raison', JSON.stringify(front) + ' ' + r.why);
+  ok(!fs.existsSync(lane0Lock('B')), 'verrou du couloir 0 rendu après la pause');
   delete process.env.ORCH_LANE_INTEGRATE_MAX_MOVES;
+}
+
+// ---------------------------------------------------------------------------
+section('4. essais épuisés, le couloir 0 respecte son verrou : l’intégration passe devant et réussit');
+{
+  process.env.ORCH_LANE_INTEGRATE_MAX_MOVES = '3';
+  const P = makeRepo('C', 99, { respectLock: true });
+  const { r, events } = await runTask(P, 'Fonction C');
+  ok(r.outcome === 'integrated', `intégrée au dernier essai (${r.outcome} ${r.reason || ''})`, r.why);
+  ok(events.filter(e => e.subtype === 'lane_integration_moved').length === 3, '3 nouvelles fusions tracées');
+  const front = events.filter(e => e.subtype === 'lane_integration_front');
+  ok(front.length === 1 && front[0].held === true, 'passage devant tracé, verrou du couloir 0 obtenu', JSON.stringify(front));
+  ok(runs(P.counter) === 4, `4 contrôles, le dernier sur une tête immobile (${runs(P.counter)})`);
+  const mainTxt = fs.readFileSync(path.join(P.path, 'main.txt'), 'utf8');
+  ok(/lane0 3/.test(mainTxt) && !/lane0 4/.test(mainTxt) && fs.existsSync(path.join(P.path, 'feature.txt')), 'les 3 commits du couloir 0 et la tâche sont sur dev, aucun commit du couloir 0 pendant le passage devant');
+  ok(!fs.existsSync(lane0Lock('C')), 'verrou du couloir 0 rendu après l’intégration');
+  ok(g(P.path, 'status', '--porcelain').stdout.trim() === '', 'copie principale propre');
+  delete process.env.ORCH_LANE_INTEGRATE_MAX_MOVES;
+}
+
+// ---------------------------------------------------------------------------
+section('5. le couloir 0 ne laisse aucun intervalle libre : pause « retries » qui le dit, son verrou intact');
+{
+  process.env.ORCH_LANE_INTEGRATE_MAX_MOVES = '2';
+  const P = makeRepo('D', 99);
+  // A live process holding lane 0's turn lock (a lane 0 turn that never ends within waitMs).
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(()=>{},120000)'], { stdio: 'ignore' });
+  fs.writeFileSync(lane0Lock('D'), JSON.stringify({ pid: holder.pid, at: new Date().toISOString(), turn: 'turn-lane0' }));
+  try {
+    const { r, events } = await runTask(P, 'Fonction D');
+    ok(r.outcome === 'paused' && r.reason === 'retries' && /2 nouvelles fusions/.test(r.why) && /pas laissé d’intervalle libre/.test(r.why), `pause retries, raison : pas d’intervalle libre (${r.outcome} ${r.reason})`, r.why);
+    const front = events.filter(e => e.subtype === 'lane_integration_front');
+    ok(front.length === 1 && front[0].held === false, 'passage devant tenté, non obtenu', JSON.stringify(front));
+    ok(JSON.parse(fs.readFileSync(lane0Lock('D'), 'utf8')).pid === holder.pid, 'le verrou du tour du couloir 0 n’est pas touché');
+    ok(!fs.existsSync(path.join(P.path, 'feature.txt')), 'la tâche n’est pas sur dev');
+  } finally {
+    killExact([holder.pid]);
+    delete process.env.ORCH_LANE_INTEGRATE_MAX_MOVES;
+  }
 }
 
 // ---------------------------------------------------------------------------

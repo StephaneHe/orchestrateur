@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.229.2] - 2026-11-30
+
+Chef's task t-fccd4b (2026-11-27), done on branch work/lane-integrate-front (680564c) and carried onto dev: 0.219.3 already merges a lane integration again on a moved integration branch (at most 10 times); when those attempts run out, the integration now goes in front at the main checkout's next free interval instead of giving up.
+
+### Fixed
+- (server) Lane integration: the last allowed attempt on a moving integration branch goes in front of lane 0. `takeLane0Front` (`scripts/lanes.mjs`) takes lane 0's turn lock at its next free interval (between two of its turns, at most the integration wait): while held, no lane 0 turn starts, so the head stays still under the release check and the task is integrated instead of pausing « branche d'intégration en mouvement constant ». Logged `lane_integration_front` (`held`, `waitedMs`); the lock is released at the end, and only our own lock is ever removed. The pause `retries` remains only when the head still moves (a process other than lane 0's turns committed) or when lane 0 left no free interval; its reason says which.
+
+### Added
+- (tests) `_test_lane_integration_moving.mjs`: case 4 (lane 0 commits at every check but respects its lock: integrated on the last attempt, in front, lock released), case 5 (lane 0 never frees its lock: pause `retries` saying so, foreign lock untouched); case 2 also checks the front was taken and released. Existing assertions unchanged. Requirement line in `docs/USER_REQUIREMENTS.md`.
+
 ## [0.229.1] - 2026-11-30
 
 ### Fixed

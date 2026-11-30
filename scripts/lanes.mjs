@@ -931,6 +931,22 @@ function waitLane0Idle(logsDir, name, waitMs) {
   while (lockHolder(laneFiles(logsDir, name, 0).lock) && Date.now() - w0 < waitMs) sleepSync(1000);
 }
 
+/**
+ * Takes lane 0's turn lock at its next free interval (between two of its turns), at most
+ * waitMs: while held, no lane 0 turn starts, so the main checkout's head stays still for
+ * the integration's last attempt (chef's task t-fccd4b, 2026-11-27). → {held, waitedMs}.
+ * The caller releases it (releaseLock only removes our own lock).
+ */
+export function takeLane0Front(logsDir, name, info, waitMs) {
+  const lock = laneFiles(logsDir, name, 0).lock;
+  const w0 = Date.now();
+  for (;;) {
+    if (tryLock(lock, info)) return { held: true, waitedMs: Date.now() - w0 };
+    if (Date.now() - w0 >= waitMs) return { held: false, waitedMs: Date.now() - w0 };
+    sleepSync(1000);
+  }
+}
+
 export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () => {}, waitMs = Number(process.env.ORCH_LANE_INTEGRATE_WAIT_MS) || 30 * 60_000, commitOnInput = true }) {
   const files = laneFiles(logsDir, project.name, k);
   const t = readTask(files.task);
@@ -972,6 +988,7 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
   }
 
   const lockF = integrateLockFile(logsDir, project.name);
+  let front = null;   // lane 0's lock taken for the last attempt (released in finally)
   const t0 = Date.now();
   while (!tryLock(lockF, { lane: k, task: t.task })) {
     if (Date.now() - t0 > waitMs) return finish('paused', { reason: 'integrate-lock', diff: archiveLane(logsDir, project.name, dir, t.task, t.base), why: 'intégration d’une autre tâche toujours en cours' });
@@ -993,13 +1010,20 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
     // The integration branch moving (lane 0 committing during a long release
     // check) is not a failure: merge again on the new head, up to maxMoves times, after
     // lane 0's running turn has ended so the next attempt sees a stable head.
+    // The LAST allowed attempt goes in front: it holds lane 0's turn lock, taken at
+    // lane 0's next free interval, so lane 0 cannot move the head under it (t-fccd4b).
     const maxMoves = integrateMaxMoves();
     let moves = 0, dirtyWaits = 0;
     const onMoved = () => {
       moves++;
       if (moves > maxMoves) return false;
       log({ type: 'system', subtype: 'lane_integration_moved', lane: k, task: t.task, moves, maxMoves });
-      waitLane0Idle(logsDir, project.name, waitMs);
+      if (moves === maxMoves && k) {
+        front = takeLane0Front(logsDir, project.name, { turn: null, integration: t.task, lane: k }, waitMs);
+        log({ type: 'system', subtype: 'lane_integration_front', lane: k, task: t.task, held: front.held, waitedMs: front.waitedMs });
+      } else {
+        waitLane0Idle(logsDir, project.name, waitMs);
+      }
       return true;
     };
     for (;;) {
@@ -1083,9 +1107,15 @@ export function finishTask({ logsDir, project, k, dir, turnEnd, title, log = () 
       }
       waitLane0Idle(logsDir, project.name, waitMs);
     }
+    const frontNote = !front ? ''
+      : front.held ? ', la dernière en passant devant le couloir 0 (un autre processus que ses tours a donc commité)'
+      : `, le couloir 0 n’a pas laissé d’intervalle libre en ${Math.round(front.waitedMs / 60_000)} min`;
     return finish('paused', { reason: 'retries', diff: archiveLane(logsDir, project.name, dir, t.task, t.base),
-      why: `la branche d’intégration a encore bougé après ${maxMoves} nouvelles fusions sur sa nouvelle tête ; rien n'est intégré, relancer l'intégration de ${t.branch}` });
-  } finally { releaseLock(lockF); }
+      why: `la branche d’intégration a encore bougé après ${maxMoves} nouvelles fusions sur sa nouvelle tête${frontNote} ; rien n'est intégré, relancer l'intégration de ${t.branch}` });
+  } finally {
+    if (front?.held) releaseLock(laneFiles(logsDir, project.name, 0).lock);
+    releaseLock(lockF);
+  }
 }
 
 // ---------- status (API, CLI) -------------------------------------------------
