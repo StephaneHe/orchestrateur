@@ -159,6 +159,29 @@ quoi s'agit-il ? », puis « ok » à la correction.
 - Redémarrage nécessaire pour le serveur ; scripts et tests actifs tout de suite.
   Recette : `_test_no_window.mjs`.
 
+## Fenêtres de console de la flotte : consigne, gardien, tâches planifiées (2026-11-30)
+
+Plainte utilisateur (2026-11-27) : « Il y a des fenetyres dos qui s'ouvrent ? Pourquoi ? Il faut éviter ».
+
+- **Consigne** (`backgroundRule` de `dispatch.mjs`) : toute tâche détachée par `bg.mjs run`, qui
+  lance sans fenêtre (`launchDetached` : `windowsHide`, WMI `ShowWindow` 0) ; jamais `start` ni
+  `cmd /k`.
+- **Gardien** (filet de l'activité, `live-activity.mjs`) : `proc-tree.mjs listWindowedAsync` lit les
+  processus qui ont une fenêtre visible (`MainWindowHandle`, une console est rapportée au nom de son
+  programme) en même temps que la table des processus. Une fenêtre est de la flotte si son processus
+  descend d'un tour, a été lancé pendant un tour dans le dossier du musicien, ou est un programme
+  console (`CONSOLE_NAMES`) qui nomme ce dossier (console d'une tâche planifiée) ; un éditeur ouvert
+  par l'utilisateur n'en est pas. Signalée tout de suite (sans l'âge minimal, inscrite ou non, tour
+  vivant ou non) : élément `window` « 🪟 fenêtre visible « titre » » de la carte et du volet Activité,
+  et une ligne `notification`/`console_window` dans le journal du musicien (une par nouvelle fenêtre,
+  `windowNotice`).
+- **Tâches planifiées** : `scripts/hide-fleet-tasks.mjs` place l'action des six tâches de la flotte
+  derrière `conhost.exe --headless` (même compte, session, déclencheurs et réglages : seul `-Action`
+  change). **Simule par défaut** ; `--apply` (administrateur, action de l'utilisateur) sauvegarde les
+  actions d'origine dans `logs/hidden-tasks-backup-<horodatage>.json`, `--restore <fichier>` les remet.
+  Idempotent (déjà `--headless` : inchangée) ; plusieurs actions : jamais modifiée.
+- Recette : `_test_console_windows.mjs`.
+
 ## Jamais deux serveurs ; balayages par index ; aucun navigateur orphelin (0.195.0)
 
 Incident du 2026-11-22 au soir (« 1. oui » de l'utilisateur) : disque I: saturé, boucle du serveur

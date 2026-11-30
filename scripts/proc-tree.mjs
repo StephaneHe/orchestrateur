@@ -84,6 +84,33 @@ export function listProcessesAsync({ after = 0 } = {}) {
   return promise;
 }
 
+// ── Visible windows (2026-11-30, « Il y a des fenetyres dos qui… ») ──────────
+// Processes that own a visible top-level window. A console window is reported by
+// Windows as owned by its client process (cmd.exe, node.exe…), not by conhost.
+const PS_WINDOWS = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { '{0}|{1}' -f $_.Id,($_.MainWindowTitle -replace '[\\r\\n|]',' ') }";
+
+/** Parses the window listing (pure). → [{pid, title}] */
+export function parseWindowList(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const i = line.indexOf('|');
+    const pid = Number(i < 0 ? line.trim() : line.slice(0, i));
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    out.push(Object.freeze({ pid, title: i < 0 ? '' : line.slice(i + 1).trim().slice(0, 200) }));
+  }
+  return out;
+}
+
+/** Processes with a visible window, asynchronously; [] off Windows, null when unreadable. */
+export function listWindowedAsync() {
+  if (process.platform !== 'win32') return Promise.resolve([]);
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_WINDOWS], { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      resolve(err ? null : parseWindowList(stdout));
+    });
+  });
+}
+
 // ── Proof (pure) ─────────────────────────────────────────────────────────────
 /** A creation time (CIM: 7 fractional digits; ISO: 3) in ms; NaN when unknown (pure). */
 export function createdMs(s) {

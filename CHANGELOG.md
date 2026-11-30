@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.234.0] - 2026-11-30
+
+Point 11 of the chef's series: no console window for the fleet.
+
+### Added
+- (server) The activity safety net now reports visible windows: `proc-tree.mjs listWindowedAsync` reads the processes that own a visible window, and `live-activity.mjs` gives each one of the fleet to its musician (a descendant of a turn, a process started during a turn in the musician's folder, or a console program naming that folder, i.e. a scheduled task's console). It shows at once as « 🪟 fenêtre visible « titre » » on the card and in the « Activité en cours » board, and as one `notification`/`console_window` line of the musician's journal. A window the user opened (an editor) is not the fleet's. Needs a server restart.
+- (tooling) `scripts/hide-fleet-tasks.mjs` wraps the action of the fleet's six scheduled tasks in `conhost.exe --headless`, keeping user, session, triggers and settings. It simulates by default; `--apply` (administrator, the user's action) saves the previous actions to `logs/hidden-tasks-backup-<stamp>.json`, and `--restore <file>` puts them back. Idempotent; a task with several actions is reported, never changed.
+
+### Changed
+- (server) The background rule given to the musicians says that `bg.mjs` launches without a window, never `start` or `cmd /k`, and that a visible window is reported on their card.
+
 ## [0.233.0] - 2026-11-30
 
 Point 10 of the chef's series: lane and queue occupancy at a glance.
@@ -10186,6 +10197,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.234.0]: ./
 [0.233.0]: ./
 [0.232.0]: ./
 [0.227.3]: ./

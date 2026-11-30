@@ -14,7 +14,7 @@
   "use strict";
   const POLL_MS = 10000, POLL_HIDDEN_MS = 30000;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const MARK = { turn: "●", "lane-turn": "●", "verify-job": "⏳", "pipeline-run": "⇄", "pipeline-paused": "❓", unregistered: "⚠" };
+  const MARK = { turn: "●", "lane-turn": "●", "verify-job": "⏳", "pipeline-run": "⇄", "pipeline-paused": "❓", unregistered: "⚠", window: "🪟" };
 
   /** Lignes de la vue (pur, testé sous Node). */
   function rowsHtml(data, now = Date.now()) {

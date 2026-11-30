@@ -2335,6 +2335,8 @@ function backgroundRule(notifyTo) {
     `script long), tu le lances DÉTACHÉ et INSCRIT, OBLIGATOIREMENT par : node "${path.join(ROOT, 'scripts', 'bg.mjs')}" run ` +
     `--label "<ce que c'est>" [--eta-min <durée estimée en minutes>] -- <ta commande> ` +
     `(jamais cmd /c, Start-Process ni un lancement par WMI seuls : une tâche non inscrite est signalée « non inscrite » sur ta carte). ` +
+    `bg.mjs lance SANS FENÊTRE : n'ouvre jamais de fenêtre de console (ni start, ni cmd /k) ; ` +
+    `une fenêtre visible ouverte par ton travail est signalée sur ta carte et dans ton journal. ` +
     `Elle survit à ton tour, s'affiche sur ta carte (quoi, depuis quand, avancement, fin estimée ; avancement : ` +
     `node "${path.join(ROOT, 'scripts', 'bg.mjs')}" progress <id> "<texte>"), et sa fin te réveille et prévient « ${notifyTo} » ` +
     `(journal : logs/bg-processes/<id>.log de l'orchestrateur ; aucun notify.mjs à ajouter) — dis-le explicitement dans ta réponse.` +

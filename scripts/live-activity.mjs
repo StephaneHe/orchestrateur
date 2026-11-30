@@ -31,6 +31,14 @@
 // the musician's folder (a chain detached through WMI / cmd /c), and is not
 // recorded, is shown « non inscrit ». The server feeds it the process table
 // asynchronously (proc-tree.mjs listProcessesAsync), never on its loop.
+//
+// Visible windows (2026-11-30, user complaint of 2026-11-27, verbatim: « Il y a
+// des fenetyres dos qui… »): a process of the fleet that owns a visible window
+// (proc-tree.mjs listWindowedAsync) is reported at once, with `window: true` and
+// its title — recorded or not, young or old, while its turn lives or after — when
+// it descends from a turn, was started during one in the musician's folder, or is
+// a console program naming that folder (a scheduled task's console). The server
+// writes one line in that musician's journal per new window.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -38,7 +46,7 @@ import path from 'node:path';
 import { readEntries as readBgEntries, KINDS as BG_KINDS } from './bg-processes.mjs';
 import { readJobs as readVerifyJobs } from './verify-job.mjs';
 import { holderAlive } from './process-identity.mjs';
-import { listProcessesAsync } from './proc-tree.mjs';
+import { listProcessesAsync, listWindowedAsync } from './proc-tree.mjs';
 import { maxParallelInfo, laneFiles, lockHolder, readTask } from './lanes.mjs';
 import { holdsMainCopy } from './queue-requeue.mjs';
 
@@ -50,6 +58,9 @@ export const TURN_MEMORY_MS = 7 * 24 * 3600_000;
 /** Processes of the orchestrator itself, never a musician's work. */
 const HELPERS = /(?:permission-mcp|dispatch|notify|bg-run|bg-task|kill-stalled|verify-job|chef-action-deferred)\.mjs\b|\\claude(?:\.exe)?\b|[\\/]@anthropic-ai[\\/]|\bcodex(?:\.exe)?\b/i;
 const HELPER_NAMES = new Set(['conhost.exe', 'claude.exe', 'codex.exe', 'wmiprvse.exe']);
+/** Console programs: a visible window of one of them naming a musician's folder is the fleet's
+ * (an editor or a browser opened by the user on that folder is not). */
+const CONSOLE_NAMES = new Set(['cmd.exe', 'powershell.exe', 'pwsh.exe', 'node.exe', 'python.exe', 'py.exe', 'bash.exe', 'wsl.exe', 'java.exe', 'gradlew.bat', 'npm.cmd', 'npx.cmd', 'uv.exe', 'ffmpeg.exe']);
 
 const oneLine = (s, max = 200) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -176,6 +187,11 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
   for (const u of unregistered || []) {
     if (!u?.project) continue;
     const started = u.created || null;
+    if (u.window) {
+      push({ id: `win:${u.pid}`, kind: 'window', project: u.project, registered: false, pid: u.pid, window: true,
+        label: `fenêtre visible${u.title ? ` « ${oneLine(u.title, 80)} »` : ''} : ${oneLine(u.cmd || u.name, 140)}`, startedAt: started, sinceMs: u.sinceMs ?? since(started, now) });
+      continue;
+    }
     push({ id: `proc:${u.pid}`, kind: 'unregistered', project: u.project, registered: false, pid: u.pid,
       label: `processus non inscrit : ${oneLine(u.cmd || u.name, 160)}`, startedAt: started, sinceMs: u.sinceMs ?? since(started, now) });
   }
@@ -280,7 +296,7 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
   const attributed = new Map();  // `${pid}:${created}` → {project, why}
   const dirs = projects.filter(p => p?.name && p?.path).map(p => ({ name: p.name, dir: p.path }));
 
-  function observe({ processes = [], turns: seen = [], registeredPids = [], now = Date.now() } = {}) {
+  function observe({ processes = [], turns: seen = [], registeredPids = [], windows = [], now = Date.now() } = {}) {
     for (const t of seen) {
       if (!t?.project || !t.pid) continue;
       const k = `${t.project}:${t.pid}:${t.startedAt}`;
@@ -310,7 +326,22 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
       return null;
     };
     const found = new Map();
+    // A visible window of the fleet is reported at once, recorded or not, during its turn or not.
+    const titleOf = new Map((windows || []).filter(w => Number.isInteger(w?.pid)).map(w => [w.pid, String(w.title || '')]));
+    const windowed = [];
     for (const p of processes) {
+      if (!titleOf.has(p.pid)) continue;
+      const c = classify(p) || (CONSOLE_NAMES.has(String(p.name).toLowerCase())
+        ? dirs.filter(d => namesDir(p.cmd, d.dir)).map(d => ({ project: d.name, why: 'console dans le dossier du musicien' }))[0]
+        : null);
+      if (!c) continue;
+      const age = created(p) != null ? now - created(p) : 0;
+      windowed.push(Object.freeze({ pid: p.pid, project: c.project, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age,
+        why: c.why === 'descend d’un tour' ? 'ouverte par un tour' : c.why, window: true, title: oneLine(titleOf.get(p.pid), 160) }));
+    }
+    const windowPids = new Set(windowed.map(w => w.pid));
+    for (const p of processes) {
+      if (windowPids.has(p.pid)) continue;
       if (liveTurnPid.has(p.pid) || registered.has(p.pid)) continue;
       if (HELPER_NAMES.has(String(p.name).toLowerCase()) || HELPERS.test(p.cmd || '')) continue;
       if (ancestors(p).some(a => registered.has(a.pid))) continue;
@@ -332,7 +363,7 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
       if (ancestors(p).some(a => found.has(a.pid) && now - (created(a) ?? now) >= minAgeMs)) continue;
       out.push(Object.freeze({ pid: p.pid, project: c.project, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age, why: c.why }));
     }
-    return out;
+    return [...windowed, ...out];
   }
   const state = () => ({ turns: [...turns.values()], attributed: [...attributed] });
   const restore = (s) => {
@@ -370,9 +401,20 @@ export function registeredPids(root) {
  * asynchronously (never on the event loop), then observe(). → findings, or null
  * when the table could not be read (the previous findings are kept by the caller).
  */
-export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync } = {}) {
-  const table = await listProcesses({ after: now - 1 });
+export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync, listWindows = listWindowedAsync } = {}) {
+  const [table, windows] = await Promise.all([listProcesses({ after: now - 1 }), listWindows()]);
   if (!table) return null;
   const processes = Array.isArray(table) ? table : table.processes || [];
-  return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), now: Date.now() });
+  return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), windows: windows || [], now: Date.now() });
+}
+
+/** The journal line a musician receives for a new visible window of its own (pure). */
+export function windowNotice(finding, { now = Date.now() } = {}) {
+  const what = finding.title ? `« ${oneLine(finding.title, 120)} » (${finding.name}, pid ${finding.pid})` : `${finding.name} (pid ${finding.pid})`;
+  return {
+    type: 'notification', subtype: 'console_window',
+    consoleWindow: { pid: finding.pid, name: finding.name, title: finding.title || '', why: finding.why },
+    text: `🪟 Fenêtre visible ouverte par ton travail : ${what} — ${finding.why}. Lance tes tâches détachées par bg.mjs run (sans fenêtre). Commande : ${oneLine(finding.cmd, 200)}`,
+    timestamp: new Date(now).toISOString(),
+  };
 }

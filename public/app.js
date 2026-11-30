@@ -211,6 +211,9 @@ class Musician {
       // 0.121.0 — answered in place of the inactive user (the card line says so).
       this.autoAnswer = raw.autoAnswer || null;
       this.lastLine = String(raw.text || "🤖 réponse automatique").split("\n")[0].slice(0, 140);
+    } else if (t === "notification" && raw.subtype === "console_window") {
+      // 2026-11-30 — a visible window opened by this musician's work (scripts/live-activity.mjs).
+      this.lastLine = String(raw.text || "🪟 fenêtre visible").split("\n")[0].slice(0, 140);
     } else if (t === "notification" && raw.subtype === "denials_acknowledged") {
       for (const id of raw.toolIds || []) this.ackedDenials.add(String(id));
       this.pendingDenials = this.pendingDenials.filter(d => !this.ackedDenials.has(String(d.toolId)));

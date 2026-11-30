@@ -6459,8 +6459,16 @@ async function sweepActivityWatch(why) {
   try {
     const found = await LiveActivity.scanUnregistered(__dirname, activityWatchFor(), { config });
     if (!found) return;
-    const before = new Set(activityWatch.found.map(x => `${x.pid}:${x.created}`));
-    for (const x of found) if (!before.has(`${x.pid}:${x.created}`)) debugLog(`[activité] ${why} : processus non inscrit de ${x.project} (pid ${x.pid}, ${x.why}) : ${x.cmd}`);
+    const keyOf = (x) => `${x.window ? 'win:' : ''}${x.pid}:${x.created}`;
+    const before = new Set(activityWatch.found.map(keyOf));
+    for (const x of found) {
+      if (before.has(keyOf(x))) continue;
+      debugLog(`[activité] ${why} : ${x.window ? `fenêtre visible « ${x.title || ''} »` : 'processus non inscrit'} de ${x.project} (pid ${x.pid}, ${x.why}) : ${x.cmd}`);
+      // 2026-11-30 (« Il y a des fenetyres dos qui… »): a new visible window is told to its musician.
+      if (x.window && config.projects.find(p => p.name === x.project)) {
+        await fs.promises.appendFile(path.join(LOGS_DIR, `${x.project}.jsonl`), '\n' + JSON.stringify(LiveActivity.windowNotice(x)) + '\n').catch(e => debugLog(`[activité] fenêtre ${x.pid} : ${e.message}`));
+      }
+    }
     activityWatch.found = found;
     activityWatch.at = new Date().toISOString();
     await fs.promises.writeFile(ACTIVITY_WATCH_FILE, JSON.stringify({ at: activityWatch.at, found, state: activityWatch.watch.state() }));
