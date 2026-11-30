@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.232.1] - 2026-11-30
+
+### Fixed
+- (tooling) The release check of v0.231.1 went red on `_test_parallel_suites.mjs` because the machine was loaded, not because of a defect of the parallel suites. The check overlapped the start of the 0.232.0 verification; the batch took 5.7 s instead of ~2.7 s and each node start ~1 s. The fake long suite slept a fixed 2.5 s, so the third short one began after it had ended. The long suite now lasts until the three short ones have ended (capped at 30 s). "The longest starts first" is read from the pool's own launch order, no longer from child clocks with an absolute 400 ms threshold. The test stays discriminating: a pool in alphabetical order still fails both checks.
+
 ## [0.232.0] - 2026-11-30
 
 Point 9 of the chef's series: the queue never writes in a main checkout under verification.

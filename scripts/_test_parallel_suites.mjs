@@ -125,28 +125,40 @@ console.log('\\n1 ok, 0 KO');
   console.log('\n── 6. Suites longues isolées : dans le lot parallèle, les plus longues d’abord');
   {
     const L = path.join(T, 'heavy.ndjson');
+    const SHORTS = ['_test_h_a.mjs', '_test_h_b.mjs', '_test_h_c.mjs'];
+    const record = (name) => `fs.appendFileSync(${JSON.stringify(L)}, JSON.stringify({ name: '${name}', start, end: Date.now() }) + '\\n'); console.log('\\n1 ok, 0 KO');`;
     const timed = (name, ms) => fs.writeFileSync(path.join(T, name), `import fs from 'node:fs';
 const start = Date.now();
-setTimeout(() => { fs.appendFileSync(${JSON.stringify(L)}, JSON.stringify({ name: '${name}', start, end: Date.now() }) + '\\n'); console.log('\\n1 ok, 0 KO'); }, ${ms});
+setTimeout(() => { ${record(name)} }, ${ms});
+`);
+    // The long suite lasts until the three short ones have ended (cap 30 s), not a fixed time:
+    // on a loaded machine (release check of v0.231.1, 2026-11-30, lot of 5.7 s) each node start
+    // took ~1 s, the third short one began after a fixed 2.5 s long one had ended and the test
+    // went red with a correct pool. Still discriminating: in alphabetical order the long one would
+    // start only after _test_h_a ended, so _test_h_a would not overlap it.
+    fs.writeFileSync(path.join(T, '_test_h_long.mjs'), `import fs from 'node:fs';
+const start = Date.now();
+const done = () => { try { const t = fs.readFileSync(${JSON.stringify(L)}, 'utf8'); return ${JSON.stringify(SHORTS)}.every(n => t.includes('"' + n + '"')); } catch { return false; } };
+const tick = setInterval(() => { if (done() || Date.now() - start > 30000) { clearInterval(tick); ${record('_test_h_long.mjs')} } }, 50);
 `);
     const ns = ['_test_h_a.mjs', '_test_h_b.mjs', '_test_h_long.mjs', '_test_h_c.mjs', '_test_h_s.mjs'];
-    timed('_test_h_a.mjs', 300); timed('_test_h_b.mjs', 300); timed('_test_h_long.mjs', 2500); timed('_test_h_c.mjs', 300); timed('_test_h_s.mjs', 200);
-    const order = [];
+    timed('_test_h_a.mjs', 300); timed('_test_h_b.mjs', 300); timed('_test_h_c.mjs', 300); timed('_test_h_s.mjs', 200);
+    const order = [], launched = [];
     const t0 = Date.now();
-    const vals = await runPool(ns.map(n => ({ name: n, run: () => runSuite(path.join(T, n), T, {}) })),
+    const vals = await runPool(ns.map(n => ({ name: n, run: () => { launched.push(n); return runSuite(path.join(T, n), T, {}); } })),
       { jobs: 2, serial: new Set(['_test_h_s.mjs']), weight: new Map([['_test_h_long.mjs', 600]]), onResult: (i) => order.push(i) });
     const wall = Date.now() - t0;
     const iv = fs.readFileSync(L, 'utf8').trim().split('\n').map(l => JSON.parse(l));
     const at = (n) => iv.find(x => x.name === n);
-    const firstStart = Math.min(...iv.map(x => x.start));
-    ok(at('_test_h_long.mjs').start - firstStart < 400, 'la suite la plus longue démarre en premier, avant les autres de la liste alphabétique', iv);
+    // Launch order seen by the pool itself, not child clocks that a slow node start can skew.
+    ok(launched[0] === '_test_h_long.mjs', `la suite la plus longue démarre en premier, avant les autres de la liste alphabétique (${launched.join(', ')})`);
     ok(order.join() === '0,1,2,3,4' && vals.every(v => v.ok), `résultats toujours remis dans l’ordre d’origine (${order.join(',')})`);
     ok(at('_test_h_s.mjs').start >= Math.max(...iv.filter(x => x.name !== '_test_h_s.mjs').map(x => x.end)), 'la suite « série » tourne seule, après le lot');
     // In alphabetical order the long one would start only after _test_h_a ended, then overlap
     // _test_h_c alone; started first, it runs alongside every short one on the other slot.
     const longRun = at('_test_h_long.mjs');
-    const beside = ['_test_h_a.mjs', '_test_h_b.mjs', '_test_h_c.mjs'].filter(n => at(n).start < longRun.end && longRun.start < at(n).end);
-    ok(beside.length === 3, `les courtes tournent à côté de la longue, sur l’autre créneau (${beside.join(', ')} ; lot de ${wall} ms)`, iv);
+    const beside = SHORTS.filter(n => at(n).start < longRun.end && longRun.start < at(n).end);
+    ok(beside.length === 3, `les courtes tournent à côté de la longue, sur l’autre créneau (${beside.join(', ')} ; lot de ${wall} ms)`, JSON.stringify(iv));
     const def = await runPool([{ name: 'x', run: async () => 1 }, { name: '_test_pipeline_gates.mjs', run: async () => 2 }], { jobs: 1 });
     ok(def.join() === '1,2', 'poids par défaut (ISOLATED_HEAVY_SUITES) : ordre des résultats inchangé');
   }
