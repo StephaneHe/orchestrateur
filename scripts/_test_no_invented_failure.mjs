@@ -129,5 +129,35 @@ section('3. Autres formats : un vrai échec, jamais un test réussi');
   ok(header?.line === '✖ the real failure (2ms)', 'l’en-tête « ✖ failing tests: » n’est jamais pris pour l’échec', header);
 }
 
+// ---------------------------------------------------------------------------
+// Run p-20261125T010422-94171f (2026-11-25): Livrer of this repository failed six
+// times on « code 1 sans nommer aucun test en échec » while regression.mjs had
+// named its KO suite; its « KO  [suite] … » lines were read by nobody.
+section('4. Sortie de regression.mjs (ce dépôt) : la suite KO est nommée');
+{
+  const REGRESS_OUT = [
+    '=== Non-régression PARTIELLE — suites : _test_regression_perimeters.mjs',
+    '── 1. Suites node',
+    '  ok  [suite] _test_todo_groups.mjs — 12 ok, 0 KO (2 s, exit 0)',
+    '  KO  [suite] _test_regression_perimeters.mjs — 42 ok, 2 KO (11 s, exit 1)',
+    '       sortie complète : .regress/suite-output/worktree-2026-11-25T02-12-27-909Z/_test_regression_perimeters.mjs.log',
+    '   étage des suites : 11 s — 2 suite(s), 4 en parallèle, 0 en série',
+    '=== PARTIELLE : 1 OK · 1 KO · 0 NA — 17 s — rapport : .regress/report-worktree.json',
+    '=== LIVRAISON : REFUSÉE — KO non accepté : suite:_test_regression_perimeters.mjs — 42 ok, 2 KO (11 s, exit 1)',
+    '',
+  ].join('\n');
+  const f = parseTestOutput(REGRESS_OUT, { code: 1 });
+  ok(f.kind === 'tests' && f.runner === 'regression.mjs', `lue comme des tests en échec (${f.kind}, ${f.runner})`, f);
+  ok(f.failed.length === 1 && f.failed[0].name === 'suite:_test_regression_perimeters.mjs', 'seule la suite KO est retenue, jamais la suite ok', f.failed);
+  ok(/suite-output\/.+_test_regression_perimeters\.mjs\.log$/.test(f.failed[0]?.file || ''), 'avec le chemin de sa sortie complète', f.failed[0]);
+  ok(f.counts?.failed === 1 && f.counts?.total === 2, 'avec le bilan de regression.mjs', f.counts);
+  const why = suiteFailWhy('la suite échoue après la livraison', 'node scripts/regression.mjs --targeted --no-browser', { ok: false, code: 1, out: REGRESS_OUT });
+  ok(/_test_regression_perimeters\.mjs/.test(why) && !/aucun test en échec/.test(why), 'le motif de l’étape nomme la suite KO', why);
+  const t = readTestOutput(REGRESS_OUT);
+  ok(t?.kind === 'code_wrong' && /_test_regression_perimeters/.test(t.line), `le diagnostic retient la suite KO (« ${t?.line} »)`, t);
+  const green = parseTestOutput(REGRESS_OUT.replace(/ {2}KO {2}\[suite\][^\n]*\n[^\n]*\n/, '').replace('1 OK · 1 KO', '1 OK · 0 KO'), { code: 0 });
+  ok(green.kind === 'passed', 'sortie verte : aucun échec', green);
+}
+
 console.log(`\n${fail ? '✗' : '✓'} ${pass} OK, ${fail} KO`);
 process.exit(fail ? 1 : 0);

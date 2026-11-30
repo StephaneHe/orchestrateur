@@ -63,6 +63,10 @@
   margin: 0.9rem 0 0.3rem; font-weight: 600; display: flex; justify-content: space-between;
 }
 .todo-n { color: var(--fg-1); }
+.todo-group-h {
+  font-size: 0.8125rem; letter-spacing: 0.1em; color: var(--fg-1); margin: 1.1rem 0 0; padding-bottom: 0.2rem;
+  border-bottom: 1px solid var(--card-border); font-weight: 700; display: flex; justify-content: space-between;
+}
 .todo-list { list-style: none; margin: 0; padding: 0; }
 .todo-item {
   display: grid; grid-template-columns: 1.25rem 1fr; gap: 0.45rem;

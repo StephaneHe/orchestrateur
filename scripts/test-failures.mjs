@@ -9,8 +9,8 @@
 // request now name the failed tests, and tell « the command could not run »
 // (environment, missing file) apart from « N tests failed ».
 //
-// Pure: parseTestOutput(text, {code}) reads the output of node --test (spec and
-// TAP), pytest, unittest, gradle/JUnit and dotnet test; anything else keeps its
+// Pure: parseTestOutput(text, {code}) reads the output of this repository's
+// scripts/regression.mjs, node --test (spec and TAP), pytest, unittest, gradle/JUnit and dotnet test; anything else keeps its
 // last useful lines. Reading a machine's output is not lexical routing: no
 // request of the user is classified here.
 // ============================================================================
@@ -194,6 +194,30 @@ function parseDotnet(lines) {
   return { runner: 'dotnet test', failed, counts, buildError: failed.length ? null : buildError };
 }
 
+// The orchestrator's own runner (scripts/regression.mjs) prints one line per check,
+// « KO  [suite] _test_x.mjs — 42 ok, 2 KO (11 s, exit 1) », then the path of the
+// suite's full output and a « === MODE : n OK · n KO · n NA » summary. Without this
+// reader, a red delivery of this repository read « code 1, no test named »
+// (run p-20261125T010422-94171f).
+const REGRESS_KO_RE = /^\s*KO\s+\[(\w[\w-]*)\]\s+(.+?)(?:\s+—\s+(.*))?\s*$/;
+const REGRESS_SUMMARY_RE = /^===\s+[^:]+:\s+(\d+)\s+OK\s+·\s+(\d+)\s+KO\s+·\s+(\d+)\s+NA\b/;
+const REGRESS_OUTPUT_RE = /^\s*sortie complète\s*:\s*(\S.*?)\s*$/;
+
+function parseRegression(lines) {
+  const failed = [], seen = new Set();
+  let counts = null, found = false;
+  for (let i = 0; i < lines.length; i++) {
+    const s = REGRESS_SUMMARY_RE.exec(lines[i]);
+    if (s) { found = true; counts = { total: +s[1] + +s[2] + +s[3], failed: +s[2], passed: +s[1] }; continue; }
+    const m = REGRESS_KO_RE.exec(lines[i]);
+    if (!m) continue;
+    found = true;
+    const out = REGRESS_OUTPUT_RE.exec(lines[i + 1] || '');
+    push(failed, seen, { name: `${m[1]}:${m[2]}`, raw: lines[i].trim(), file: out ? out[1] : null, error: m[3] ? clip(m[3], 160) : null });
+  }
+  return found ? { runner: 'regression.mjs', failed, counts: counts || { total: null, failed: failed.length, passed: null } } : null;
+}
+
 /** Last useful lines of an output (stack frames, npm boilerplate and blanks dropped). */
 export function usefulTail(text, n = MAX_TAIL) {
   return stripAnsi(text).split(/\r?\n/).filter(l => !NOISE.test(l)).map(l => clip(l, 240)).slice(-n);
@@ -213,7 +237,7 @@ export function parseTestOutput(text, { code = null } = {}) {
   const tail = usefulTail(clean);
   const missing = missingPaths(clean);
   const envLine = lines.find(l => ENV_SIGNS.some(re => re.test(l)));
-  const parsers = [parseNode, parsePytest, parseUnittest, parseDotnet, parseGradle];
+  const parsers = [parseRegression, parseNode,parsePytest, parseUnittest, parseDotnet, parseGradle];
   let r = null;
   for (const p of parsers) { const x = p(lines); if (x && (x.failed.length || x.counts?.total != null || x.buildError || x.collection)) { r = x; break; } }
   const base = { runner: r?.runner || null, failed: [], counts: r?.counts || null, reason: null, missing, tail };

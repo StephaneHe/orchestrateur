@@ -11,6 +11,28 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.240.0] - 2026-11-30
+
+User request of 2026-11-24, « je voudrais que les todo lists soient classées par musicien », left
+undelivered on lane branches t-20261124T100342-3a83f58a, t-20261125T010410-53be8dd3 and
+t-20261125T023945-d9de6ceb (found while closing orphaned runs); taken from the latest one.
+
+### Added
+- (server) TODO panel grouped by musician: one block per project (name and open count in its header),
+  « Non faits » then « Faits » inside each block, each part in the server order; the musician filter keeps
+  only that block. Drag and drop (mouse, finger on the grip, Alt+↑/↓) stays inside its part of its
+  musician; the other musicians keep their order. Pure grouping in `public/todo-groups.js`.
+  Tests: `_test_todo_groups.mjs`, `_test_todo_by_musician_requirement.mjs`, browser walks `todo-panel`
+  and `todo-item-drag`. The companion app is not changed here (own repository since 0.238.0): line 87
+  of `docs/ANDROID-PARITY.md`, « partiel ».
+
+### Fixed
+- `scripts/test-failures.mjs` reads the output of `scripts/regression.mjs` (« KO  [suite] … » lines, path
+  of the full output, « n OK · n KO » summary): a red delivery of this repository names its KO suite
+  instead of « code 1, no test named » (run p-20261125T010422-94171f). Test: `_test_no_invented_failure.mjs` §4.
+- The browser walk `todo-item-drag` brings its own second open item of musician alpha and removes it
+  at the end, so the move is always judged on two open items of one musician.
+
 ## [0.239.1] - 2026-11-30
 
 Incident of 2026-11-30 (reported by the chef): the v0.238.0 jump was refused, « la prod a des
@@ -10326,6 +10348,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.240.0]: ./
 [0.239.1]: ./
 [0.239.0]: ./
 [0.238.0]: ./

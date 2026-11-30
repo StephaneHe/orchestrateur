@@ -573,7 +573,8 @@
         "_test_media_preview.mjs",
         "_test_live_state.mjs",
         "_test_usage_meter.mjs",
-        "_test_atelier.mjs"
+        "_test_atelier.mjs",
+        "_test_todo_groups.mjs"
       ],
       "uses": [
         {
@@ -1508,6 +1509,7 @@
             "_test_launcher_execution_proof.mjs",
             "_test_live_activity.mjs",
             "_test_model_reco.mjs",
+            "_test_no_invented_failure.mjs",
             "_test_occupancy.mjs",
             "_test_own_tests.mjs",
             "_test_pipeline_corpus.mjs",
@@ -1997,7 +1999,8 @@
         "_test_file_open.mjs",
         "_test_artifacts.mjs",
         "_test_project_sites.mjs",
-        "_test_doc_site.mjs"
+        "_test_doc_site.mjs",
+        "_test_todo_by_musician_requirement.mjs"
       ],
       "uses": [
         {
@@ -2054,7 +2057,8 @@
             "_test_doc_site.mjs",
             "_test_file_open.mjs",
             "_test_release_groups.mjs",
-            "_test_release_list.mjs"
+            "_test_release_list.mjs",
+            "_test_todo_by_musician_requirement.mjs"
           ]
         },
         {
@@ -2068,6 +2072,7 @@
             "_test_release_groups.mjs",
             "_test_release_list.mjs",
             "_test_todo.mjs",
+            "_test_todo_by_musician_requirement.mjs",
             "_test_todo_notes.mjs",
             "_test_todo_order.mjs",
             "_test_todo_reject.mjs"

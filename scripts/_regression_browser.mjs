@@ -163,7 +163,7 @@ export async function browserChecks(sb, t) {
         ls: ['ui.sidePanel.open', 'ui.sidePanel.tab', 'ui.sidePanel.disabled'].map(k => localStorage.getItem(k)),
         panel: sp ? sp.className : null, pill: document.getElementById('btn-todo')?.hidden, edge: document.getElementById('sp-edge')?.hidden });
     }).catch(e => `diagnostic impossible : ${e.message}`);
-    await check(B, 'todo-panel', 'Panneau à bascule pleine hauteur + TODO des musiciens : pill, touche t, onglet du bord, Échap ; non faits en haut puis faits, chacun du plus récent au plus ancien ; nom du musicien à côté de chaque fait ; cases en lecture seule ; mémorisé ; ?todo=0', async () => {
+    await check(B, 'todo-panel', 'Panneau à bascule pleine hauteur + TODO des musiciens : pill, touche t, onglet du bord, Échap ; un groupe par musicien, dans chacun non faits en haut puis faits, chacun du plus récent au plus ancien ; nom du musicien à côté de chaque fait ; cases en lecture seule ; mémorisé ; ?todo=0', async () => {
       // Load the page before the presence test: run alone (--only-checks), the page is still blank.
       await page.goto(`${sb.url}/?token=${sb.token}`); await page.locator('.brand').waitFor();
       if (!(await page.locator('#btn-todo').count())) NA('panneau absent de cet état du code');
@@ -177,11 +177,26 @@ export async function browserChecks(sb, t) {
       const s = await todoState(page);
       assert(Math.abs(s.top - s.barBottom) <= 2 && Math.abs(s.bottom - s.vh) <= 2, `pas pleine hauteur sous la barre : ${s.top}-${s.bottom} (barre ${s.barBottom}, fenêtre ${s.vh})`);
       // 0.76.2: open items on top, done ones below (user request replacing "done first").
-      assert(s.secs.join() === 'open,done', `sections : ${s.secs.join()}`);
-      const k = s.items.findIndex(i => i.status === 'done');
-      const openPart = s.items.slice(0, k), donePart = s.items.slice(k);
-      assert(k > 0 && openPart.every(i => i.status !== 'done') && donePart.every(i => i.status === 'done'), 'non faits pas en haut');
-      for (const part of [openPart, donePart]) part.forEach((x, n) => assert(n === 0 || part[n - 1].added >= x.added, `ordre par date d’entrée : ${part.map(i => i.added).join(' ')}`));
+      // 2026-11-24: lists sorted by musician, so that rule holds inside each musician's group.
+      const projects = [...new Set(s.items.map(i => i.project))];
+      assert(projects.length > 1, `un seul musicien dans les fixtures : ${projects.join()}`);
+      assert(s.secs.join() === projects.map(() => 'open,done').join(), `sections : ${s.secs.join()} pour ${projects.join()}`);
+      // Exactly one block per musician, holding only that musician's items.
+      const blocks = await page.evaluate(() => [...document.querySelectorAll('#side-panel .todo-group')].map(g => ({
+        project: g.dataset.project, own: [...g.querySelectorAll('.todo-item')].map(li => li.dataset.project),
+      })));
+      assert(blocks.map(b => b.project).join() === projects.join() && new Set(projects).size === blocks.length, `un seul bloc par musicien attendu : ${blocks.map(b => b.project).join()}`);
+      assert(blocks.every(b => b.own.length > 0 && b.own.every(p => p === b.project)), `un bloc contient l’item d’un autre musicien : ${JSON.stringify(blocks)}`);
+      assert(s.items.map(i => i.project).filter((p, n, all) => n === 0 || all[n - 1] !== p).join() === projects.join(), `items d’un musicien dispersés : ${s.items.map(i => i.project).join()}`);
+      for (const p of projects) {
+        const mine = s.items.filter(i => i.project === p);
+        const k = mine.findIndex(i => i.status === 'done');
+        const open = k < 0 ? mine : mine.slice(0, k), done = k < 0 ? [] : mine.slice(k);
+        assert(done.every(i => i.status === 'done'), `${p} : non faits pas en haut`);
+        for (const part of [open, done]) part.forEach((x, n) => assert(n === 0 || part[n - 1].added >= x.added, `${p} : ordre par date d’entrée : ${part.map(i => i.added).join(' ')}`));
+      }
+      const openPart = s.items.filter(i => i.status !== 'done'), donePart = s.items.filter(i => i.status === 'done');
+      assert(openPart.length > 0 && donePart.length > 0, 'il faut des non faits et des faits');
       assert(donePart.every(i => i.by && /^✓ /.test(i.by)), 'un fait sans nom affiché à côté');
       assert(s.items.find(i => i.id === 't-a10001')?.by === '✓ alpha', `nom du musicien : ${JSON.stringify(s.items.find(i => i.id === 't-a10001'))}`);
       assert(openPart.every(i => !i.by), 'un non fait porte un nom');
@@ -213,7 +228,7 @@ export async function browserChecks(sb, t) {
       // Leave the page as the next checks expect it: plain URL, rail filled.
       await page.goto(`${sb.url}/?token=${sb.token}`); await page.locator('.brand').waitFor();
       await until(async () => /À examiner/.test(await page.textContent('#rail-body') || ''), 15_000);
-      return `${s.items.length} items : ${k} non faits puis ${s.items.length - k} faits (avec nom), ordre par date d’entrée, panneau ${s.width}px × pleine hauteur`;
+      return `${s.items.length} items en ${blocks.length} blocs (un par musicien) : ${openPart.length} non faits, ${donePart.length} faits (avec nom), ordre par date d’entrée dans chaque bloc, panneau ${s.width}px × pleine hauteur`;
     });
     // ---------------- Git graph tab (0.76.0) ----------------
     const gitState = (pg) => pg.evaluate(() => {
@@ -832,11 +847,13 @@ export async function browserChecks(sb, t) {
     });
     // User request (2026-10-13), part 5/5: « Chaque item est drag & dropable, et
     // les positions doivent persister. »
-    await check(B, 'todo-item-drag', 'Panneau TODO : chaque item se déplace par glisser-déposer ; l’ordre obtenu est enregistré par le serveur et revient après rechargement de la page ; le glisser n’ouvre pas l’overlay, le clic simple l’ouvre toujours ; Alt+↑/↓ au clavier ; un item ne quitte jamais sa partie (non faits en haut, faits en bas) ; poignée de 44 px sur mobile', async () => {
+    await check(B, 'todo-item-drag', 'Panneau TODO : chaque item se déplace par glisser-déposer ; l’ordre obtenu est enregistré par le serveur et revient après rechargement de la page ; le glisser n’ouvre pas l’overlay, le clic simple l’ouvre toujours ; Alt+↑/↓ au clavier ; un item ne quitte jamais sa partie (non faits en haut, faits en bas) ni son musicien (TODO classées par musicien : le déplacement est jugé dans un seul groupe, les autres musiciens gardent leur ordre, glisser vers un autre musicien ou vers sa partie Faits est sans effet) ; poignée de 44 px sur mobile', async () => {
       if (!(await page.evaluate(() => !!window.TodoPanel?.isDragging))) NA('glisser-déposer absent de cet état du code');
       const reset = () => fetch(`${sb.url}/api/order/todo`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: [] }) });
-      const keysIn = (pg, sec) => pg.evaluate((s) => [...document.querySelectorAll(`#side-panel .todo-sec[data-sec="${s}"] .todo-item`)].map(li => li.dataset.key), sec);
-      const serverOpen = async () => (await (await fetch(`${sb.url}/api/todo`, { headers: H })).json()).items.filter(i => i.status !== 'done').map(i => `${i.project}/${i.id}`);
+      const GRP = 'alpha';   // every move is judged inside ONE musician group (TODO classées par musicien)
+      const keysIn = (pg, sec, grp = GRP) => pg.evaluate(([s, g]) => [...document.querySelectorAll(`#side-panel .todo-group[data-project="${g}"] .todo-sec[data-sec="${s}"] .todo-item`)].map(li => li.dataset.key), [sec, grp]);
+      const serverAll = async () => (await (await fetch(`${sb.url}/api/todo`, { headers: H })).json()).items.map(i => `${i.project}/${i.id}`);
+      const serverOpen = async () => (await (await fetch(`${sb.url}/api/todo`, { headers: H })).json()).items.filter(i => i.status !== 'done' && i.project === GRP).map(i => `${i.project}/${i.id}`);
       const overlayOpen = (pg) => pg.evaluate(() => !!window.TodoPanel?.isItemOpen());
       const dragTo = async (pg, fromSel, toSel, where = 'top') => {
         const box = async (sel) => {
@@ -855,23 +872,32 @@ export async function browserChecks(sb, t) {
         for (let k = 1; k <= 8; k++) await pg.mouse.move(a.x + a.width / 2, a.y + 8 + (ty - a.y - 8) * k / 8);
         await pg.mouse.up();
       };
+      // The HTTP stage leaves alpha with a single open item (todo-api ticks t-a10003):
+      // this check brings its own second open item and removes it at the end, so the
+      // drag is always judged on at least two open items of the same musician.
+      const alphaList = path.join(sb.root, 'projects', 'alpha', 'TODO_LIST.md');
+      const alphaBefore = fs.readFileSync(alphaList, 'utf8');
       try {
+        fs.writeFileSync(alphaList, alphaBefore.replace(/\n?$/, '\n') + '- [ ] (2026-10-14 09:00) Recette glisser-déposer <!-- id:t-a10009 -->\n');
         await reset();
         await page.evaluate(() => { try { localStorage.removeItem('todo.filter.project'); } catch {} });
         // Another tab (Git) may be the one left open: open the TODO tab itself.
         await page.evaluate(() => SidePanel.open('todo'));
         await page.selectOption('#side-panel .todo-project', '').catch(() => {});
         await page.evaluate(() => window.TodoPanel.reload());
-        assert(await until(async () => (await keysIn(page, 'open')).length >= 3, 8000), 'moins de 3 items non faits');
+        assert(await until(async () => (await keysIn(page, 'open')).length >= 2, 8000), 'moins de 2 items non faits dans le groupe alpha');
         const open0 = await keysIn(page, 'open');
         const li = (k) => `#side-panel .todo-item[data-key="${k}"]`;
-        // 1. Drag the third open item above the first one.
-        await dragTo(page, `${li(open0[2])} .ti-title`, li(open0[0]), 'top');
-        const want = [open0[2], open0[0], open0[1], ...open0.slice(3)];
+        const others0 = (await serverAll()).filter(k => !k.startsWith(GRP + '/'));
+        // 1. Drag the second open item of the group above the first one.
+        await dragTo(page, `${li(open0[1])} .ti-title`, li(open0[0]), 'top');
+        const want = [open0[1], open0[0], ...open0.slice(2)];
         assert(await until(async () => (await keysIn(page, 'open')).join(' ') === want.join(' '), 3000), `ordre affiché : ${(await keysIn(page, 'open')).join(' ')}`);
         await sleep(500);
         assert(!(await overlayOpen(page)), 'le glisser a ouvert l’overlay');
         assert(await until(async () => (await serverOpen()).join(' ') === want.join(' '), 5000), `ordre du serveur : ${(await serverOpen()).join(' ')}`);
+        // The other musicians' items keep their relative order.
+        assert((await serverAll()).filter(k => !k.startsWith(GRP + '/')).join(' ') === others0.join(' '), 'le déplacement a changé la place des items d’un autre musicien');
         // 2. Persisted: back after a page reload.
         await page.reload(); await page.locator('.brand').waitFor();
         await page.evaluate(() => SidePanel.open('todo'));
@@ -890,6 +916,19 @@ export async function browserChecks(sb, t) {
         await page.evaluate(() => window.TodoPanel.reload());
         await sleep(500);
         assert(await page.evaluate((k) => document.activeElement?.dataset?.key === k, want[0]), 'focus perdu au rafraîchissement de la liste');
+        // 4b. Keyboard at the edges: Alt+↓ on the last item of a part, Alt+↑ on the first one,
+        // never carry it into the other part or into another musician's group.
+        const allKeys = () => page.evaluate(() => [...document.querySelectorAll('#side-panel .todo-item')].map(x => `${x.closest('.todo-group').dataset.project}:${x.closest('.todo-sec').dataset.sec}:${x.dataset.key}`).join(' '));
+        const domEdge = await allKeys(), srvEdge = (await serverAll()).join(' ');
+        const doneEdge = await keysIn(page, 'done');
+        const edges = [[want2.at(-1), 'ArrowDown'], [want2[0], 'ArrowUp'], ...(doneEdge.length ? [[doneEdge[0], 'ArrowUp'], [doneEdge.at(-1), 'ArrowDown']] : [])];
+        for (const [key, arrow] of edges) {
+          await page.focus(li(key));
+          await page.keyboard.press(`Alt+${arrow}`);
+          await sleep(300);
+          assert(await allKeys() === domEdge, `Alt+${arrow} sur ${key} l’a fait sortir de sa partie ou de son groupe`);
+          assert((await serverAll()).join(' ') === srvEdge, `Alt+${arrow} sur ${key} a changé l’ordre enregistré`);
+        }
         // 5. A done item dragged into the open part stays among the done ones.
         const done0 = await keysIn(page, 'done');
         if (done0.length) {
@@ -897,6 +936,23 @@ export async function browserChecks(sb, t) {
           await sleep(500);
           assert((await keysIn(page, 'open')).join(' ') === want2.join(' ') && (await keysIn(page, 'done')).includes(done0[0]), 'un fait est passé parmi les non faits');
           assert(!(await overlayOpen(page)), 'le glisser d’un fait a ouvert l’overlay');
+        }
+        // 5b. A drag to another musician's item, or into the other part of the same musician, changes nothing.
+        const otherKey = await page.evaluate((g) => document.querySelector(`#side-panel .todo-group:not([data-project="${g}"]) .todo-sec[data-sec="open"] .todo-item`)?.dataset.key || null, GRP);
+        if (otherKey) {
+          const domBefore = await page.evaluate(() => [...document.querySelectorAll('#side-panel .todo-item')].map(x => x.dataset.key).join(' '));
+          const srvBefore = (await serverAll()).join(' ');
+          await dragTo(page, `${li(want2[0])} .ti-title`, li(otherKey), 'top');
+          await sleep(600);
+          assert(await page.evaluate(() => [...document.querySelectorAll('#side-panel .todo-item')].map(x => x.dataset.key).join(' ')) === domBefore, 'un glisser vers un autre musicien a déplacé un item');
+          assert((await serverAll()).join(' ') === srvBefore, 'un glisser vers un autre musicien a changé l’ordre enregistré');
+        }
+        const doneNow = await keysIn(page, 'done');
+        if (doneNow.length) {
+          const domB = (await keysIn(page, 'open')).concat(doneNow).join(' ');
+          await dragTo(page, `${li(want2[1])} .ti-title`, li(doneNow[0]), 'top');
+          await sleep(600);
+          assert((await keysIn(page, 'open')).concat(await keysIn(page, 'done')).join(' ') === domB, 'un glisser vers la partie Faits du même musicien a déplacé un item');
         }
         await shot(page, 'todo-drag');
         // 6. Mobile: a 44 px grip (a finger drags from it, the list still scrolls).
@@ -918,8 +974,9 @@ export async function browserChecks(sb, t) {
           assert(g && gripOk(g.width) && gripOk(g.height), `poignée mobile ${JSON.stringify(g)}`);
           assert((await keysIn(m, 'open')).join(' ') === want2.join(' '), 'mobile : ordre enregistré non repris');
         } finally { await mctx.close(); }
-        return `glisser : ${open0[2]} en tête, enregistré, revenu après rechargement ; clic simple → overlay ; Alt+↓ ; un fait reste en bas ; poignée mobile 44 px`;
+        return `glisser : ${open0[1]} en tête, enregistré, revenu après rechargement ; clic simple → overlay ; Alt+↓ ; un fait reste en bas ; poignée mobile 44 px`;
       } finally {
+        fs.writeFileSync(alphaList, alphaBefore);
         await reset();
         await page.evaluate(() => window.TodoPanel?.reload()).catch(() => {});
         if ((await todoState(page)).open) await page.keyboard.press('Escape').catch(() => {});
