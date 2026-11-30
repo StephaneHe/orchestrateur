@@ -265,6 +265,35 @@ interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.
   tout de suite (un serveur plus ancien refuse la retenue : la tâche tourne comme avant).
 - Recette : `_test_less_interruptions.mjs`.
 
+## Orphelines closes d'office : « abandonnée — orpheline » (0.239.0)
+
+Signalement (2026-11-30) : « J'ai toujours [projet] qui clignote avec Ta décision » — exécutions en
+pause depuis des jours ou des semaines, processus mort, « ❓ TA DÉCISION » sur les cartes ; une
+exécution au couloir libéré ne pouvait pas être close par « abandonner » (refus 65).
+
+- **Règle** (`closeStaleRuns` / `staleOrphanRuns` de `scripts/close-run.mjs`) : une exécution en
+  pause que personne ne tient depuis `STALE_PAUSE_DAYS` (7 j, `ORCH_STALE_PAUSE_DAYS`) — âge =
+  plus récent de `updatedAt`, `orphaned.at`, `endedAt`, `createdAt` — est close
+  `abandonedBy: 'orpheline'`, `closed.orphan`, `closed.work`. Personne ne la tient : processus
+  mort (`holderAlive` : un pid vivant démarré APRÈS la pause est un pid réutilisé, vu en prod sur
+  deux exécutions d'octobre), couloir qui ne la tient plus (`laneHold` d'`infra-retry.mjs` ≠
+  `waiting` / `closing`), aucune reprise en file (`pipelineResume` ou prompt qui la cite), aucune
+  relance d'infrastructure inscrite (sauf couloir libéré). Laissées : avec leur raison.
+- **Jamais toucher au travail** : aucun `unfoldBatch`, aucune commande git d'écriture ; la branche
+  du couloir est gardée et décrite (`workOf` : existe, sommet, commits absents de la branche
+  d'intégration ; copie principale : items livrés). `worth` = branche avec des commits non
+  intégrés : citée au chef comme travail qui mérite peut-être une reprise.
+- **Où** : le balayage `orphans` du serveur (`sweep-worker.mjs`, toutes les minutes, avec `root`)
+  ; un avis au chef (source `supervision`, `staleNoticeText`) par passage qui clôt quelque chose.
+  Redémarrage nécessaire pour le balayage.
+- **À la main** (actif tout de suite) : `node scripts/close-run.mjs <run> [<run>…] --orphan --by
+  chef` ; `node scripts/close-run.mjs --stale [--days N] [--dry-run]` (essai : rien n'est écrit,
+  lisible sur une autre racine par `DISPATCH_ROOT_FOR_TESTS`). `dispatch.mjs <p> "abandonner"
+  --pipeline-resume <run>` sur un couloir libéré clôt l'exécution (code 0) au lieu du refus 65.
+- Couloir qui tient encore la tâche (`input`) : jamais clos par la règle (« abandonner » avec
+  `--lane k`, qui libère le couloir).
+- Recette : `_test_stale_orphan_runs.mjs`.
+
 ## Relais des réponses du chef : chaque pause, rien d'autre (0.137.0)
 
 Signalement (2026-10-22) : « psyProfile ne semble pas avancer » (2ᵉ et 3ᵉ

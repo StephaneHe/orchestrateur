@@ -20,7 +20,8 @@
 //   unapplied  { logsDir, conductor, graceMs }     → chef-relay.unappliedChefAnswers()
 //   alerts     { root, logsDir, conductor, chefNames, projects, since, stallMin }
 //                                                  → the chef alerts read from files
-//   orphans    { logsDir }                         → runs « running » without process paused (0.212.0)
+//   orphans    { logsDir, root?, staleDays? }      → runs « running » without process paused (0.212.0);
+//                                                    with root, stale orphaned pauses closed (0.239.0)
 //   bg         { root }                            → safety net of the register of background
 //                                                    processes + the notices to deliver (0.217.0)
 // Server side: `createSweepRunner(job)` → { run(args) → Promise, close() }.
@@ -62,7 +63,7 @@ export async function runJob(job, args) {
  * pause 'orphaned' (reclaimOrphanedRun of the engine: never resumed by the pause timeout nor by
  * the automatic answer). Active runs only, through the run index of this worker. → { reclaimed }.
  */
-async function reclaimOrphans({ logsDir }) {
+async function reclaimOrphans({ logsDir, root = null, staleDays = null, now = Date.now() }) {
   const { refreshRunIndex } = await import('./run-index.mjs');
   const { reclaimOrphanedRun } = await import('./pipeline-engine.mjs');
   const { entries } = refreshRunIndex(path.join(logsDir, 'runs'));
@@ -72,7 +73,16 @@ async function reclaimOrphans({ logsDir }) {
     const why = 'son processus n’existe plus (redémarrage du serveur, arrêt ou plantage) — jamais relancée automatiquement';
     try { const st = reclaimOrphanedRun(logsDir, e.run, { why }); if (st) reclaimed.push({ run: e.run, project: st.project }); } catch { /* next pass */ }
   }
-  return { reclaimed };
+  // 0.239.0 — a pause nobody holds for staleDays days is closed « abandonnée — orpheline »
+  // (close-run.mjs), its work untouched; the server tells the chef from `stale.text`.
+  let stale = null;
+  if (root) {
+    const { closeStaleRuns, staleDays: defaultDays } = await import('./close-run.mjs');
+    const states = [...entries.values()].filter(e => e.state).map(e => ({ run: e.run, state: e.state }));
+    try { stale = closeStaleRuns({ root, logsDir, now, days: Number(staleDays) > 0 ? Number(staleDays) : defaultDays(), states }); }
+    catch (e) { stale = { closed: [], kept: [], failed: [], text: null, error: e.message }; }
+  }
+  return { reclaimed, stale };
 }
 
 /** The chef alerts that come from files (regressions, pauses, stalls, after-the-fact), and whether the chef's log says it is busy. */

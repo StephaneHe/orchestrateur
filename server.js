@@ -6382,9 +6382,15 @@ setInterval(() => sweepNotifySpool('balayage'), Number(process.env.ORCH_NOTIFY_S
 const orphanSweeper = createSweepRunner('orphans');
 async function sweepOrphanedRuns(why) {
   try {
-    const v = await orphanSweeper.run({ logsDir: LOGS_DIR });
+    const v = await orphanSweeper.run({ logsDir: LOGS_DIR, root: __dirname, staleDays: process.env.ORCH_STALE_PAUSE_DAYS || null });
     if (v?.skipped) return;
     for (const r of v?.reclaimed || []) { const m = `[orphan-runs] ${why} : ${r.run} (${r.project}) sans processus — mise en pause, jamais relancée automatiquement`; console.log(m); debugLog(m); }
+    // 0.239.0 — stale orphaned pauses closed « abandonnée — orpheline »: one notice to the chef.
+    const st = v?.stale;
+    for (const r of st?.closed || []) { const m = `[orphan-runs] ${why} : ${r.run} (${r.project}) en pause sans processus depuis ${r.days} j — close « abandonnée — orpheline », travail intouché`; console.log(m); debugLog(m); }
+    for (const f of st?.failed || []) debugLog(`[orphan-runs] ${why} : clôture de ${f.run} impossible : ${f.why}`);
+    if (st?.error) debugLog(`[orphan-runs] ${why} : clôture des orphelines : ${st.error}`);
+    if (st?.text) { const r = deliverNotify({ project: conductorName(), text: st.text, source: 'supervision' }); if (!r.ok) debugLog(`[orphan-runs] avis au chef refusé : ${r.error}`); }
   } catch (e) { debugLog(`[orphan-runs] ${why} : ${e.message}`); }
 }
 setTimeout(() => { sweepOrphanedRuns('démarrage'); }, 3000).unref?.();

@@ -103,7 +103,7 @@ export function holdForRetry(logsDir, { run, project, cause, step = null, until 
  * Called under the registry lock: for a running task, the liveness check may
  * spawn PowerShell to read the process start time (cached 30 s).
  */
-function laneHold(logsDir, st) {
+export function laneHold(logsDir, st) {
   const k = Number(st?.lane?.k) || 0;
   if (k < 1) return 'main';
   const t = readJson(path.join(logsDir, 'lanes', String(st.project), `${k}.task.json`));

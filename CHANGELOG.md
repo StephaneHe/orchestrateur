@@ -11,6 +11,34 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.239.0] - 2026-11-30
+
+User report (2026-11-30, via the chef): « J'ai toujours [projet] qui clignote avec Ta décision » —
+pipeline runs paused for days or weeks, their process dead, kept « ❓ TA DÉCISION » blinking on the
+cards, and p-20261122T181802-4b00cf ([projet]) could not be closed: « le couloir 1 ne tient plus
+cette exécution (libéré) ».
+
+### Added
+- (server) Stale orphaned pauses are closed by code: a paused run nobody holds (process dead —
+  a live pid that started after the pause is a reused pid —, lane not holding it, no resume
+  queued, no infrastructure relaunch pending) and untouched for 7 days (`STALE_PAUSE_DAYS`,
+  `ORCH_STALE_PAUSE_DAYS`) becomes « abandonnée — orpheline » (`abandonedBy: orpheline`,
+  `closed.orphan`, `closed.work`), its question acknowledged in the project log, so it no longer
+  shows « TA DÉCISION ». Its work is never touched: provisional commits are not unfolded, the lane
+  branch is kept. Done by the server's orphan sweep (every minute) with one notice to the chef
+  (source `supervision`) listing each closed run, its branch and the commits its integration
+  branch does not have (work that may deserve a resume), and the runs left paused with why.
+- (server) `close-run.mjs`: several runs at once, `--orphan` (closed as orphaned, nothing
+  unfolded), `--stale [--days N] [--dry-run]` (the rule by hand, dry run writes nothing); every
+  closure lists the run's work (branch kept, commits not integrated, or items delivered).
+  Exported `closePausedRun`, `staleOrphanRuns`, `closeStaleRuns`, `workOf`.
+
+### Changed
+- (server) `dispatch.mjs <p> "abandonner" --pipeline-resume <run>` on a run its lane released now
+  closes it (abandon traced, branch kept and listed, exit 0) instead of refusing it (65); the
+  refusal of any other answer names the `close-run.mjs <run> --orphan --by chef` command.
+- (server) `infra-retry.mjs` exports `laneHold`.
+
 ## [0.238.0] - 2026-11-30
 
 User decision (2026-11-30), « oui » to « Je lance la séparation de l'app Android dans son propre
@@ -10278,6 +10306,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.239.0]: ./
 [0.238.0]: ./
 [0.236.0]: ./
 [0.235.1]: ./

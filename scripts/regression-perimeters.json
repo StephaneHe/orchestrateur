@@ -759,7 +759,8 @@
         "_test_budget_chef_launch.mjs",
         "_test_budget_step_hold.mjs",
         "_test_budget_week_bypass.mjs",
-        "_test_task_reconcile.mjs"
+        "_test_task_reconcile.mjs",
+        "_test_stale_orphan_runs.mjs"
       ],
       "uses": [
         {
@@ -788,6 +789,9 @@
           "perimeter": "noyau",
           "suites": [
             "_test_activity_journal.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs",
             "_test_busy_never_ready.mjs",
             "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
@@ -824,16 +828,14 @@
             "_test_queue_requeue.mjs",
             "_test_queue_verify_hold.mjs",
             "_test_report_wake.mjs",
+            "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
-            "_test_wake_report_only.mjs",
-            "_test_budget_chef_launch.mjs",
-            "_test_budget_step_hold.mjs",
-            "_test_budget_week_bypass.mjs"
+            "_test_wake_report_only.mjs"
           ]
         },
         {
@@ -854,6 +856,9 @@
           "perimeter": "panneaux",
           "suites": [
             "_test_activity_journal.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs",
             "_test_busy_never_ready.mjs",
             "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
@@ -889,16 +894,14 @@
             "_test_queue_requeue.mjs",
             "_test_queue_verify_hold.mjs",
             "_test_report_wake.mjs",
+            "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_test_catalog.mjs",
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
-            "_test_wake_report_only.mjs",
-            "_test_budget_chef_launch.mjs",
-            "_test_budget_step_hold.mjs",
-            "_test_budget_week_bypass.mjs"
+            "_test_wake_report_only.mjs"
           ]
         },
         {
@@ -906,6 +909,9 @@
           "suites": [
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs",
             "_test_busy_never_ready.mjs",
             "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
@@ -948,6 +954,7 @@
             "_test_queue_requeue.mjs",
             "_test_queue_verify_hold.mjs",
             "_test_report_wake.mjs",
+            "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
@@ -956,10 +963,7 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs",
-            "_test_budget_chef_launch.mjs",
-            "_test_budget_step_hold.mjs",
-            "_test_budget_week_bypass.mjs"
+            "_test_workspace_trust.mjs"
           ]
         },
         {
@@ -967,6 +971,9 @@
           "suites": [
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs",
             "_test_busy_never_ready.mjs",
             "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
@@ -1005,6 +1012,7 @@
             "_test_queue_requeue.mjs",
             "_test_queue_verify_hold.mjs",
             "_test_report_wake.mjs",
+            "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
@@ -1013,10 +1021,7 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs",
-            "_test_budget_chef_launch.mjs",
-            "_test_budget_step_hold.mjs",
-            "_test_budget_week_bypass.mjs"
+            "_test_workspace_trust.mjs"
           ]
         },
         {

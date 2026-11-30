@@ -1582,7 +1582,14 @@ if (TURN_LOCK && LANES_MAX > 1) {
       if (st && st.project === projectName && st.status === 'paused') {
         if (k >= 1) {
           const t = lanesMod.readTask(lanesMod.laneFiles(LOGS, projectName, k).task);
-          if (!(t && t.task === st.lane.task && t.state === 'input')) die(`--pipeline-resume ${pipelineResumeArg} : le couloir ${k} ne tient plus cette exécution (libéré) ; son travail est sur la branche ${st.lane.branch || '?'} — rien n'est repris`, 65);
+          // 0.239.0: « abandonner » a run its lane released closes it (abandon traced, branch kept and listed).
+          if (!(t && t.task === st.lane.task && t.state === 'input') && pausedReplyKind(prompt) === 'abandonner') {
+            const { closePausedRun } = await import('./close-run.mjs');
+            const r = closePausedRun({ root: ROOT, logsDir: LOGS, run: pipelineResumeArg, by: sourceProject || 'utilisateur', orphan: true, reason: 'couloir libéré, close par « abandonner »' });
+            (r.code === 0 ? console.log : console.error)(`[dispatch] ${r.text}`);
+            process.exit(r.code === 0 ? 0 : 65);
+          }
+          if (!(t && t.task === st.lane.task && t.state === 'input')) die(`--pipeline-resume ${pipelineResumeArg} : le couloir ${k} ne tient plus cette exécution (libéré) ; son travail est sur la branche ${st.lane.branch || '?'} — rien n'est repris ; pour la clore (abandon tracé, branche conservée) : node scripts/close-run.mjs ${pipelineResumeArg} --orphan --by chef`, 65);
         }
         cands = [{ run: pipelineResumeArg, lane: k, held: true }];
       }
