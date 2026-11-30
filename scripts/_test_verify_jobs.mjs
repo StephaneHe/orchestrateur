@@ -26,7 +26,10 @@
 //      waiting ones get a position and an expected start / end chained from the
 //      median duration of the previous runs; a dead runner shows « interrupted »;
 //   5. the end-of-turn rule given to musicians forbids waiting loops and names
-//      verify-job.mjs; the dashboard band reads /api/verify-jobs.
+//      verify-job.mjs; the dashboard band reads /api/verify-jobs;
+//   5e. `cancel <id> [--reason …]` (chef, 2026-11-29): the job ends `cancelled` with
+//      its reason, its runner and its command are killed, it is never relaunched
+//      d'office (recoverInterrupted ignores it), the band says « annulée ».
 //
 //   node scripts/_test_verify_jobs.mjs
 // ============================================================================
@@ -35,9 +38,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as V from './verify-job.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -263,6 +266,59 @@ try {
     ok(inLaneOk.ok === true, 'copie de couloir : non concernée (l’exécution en pause est dans la copie principale)');
     fs.rmSync(path.join(proj, 'rouge.test.mjs'), { force: true });
     fs.rmSync(path.join(root, 'logs', 'runs'), { recursive: true, force: true });
+  }
+
+  section('5e. annulation : cancel <id> [--reason …] (proposition retenue par le chef, 2026-11-29)');
+  {
+    const BG = await import('./bg-processes.mjs');
+    ok(V.parseCancelArgs(['v-20261129T000000-abcdef', '--reason', 'mauvaise commande']).reason === 'mauvaise commande' && V.parseCancelArgs([]).error && V.parseCancelArgs(['pas-un-id']).error && V.parseCancelArgs(['v-20261129T000000-abcdef', '--reason']).error, 'argv : identifiant validé, --reason exige une valeur');
+    ok(V.cancelJob(root, 'v-20261129T000000-0000aa').code === 2, 'vérification inconnue : refusée (2)');
+    // End to end, as the chef would do it from production (outside the job's tree): the real
+    // supervisor (bg-run.mjs), the real runner, a command that sleeps 60 s, the real `cancel` CLI.
+    const ready = path.join(TMP, 'cancel-ready');
+    const c = V.launchJob(root, { ...p, commit: null, wake: 'none', label: 'annulée en cours', command: '' }, { start });
+    V.writeJob(root, { ...V.readJob(root, c.job.id), command: `node -e "require('fs').writeFileSync(process.argv[1],'1');setTimeout(()=>{},60000)" "${ready}"` });
+    const env = { ...process.env, ORCH_BG_SYNC: '1' };
+    delete env.ORCH_VERIFY_JOB_LAUNCH_LOG; delete env.ORCH_BG_LAUNCH_LOG; delete env.ORCH_VERIFY_ROOT;
+    const t0 = Date.now();
+    // The supervised run in its own process (ORCH_BG_SYNC blocks it until the supervisor ends).
+    const starter = spawn(process.execPath, ['--input-type=module', '-e',
+      `const V = await import(${JSON.stringify(pathToFileURL(path.join(HERE, 'verify-job.mjs')).href)}); V.startRunner(process.argv[1], process.argv[2], { env: process.env });`, root, c.job.id],
+    { env, stdio: 'ignore', windowsHide: true });
+    const starterEnd = new Promise((res) => { starter.on('exit', res); starter.on('error', res); });
+    for (let i = 0; i < 300 && !fs.existsSync(ready); i++) await new Promise(r => setTimeout(r, 100));
+    const cli = spawnSync(process.execPath, [path.join(HERE, 'verify-job.mjs'), 'cancel', c.job.id, '--root', root, '--reason', 'contenu dépassé'],
+      { encoding: 'utf8', env: { ...process.env, ORCH_TURN_PROJECT: 'chef' } });
+    await Promise.race([starterEnd, new Promise(r => setTimeout(r, 30_000))]);
+    const cj = V.readJob(root, c.job.id);
+    const entries = BG.readEntries(root).filter(e => e.ref === c.job.id);
+    ok(fs.existsSync(ready) && cli.status === 0 && /annulée \(projA\) : contenu dépassé/.test(cli.stdout) && /arrêté \(pid/.test(cli.stdout), 'CLI cancel : code 0, dit l’annulation, la raison et le lanceur arrêté', cli.stdout + cli.stderr);
+    ok(cj.cancel?.by === 'chef', 'auteur de l’annulation noté (le tour qui l’a lancée)');
+    ok(cj.state === 'done' && cj.outcome === 'cancelled' && cj.cancel?.reason === 'contenu dépassé' && cj.cancel?.state === 'running' && /annulée : contenu dépassé/.test(cj.why), 'tâche terminée « annulée », raison et état au moment de l’annulation tracés', JSON.stringify({ state: cj.state, outcome: cj.outcome, cancel: cj.cancel }));
+    ok(cj.cancel?.killed?.includes(cj.runnerPid) && Date.now() - t0 < 50_000, 'lanceur tué (et sa commande, qui sinon dormait 60 s)', JSON.stringify(cj.cancel?.killed));
+    ok(!cj.relaunches && entries.length === 1 && entries[0].state === 'closed' && entries[0].closure?.quiet === true && /annulée/.test(entries[0].closure?.cause || ''), 'jamais relancée d’office : une seule inscription, close sans bruit (« annulée »)', JSON.stringify(entries.map(e => e.closure)));
+    // Pure rules: recoverInterrupted (supervisor or sweep) ignores a cancelled job.
+    const started = [];
+    const again = V.recoverInterrupted(root, { id: cj.bgId, ref: cj.id }, { cause: 'test' }, { start: (r, id) => { started.push(id); return { ok: true }; }, alive: () => false });
+    ok(!started.length && again?.quiet === true && V.readJob(root, cj.id).outcome === 'cancelled', 'recoverInterrupted : aucune relance, l’annulation reste');
+    ok(V.relaunchDecision({ state: 'running', outcome: 'cancelled' }, { alive: () => false }).relaunch === false, 'règle de relance : une vérification annulée n’est jamais relancée');
+    ok(V.cancelJob(root, cj.id).code === 3, 'déjà terminée : rien à annuler (3)');
+    ok((await V.runJob(root, cj.id, { lock: (fn) => fn({}), wake: async () => ({ ok: true, how: 'test' }) })).ok === false, 'le lanceur ne reprend jamais une vérification annulée');
+    // Queued, runner not started yet: closed, nothing to kill; a later runner refuses it.
+    const q2 = V.launchJob(root, { ...p, commit: null, wake: 'none', command: 'node -e "0"' }, { start });
+    const killedCalls = [];
+    const qr = V.cancelJob(root, q2.job.id, { reason: '', by: 'chef', kill: (pid) => { killedCalls.push(pid); return [pid]; } });
+    ok(qr.ok && !killedCalls.length && qr.job.cancel.by === 'chef' && qr.job.cancel.reason === 'sans raison donnée', 'en file, sans lanceur : close, rien à tuer, auteur et « sans raison donnée » notés');
+    // A recorded runner pid is killed only when alive, with the time it was known to be ours.
+    const w3 = V.launchJob(root, { ...p, commit: null, wake: 'none', command: 'node -e "0"' }, { start });
+    V.writeJob(root, { ...V.readJob(root, w3.job.id), state: 'waiting', runnerPid: 4242, runnerSince: '2026-11-29T01:00:00.000Z' });
+    const calls = [];
+    V.cancelJob(root, w3.job.id, { alive: () => true, kill: (pid, o) => { calls.push([pid, o.notAfter]); return [pid]; } });
+    ok(calls.length === 1 && calls[0][0] === 4242 && calls[0][1] === Date.parse('2026-11-29T01:00:00.000Z'), 'pid tué seulement s’il est vivant, borné à l’heure où il était le nôtre (pid réutilisé jamais touché)');
+    ok(/ANNULÉE/.test(V.wakeText({ ...cj, logFile: 'x' })) && V.jobCode(cj) === null, 'texte : « ANNULÉE », aucun code d’échec');
+    const ctx2 = { globalThis: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public', 'verify-queue.js'), 'utf8'), ctx2);
+    ok(/annulée à .* · contenu dépassé/.test(ctx2.globalThis.VerifyQueue.rowText(cj)), 'bande du tableau de bord : « annulée » et la raison');
   }
 
   section('6. projet décrit avec « path » seul (config.json réel : aucun champ cwd)');

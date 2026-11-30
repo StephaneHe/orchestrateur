@@ -10,8 +10,8 @@
   "use strict";
   const POLL_MS = 10000, POLL_HIDDEN_MS = 30000;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const OUTCOME = { ok: "verte", ko: "rouge", timeout: "arrêtée à son délai", error: "en erreur" };
-  const MARK = { running: "⏳", waiting: "⌛", queued: "⌛", ok: "✓", ko: "✕", timeout: "✕", error: "✕" };
+  const OUTCOME = { ok: "verte", ko: "rouge", timeout: "arrêtée à son délai", error: "en erreur", refused: "refusée (non lancée)", cancelled: "annulée" };
+  const MARK = { running: "⏳", waiting: "⌛", queued: "⌛", ok: "✓", ko: "✕", timeout: "✕", error: "✕", refused: "⊘", cancelled: "⊘" };
 
   function hm(iso) {
     const t = Date.parse(iso || "");
@@ -27,7 +27,8 @@
       return `en attente (n° ${j.position}) · ${start}${j.expectedEndAt ? ` · fin prévue ${hm(j.expectedEndAt)}` : ""}${j.waitingFor ? ` · ${j.waitingFor}` : ""}`;
     }
     const commit = j.commitResult ? (j.commitResult.ok ? ` · commit ${j.commitResult.sha}` : " · commit non fait") : "";
-    return `${OUTCOME[j.outcome] || j.outcome} à ${hm(j.endedAt)}${commit}${j.woke?.how ? ` · ${j.woke.how}` : ""}`;
+    const cancel = j.outcome === "cancelled" && j.cancel?.reason ? ` · ${j.cancel.reason}` : "";
+    return `${OUTCOME[j.outcome] || j.outcome} à ${hm(j.endedAt)}${cancel}${commit}${j.woke?.how ? ` · ${j.woke.how}` : ""}`;
   }
   function rowsHtml(data) {
     const rows = [...(data?.active || []), ...(data?.recent || [])];

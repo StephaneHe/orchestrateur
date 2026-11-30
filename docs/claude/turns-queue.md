@@ -396,6 +396,15 @@ contraire je ne crois pas que d'autres modèles fassent du aussi bon travail » 
   (`loadRecover`) : `bg-run.mjs` à la sortie sans compte rendu, et le gardien (`sweepProcesses({recover})`,
   travailleur de balayage) pour un superviseur mort. L'ancienne inscription est close sans bruit (« relancée
   d'office ») ; la relance rend compte elle-même. Lanceur encore vivant : aucune seconde exécution.
+- **Annulation** (proposition du chef retenue le 2026-11-29) : `node scripts/verify-job.mjs cancel <id>
+  [--reason "…"]` (utilisable par le chef depuis la prod) passe une tâche active à `done`, issue
+  `cancelled`, avec `cancel: {at, by, reason, state, killed}` (`by` = `ORCH_TURN_PROJECT` du tour appelant) ;
+  tue le lanceur et ce qui en descend (`killProvenTree`, borné par `runnerSince`, l'heure où le pid était
+  le nôtre) seulement s'il est vivant. La tâche est écrite AVANT l'arrêt (le superviseur interroge
+  `recoverInterrupted` dès la mort du lanceur) et réécrite après. `recoverInterrupted` / `relaunchDecision` ne
+  relancent jamais une tâche annulée : l'inscription du registre se clôt sans bruit (« annulée ») ;
+  `runJob` refuse une tâche qui n'est plus `queued`. Aucun code d'échec ; bande : « annulée · raison ».
+  Codes de sortie : 64 argv, 2 inconnue, 3 déjà terminée.
 - **Relecture des tests d'une livraison directe** (0.223.0, tâche du chef du 2026-11-28 après le refus de
   v0.222.0 : `_test_parallel_suites.mjs` périmé par le nouveau format du rapport, vu seulement au contrôle de
   mise en prod) : une vérification `--commit` de la copie principale (tâche hors pipeline) passe d'abord par

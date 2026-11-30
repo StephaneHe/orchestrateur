@@ -16,6 +16,8 @@
 //     turn's tree) and returns at once: the turn can end.
 //   node scripts/verify-job.mjs run <id>      (the detached runner; never by hand)
 //   node scripts/verify-job.mjs list [--json] | show <id>
+//   node scripts/verify-job.mjs cancel <id> [--reason "…"]   (2026-11-29: closes it `cancelled`,
+//     kills its runner, never relaunched d'office; usable by the chef from production)
 //
 // The runner waits for the project's suite lock (scripts/suite-lock.mjs: ONE
 // heavy verification at a time per project; --full also takes a machine-wide
@@ -49,6 +51,7 @@ import { runTestCommandSync } from './test-process.mjs';
 import { refreshTestList } from './test-catalog.mjs';
 import { FAILURE_CODES, codeFor, codeHead, isTempDirBusy } from './failure-codes.mjs';
 import { laneDir, pausedPipelineRuns } from './lanes.mjs';
+import { killProvenTree } from './proc-tree.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ORCH_ROOT = path.resolve(HERE, '..');
@@ -169,6 +172,7 @@ export const MAX_RELAUNCHES = 2;
  */
 export function relaunchDecision(job, { alive = pidAlive } = {}) {
   if (!job) return { relaunch: false, why: 'vérification inconnue' };
+  if (job.outcome === 'cancelled') return { relaunch: false, why: 'vérification annulée : jamais relancée d’office' };
   if (!ACTIVE.includes(job.state)) return { relaunch: false, why: `vérification déjà ${job.state === 'done' ? 'terminée' : job.state}` };
   if (job.runnerPid && alive(job.runnerPid)) return { relaunch: false, runnerAlive: true, why: `le lanceur (pid ${job.runnerPid}) tourne encore : il rendra compte lui-même` };
   const n = Number(job.relaunches) || 0;
@@ -226,12 +230,12 @@ export function decideCommit(job, { ok, fpBefore, fpAfter }) {
   return { commit: true, why: 'vérification verte sur le contenu lancé' };
 }
 
-const OUTCOME_TEXT = { ok: 'VERTE', ko: 'ROUGE', timeout: 'ARRÊTÉE À SON DÉLAI', error: 'EN ERREUR', refused: 'REFUSÉE (non lancée)' };
+const OUTCOME_TEXT = { ok: 'VERTE', ko: 'ROUGE', timeout: 'ARRÊTÉE À SON DÉLAI', error: 'EN ERREUR', refused: 'REFUSÉE (non lancée)', cancelled: 'ANNULÉE' };
 
 /** Stable code of a finished job (failure-codes.json), or null: green, or unknown cause. */
 export function jobCode(job) {
   if (commitStuck(job)) return /périm/.test(job.commitResult?.why || '') ? 'CONTENT_CHANGED' : 'COMMIT_REFUSED';
-  if (job.outcome === 'ok') return null;
+  if (job.outcome === 'ok' || job.outcome === 'cancelled') return null;
   // 'error' covers both a job stopped without account and a launcher that could not start it.
   if (job.outcome === 'error') return job.interrupted ? 'VERIFY_INTERRUPTED' : 'VERIFY_LAUNCH_FAILED';
   if (isTempDirBusy(job.tail)) return 'TEMP_DIR_BUSY';
@@ -406,6 +410,8 @@ export function startRunner(root, id, { env = process.env } = {}) {
 export function recoverInterrupted(root, entry, closure, { start = startRunner, env = process.env, now = Date.now(), alive = pidAlive } = {}) {
   const job = entry?.ref ? readJob(root, entry.ref) : null;
   if (!job || (job.bgId && job.bgId !== entry.id)) return null;
+  // Cancelled on purpose (cancelJob): its killed runner is never relaunched, its record closes quietly.
+  if (job.outcome === 'cancelled') return cancelledClosure(job);
   const d = relaunchDecision(job, { alive });
   if (d.runnerAlive) return { outcome: 'silent', quiet: true, musician: 'none', cause: `superviseur arrêté ; ${d.why}` };
   if (!d.relaunch) {
@@ -425,6 +431,54 @@ export function recoverInterrupted(root, entry, closure, { start = startRunner, 
   return { outcome: 'silent', quiet: true, musician: 'none',
     cause: `interrompue sans bilan (${closure?.cause || 'cause inconnue'}) : relancée d’office (${relaunches}/${MAX_RELAUNCHES}), même vérification ${job.id}`,
     next: 'rien : la vérification relancée rendra compte elle-même' };
+}
+
+/** Quiet closure of the record of a cancelled job: whoever cancelled it already knows. */
+function cancelledClosure(job) {
+  return { outcome: 'silent', quiet: true, musician: 'none',
+    cause: `annulée${job.cancel?.by ? ` par ${job.cancel.by}` : ''} : ${job.cancel?.reason || 'sans raison donnée'}`,
+    next: 'rien : vérification annulée, jamais relancée d’office' };
+}
+
+/**
+ * 2026-11-29 (chef): `cancel <id> [--reason …]` — a verification that must not go on (wrong
+ * command, superseded content) is closed `cancelled` with its reason, its runner and what descends
+ * from it are killed (killProvenTree, only the pid recorded as ours), and recoverInterrupted never
+ * relaunches it. The job is written BEFORE the kill (the supervisor may ask recoverInterrupted as
+ * soon as the runner dies) and again after it (a save of the dying runner may have overwritten it).
+ * → {ok, job, killed} | {ok:false, code, error}
+ */
+export function cancelJob(root, id, { reason = '', by = null, now = Date.now(), alive = pidAlive, kill = killProvenTree } = {}) {
+  const job = readJob(root, id);
+  if (!job) return { ok: false, code: 2, error: `vérification inconnue : ${id}` };
+  if (!ACTIVE.includes(job.state)) return { ok: false, code: 3, error: `vérification ${id} déjà terminée (${OUTCOME_TEXT[job.outcome] || job.outcome || job.state}) : rien à annuler` };
+  const at = new Date(now).toISOString();
+  const why = String(reason || '').trim().slice(0, 500) || 'sans raison donnée';
+  const cancel = { at, by: by || 'ligne de commande', reason: why, state: job.state };
+  const closed = { state: 'done', outcome: 'cancelled', why: `annulée : ${why}`, endedAt: at, cancel };
+  writeJob(root, { ...job, ...closed });
+  let killed = [];
+  if (job.runnerPid && alive(job.runnerPid)) {
+    const since = Date.parse(job.runnerSince || job.startedAt || '');
+    try { killed = kill(job.runnerPid, { notAfter: Number.isFinite(since) ? since : now }) || []; } catch { killed = []; }
+  }
+  const final = writeJob(root, { ...(readJob(root, id) || job), ...closed, cancel: { ...cancel, killed } });
+  return { ok: true, job: final, killed };
+}
+
+/** `cancel` argv → {id, reason} | {error}. */
+export function parseCancelArgs(argv) {
+  const out = { id: null, reason: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const o = argv[i];
+    if (o === '--reason') { if (i + 1 >= argv.length) return { error: '--reason exige une valeur' }; out.reason = argv[++i]; continue; }
+    if (o.startsWith('--')) return { error: `option inconnue ${o}` };
+    if (out.id) return { error: `argument en trop « ${o} »` };
+    out.id = o;
+  }
+  if (!out.id) return { error: 'identifiant absent (v-AAAAMMJJTHHMMSS-xxxxxx)' };
+  if (!JOB_ID_RE.test(out.id)) return { error: `identifiant invalide : « ${out.id} »` };
+  return out;
 }
 
 /** → {ok, job} | {ok:false, code, error}. */
@@ -490,7 +544,8 @@ export async function runJob(root, id, deps = {}) {
   if (!job) return { ok: false, error: `vérification inconnue : ${id}` };
   if (job.state !== 'queued') return { ok: false, error: `vérification ${id} déjà ${job.state}` };
   const save = (patch) => { job = writeJob(root, { ...job, ...patch }); return job; };
-  save({ state: 'waiting', runnerPid: process.pid });
+  // runnerSince: the pid is ours at that time (cancelJob never kills a later process reusing it).
+  save({ state: 'waiting', runnerPid: process.pid, runnerSince: new Date().toISOString() });
   const lock = deps.lock || ((fn) => lockedSuiteRun({ root, cwd: job.cwd, who: `verify-job ${job.id} (${job.project})`, key: `verify-job:${job.id}`, full: job.full,
     onWait: (text) => { try { save({ waitingFor: text }); } catch { /* display only */ } } }, fn));
   const runCommand = deps.runCommand || runTestCommandSync;
@@ -656,13 +711,22 @@ async function main() {
     for (const j of v.recent) console.log(`${j.id}  ${j.project}  ${OUTCOME_TEXT[j.outcome] || j.outcome}  ${when(j.endedAt)}  ${j.label || j.command}`);
     return;
   }
+  if (cmd === 'cancel') {
+    const o = parseCancelArgs(argv);
+    if (o.error) { console.error(`[verify-job] ${o.error}`); process.exit(64); }
+    const r = cancelJob(root, o.id, { reason: o.reason, by: process.env.ORCH_TURN_PROJECT || null });
+    if (!r.ok) { console.error(`[verify-job] ${r.error}`); process.exit(r.code); }
+    console.log(`[verify-job] ${o.id} annulée (${r.job.project}) : ${r.job.cancel.reason}`);
+    console.log(`[verify-job] lanceur : ${r.killed.length ? `arrêté (pid ${r.killed.join(', ')})` : 'aucun processus vivant à arrêter'} ; jamais relancée d’office.`);
+    return;
+  }
   if (cmd === 'show') {
     const j = readJob(root, argv[0]);
     if (!j) { console.error(`[verify-job] inconnue : ${argv[0]}`); process.exit(2); }
     console.log(JSON.stringify(j, null, 2));
     return;
   }
-  console.error('usage: node scripts/verify-job.mjs launch <projet> [--cwd d] [--label t] [--commit "msg"] [--wake musician|chef|none] [--callback p] [--full] [--timeout-min N] -- <commande…> | list [--json] | show <id>');
+  console.error('usage: node scripts/verify-job.mjs launch <projet> [--cwd d] [--label t] [--commit "msg"] [--wake musician|chef|none] [--callback p] [--full] [--timeout-min N] -- <commande…> | cancel <id> [--reason "…"] | list [--json] | show <id>');
   process.exit(64);
 }
 
