@@ -288,6 +288,9 @@ try {
     const on1 = pe('usage-budget', 'on', '--max-heavy', '2', '--defer-at', '90');
     ok(on1.status === 0 && UB.readSettings(R).enabled && UB.readSettings(R).maxHeavy === 2 && UB.readSettings(R).deferAt === 90, 'usage-budget on --max-heavy 2 --defer-at 90', on1.stdout + on1.stderr);
     ok(pe('usage-budget', 'on', '--max-heavy', '40').status === 64 && pe('usage-budget', 'on', '--defer-low-at', '95').status === 64, 'valeurs hors bornes refusées (64)');
+    // 2026-11-28: the seven-day window thresholds (scripts/_test_budget_week_bypass.mjs).
+    const onW = pe('usage-budget', 'on', '--week-defer-at', '93', '--week-defer-low-at', '85');
+    ok(onW.status === 0 && UB.readSettings(R).weekDeferAt === 93 && UB.readSettings(R).weekDeferLowAt === 85 && UB.readSettings(R).deferAt === 90 && /semaine/.test(onW.stdout), 'usage-budget on --week-defer-at 93 --week-defer-low-at 85 (seuils de 5 h gardés)', onW.stdout + onW.stderr);
     ok(pe('fleet-maintenance', 'on', '--loose-max', '3000').status === 0 && FM.readSettings(R).enabled && FM.readSettings(R).looseMax === 3000, 'fleet-maintenance on --loose-max 3000');
     pe('off', '--all');
     ok(!UB.readSettings(R).enabled && !FM.readSettings(R).enabled, 'off --all coupe les deux');

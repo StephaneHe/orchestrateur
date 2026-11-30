@@ -760,6 +760,9 @@
         "_test_worktree_remove.mjs",
         "_test_copy_setup.mjs",
         "_test_less_interruptions.mjs",
+        "_test_budget_chef_launch.mjs",
+        "_test_budget_step_hold.mjs",
+        "_test_budget_week_bypass.mjs",
         "_test_task_reconcile.mjs"
       ],
       "uses": [
@@ -831,7 +834,10 @@
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
-            "_test_wake_report_only.mjs"
+            "_test_wake_report_only.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs"
           ]
         },
         {
@@ -893,7 +899,10 @@
             "_test_tools_resolution.mjs",
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
-            "_test_wake_report_only.mjs"
+            "_test_wake_report_only.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs"
           ]
         },
         {
@@ -951,7 +960,10 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs"
+            "_test_workspace_trust.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs"
           ]
         },
         {
@@ -1005,7 +1017,10 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs"
+            "_test_workspace_trust.mjs",
+            "_test_budget_chef_launch.mjs",
+            "_test_budget_step_hold.mjs",
+            "_test_budget_week_bypass.mjs"
           ]
         },
         {

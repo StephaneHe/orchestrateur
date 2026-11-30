@@ -173,7 +173,8 @@ export function cleanHeldBy(h, now = new Date()) {
     // Bounded: a postponement never waits more than one 5-hour window.
     if (!Number.isFinite(until)) return null;
     out.until = new Date(Math.min(until, now.getTime() + 5 * 60 * 60_000)).toISOString();
-    if (['limit', 'cap'].includes(h.reason)) out.reason = h.reason;
+    // 'week': the seven-day window (2026-11-28), re-checked at most every 5 hours like the others.
+    if (['limit', 'cap', 'week'].includes(h.reason)) out.reason = h.reason;
   }
   if (Number.isInteger(h.files) && h.files >= 0) out.files = h.files;
   if (typeof h.since === 'string' && Number.isFinite(Date.parse(h.since))) out.since = h.since;

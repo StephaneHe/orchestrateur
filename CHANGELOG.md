@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.237.0] - 2026-11-30
+
+The usage spreading decided by the user on 2026-11-28 (« oui » to the chef's three decisions). It was delivered on lane branch `lane/1/t-20261128T182620-f934515d` (11a0c18) but never integrated, so only the five-hour thresholds were active. This release integrates it.
+
+### Added
+- (server) Usage budget, user decision of 2026-11-28, point 3: the seven-day Claude window postpones background tasks from 80 % of the week and normal heavy tasks from 90 % (`weekDeferAt` / `weekDeferLowAt`, `pipeline-enforce.mjs usage-budget --week-defer-at P --week-defer-low-at P`). The hold reason is `week`, re-checked at most every 5 hours. The window is also checked between two steps. Urgent requests are never postponed. The window is read from the CLI's own `rate_limit_event` (`unifiedWindows.seven_day`) and stored in the `sevenDay` field of `logs/claude-usage.json`. The topbar gauge already reads that field: integrating the lane's separate `week` field would have left two copies of the same reading.
+- (server) Usage budget between two steps: a non-urgent heavy run that has already started stops before its next step once the window passes the threshold. It is set aside like a usage limit (cause `budget`, no question) and relaunched after the reset; « continuer » resumes it earlier.
+
+### Changed
+- (server) Usage budget, user decision of 2026-11-28, point 1: a task the chef launches from its turn (`--callback chef`, no `--source`) is no longer taken for the user's direct request. It can be postponed even when launched directly, and its queue entry keeps `source: chef`. A chef task outside any pipeline (`--hors-pipeline`) goes through the same check as a heavy run and keeps its option in the queue. The user's direct requests, pause answers and `[CHEF_ANSWER]` are never postponed.
+- (server) Point 2: the configured thresholds (production: 75 % normal, 60 % background) are the ones applied, at launch and between two steps (`_test_budget_week_bypass.mjs`).
+
 ## [0.236.0] - 2026-11-30
 
 ### Added
