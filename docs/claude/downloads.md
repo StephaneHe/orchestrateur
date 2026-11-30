@@ -38,6 +38,21 @@ l'entrée absente (`scripts/downloads-register.mjs`) ; source de version = le
 gradle du module app, ou le `package.json` qu'il lit. Entrée existante jamais
 modifiée. Recette : `_test_downloads_register.mjs`.
 
+**Jamais un fichier suivi de la prod** (0.239.1, bond v0.238.0 refusé le
+2026-11-30 : `new-project.mjs orchestrateur-android` lancé en prod avait
+modifié `downloads.json`). Dans une racine de prod (`isProdRoot`), l'inscription
+automatique écrit dans **`downloads.local.json`** (gitignoré), que le registre
+fusionne après `downloads.json` (un nom déjà présent dans `downloads.json`
+gagne ; rechargé à chaud de même). Une carte permanente s'ajoute dans
+`downloads.json` **en dev** et arrive en prod par une release. Une app dont une
+carte existante lit déjà la version dans son dossier compte comme inscrite :
+`orchestrateur-android` = la carte « orchestrateur » (APK sous
+`builds/orchestrateur/`). Filet : `new-project.mjs` en prod relève `git status`
+au départ ; un fichier suivi modifié à la fin est remis à l'état commité et
+signalé, code 66 (`scripts/prod-tracked-guard.mjs`). `config.json`,
+`model-routing.json` et `logs/` sont déjà gitignorés. Recette :
+`_test_prod_tracked_untouched.mjs`.
+
 Un doc : entrée dans `docs[]` avec `project`, `id` (slug), `title`, `file`
 (nom simple sous `builds/<project>/`) et `fallbacks` (chemins absolus).
 Sans copie sous `builds/`, la source du projet est relue à chaque requête

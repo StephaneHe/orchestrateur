@@ -33,6 +33,23 @@ export const VERSION_NAME_RE = /versionName(?![A-Za-z])\s*=?\s*["']([^"']+)["']/
 
 const EMPTY = Object.freeze({ apps: [], docs: [] });
 
+// Gitignored overlay next to downloads.json (0.239.1): entries registered
+// automatically in a production root, whose downloads.json is tracked by git.
+// Its apps/docs are appended after the main file's; a name (or doc key) the
+// main file already has is ignored. Invalid overlay ⇒ its last valid version.
+export const LOCAL_DOWNLOADS_FILE = 'downloads.local.json';
+
+/** Main registry + overlay, both already validated. Pure. */
+export function mergeRegistries(main, local) {
+  if (!local) return main;
+  const names = new Set(main.apps.map(a => a.name));
+  const docKeys = new Set(main.docs.map(d => `${d.project}/${d.id}`));
+  return {
+    apps: [...main.apps, ...local.apps.filter(a => !names.has(a.name))],
+    docs: [...main.docs, ...local.docs.filter(d => !docKeys.has(`${d.project}/${d.id}`))],
+  };
+}
+
 /** Valide et normalise le contenu parsé. Renvoie { value } ou { errors }. */
 export function validateRegistry(raw) {
   const errors = [];
@@ -122,12 +139,32 @@ export function cardVersion({ codeVersion, apk }) {
  * Registre rechargé à chaud. `log(msg)` reçoit les erreurs de validation (une
  * fois par version du fichier) et les rechargements réussis.
  */
-export function createDownloadsRegistry({ file, buildsDir, log = () => {} }) {
+export function createDownloadsRegistry({ file, buildsDir, log = () => {}, localFile = path.join(path.dirname(file), LOCAL_DOWNLOADS_FILE) }) {
   let good = EMPTY;          // dernière version valide
   let key = null;            // mtime:size de la dernière version LUE (valide ou non)
+  let localGood = null;      // last valid overlay (null: none)
+  let localKey = null;
   const apkInfo = createApkVersionCache();
 
-  function current() {
+  function currentLocal() {
+    let st;
+    try { st = fs.statSync(localFile); }
+    catch { localKey = 'missing'; localGood = null; return null; }
+    const k = `${st.mtimeMs}:${st.size}`;
+    if (k === localKey) return localGood;
+    localKey = k;
+    let parsed;
+    try { parsed = JSON.parse(fs.readFileSync(localFile, 'utf8').replace(/^﻿/, '')); }
+    catch (e) { log(`[downloads] ${LOCAL_DOWNLOADS_FILE} : JSON invalide (${e.message}) — dernière version valide conservée`); return localGood; }
+    const r = validateRegistry(parsed);
+    if (r.errors) { log(`[downloads] ${LOCAL_DOWNLOADS_FILE} refusé — dernière version valide conservée :\n  - ${r.errors.join('\n  - ')}`); return localGood; }
+    localGood = r.value;
+    return localGood;
+  }
+
+  function current() { return mergeRegistries(currentMain(), currentLocal()); }
+
+  function currentMain() {
     let st;
     try { st = fs.statSync(file); }
     catch {

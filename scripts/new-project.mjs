@@ -58,6 +58,7 @@ import { fileURLToPath } from 'node:url';
 import { STANDARD_TOOLS, ensureProjectPermissions, trustWorkspace } from './workspace-trust.mjs';
 import { serviceNewProject } from './pipeline-onboard.mjs';
 import { registerDownloadApp } from './downloads-register.mjs';
+import { snapshotProd, enforceProdClean, refusalText } from './prod-tracked-guard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Même racine alternative que dispatch.mjs, pour les recettes (jamais en prod).
@@ -137,6 +138,11 @@ function listTemplateFiles(dir, prefix = '') {
 if (!fs.existsSync(TEMPLATE_DIR)) {
   die(`template directory missing: ${TEMPLATE_DIR}`, 65);
 }
+
+// 0.239.1 (incident 2026-11-30, v0.238.0 jump refused): in the production
+// checkout this script only writes gitignored files; anything tracked it would
+// still change is put back and reported (exit 66). See prod-tracked-guard.mjs.
+const prodSnapshot = snapshotProd(ROOT);
 
 const created = [];
 const skipped = [];
@@ -260,8 +266,9 @@ if (process.env.DISPATCH_ROOT_FOR_TESTS && !process.env.ORCH_CLAUDE_JSON) {
 // from copy-build.mjs at its first APK publication.
 try {
   const d = registerDownloadApp(ROOT, { name, dir: projectPath });
-  if (d.status === 'added') { log(`dl   downloads.json entry "${name}" — created`); created.push('downloads.json entry'); }
-  else if (d.status === 'exists') { log(`dl   downloads.json entry "${name}" — exists, skipped`); skipped.push('downloads.json entry'); }
+  const dlFile = path.basename(d.file || 'downloads.json');
+  if (d.status === 'added') { log(`dl   ${dlFile} entry "${name}" — created`); created.push(`${dlFile} entry`); }
+  else if (d.status === 'exists') { log(`dl   downloads.json entry "${d.as || name}" — exists, skipped`); skipped.push('downloads.json entry'); }
   else if (d.status === 'invalid') warn(`dl   downloads.json — not updated: ${d.why}`);
 } catch (e) {
   warn(`dl   downloads.json — FAILED: ${e.message}`);
@@ -299,6 +306,12 @@ log(`skipped : ${skipped.length ? skipped.join(', ') : '(none)'}`);
 if (configChanged) {
   log('note    : config.json changed — the running server picks up new projects');
   log('          within ~3s for log watchers. Restart only if you need more.');
+}
+const prodWrites = enforceProdClean(prodSnapshot);
+if (prodWrites.changed.length) {
+  console.error('');
+  for (const l of refusalText(ROOT, prodWrites)) console.error(`[new-project] ${l}`);
+  process.exit(66);
 }
 if (service.status === 'exclu') {
   console.error('');

@@ -103,7 +103,7 @@ console.log(`  → ${destLatest} (latest)`);
 if (project !== 'orchestrateur') {
   try {
     const r = registerDownloadApp(ROOT, { name: project, dir: path.join(DEV_ROOT, project) });
-    if (r.status === 'added') console.log(`  → downloads.json: entry "${project}" added (${r.entry.version.file})`);
+    if (r.status === 'added') console.log(`  → ${path.basename(r.file)}: entry "${project}" added (${r.entry.version.file})`);
     else if (r.status === 'invalid') console.warn(`[copy-build] downloads.json not updated: ${r.why}`);
   } catch (e) {
     console.warn(`[copy-build] downloads.json not updated: ${e.message}`);

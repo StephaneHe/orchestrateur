@@ -11,6 +11,26 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.239.1] - 2026-11-30
+
+Incident of 2026-11-30 (reported by the chef): the v0.238.0 jump was refused, « la prod a des
+modifications non commitées », because `node scripts/new-project.mjs orchestrateur-android` run in
+the production checkout had added an entry to `downloads.json`, a file tracked by git there.
+
+### Fixed
+
+- (server) In a production root, the automatic /downloads registration (`new-project.mjs`,
+  `copy-build.mjs`) writes to the gitignored `downloads.local.json`, merged by the registry after
+  `downloads.json` (hot reload kept); `downloads.json` only changes in dev, with a release.
+- (server) `new-project.mjs` in production snapshots `git status` first; a tracked file still changed
+  at the end is put back to its committed state and reported, exit 66 (`prod-tracked-guard.mjs`).
+  `config.json`, `model-routing.json` and `logs/` were already gitignored.
+- (server) An app whose existing card already reads its version inside the project folder counts as
+  registered: `orchestrateur-android` is the « orchestrateur » card (its APK is published under
+  `builds/orchestrateur/`, version 1.17.1 read in the app repo), no dead second card.
+- Test: `_test_prod_tracked_untouched.mjs` (fails if new-project.mjs leaves a tracked file of a
+  production root modified).
+
 ## [0.239.0] - 2026-11-30
 
 User report (2026-11-30, via the chef): « J'ai toujours [projet] qui clignote avec Ta décision » —
@@ -10306,6 +10326,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.239.1]: ./
 [0.239.0]: ./
 [0.238.0]: ./
 [0.236.0]: ./

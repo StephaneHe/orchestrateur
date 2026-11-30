@@ -12,12 +12,23 @@
 // Additive and idempotent: an existing entry is never modified; the file is
 // edited textually (hand-aligned lines kept), the result is validated with the
 // real registry rules before an atomic write, and a broken file is left alone.
+//
+// Production (0.239.1, incident 2026-11-30): new-project.mjs run by the chef in
+// I:\orchestrateur added an entry to downloads.json, a file TRACKED by git
+// there, and prod-jump refused v0.238.0 (« la prod a des modifications non
+// commitées »). In a production root the entry now goes to downloads.local.json
+// (gitignored, merged by downloads-registry.mjs); downloads.json is only ever
+// edited in dev, where it is committed with the release.
+// An app whose existing entry already reads its version from inside the
+// project's folder is « exists » too (orchestrateur-android: the card
+// « orchestrateur » serves its APK, a second card would never get one).
 // ============================================================================
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateRegistry, VERSION_NAME_RE } from './downloads-registry.mjs';
+import { validateRegistry, VERSION_NAME_RE, LOCAL_DOWNLOADS_FILE } from './downloads-registry.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
+import { isProdRoot } from './prod-guard.mjs';
 
 const GRADLE_CANDIDATES = [
   ['android', 'app', 'build.gradle.kts'],
@@ -56,11 +67,44 @@ function inline(v) {
   return JSON.stringify(v);
 }
 
+const insideDir = (file, dir) => {
+  if (typeof file !== 'string') return false;
+  const rel = path.relative(path.resolve(dir), path.resolve(file));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+/** Existing app entry standing for this project: same name, or a version read inside its folder. */
+export function existingAppFor(apps, { name, dir }) {
+  return (apps || []).find(a => a && (a.name === name || insideDir(a.version?.file, dir))) || null;
+}
+
+const readApps = (file) => {
+  try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(j?.apps) ? j.apps : []; }
+  catch { return []; }
+};
+
+/** Adds the entry to the gitignored overlay of a production root. */
+function registerLocal(root, entry) {
+  const file = path.join(root, LOCAL_DOWNLOADS_FILE);
+  let raw = { apps: [] };
+  if (fs.existsSync(file)) {
+    try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (e) { return { status: 'invalid', file, why: e.message }; }
+    if (!Array.isArray(raw.apps)) return { status: 'invalid', file, why: '`apps` absent' };
+  }
+  const next = { ...raw, apps: [...raw.apps, entry] };
+  const v = validateRegistry(next);
+  if (v.errors && v.errors.length) return { status: 'invalid', file, why: v.errors.join('; ') };
+  writeFileAtomic(file, JSON.stringify(next, null, 2) + '\n');
+  return { status: 'added', file, entry, local: true };
+}
+
 /**
- * Adds `{name, version}` to downloads.json if no app of that name exists.
- * Returns {status: 'added'|'exists'|'not-android'|'invalid', file, entry?, why?}.
+ * Adds `{name, version}` to downloads.json (downloads.local.json in a production
+ * root) if no app stands for this project yet.
+ * Returns {status: 'added'|'exists'|'not-android'|'invalid', file, entry?, why?, as?, local?}.
  */
-export function registerDownloadApp(root, { name, dir }) {
+export function registerDownloadApp(root, { name, dir }, { env = process.env } = {}) {
   const file = path.join(root, 'downloads.json');
   const gradle = androidAppGradle(dir);
   if (!gradle) return { status: 'not-android', file };
@@ -68,9 +112,12 @@ export function registerDownloadApp(root, { name, dir }) {
   try { text = fs.readFileSync(file, 'utf8'); raw = JSON.parse(text); }
   catch (e) { return { status: 'invalid', file, why: e.message }; }
   if (!Array.isArray(raw.apps)) return { status: 'invalid', file, why: '`apps` absent' };
-  if (raw.apps.some(a => a && a.name === name)) return { status: 'exists', file };
+  const prod = isProdRoot(root, { env });
+  const known = existingAppFor([...raw.apps, ...(prod ? readApps(path.join(root, LOCAL_DOWNLOADS_FILE)) : [])], { name, dir });
+  if (known) return { status: 'exists', file, as: known.name };
 
   const entry = { name, version: versionSource(gradle, dir) };
+  if (prod) return registerLocal(root, entry);
   const line = `    ${inline(entry)}`;
   let next = null;
   // Insert after the last app, keeping the file's own layout.

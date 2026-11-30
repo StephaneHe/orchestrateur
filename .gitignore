@@ -73,6 +73,11 @@ tools/
 # Config locale (chemins et noms de projets privés) — modèle : config.example.json
 config.json
 
+# Cartes /downloads inscrites automatiquement dans une racine de prod (0.239.1),
+# fusionnées avec downloads.json : la prod ne modifie jamais un fichier suivi
+downloads.local.json
+downloads.local.json.tmp
+
 # Choix « Models par tâche » (0.39.0), écrits par le serveur — local
 model-routing.json
 model-routing.json.*.tmp

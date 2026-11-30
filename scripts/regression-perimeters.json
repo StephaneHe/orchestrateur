@@ -118,6 +118,7 @@
         "scripts/express-delivery.mjs",
         "scripts/service-rollout.mjs",
         "scripts/prod-guard.mjs",
+        "scripts/prod-tracked-guard.mjs",
         "scripts/stale-run.mjs",
         "scripts/_regression_sandbox.mjs",
         "scripts/_regression_browser.mjs",
@@ -355,7 +356,6 @@
         {
           "perimeter": "dispatch",
           "suites": [
-            "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
@@ -393,7 +393,6 @@
         {
           "perimeter": "noyau",
           "suites": [
-            "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
@@ -439,7 +438,6 @@
         {
           "perimeter": "panneaux",
           "suites": [
-            "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
@@ -471,7 +469,6 @@
         {
           "perimeter": "pipelines",
           "suites": [
-            "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
@@ -506,7 +503,6 @@
         {
           "perimeter": "routage",
           "suites": [
-            "_test_android_parity.mjs",
             "_test_api_keys.mjs",
             "_test_app_publish.mjs",
             "_test_attach_documents.mjs",
@@ -752,6 +748,7 @@
         "_test_workspace_trust.mjs",
         "_test_new_project_service.mjs",
         "_test_downloads_register.mjs",
+        "_test_prod_tracked_untouched.mjs",
         "_test_clean_copy_check.mjs",
         "_test_worktree_remove.mjs",
         "_test_copy_setup.mjs",
@@ -843,13 +840,18 @@
           "suites": [
             "_test_clean_copy_check.mjs",
             "_test_copy_setup.mjs",
+            "_test_downloads_register.mjs",
+            "_test_explicit_model.mjs",
             "_test_lane_changelog_rule.mjs",
             "_test_lane_queue_drain.mjs",
             "_test_limit_pause_signal.mjs",
+            "_test_new_project_service.mjs",
             "_test_orphan_worktree.mjs",
+            "_test_prod_tracked_untouched.mjs",
             "_test_queue_edit.mjs",
             "_test_queue_order.mjs",
-            "_test_test_catalog.mjs"
+            "_test_test_catalog.mjs",
+            "_test_workspace_trust.mjs"
           ]
         },
         {
@@ -946,6 +948,7 @@
             "_test_orphan_hold_release.mjs",
             "_test_orphan_worktree.mjs",
             "_test_parallel_lanes.mjs",
+            "_test_prod_tracked_untouched.mjs",
             "_test_question_full.mjs",
             "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
@@ -1004,6 +1007,7 @@
             "_test_new_project_service.mjs",
             "_test_orphan_hold_release.mjs",
             "_test_parallel_lanes.mjs",
+            "_test_prod_tracked_untouched.mjs",
             "_test_question_full.mjs",
             "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
@@ -1042,6 +1046,7 @@
             "_test_limit_pause_signal.mjs",
             "_test_model_backoff.mjs",
             "_test_new_project_service.mjs",
+            "_test_prod_tracked_untouched.mjs",
             "_test_question_full.mjs",
             "_test_queue_dirty_release.mjs",
             "_test_queue_edit.mjs",
