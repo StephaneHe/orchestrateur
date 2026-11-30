@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.233.0] - 2026-11-30
+
+Point 10 of the chef's series: lane and queue occupancy at a glance.
+
+### Added
+- (server) `/api/activity` gives each musician an `occupancy` field (`occupancyOf`, pure, in `scripts/live-activity.mjs`): the lanes in use (lane 0 = main checkout; a live turn or a parked `<k>.task.json`, with title, state and age), the detached verification or fresh delivery that holds the main checkout (the same `holdsMainCopy` rule as the `verifying` hold of 0.232.0), and every queued task, ready or held with what holds it and why.
+- (server) The « Activité en cours » board has a « Couloirs et files » section, and the musician page a matching block, both rendered by `ActivityBoard.occupancyHtml` and refreshed with the 10 s activity poll, with no extra request.
+
 ## [0.232.1] - 2026-11-30
 
 ### Fixed
@@ -10178,6 +10186,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.233.0]: ./
 [0.232.0]: ./
 [0.227.3]: ./
 [0.227.2]: ./

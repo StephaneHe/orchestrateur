@@ -826,6 +826,23 @@ détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
   consigne sont actifs tout de suite.
 - Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.
 
+### Occupation des couloirs et des files (0.233.0)
+
+Demande (2026-11-27) : « un affichage clair sur le dashboard et dans la page du musicien, de
+l'occupation des files… ».
+- `occupancyOf` (`scripts/live-activity.mjs`, pur) donne `byProject[p].occupancy` dans
+  `/api/activity` : `lanes` (couloir 0 = copie principale ; occupé par un tour vivant — verrou
+  `turnlock` — ou par une tâche garée `<k>.task.json`, avec titre, état, durée), `mainCopy` (la
+  vérification détachée qui tient la copie principale, décidée par `holdsMainCopy` de
+  `queue-requeue.mjs`, la même règle que la retenue `verifying` : jamais celle d'un couloir, ni un
+  coureur mort ; une livraison commitée depuis moins de 2 min la tient encore), `queue` (chaque tâche
+  « prête » ou « retenue » avec `heldBy.kind`, la référence et la raison), `counts`.
+- Un seul rendu, `ActivityBoard.occupancyHtml` (`public/activity-board.js`) : section « Couloirs et
+  files » du volet « Activité en cours » (un bloc par musicien qui a un couloir pris, une copie tenue
+  ou une file) et bloc `.dive-occupancy` de la page du musicien (`Salle.renderDiveOccupancy`,
+  rafraîchi à chaque relevé de 10 s, sans requête en plus).
+- Recette : `_test_occupancy.mjs`.
+
 ## Atelier vocal (2026-11-29)
 
 Demande : « avoir ce qui se raproche le plus d'une discussion orale avec toi. Je voudrais pouvoir te

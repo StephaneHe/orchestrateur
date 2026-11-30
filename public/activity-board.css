@@ -41,3 +41,15 @@
 .ab-row[data-act="background"] .ab-mark { color: #3fb6ff; }
 .ab-row[data-act="waiting"] .ab-mark { color: #ffb000; }
 .ab-row[data-unregistered="1"] .ab-text { color: #ffb000; }
+/* 0.233.0 — occupancy of lanes and queues (dashboard panel and musician page) */
+.ab-occ-head { margin-top: 8px !important; }
+.oc-block { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-top: 1px dashed var(--line, #333); }
+.oc-head { font-size: 0.75rem; color: var(--fg-2, #ccc); }
+.oc-row { display: grid; grid-template-columns: 1.6em 1fr; gap: 6px; align-items: baseline; font-size: 0.75rem; }
+.oc-text { font-family: var(--font-mono); min-width: 0; overflow-wrap: anywhere; }
+.oc-why { display: block; color: var(--fg-3, #888); font-size: 0.6875rem; }
+.oc-row[data-taken="1"] .oc-mark { color: #39d353; }
+.oc-row[data-taken="0"] { color: var(--fg-3, #888); }
+.oc-row[data-oc="main-copy"] .oc-mark, .oc-row[data-qstate="held"] .oc-mark { color: #ffb000; }
+.dive-occupancy { padding: 8px 14px; border-top: 1px solid var(--card-border, #333); max-height: 32vh; overflow-y: auto; }
+.dive-occupancy[hidden] { display: none; }

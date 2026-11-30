@@ -1118,7 +1118,25 @@
       ? `⚠ ${notices.length} notice${notices.length > 1 ? "s" : ""} de transport — du contenu n'est pas passé par le flux (il reste sur disque)`
       : "";
     renderDiveQueue(el, r);
+    renderDiveOccupancy();
     renderDiveDenials(el, m);
+  }
+
+  // Occupation du musicien (0.233.0, demande du 2026-11-27 : « un affichage clair sur le
+  // dashboard et dans la page du musicien, de l'occupation des files ») : ses couloirs, la
+  // vérification qui tient sa copie principale, l'état de chaque tâche en file. Lu dans
+  // /api/activity (activity-board.js, toutes les 10 s) : aucune requête en plus.
+  function renderDiveOccupancy() {
+    const el = diveEl();
+    const box = el && $(".dive-occupancy", el);
+    if (!box || !dive.name) return;
+    const AB = global.ActivityBoard;
+    const occ = AB?.of?.(dive.name)?.occupancy || null;
+    const html = occ && AB.occupied(occ) ? `<div class="dq-title">Occupation des couloirs et de la file</div>${AB.occupancyHtml(occ)}` : "";
+    if (box._html === html) return;
+    box._html = html;
+    box.innerHTML = html;
+    box.hidden = !html;
   }
 
   // ------------------------------------------------------------------------
@@ -2026,7 +2044,7 @@
   global.Salle = {
     init, router, openDive, closeDive, renderDive, onLiveEvent, backfillDive,
     renderPoolBand, ticketStatusHtml, poolQueue, poolSlots, poolFreeSlots,
-    renderChefStatus, renderSysBanner, limitUntilMs, limitBannerText, renderAttention, renderRail, renderMobilePilot,
+    renderChefStatus, renderSysBanner, limitUntilMs, limitBannerText, renderAttention, renderRail, renderMobilePilot, renderDiveOccupancy,
     syncRailVisibility, toggleRailSheet, openSearch, renderSearch,
     missionsHtml, orchestraActivityHtml, extractDispatches, findMission,
     label, glyph, fmtAge, snapRow, snapStale, snapAgeMs, healthFlag, alarming, railRank,

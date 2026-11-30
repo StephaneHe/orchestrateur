@@ -980,6 +980,11 @@ async function apiChecks(sb) {
       const one = await json('/api/activity?project=alpha');
       assert(one.project === 'alpha' && one.items.some(i => i.kind === 'verify-job'), `filtre : ${JSON.stringify(one).slice(0, 300)}`);
       if (one.state === 'background') assert(/vérification « ciblée »/.test(one.headline), `titre : ${one.headline}`);
+      // 0.233.0 (« un affichage clair … de l'occupation des files »): the verification holds alpha's main checkout.
+      if (fs.readFileSync(path.join(sb.root, 'scripts', 'live-activity.mjs'), 'utf8').includes('occupancyOf')) {
+        assert(one.occupancy?.mainCopy?.job === job.id && Array.isArray(one.occupancy.lanes) && one.occupancy.lanes.length >= 1 && Array.isArray(one.occupancy.queue),
+          `occupation : ${JSON.stringify(one.occupancy).slice(0, 300)}`);
+      }
       const u = await fetch(sb.url + '/api/activity?project=__inconnu__', { headers: H });
       assert(u.status === 404, `projet inconnu → ${u.status}`);
       const w = await fetch(sb.url + '/api/activity', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: '{}' });

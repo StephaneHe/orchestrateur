@@ -39,6 +39,8 @@ import { readEntries as readBgEntries, KINDS as BG_KINDS } from './bg-processes.
 import { readJobs as readVerifyJobs } from './verify-job.mjs';
 import { holderAlive } from './process-identity.mjs';
 import { listProcessesAsync } from './proc-tree.mjs';
+import { maxParallelInfo, laneFiles, lockHolder, readTask } from './lanes.mjs';
+import { holdsMainCopy } from './queue-requeue.mjs';
 
 export const STATES = Object.freeze(['turn', 'background', 'waiting', 'rest']);
 /** A process younger than this is not reported by the safety net (a short command). */
@@ -65,10 +67,23 @@ function pidFileProcess(file, alive) {
   return alive({ pid, since }) ? { pid, since } : null;
 }
 
-function queueLength(root, project) {
+function queueEntries(root, project) {
   const q = readJson(path.join(root, 'logs', 'queue', `${project}.json`));
-  const list = Array.isArray(q) ? q : Array.isArray(q?.queue) ? q.queue : [];
-  return list.length;
+  return Array.isArray(q) ? q : Array.isArray(q?.queue) ? q.queue : [];
+}
+
+/** The lanes of a musician as the lane module records them (main copy = lane 0). */
+function laneSlots(logs, cfg, project) {
+  const max = Math.max(1, maxParallelInfo(cfg, project).value);
+  const out = [];
+  for (let k = 0; k < max; k++) {
+    const f = laneFiles(logs, project.name, k);
+    const holder = lockHolder(f.lock, -1);
+    const task = readTask(f.task);
+    out.push({ lane: k, busy: !!holder, since: holder?.at || null,
+      task: task ? { id: task.task || null, title: task.title || '', state: task.state || null, startedAt: task.startedAt || null } : null });
+  }
+  return out;
 }
 
 // run.json files re-read only when they change: the cache is confined to this module.
@@ -125,7 +140,9 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
   }
 
   // 2. Detached verifications (queued, waiting for the lock, running) whose runner is alive.
-  for (const j of readVerifyJobs(root, { alive: (pid) => Number.isInteger(pid) && alive({ pid }) , now })) {
+  const jobAlive = (pid) => Number.isInteger(pid) && alive({ pid });
+  const jobs = readVerifyJobs(root, { alive: jobAlive, now });
+  for (const j of jobs) {
     if (!['queued', 'waiting', 'running'].includes(j.state)) continue;
     const started = j.state === 'running' ? j.startedAt : j.createdAt;
     push({ id: j.id, ref: j.id, kind: 'verify-job', project: j.project, label: `vérification « ${oneLine(j.label || j.command, 120)} »${j.state === 'running' ? '' : ' (en attente de son tour)'}`,
@@ -168,11 +185,54 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
   for (const p of projectsSeen) {
     const mine = items.filter(i => i.project === p);
     const wait = waiting.filter(w => w.project === p);
-    const queue = queueLength(root, p);
+    const entries = queueEntries(root, p);
+    const queue = entries.length;
     const state = mine.some(i => i.kind === 'turn' || i.kind === 'lane-turn') ? 'turn' : mine.length ? 'background' : wait.length ? 'waiting' : 'rest';
-    byProject[p] = Object.freeze({ state, headline: headlineOf(state, mine, wait, queue), items: mine, waiting: wait, queue });
+    const proj = (cfg.projects || []).find(x => x.name === p);
+    let lanes = [];
+    try { lanes = proj ? laneSlots(logs, cfg, proj) : []; } catch { /* unreadable lane files: shown as free */ }
+    const mainJobs = jobs.filter(j => j.project === p && holdsMainCopy(j, { now, alive: jobAlive }));
+    const mainJob = mainJobs.find(j => j.state === 'running') || mainJobs[0] || null;
+    const occupancy = occupancyOf({ lanes, mainJob, queue: entries, now });
+    byProject[p] = Object.freeze({ state, headline: headlineOf(state, mine, wait, queue), items: mine, waiting: wait, queue, occupancy });
   }
   return { at: new Date(now).toISOString(), total: items.length, items, waiting, byProject };
+}
+
+// User request (2026-11-27, verbatim): « Il faudra aussi penser, après tout ce qui est en
+// ligne, à un affichage clair sur le dashboard et dans la page du musicien, de l'occupation
+// des files… » — which lanes are taken (by which task, since when), which detached
+// verification holds the main checkout, and the queued tasks with their state.
+/**
+ * Occupancy of one musician (pure). `lanes`: [{lane, busy, since, task}] (lane 0 = main
+ * checkout); `mainJob`: the verify-job record holding the main checkout or null; `queue`:
+ * the raw queue entries in order. A lane is taken when a turn holds it or a task is parked
+ * in it (waiting for an answer, paused). A queued task is « held » when it carries `heldBy`,
+ * « ready » otherwise.
+ */
+export function occupancyOf({ lanes = [], mainJob = null, queue = [], now = Date.now() } = {}) {
+  const laneRows = lanes.map(l => Object.freeze({
+    lane: l.lane, taken: !!(l.busy || l.task), turn: !!l.busy,
+    task: l.task ? Object.freeze({ id: l.task.id || null, title: oneLine(l.task.title, 160), state: l.task.state || null }) : null,
+    sinceMs: since(l.task?.startedAt || l.since, now),
+  }));
+  const mainCopy = mainJob ? Object.freeze({
+    job: mainJob.id, label: oneLine(mainJob.label || mainJob.command, 160), delivery: !!mainJob.commit,
+    state: ['queued', 'waiting', 'running'].includes(mainJob.state) ? mainJob.state : 'delivered',
+    sinceMs: since(mainJob.state === 'running' ? mainJob.startedAt : mainJob.state === 'done' ? mainJob.endedAt : mainJob.createdAt, now),
+  }) : null;
+  const tasks = queue.map((e, i) => Object.freeze({
+    id: e.id || null, position: i + 1, head: oneLine(e.prompt, 140),
+    state: e.heldBy ? 'held' : 'ready', hold: e.heldBy?.kind || null,
+    ref: e.heldBy?.job || e.heldBy?.run || null,
+    why: e.heldBy ? oneLine(e.heldBy.why || e.heldBy.kind, 300) : null,
+    pauseReply: !!e.pauseReply, sinceMs: since(e.enqueuedAt, now),
+  }));
+  return Object.freeze({
+    lanes: laneRows, mainCopy, queue: tasks,
+    counts: Object.freeze({ lanes: laneRows.length, taken: laneRows.filter(l => l.taken).length,
+      ready: tasks.filter(t => t.state === 'ready').length, held: tasks.filter(t => t.state === 'held').length }),
+  });
 }
 
 /** The one-line headline of a card (pure). */

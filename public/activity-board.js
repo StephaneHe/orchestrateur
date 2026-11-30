@@ -32,6 +32,53 @@
     }).join("");
   }
 
+  // Demande utilisateur (2026-11-27) : « Il faudra aussi penser, après tout ce qui est en
+  // ligne, à un affichage clair sur le dashboard et dans la page du musicien, de l'occupation
+  // des files… » — couloirs occupés (par quelle tâche, depuis quand), vérification qui tient
+  // la copie principale, tâches en file avec leur état. Même rendu dans le volet « Activité
+  // en cours » (tous les musiciens) et dans la page du musicien (salle.js).
+  const LANE_STATE = { input: "attend une réponse", paused: "en pause", running: "en cours" };
+  const JOB_STATE = { running: "en cours", waiting: "attend le verrou des suites", queued: "en attente de son tour", delivered: "commitée à l’instant, réveil du musicien d’abord" };
+  const since = (C, ms) => (ms != null ? ` · depuis ${C.duration(ms)}` : "");
+
+  /** Is there anything to say about this occupancy (a taken lane, a held copy, a queue)? Pure. */
+  function occupied(occ) {
+    return !!occ && (occ.counts?.taken > 0 || !!occ.mainCopy || (occ.queue || []).length > 0);
+  }
+
+  /** Lignes d'occupation d'un musicien (pur, testé sous Node). `name` : affiché si donné. */
+  function occupancyHtml(occ, { name = "" } = {}) {
+    const C = global.ActivityCore;
+    if (!occ || !C) return "";
+    const lanes = occ.lanes || [];
+    const queue = occ.queue || [];
+    const head = `<div class="oc-head">${name ? `<b class="oc-name">${esc(name)}</b> · ` : ""}couloirs ${occ.counts.taken}/${lanes.length} occupé${occ.counts.taken > 1 ? "s" : ""}` +
+      ` · file ${queue.length ? `${queue.length} tâche${queue.length > 1 ? "s" : ""} (${occ.counts.ready} prête${occ.counts.ready > 1 ? "s" : ""}, ${occ.counts.held} retenue${occ.counts.held > 1 ? "s" : ""})` : "vide"}</div>`;
+    const laneRows = lanes.map((l) => {
+      const where = l.lane === 0 ? "copie principale" : `couloir ${l.lane}`;
+      const what = l.task
+        ? `« ${esc(l.task.title || l.task.id || "tâche")} » — ${esc(LANE_STATE[l.task.state] || (l.turn ? "en cours" : l.task.state || "garée"))}`
+        : l.turn ? "tour en cours" : "libre";
+      return `<div class="oc-row" data-oc="lane" data-taken="${l.taken ? 1 : 0}"><span class="oc-mark">${l.taken ? "■" : "□"}</span><span class="oc-text">${esc(where)} : ${what}${l.taken ? esc(since(C, l.sinceMs)) : ""}</span></div>`;
+    }).join("");
+    const m = occ.mainCopy;
+    const main = m
+      ? `<div class="oc-row" data-oc="main-copy"><span class="oc-mark">⏳</span><span class="oc-text">copie principale tenue par ${m.delivery ? "la livraison" : "la vérification"} ${esc(m.job)}${m.label ? ` « ${esc(m.label)} »` : ""} — ${esc(JOB_STATE[m.state] || m.state)}${esc(since(C, m.sinceMs))}</span></div>`
+      : "";
+    const tasks = queue.map((t) => {
+      const st = t.state === "held" ? `⏸ retenue${t.hold === "verifying" && t.ref ? ` (vérification ${t.ref})` : t.hold ? ` (${t.hold})` : ""}` : "▶ prête";
+      return `<div class="oc-row" data-oc="queued" data-qstate="${esc(t.state)}"${t.why ? ` title="${esc(t.why)}"` : ""}><span class="oc-mark">${t.position}.</span><span class="oc-text">${esc(st)} · « ${esc(t.head)} »${esc(since(C, t.sinceMs))}${t.why ? `<span class="oc-why">${esc(t.why)}</span>` : ""}</span></div>`;
+    }).join("");
+    return `<div class="oc-block">${head}${laneRows}${main}${tasks}</div>`;
+  }
+
+  /** Volet du tableau de bord : l'occupation de chaque musicien qui a quelque chose (pur). */
+  function occupancyBoardHtml(data) {
+    const by = data?.byProject || {};
+    const blocks = Object.keys(by).filter((p) => occupied(by[p].occupancy)).map((p) => occupancyHtml(by[p].occupancy, { name: p })).join("");
+    return blocks ? `<div class="ab-head ab-occ-head">Couloirs et files</div>${blocks}` : "";
+  }
+
   // Confined mutable UI state of this panel (poll timer, last data, open or closed).
   const st = { data: null, timer: null, open: false };
   function of(name) { return st.data?.byProject?.[name] || null; }
@@ -55,7 +102,7 @@
     }
     const board = document.getElementById("activity-board");
     if (board) {
-      const html = rowsHtml(st.data) || `<div class="ab-row ab-calm">${esc(C ? C.counterText(0) : "")}</div>`;
+      const html = (rowsHtml(st.data) || `<div class="ab-row ab-calm">${esc(C ? C.counterText(0) : "")}</div>`) + occupancyBoardHtml(st.data);
       const body = board.querySelector(".ab-body");
       if (body && body._html !== html) { body.innerHTML = html; body._html = html; }
       // A panel opened from the counter, never a block in the page flow: 30 live works must not
@@ -64,6 +111,7 @@
     }
     // Les cadres relisent l'activité (renderRail ne réécrit que ce qui change).
     try { global.Salle?.renderRail?.(); } catch { /* rail pas encore prêt */ }
+    try { global.Salle?.renderDiveOccupancy?.(); } catch { /* page du musicien fermée */ }
   }
 
   async function poll() {
@@ -91,5 +139,5 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
   }
 
-  global.ActivityBoard = { rowsHtml, of, poll, get data() { return st.data; } };
+  global.ActivityBoard = { rowsHtml, occupancyHtml, occupancyBoardHtml, occupied, of, poll, get data() { return st.data; } };
 })(globalThis);
