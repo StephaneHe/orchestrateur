@@ -11,6 +11,13 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.229.0] - 2026-11-30
+
+Task t-20261129T004436-b259b654 (cancel a detached verification, chef's proposal of 2026-11-29), done on branch lane/1/t-20261129T004436-b259b654 and carried onto dev by hand.
+
+### Added
+- (server) `node scripts/verify-job.mjs cancel <id> [--reason "…"]`, usable by the chef from production: an active detached verification ends with outcome `cancelled`, its reason, author and state traced (`cancel`), its runner and its command are killed (`killProvenTree`, bounded by the new `runnerSince`), and it is never relaunched d'office (`recoverInterrupted` and `relaunchDecision` ignore it; its background record closes quietly). The dashboard band shows « annulée » and the reason (also « refusée » for a refused job). Test: `_test_verify_jobs.mjs` section 5e.
+
 ## [0.228.0] - 2026-11-30
 
 Task t-20261128T193742-e6d67de0 (resume of a paused run over another lane, chef's agreement on 3a416fc), done on branch lane/1/t-20261128T193742-e6d67de0 and carried onto dev by hand (its 0.225.0 merge had been left out; same resolution as then, the foreignTip guard of 0.218.2 kept).
