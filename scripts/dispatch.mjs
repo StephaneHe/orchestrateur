@@ -2087,7 +2087,7 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && (pipelineArg || pipelineResu
   // 0.144.0: a dirty tree nobody explains would refuse this run — the task is
   // kept at the head of the queue and the chef alerted (durable), never lost.
   if (holdable && pipe && !resumeRun && pipeEngine.pipelineNeeds(pipe, mode).clean) {
-    const h = (await import('./queue-requeue.mjs')).startBlocker({ dirty: pipeEngine.uncommittedFiles(WORK_DIR), needsClean: true });
+    const h = (await import('./queue-requeue.mjs')).startBlocker({ dirty: pipeEngine.uncommittedFiles(WORK_DIR), needsClean: true, lane: LANE?.k || 0 });
     if (h) await holdInQueue(h);
   }
   await budgetGate();

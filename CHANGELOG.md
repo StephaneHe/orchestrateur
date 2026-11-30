@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.235.1] - 2026-11-30
+
+### Fixed
+- (server) A queued task held because its checkout had an uncommitted file nobody explained (hold `dirty`) now starts by itself as soon as the checkout is clean again. Before, it waited for the 10-minute retry or the musician's next result. On 2026-11-30 the chef saw a « courrier » task held for `gmail-ro.prototype.mjs` stay in the queue after the file was deleted, the musician free for more than a minute; it had to be removed and dispatched again. Every drain and every queue sweep (30 s) now reads the hold's checkout again (`heldVerdict` in `server.js`, `heldBlocks({ dirtyNow })` and `treeDirt` in `scripts/queue-requeue.mjs`, `git status` at most every 15 s per folder, machine-local files excluded). A clean tree releases the hold and the sweep drains the head at once, without one more stall period. When git does not answer the tree is never taken as clean. `dispatch.mjs` records the lane of a `dirty` hold so the right checkout is read. Needs a server restart.
+
 ## [0.235.0] - 2026-11-30
 
 Point 12 of the chef's series: the video pipeline is called « Montage vidéo ».
@@ -10206,6 +10211,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.235.1]: ./
 [0.235.0]: ./
 [0.234.0]: ./
 [0.233.0]: ./

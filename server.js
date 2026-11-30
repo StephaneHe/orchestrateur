@@ -1162,7 +1162,7 @@ function drainAttempt(name, reason) {
   if (!q || !q.length) { drainPending.delete(name); return; }    // retirée entre-temps
   // 2026-11-27: a head waiting for a busy lane (or held) lets an entry that imposes no
   // lane start at once on a free one (LaneCapacity.nextRunnable).
-  const headHeld = !!q[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: reason === 'lane-end' ? 'result' : reason }).blocked;
+  const headHeld = !!q[0]?.heldBy && heldVerdict(name, q[0], reason).blocked;
   const pick = overtakerIndex(name, q, headHeld);
   if (pick > 0) {
     const [entry] = q.splice(pick, 1);
@@ -1205,10 +1205,30 @@ function drainAttempt(name, reason) {
 // while the paused run that dirtied its checkout is paused; another hold is
 // retried on the musician's next result or after its delay. Logged once per hold.
 const queueHeldLogged = new Map();   // name → id of the held head last reported
+
+// 2026-11-30 (courrier, q-1796031453116-0ee6): a 'dirty' hold looks at its checkout
+// again on every drain and sweep, so it leaves as soon as the tree is clean instead
+// of after the 10-minute retry. git status at most every DIRT_CACHE_MS per folder;
+// null when git does not answer (then the delay rule applies, never a false « clean »).
+const DIRT_CACHE_MS = 15_000;
+const dirtCache = new Map();   // folder → { at, files }: confined cache, one entry per checkout
+function checkoutDirt(dir) {
+  const c = dirtCache.get(dir);
+  if (c && Date.now() - c.at < DIRT_CACHE_MS) return c.files;
+  const files = QueueRequeue.treeDirt(dir);
+  dirtCache.set(dir, { at: Date.now(), files });
+  return files;
+}
+function heldVerdict(name, head, reason) {
+  const proj = config.projects.find(p => p.name === name);
+  const dirtyNow = proj?.path ? (lane) => checkoutDirt(lane ? regressionLaneDir(__dirname, proj, lane) : proj.path) : null;
+  // The end of a lane task frees a lane like a result does (0.178.0).
+  return QueueRequeue.heldBlocks(head, { logsDir: LOGS_DIR, reason: reason === 'lane-end' ? 'result' : reason, dirtyNow });
+}
+
 function queueHeadHeld(name, head, reason) {
   if (!head?.heldBy) return false;
-  // The end of a lane task frees a lane like a result does (0.178.0).
-  const v = QueueRequeue.heldBlocks(head, { logsDir: LOGS_DIR, reason: reason === 'lane-end' ? 'result' : reason });
+  const v = heldVerdict(name, head, reason);
   if (!v.blocked) {
     if (queueHeldLogged.get(name) === head.id) queueHeldLogged.delete(name);
     const m = `[queue-held] ${name} ${head.id} : tête libérée (${v.released})`; console.log(m); debugLog(m);
@@ -1243,13 +1263,23 @@ function sweepQueues() {
     // 0.178.0: with lanes, « busy » = no lane for the head (a live main checkout
     // no longer holds a queue that a free worktree lane can serve).
     const room = q?.length ? laneRoom(name, q[0]) : null;
-    const headHeld = !!q?.[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: 'sweep' }).blocked;
+    const heldV = q?.[0]?.heldBy ? heldVerdict(name, q[0], 'sweep') : null;
+    const headHeld = !!heldV?.blocked;
     // 2026-11-27: a blocked head no longer stalls an entry a free lane can take behind it.
     const headBlocked = (room ? !room.ok : (st === 'live' || st === 'think' || dispatchPidAlive(name))) || headHeld;
     const blocked = !q?.length || drainPending.has(name) ||
       now - (drainLaunchedAt.get(name) || 0) < QUEUE_STALL_MS ||
       (headBlocked && !(room && overtakerIndex(name, q, headHeld) > 0));
     if (blocked) { queueStalledSince.delete(name); continue; }
+    // 2026-11-30: a head whose hold just ended (tree clean again, run ended…) has
+    // waited long enough: it leaves now, not one more stall period later.
+    if (heldV && !heldV.blocked) {
+      queueStalledSince.delete(name);
+      const m = `[queue-sweep] ${name} : tête retenue libérée (${heldV.released}) — drain`;
+      console.log(m); debugLog(m);
+      drainQueue(name, 'sweep');
+      continue;
+    }
     if (!queueStalledSince.has(name)) { queueStalledSince.set(name, now); continue; }
     if (now - queueStalledSince.get(name) < QUEUE_STALL_MS) continue;
     queueStalledSince.delete(name);
@@ -1392,7 +1422,7 @@ function onClaudeLimitLifted(why) {
     if (!q?.length || drainPending.has(name) || dispatchPidAlive(name)) continue;
     const st = musicianAutoStates.get(name)?.state ?? 'idle';
     if (st === 'live' || st === 'think') continue;
-    if (q[0]?.heldBy && QueueRequeue.heldBlocks(q[0], { logsDir: LOGS_DIR, reason: 'limit-lifted' }).blocked) continue;
+    if (q[0]?.heldBy && heldVerdict(name, q[0], 'limit-lifted').blocked) continue;
     drainQueue(name, 'limit-lifted');
   }
   sweepInfraRetries();

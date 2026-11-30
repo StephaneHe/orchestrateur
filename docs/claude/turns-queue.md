@@ -106,6 +106,16 @@ que ca n'arrive plus ».
   (`ORCH_QUEUE_HELD_RETRY_MS`). Une réponse à la pause n'est jamais retenue.
   Redémarrage nécessaire (route, drain, alertes) ; `dispatch.mjs` est actif
   tout de suite. Recette : `_test_queue_requeue.mjs`.
+  **Retenue `dirty` libérée dès que la copie est propre** (0.235.1, défaut vu
+  par le chef le 2026-11-30 : tâche de courrier retenue pour
+  `gmail-ro.prototype.mjs`, fichier supprimé, musicien libre, tâche jamais
+  repartie). Chaque drain et chaque balayage (30 s) relit la copie du couloir
+  de la retenue (`heldVerdict` de `server.js` → `heldBlocks({dirtyNow})`,
+  `treeDirt` de `queue-requeue.mjs`, `git status` au plus toutes les 15 s par
+  dossier, fichiers locaux à la machine exclus) : propre ⇒ libérée, et le
+  balayage la draine aussitôt, sans nouvelle période d'attente. git sans
+  réponse ⇒ jamais « propre », la règle du délai reste. `dispatch.mjs` note le
+  couloir de la retenue. Recette : `_test_queue_dirty_release.mjs`.
   **Copie propre comprise, réponses de pause prioritaires** (0.148.0, défaut
   vu en prod sur [projet] : pause de processus avec le dernier item commité,
   copie propre, tête de file lancée par-dessus, réponse du chef mise en fin de

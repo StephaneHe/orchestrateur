@@ -228,7 +228,7 @@ try {
     ok(/pauseReply: req\.body\?\.pauseReply === true && !req\.orchHeld/.test(s) && /pauseReply: !!e\.pauseReply/.test(s), 'POST /api/dispatch : pauseReply reçu (jamais pour une tâche retenue), visible dans la file');
     ok(/app\.post\('\/api\/queue-held'/.test(s) && /heldBy: \(req\.orchHeld && QueueRequeue\.cleanHeldBy\(req\.body\?\.heldBy\)\)/.test(s) && /busy \|\| entry\.exclusive \|\| entry\.heldBy/.test(s),
       'POST /api/queue-held : heldBy validé, toujours mis en file ; /api/dispatch seul ne le prend jamais');
-    ok((s.match(/queueHeadHeld\(name, q\[0\], reason\)/g) || []).length === 2 && /QueueRequeue\.heldBlocks\(q\[0\]/.test(s), 'drain et balayage : la tête retenue ne part pas');
+    ok((s.match(/queueHeadHeld\(name, q\[0\], reason\)/g) || []).length === 2 && /heldVerdict\(name, q\[0\], 'sweep'\)/.test(s) && /function heldVerdict[\s\S]{0,600}QueueRequeue\.heldBlocks\(head/.test(s), 'drain et balayage : la tête retenue ne part pas');
     ok(/ChefAlerts\.queueAlerts\(/.test(s), 'balayage des alertes du chef : tâches retenues');
   }
 

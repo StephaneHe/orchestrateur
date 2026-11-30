@@ -32,6 +32,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { gitSync } from './git-run.mjs';
+import { isLocalOnly } from './pipeline-engine.mjs';
 
 // 'budget' (0.203.0, usage-budget.mjs): postponed to spread heavy work over the
 // Claude 5-hour window; waits until its `until`, never released by a result.
@@ -142,6 +144,17 @@ export function verifyBlocker({ jobs = [], project, now = Date.now(), alive = pi
     why: `${what} ${j.id}${label} utilise la copie principale (${state}) : la tâche attend sa fin pour ne pas modifier le contenu vérifié${busy.length > 1 ? ` (${busy.length} vérifications)` : ''}` };
 }
 
+/**
+ * Uncommitted files of a checkout right now (machine-local files excluded, as for
+ * the hold itself), or null when git does not answer — never a false « clean ».
+ * Used by server.js to release a 'dirty' hold as soon as its tree is clean.
+ */
+export function treeDirt(dir, { git = gitSync } = {}) {
+  const r = git(['-C', dir, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  if (!r || r.status !== 0) return null;
+  return String(r.stdout || '').split('\n').filter(l => l.trim() && !isLocalOnly(l.slice(3)));
+}
+
 /** Validates a `heldBy` received over HTTP (server.js), or null. */
 export function cleanHeldBy(h, now = new Date()) {
   if (!h || typeof h !== 'object' || !HELD_KINDS.includes(h.kind)) return null;
@@ -170,11 +183,14 @@ export function cleanHeldBy(h, now = new Date()) {
 /**
  * Does a held queue head still have to wait? Pure apart from reading run.json.
  *   reason: what triggered the drain ('result', 'sweep', …)
+ *   dirtyNow: (lane) => uncommitted files of that lane's checkout now, or null when
+ *             unknown (injected by server.js; absent = no look at the tree)
  * A paused-run hold waits while that run is paused (any other status — done,
- * failed, abandoned, unreadable — releases it); another hold is retried on the
- * musician's next result or after its delay.
+ * failed, abandoned, unreadable — releases it); a dirty hold is released as soon
+ * as its checkout is clean again; another hold is retried on the musician's next
+ * result or after its delay.
  */
-export function heldBlocks(entry, { logsDir, now = Date.now(), reason = 'sweep', retryMs = null } = {}) {
+export function heldBlocks(entry, { logsDir, now = Date.now(), reason = 'sweep', retryMs = null, dirtyNow = null } = {}) {
   const h = entry?.heldBy;
   if (!h) return { blocked: false };
   if (h.kind === 'paused-run') {
@@ -194,6 +210,16 @@ export function heldBlocks(entry, { logsDir, now = Date.now(), reason = 'sweep',
     return Number.isFinite(until) && now < until ? { blocked: true, why: h.why || 'reportée (budget Claude)' } : { blocked: false, released: 'fin du report' };
   }
   if (reason === 'result') return { blocked: false, released: 'fin d’un tour du musicien' };
+  // 2026-11-30 (courrier, q-1796031453116-0ee6): the stray file was removed and the
+  // musician was free, yet the head waited for the 10-minute retry. The tree is
+  // looked at again on every drain/sweep: clean ⇒ released at once.
+  if (h.kind === 'dirty' && typeof dirtyNow === 'function') {
+    let files = null;
+    try { files = dirtyNow(h.lane || 0); } catch { files = null; }
+    if (Array.isArray(files) && files.length === 0) {
+      return { blocked: false, released: `${h.lane ? `le couloir ${h.lane}` : 'la copie principale'} est de nouveau propre` };
+    }
+  }
   const wait = retryMs ?? Number(process.env.ORCH_QUEUE_HELD_RETRY_MS) ?? 0;
   const delay = Number.isFinite(wait) && wait > 0 ? wait : (RETRY_MS[h.kind] || 60_000);
   const at = Date.parse(h.at || '') || 0;
