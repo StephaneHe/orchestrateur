@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.232.0] - 2026-11-30
+
+Point 9 of the chef's series: the queue never writes in a main checkout under verification.
+
+### Fixed
+- (server) A task from a musician's queue, or one sent with `--queue-if-busy`, no longer starts in the main checkout while a detached verification or a delivery uses it. That covers a `verify-job.mjs` job that is queued, waiting for the suite lock or running, and the 2 minutes after a delivery committed, so the musician's wake goes first. A free worktree lane takes the task. Otherwise it goes back to the queue with the new hold kind `verifying`, which names the job and gives the reason. Only the end of that verification releases it, never a plain result. On 2026-11-29 the suite 4de969 started during the verification of 0.226.0: the verified content changed and the verification was stale. The « video » rename and p-45b163 then started between two deliveries. The decision is `holdsMainCopy` / `verifyBlocker` in `scripts/queue-requeue.mjs`; `dispatch.mjs` drops lane 0 from the candidates. Answers to a pause, chef answers, end notices and a lane's verification are never held.
+
+### Added
+- (server) The queue panel shows « ⏸ retenue : vérification v-… » on a held task, and its detail has a « Retenue » row with the reason.
+
 ## [0.231.1] - 2026-11-30
 
 Point 8 of the chef's series: the defects of 2026-11-24 (request of run p-20261129T095812-45b163, red test saved on work/run-45b163-rouge).
@@ -10163,6 +10173,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.232.0]: ./
 [0.227.3]: ./
 [0.227.2]: ./
 [0.227.1]: ./

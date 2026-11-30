@@ -35,8 +35,11 @@ import crypto from 'node:crypto';
 
 // 'budget' (0.203.0, usage-budget.mjs): postponed to spread heavy work over the
 // Claude 5-hour window; waits until its `until`, never released by a result.
-export const HELD_KINDS = Object.freeze(['paused-run', 'dirty', 'capacity', 'budget']);
+// 'verifying' (0.232.0): a detached verification (verify-job.mjs) or a delivery
+// uses the main checkout; waits while that job is active, never released by a result.
+export const HELD_KINDS = Object.freeze(['paused-run', 'dirty', 'capacity', 'budget', 'verifying']);
 const RUN_RE = /^p-\d{8}T\d{6}-[a-z0-9]{4,8}$/;
+const JOB_RE = /^v-\d{8}T\d{6}-[0-9a-f]{6}$/;
 // Retry of a hold that no run explains (tree dirty, every lane busy). Tests: ORCH_QUEUE_HELD_RETRY_MS.
 export const RETRY_MS = Object.freeze({ dirty: 10 * 60_000, capacity: 60_000 });
 
@@ -88,6 +91,57 @@ export function startBlocker({ pausedRun = null, dirty = [], needsClean = null, 
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// 0.232.0 — the main checkout is in use by a verification (point 9 of the chef's
+// series, 2026-11-30). Defect seen on 2026-11-29: suite 4de969 started from the
+// queue while the detached verification of 0.226.0 ran on the main checkout (the
+// content changed, the verification was stale), then the « video » rename and
+// p-45b163 started between two deliveries. A queued task that would write in the
+// main checkout now waits (hold `verifying`, visible with its reason) or takes a
+// worktree lane when one is free.
+// ---------------------------------------------------------------------------
+
+const VERIFY_ACTIVE = Object.freeze(['queued', 'waiting', 'running']);
+// A delivery that just committed still holds the copy this long: its wake (the end
+// notice of the musician) takes the main checkout before an ordinary queued task.
+export const DELIVERY_WAKE_GRACE_MS = 2 * 60_000;
+// Same grace as verify-job.mjs readJobs: a runner not started yet is given 2 min.
+const RUNNER_START_GRACE_MS = 120_000;
+const pidAlive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/**
+ * Does this verify-job record use its project's main checkout right now? Pure
+ * (`alive` injected). Active (queued, waiting for the suite lock, running) on the
+ * main checkout, its runner alive; or a delivery (--commit) that ended less than
+ * DELIVERY_WAKE_GRACE_MS ago. A lane's job never holds the main checkout.
+ */
+export function holdsMainCopy(job, { now = Date.now(), alive = pidAlive } = {}) {
+  if (!job || job.lane) return false;
+  if (VERIFY_ACTIVE.includes(job.state)) {
+    const started = job.runnerPid || now - (Date.parse(job.createdAt || '') || 0) > RUNNER_START_GRACE_MS;
+    return !(started && !alive(job.runnerPid));
+  }
+  if (job.state !== 'done' || !job.commit || job.outcome === 'cancelled') return false;
+  const ended = Date.parse(job.endedAt || '');
+  return Number.isFinite(ended) && now - ended < DELIVERY_WAKE_GRACE_MS;
+}
+
+/**
+ * The hold of a queued task that would write in the main checkout of `project`
+ * while one of `jobs` uses it, or null. Pure. The job that ends last is named
+ * (the task waits for all of them; the drain re-checks at each release).
+ */
+export function verifyBlocker({ jobs = [], project, now = Date.now(), alive = pidAlive } = {}) {
+  const busy = jobs.filter(j => j?.project === project && JOB_RE.test(String(j.id || '')) && holdsMainCopy(j, { now, alive }));
+  if (!busy.length) return null;
+  const j = busy.find(x => x.state === 'running') || busy.find(x => VERIFY_ACTIVE.includes(x.state)) || busy[0];
+  const what = j.commit ? 'la livraison' : 'la vérification détachée';
+  const label = j.label ? ` « ${one(j.label, 120)} »` : '';
+  const state = j.state === 'running' ? 'en cours' : j.state === 'done' ? 'commitée à l’instant (réveil du musicien d’abord)' : 'en attente de son tour';
+  return { kind: 'verifying', job: j.id, lane: 0, durable: false,
+    why: `${what} ${j.id}${label} utilise la copie principale (${state}) : la tâche attend sa fin pour ne pas modifier le contenu vérifié${busy.length > 1 ? ` (${busy.length} vérifications)` : ''}` };
+}
+
 /** Validates a `heldBy` received over HTTP (server.js), or null. */
 export function cleanHeldBy(h, now = new Date()) {
   if (!h || typeof h !== 'object' || !HELD_KINDS.includes(h.kind)) return null;
@@ -96,6 +150,10 @@ export function cleanHeldBy(h, now = new Date()) {
   if (h.kind === 'paused-run') {
     if (typeof h.run !== 'string' || !RUN_RE.test(h.run)) return null;
     out.run = h.run;
+  }
+  if (h.kind === 'verifying') {
+    if (typeof h.job !== 'string' || !JOB_RE.test(h.job)) return null;
+    out.job = h.job;
   }
   if (h.kind === 'budget') {
     const until = Date.parse(h.until || '');
@@ -123,6 +181,13 @@ export function heldBlocks(entry, { logsDir, now = Date.now(), reason = 'sweep',
     const s = readJson(path.join(logsDir, 'runs', h.run, 'run.json'));
     if (s?.status === 'paused' && staleOrphan(s, now)) return { blocked: false, released: `exécution ${h.run} orpheline depuis plus de 24 h` };
     return s?.status === 'paused' ? { blocked: true, why: h.why || `exécution ${h.run} en pause` } : { blocked: false, released: `exécution ${h.run} ${s?.status || 'introuvable'}` };
+  }
+  if (h.kind === 'verifying') {
+    // The verify-jobs live under the orchestrator root, beside logs/ (verify-job.mjs jobsDir).
+    const j = readJson(path.join(logsDir, 'verify-jobs', `${h.job}.json`));
+    return j && holdsMainCopy(j, { now })
+      ? { blocked: true, why: h.why || `vérification ${h.job} en cours sur la copie principale` }
+      : { blocked: false, released: `vérification ${h.job} ${j ? `terminée (${j.outcome || j.state})` : 'introuvable'}` };
   }
   if (h.kind === 'budget') {
     const until = Date.parse(h.until || '');
@@ -157,6 +222,6 @@ export function heldKey(project, entry) {
 
 /** The event written to the musician's log when a task goes back to its queue. */
 export function heldEvent(h, { front, title }) {
-  return { type: 'notification', subtype: 'queue_entry_held', held: { kind: h.kind, run: h.run || null, lane: h.lane || 0, durable: !!h.durable, front: !!front },
+  return { type: 'notification', subtype: 'queue_entry_held', held: { kind: h.kind, run: h.run || null, ...(h.job ? { job: h.job } : {}), lane: h.lane || 0, durable: !!h.durable, front: !!front },
     text: `⏸ Tâche remise ${front ? 'en tête de' : 'dans la'} file, rien n’est lancé ni perdu — ${h.why}${title ? ` : « ${one(title, 120)} »` : ''}` };
 }

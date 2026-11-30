@@ -115,6 +115,21 @@ que ca n'arrive plus ».
   avant une tête retenue et les tâches ordinaires (`queueInsertIndex`). Jamais
   pour une tâche ordinaire ni une réponse du chef à une question ordinaire.
   Redémarrage nécessaire (file du serveur). Recette : `_test_queue_requeue.mjs` §7.
+  **Copie principale en vérification** (0.232.0, point 9 de la série du chef, défaut du
+  29/11 : la suite 4de969 lancée par la file pendant la vérification détachée de la 0.226.0,
+  vérification périmée ; puis le renommage « video » et p-45b163 entre deux livraisons) :
+  une tâche de la file (ou `--queue-if-busy`) ne prend jamais la copie principale tant
+  qu'une vérification détachée (`verify-job.mjs`, en file, en attente du verrou ou en
+  cours, lanceur vivant) l'utilise, ni pendant `DELIVERY_WAKE_GRACE_MS` (2 min) après une
+  livraison commitée (le réveil du musicien passe d'abord). `holdsMainCopy` /
+  `verifyBlocker` de `queue-requeue.mjs` décident ; `dispatch.mjs` (`loadVerifyHold`)
+  retire le couloir 0 des candidats : un couloir libre (worktree) prend la tâche, sinon
+  elle revient en file, retenue `verifying` avec la vérification nommée (`heldBy.job`),
+  libérée à la fin de la vérification seulement (jamais sur un simple result). Jamais
+  retenus : réponse à une pause, `[CHEF_ANSWER]`, avis de fin (`--pending-notices-only`),
+  vérification d'un couloir. Le panneau de la file affiche « ⏸ retenue : vérification
+  v-… » et la raison dans le détail. Redémarrage nécessaire (drain). Recette :
+  `_test_queue_verify_hold.mjs`.
 - **Détail d'une entrée de file** (0.80.0, demande « Les éléments de la file
   d'attente doivent être clickable pour voir leurs détails ») : dans le volet
   d'un musicien, chaque `.dq-item` (clic, Entrée, Espace) ouvre

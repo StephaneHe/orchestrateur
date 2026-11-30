@@ -1332,6 +1332,26 @@ async function holdInQueue(heldBy) {
   process.exit(0);
 }
 
+/**
+ * 0.232.0 (queue-requeue.mjs verifyBlocker): the hold of a task from the queue (or
+ * --queue-if-busy) while a detached verification or a delivery uses the main
+ * checkout, or null. Such a task never takes lane 0: a free worktree lane takes it,
+ * otherwise it goes back to the queue, held, with the job named. An answer to a
+ * pause, a chef answer and the turn's own end notices are never held.
+ */
+let verifyHoldOf = null;   // () => hold | null, set by loadVerifyHold for an eligible task
+async function loadVerifyHold() {
+  const eligible = (FROM_QUEUE || queueIfBusy) && projectName !== CONDUCTOR && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
+    && !PENDING_NOTICES_ONLY && !pipelineResumeArg && !CHEF_PAUSE && !PIPE_RESUME && !/^\s*\[CHEF_ANSWER\]/i.test(prompt);
+  if (!eligible) { verifyHoldOf = null; return; }
+  try {
+    const [{ readJobs }, RQ] = await Promise.all([import('./verify-job.mjs'), import('./queue-requeue.mjs')]);
+    // Re-read at each call: the lane wait below polls it until the job ends.
+    verifyHoldOf = () => { try { return RQ.verifyBlocker({ jobs: readJobs(ROOT), project: projectName }); } catch { return null; } };
+  } catch (e) { verifyHoldOf = null; console.error(`[dispatch] ${projectName} : vérifications illisibles (${e.message}) — aucune retenue`); }
+}
+const verifyHoldNow = () => (verifyHoldOf ? verifyHoldOf() : null);
+
 // ---------- requests registry (Routage v3, phase 1) --------------------------
 // User decisions 1 and 8 (2026-10-19, docs/ROUTAGE-SYNTHESE.md §3.4): a chef
 // turn is a request of logs/requests/ (created, or continued by
@@ -1571,6 +1591,7 @@ if (TURN_LOCK && LANES_MAX > 1) {
     if (cands.length > 1) die(`plusieurs exécutions de ${projectName} sont en pause (${cands.map(c => `${c.run} couloir ${c.lane}`).join(', ')}) : précise laquelle avec --lane <n> ou --pipeline-resume <exécution> — jamais deviné`, 64);
     PIPE_RESUME = cands[0] || null;
   }
+  await loadVerifyHold();
   const decision = rulesMod.decide({
     project, conductor: CONDUCTOR, direct: rulesMod.isDirectDialogue({ sourceProject, laneArg: LANE_ARG, pipelineResume: !!PIPE_RESUME, turnOf: TURN_OF, fromQueue: FROM_QUEUE, poolAssign: POOL_ASSIGN }),
     laneArg: PIPE_RESUME?.lane >= 1 ? PIPE_RESUME.lane : LANE_ARG,
@@ -1615,10 +1636,13 @@ if (TURN_LOCK && LANES_MAX > 1) {
       // P9: worktree lanes first; lane 0 last, and only while it is clean.
       : decision.mode === 'pipeline' ? [...[...Array(LANES_MAX).keys()].filter(k => k >= 1 && !reserved.includes(k)), ...(decision.lane0 ? [0] : [])]
       : decision.mode === 'lane' ? [decision.lane] : [0];
-    for (const k of candidates) {
+    // 0.232.0: the main checkout under verification is never taken from the queue.
+    const vh = candidates.includes(0) ? verifyHoldNow() : null;
+    for (const k of vh ? candidates.filter(c => c !== 0) : candidates) {
       if (lanesMod.tryLock(files(k).lock, { turn: TURN_ID })) { held.push(...taken, files(k).lock); return { lane: k }; }
     }
     for (const x of taken) lanesMod.releaseLock(x);
+    if (vh) return { verifying: vh, text: vh.why };
     if (decision.mode === 'pipeline') return { capacity: true, text: `aucun couloir libre pour une exécution de pipeline de ${projectName} (${candidates.length ? 'tous occupés' : 'couloirs en attente d’une réponse'}${decision.lane0 ? '' : ', copie principale modifiée'})` };
     if (decision.mode === 'parallel') return { capacity: true, text: `tous les couloirs libres de ${projectName} sont occupés (${candidates.length}/${LANES_MAX})` };
     return { rule: decision.rule, text: `${ruleInfo.text} ; le couloir ${candidates[0]} est occupé` };
@@ -1626,7 +1650,13 @@ if (TURN_LOCK && LANES_MAX > 1) {
   let got = attempt();
   if (got.lane == null && PENDING_NOTICES_ONLY) { releaseAll(); console.log(`[dispatch] ${projectName} : ${got.text} — les avis de fin attendent le prochain tour (jamais en file)`); process.exit(0); }
   if (got.lane == null) {
-    if (got.rule) {
+    if (got.verifying) {
+      // 0.232.0: back to the queue, held while the verification uses the main checkout
+      // (returns only when the server cannot take it: then it waits below, polling).
+      releaseAll();
+      console.error(`[dispatch] ${projectName} : ${got.text}`);
+      await holdInQueue(got.verifying);
+    } else if (got.rule) {
       QUEUE_EXCLUSIVE = { rule: got.rule, text: got.text, ...(got.resource ? { resource: got.resource } : {}), doc: `${rulesMod.DOC} §3` };
       laneMainLog({ type: 'system', subtype: 'lane_exclusive', rule: got.rule, scope: rulesMod.RULE_BY_ID[got.rule]?.scope || null,
         resource: got.resource || null, text: got.text, detectedBy: 'lane-rules', doc: `${rulesMod.DOC} §3`, title });
@@ -1699,6 +1729,15 @@ if (TURN_LOCK && LANES_MAX > 1) {
       ...(t.orphan ? { orphanDiff: t.orphan } : {}), ...(QUEUE_EXCLUSIVE ? { waited: QUEUE_EXCLUSIVE } : {}) });
   }
   console.log(`[dispatch] ${projectName} : couloir ${k}${k ? ` (${LANE.branch})` : ' (copie principale)'}${decision.rule ? ` — règle ${decision.rule}` : ''}`);
+}
+
+// 0.232.0: a musician without lanes (or a lane 0 taken just before a verification
+// started) — a task from the queue never writes in the main checkout under
+// verification: back to the queue, held (queue-requeue.mjs verifyBlocker).
+if (TURN_LOCK && !(LANE && LANE.k >= 1)) {
+  if (!verifyHoldOf) await loadVerifyHold();
+  const vh = verifyHoldNow();
+  if (vh) await holdInQueue(vh);
 }
 
 // 0.181.0: a delivery made outside the program's Livrer (ordinary turn, Livrer by
