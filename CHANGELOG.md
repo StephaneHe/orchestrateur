@@ -11,6 +11,13 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.228.0] - 2026-11-30
+
+Task t-20261128T193742-e6d67de0 (resume of a paused run over another lane, chef's agreement on 3a416fc), done on branch lane/1/t-20261128T193742-e6d67de0 and carried onto dev by hand (its 0.225.0 merge had been left out; same resolution as then, the foreignTip guard of 0.218.2 kept).
+
+### Changed
+- (server) A paused pipeline run whose branch moved meanwhile (another lane delivered on the same copy) now resumes on top of the new commits when no file overlaps its undelivered work (`rebaseOnResume`, event `pipeline_head_rebased`). It is still refused, naming the files, on a shared file, undelivered own commits under the new ones, a diverged history or a pause from an older engine. Chef decision of 2026-11-27 (incident of run p-20261127T020847-d69c31); the backward-move guard of 0.185.3 and the automatic-commit acceptance of 0.185.4 are unchanged. Test: `_test_run_head_guard.mjs`.
+
 ## [0.227.6] - 2026-11-30
 
 ### Fixed
