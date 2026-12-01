@@ -542,6 +542,19 @@
 .mr-select option.is-dominated, .mr-select2 option.is-dominated { color: #8d8576; }
 .mr-select option[data-announced], .mr-select2 option[data-announced] { font-style: italic; }
 
+/* « Chef » case (0.245.0): the chef's own model, apart from the pipelines. */
+.mr-chef { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--st-live); border-radius: 8px; font-size: 0.75rem; line-height: 1.45; }
+.mr-chef p { margin: 2px 0; }
+.mr-chef-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
+.mr-chef-select { font-size: 0.8125rem; min-height: 2rem; max-width: 100%; }
+.mr-chef-default { font-size: 0.75rem; min-height: 2rem; }
+.mr-chef-status[data-kind="error"], .mr-chef-used[data-failed] { color: var(--st-error); font-weight: 600; }
+.mr-chef-status[data-kind="saved"] { color: var(--st-live); }
+.mr-chef-note { color: var(--st-input); }
+.mr-chef-next { opacity: 0.75; font-style: italic; }
+.mr-chef-used-list, .mr-chef-excl ul { margin: 2px 0; padding-left: 1.1rem; }
+.mr-chef-excl summary { cursor: pointer; min-height: 1.75rem; }
+
 /* ---------- Mobile : étapes empilées, flèches vers le bas ---------- */
 @media (max-width: 767.98px) {
   .mr-bar { padding: 8px 10px; }

@@ -253,3 +253,33 @@ suggestions, sans toucher aux choix**.
   - `_test_model_reco.mjs` ;
   - HTTP `model-reco` ;
   - navigateur `models-reco` et `models-reco-mobile`.
+
+## Case « Chef » (0.245.0)
+
+User request (2026-12-01): « Fait en sorte que le modèle utilisé pour le chef puisse être
+configurable séparément du reste dans la page Models ».
+
+- One case, block `.mr-chef` (`data-chef-case`) above the pipeline tabs: the model of every
+  ordinary chef turn (chef and its pool slots chef-2 / chef-3, which are the same project),
+  independent of the `routage.*` cases and of the fleet default. Rules and readers:
+  `scripts/chef-model.mjs` (pure, plus `readChefModel` and `lastChefModel`).
+- Storage: `model-routing.json` → `chefModel {provider, model, at, by}`, written by
+  `setChefModel` of `model-routing.mjs` (server only; history `task: chef`); never config.json.
+  Routes `GET /api/chef-model` (choice, eligible, excluded with reasons, default, effective
+  model of the next turn, `lastUsed` per chef read from the end of `logs/<chef>.jsonl`) and
+  `PUT /api/chef-model {provider, model} | {default: true}` (`sameOriginOnly`). Not on the
+  Android contract yet (« Routes sans écran », parity line 90).
+- Eligible: Claude models of the catalogue except Haiku (short-task model, smaller context)
+  and announced/unavailable ones. OpenAI, NVIDIA, OpenRouter, local tools: excluded (they run
+  in codex and cannot resume the chef's Claude Code session, CLAUDE.md, memory, permission
+  server). The server refuses an excluded model (400).
+- `dispatch.mjs` (`CHEF_CASE`): read at each chef turn (fresh process, no restart). Order:
+  `--model` of the turn > the Chef case > `project.model` > `defaults.model`. Not applied to a
+  turn routed by the Routage (`enforcement.chef`, its steps keep `routage.*`), an engine step, a
+  dual branch or synthesis, a turn with `--provider`, nor when the chef's provider is not
+  `claude`. A case model is EXPLICIT (`EXPLICIT_MODEL`): no failover, served model checked;
+  unavailable ⇒ `result/error_model_unavailable` (`chefCase: true` on `fallback_refused`) whose
+  text names the case and « Revenir au défaut » (`chefFailureHint`). Trace:
+  `user_prompt.chefModel {model, source: 'chef-case'}`.
+- Recipes: `_test_chef_model.mjs` (real dispatch, claude stand-in), HTTP `chef-model`,
+  browser `models-chef`.

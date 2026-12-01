@@ -11,6 +11,30 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.245.0] - 2026-12-01
+
+### Added
+
+- (server) Models page: a « Chef » case, apart from the pipeline tabs, sets the model of every ordinary chef turn
+  (chef, and its pool slots chef-2 / chef-3), independent of the `routage.*` cases and of the fleet default. User
+  request (2026-12-01): « Fait en sorte que le modèle utilisé pour le chef puisse être configurable séparément du
+  reste dans la page Models ». Stored in `model-routing.json` → `chefModel` by the server only (history entry
+  `task: chef`), never in `config.json`; `dispatch.mjs` reads it at the start of each chef turn (applied from the
+  next turn, no restart). Order: a `--model` of the turn > the Chef case > the chef project's model > the fleet
+  default. Not applied to a turn routed by the Routage (its steps keep the `routage.*` cases), to an engine step or
+  dual branch, nor when the chef runs on a non-Claude provider.
+- (server) Only models able to hold the chef's role are offered (Claude Opus, Sonnet, Fable — the chef is a Claude
+  Code session resumed turn after turn, with its CLAUDE.md, memory, permission server, Bash and file tools, over long
+  sessions); Haiku, OpenAI, NVIDIA and OpenRouter are listed as excluded with their reason, and refused by the
+  server (400).
+- (server) A chosen chef model is explicit: no fallback of any kind. Unavailable (another model served, Claude
+  limit, CLI refusal) ⇒ the chef turn fails with `error_model_unavailable` and a message naming the Chef case and
+  « Revenir au défaut »; the page has that button. The page shows the model of the next turn and the model really
+  used on the last turn of each chef (read from the end of its log), or the last turn's failure.
+- (server) Routes `GET /api/chef-model` and `PUT /api/chef-model {provider, model} | {default: true}`
+  (`sameOriginOnly`); module `scripts/chef-model.mjs`. Tests: `_test_chef_model.mjs` (real dispatch with a claude
+  stand-in), HTTP journey `chef-model`, browser journey `models-chef`.
+
 ## [0.244.4] - 2026-12-01
 
 ### Fixed
@@ -10550,6 +10574,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.245.0]: ./
 [0.244.4]: ./
 [0.244.3]: ./
 [0.244.2]: ./

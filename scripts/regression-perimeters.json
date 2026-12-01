@@ -1100,6 +1100,7 @@
         "scripts/model-pipelines.mjs",
         "scripts/model-routing.mjs",
         "scripts/slot-prompts.mjs",
+        "scripts/chef-model.mjs",
         "scripts/prompt-suggestions.mjs",
         "docs/prompts-proposes.json",
         "scripts/model-reco.mjs",
@@ -1206,6 +1207,7 @@
         "_test_model_reco.mjs",
         "_test_model_routing.mjs",
         "_test_slot_prompts.mjs",
+        "_test_chef_model.mjs",
         "_test_direct_call_prompts.mjs",
         "_test_tool_steps.mjs",
         "_test_prompt_criteria_coherence.mjs",
@@ -1416,7 +1418,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs"
+            "_test_video_pipeline_name.mjs",
+            "_test_chef_model.mjs"
           ]
         },
         {
@@ -1511,7 +1514,8 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_chef_model.mjs"
           ]
         },
         {
@@ -1622,7 +1626,8 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_chef_model.mjs"
           ]
         },
         {
@@ -1728,7 +1733,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs"
+            "_test_video_pipeline_name.mjs",
+            "_test_chef_model.mjs"
           ]
         },
         {

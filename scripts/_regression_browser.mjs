@@ -2975,6 +2975,42 @@ export async function browserChecks(sb, t) {
         await setHash(page, '#/').catch(() => {});
       }
     });
+    // 0.245.0 — « Fait en sorte que le modèle utilisé pour le chef puisse être configurable séparément du reste dans la page Models ».
+    await check(B, 'models-chef', 'Case « Chef » de la page Models : bloc à part des onglets, menu des seuls models capables du rôle (pas de Haiku ni d’OpenAI), models exclus expliqués, choix enregistré et relu après rechargement, prochain tour et model réellement utilisé affichés, « Revenir au défaut »', async () => {
+      if (!(await hasModels(page))) NA('vue absente de cet état du code');
+      const routingPath = path.join(sb.root, 'model-routing.json');
+      fs.rmSync(routingPath, { force: true });
+      try {
+        await setHash(page, '#/models');
+        assert(await until(async () => (await page.locator('#models .mr-tab').count()) > 0, 10_000), 'vue');
+        if (!(await until(async () => (await page.locator('#models [data-chef-case]').count()) > 0, 6000))) NA('case Chef absente de cet état du code');
+        const opts = await page.$$eval('#models .mr-chef-select option', os => os.map(o => o.value));
+        assert(opts[0] === '' && opts.length > 1 && opts.slice(1).every(v => /^anthropic\|claude-/.test(v)) && !opts.some(v => /haiku|openai|nvidia|openrouter/.test(v)), `menu : ${opts.join(', ')}`);
+        await page.locator('#models .mr-chef-excl > summary').click();
+        const excl = await page.textContent('#models .mr-chef-excl');
+        assert(/claude-haiku-5-5/.test(excl) && /OpenAI/.test(excl) && /session Claude Code/.test(excl), `exclusions : ${excl.replace(/\s+/g, ' ').slice(0, 200)}`);
+        assert(await page.locator('#models [data-chef-used="chef"]').count() === 1, 'model réellement utilisé du chef non affiché');
+        assert(await page.locator('#models .mr-chef-default[disabled]').count() === 1, '« Revenir au défaut » actif sans choix');
+        const pick = opts.find(v => /sonnet/.test(v)) || opts[1];
+        await page.selectOption('#models .mr-chef-select', pick);
+        const model = pick.split('|')[1];
+        assert(await until(async () => (await api('/api/chef-model')).choice?.model === model, 5000), 'choix non enregistré');
+        assert(await until(async () => (await page.textContent('#models [data-chef-effective]').catch(() => '')) === model, 5000), 'prochain tour non affiché');
+        assert(await until(async () => /✓ enregistré/.test(await page.textContent('#models .mr-chef-status').catch(() => '')), 5000), 'statut « enregistré » absent');
+        assert(!(await api('/api/model-routing')).assignments?.['routage.chef'], 'une case routage.* a été touchée');
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 });
+        await page.locator('.brand').waitFor();
+        await setHash(page, '#/models');
+        assert(await until(async () => (await page.inputValue('#models .mr-chef-select').catch(() => '')) === pick, 10_000), 'choix non relu après rechargement');
+        await shot(page, 'models-chef');
+        await page.click('#models .mr-chef-default');
+        assert(await until(async () => (await api('/api/chef-model')).choice === null, 5000), '« Revenir au défaut » sans effet');
+        assert(await until(async () => (await page.inputValue('#models .mr-chef-select').catch(() => 'x')) === '', 5000), 'menu non revenu au défaut');
+      } finally {
+        fs.rmSync(routingPath, { force: true });
+        await setHash(page, '#/').catch(() => {});
+      }
+    });
     await check(B, 'api-keys-view', 'Clés API dans la page Models : NVIDIA et OpenRouter, état, champ masqué ; Enregistrer → « configurée », valeur jamais affichée ni gardée dans la page, groupe OpenRouter dégrisé pour le jugement ; Supprimer → « absente »', async () => {
       if (!(await hasModels(page))) NA('vue absente de cet état du code');
       await setHash(page, '#/models');

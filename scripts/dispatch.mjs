@@ -495,8 +495,21 @@ if (callbackProject && !config.projects.find(p => p.name === callbackProject)) {
   die(`--callback: unknown project "${callbackProject}". Known: ${config.projects.map(p => p.name).join(', ')}`);
 }
 
+// The « Chef » case of the Models page (0.245.0, scripts/chef-model.mjs): the
+// model of every ordinary chef turn (slots chef-2 / chef-3 included), read here
+// at each turn. Not for a turn routed by the Routage (its steps follow the
+// routage.* cases), an engine step, a dual branch, nor a turn given --model or
+// --provider; only when the turn runs on Claude. Chosen ⇒ explicit: no fallback.
+const chefModelMod = await import('./chef-model.mjs');
+const CHEF_CASE = (() => {
+  const chefTurn = projectName === CONDUCTOR || new RegExp(`^${CONDUCTOR}-\\d+$`).test(projectName);
+  if (!chefTurn || modelOverride || providerOverride || PIPE_STEP || DUAL_BRANCH || dualSynthesis) return null;
+  if ((project.provider || config.defaults?.provider || 'claude') !== 'claude') return null;
+  const routed = pipeEngine.readEnforcement(ROOT).chef && horsPipelineArg == null && chefHandoffArg == null;
+  return routed ? null : chefModelMod.readChefModel(ROOT);
+})();
 // Le flag gagne sur la config ; sans flag, le comportement historique.
-const model    = modelOverride    || project.model    || config.defaults?.model        || 'claude-sonnet-4-6';
+const model    = modelOverride    || CHEF_CASE?.model || project.model    || config.defaults?.model        || 'claude-sonnet-4-6';
 const tools    = project.tools    || config.defaults?.allowedTools || 'Read,Edit,Write,Bash,WebFetch,WebSearch,Grep,Glob';
 const provider = providerOverride || project.provider || config.defaults?.provider     || 'claude';
 
@@ -650,7 +663,8 @@ if ((pipelineArg || pipelineResumeArg) && (modelOverride || secondModel)) {
 // substitué ⇒ le tour échoue proprement (result is_error, cause explicite), le
 // chef est notifié ✕, et rien n'est exécuté par un autre model.
 // Sans --model, rien ne change : défauts et failover sur limite comme avant.
-const EXPLICIT_MODEL = modelOverride || null;
+// The Chef case is a model chosen on purpose: the same rule applies (0.245.0).
+const EXPLICIT_MODEL = modelOverride || CHEF_CASE?.model || null;
 
 /** Le model servi est-il bien celui demandé ? Tolère un suffixe de DATE
  *  (`claude-haiku-4-5` ↔ `claude-haiku-4-5-20251001`), un suffixe entre
@@ -2799,6 +2813,8 @@ if (NEW_SESSION && provider === 'claude') {
   userPromptEvent.newSession = true;
   if (archivedSession) userPromptEvent.archivedSession = path.basename(archivedSession);
 }
+// Trace of the Chef case of the Models page (0.245.0): this turn asked for that model.
+if (CHEF_CASE && EXPLICIT_MODEL === CHEF_CASE.model && !modelOverride) userPromptEvent.chefModel = { model: CHEF_CASE.model, source: 'chef-case' };
 // Trace of the calibrated context (0.99.0): resumed or fresh, and why.
 if (contextDecision) {
   userPromptEvent.context = { resume: contextDecision.resume, reason: contextDecision.reason,
@@ -2900,7 +2916,10 @@ function failExplicitModel(reason, extra = {}) {
   explicitFailed = true;
   const { headline, ...rest } = extra;
   extra = rest;
-  const cause = `${headline ? `${headline} — ` : ''}model demandé ${EXPLICIT_MODEL} indisponible : ${reason} — aucun fallback (règle utilisateur)`;
+  const fromChefCase = !modelOverride && CHEF_CASE?.model === EXPLICIT_MODEL;
+  const cause = `${headline ? `${headline} — ` : ''}model demandé ${EXPLICIT_MODEL} indisponible : ${reason} — aucun fallback (règle utilisateur)` +
+    (fromChefCase ? ` — ${chefModelMod.chefFailureHint(EXPLICIT_MODEL)}` : '');
+  if (fromChefCase) extra = { ...extra, chefCase: true };
   console.error(`[dispatch] fallback refusé : model explicite ${EXPLICIT_MODEL} — ${reason}`);
   try {
     logStream.write(JSON.stringify({

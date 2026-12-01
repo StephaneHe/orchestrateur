@@ -64,6 +64,8 @@
     reco: null,                // /api/model-recommendations (0.46.0), null si absent
     recoConfirm: null,         // { mode: one|empty, slot?, plan?, skipped?, busy?, error? }
     recoNotice: null,
+    chef: null,                // /api/chef-model (0.245.0), null on an older server
+    chefStatus: null,          // { kind: saving|saved|error, text }
     gPending: 0,
   };
 
@@ -132,6 +134,7 @@
         // Suggestions de l'étude comparative (0.46.0) : facultatives — un serveur
         // plus ancien ne les a pas, la vue reste utilisable sans elles.
         st.reco = await getJson("/api/model-recommendations").catch(() => null);
+        st.chef = await getJson("/api/chef-model").catch(() => null);
         st.optionsCache.clear();
         if (!pipeline()) st.pipeline = routing.pipelines[0].id;
       } catch (e) {
@@ -1304,6 +1307,90 @@
       ${loopsHtml(p)}`;
   }
 
+  // ------------------------------------------------------------------------
+  // « Chef » case (0.245.0): the model of every ordinary chef turn, apart from
+  // the routage.* cases and the fleet default. Only models able to hold the role.
+  // ------------------------------------------------------------------------
+  function chefHtml() {
+    const c = st.chef;
+    if (!c) return "";
+    const cur = c.choice ? `anthropic|${c.choice.model}` : "";
+    const dflt = c.default?.model ? `${c.default.model} — ${c.default.source === "project" ? "model du projet chef" : "défaut général"}` : "défaut";
+    let opts = `<option value="">(défaut : ${esc(dflt)})</option>`;
+    const known = new Set();
+    for (const m of c.eligible || []) {
+      known.add(m.id);
+      const title = m.dominated ? `Dominé par ${m.dominated.by} : ${m.dominated.reason}` : "";
+      opts += `<option value="${esc("anthropic|" + m.id)}"${title ? ` title="${esc(title)}"` : ""}>${esc((m.label || m.id) + (m.dominated ? " · dominé" : ""))}</option>`;
+    }
+    if (c.choice && !known.has(c.choice.model)) opts += `<option value="${esc(cur)}">⚠ ${esc(c.choice.model)} (absent de la liste ou exclu)</option>`;
+    const sel = opts.replace(`value="${esc(cur)}"`, `value="${esc(cur)}" selected`);
+    const used = (c.lastUsed || []).map(u => {
+      const who = esc(u.name);
+      if (u.failed) return `<li class="mr-chef-used" data-chef-used="${who}" data-failed="1">✕ <b>${who}</b> : dernier tour en échec — model ${esc(u.requested || "?")} indisponible${u.at ? ` · ${esc(fmtTime(u.at))}` : ""}</li>`;
+      if (!u.model) return `<li class="mr-chef-used" data-chef-used="${who}"><b>${who}</b> : aucun tour encore</li>`;
+      const differs = c.choice && c.appliesNow && !String(u.model).toLowerCase().startsWith(c.choice.model.toLowerCase());
+      return `<li class="mr-chef-used" data-chef-used="${who}">✓ <b>${who}</b> : <code>${esc(u.model)}</code>${u.at ? ` · ${esc(fmtTime(u.at))}` : ""}${differs ? " <span class=\"mr-chef-next\">(le choix ci-dessus s’appliquera au prochain tour)</span>" : ""}</li>`;
+    }).join("");
+    const excl = (c.excluded || []).map(x => `<li data-chef-excluded="${esc(x.provider + (x.model ? "|" + x.model : ""))}"><b>${esc(x.model || PLABEL[x.provider] || x.provider)}</b>${x.model ? "" : x.count ? ` (${x.count} models)` : ""} : ${esc(x.reason)}</li>`).join("");
+    const notes = [
+      !c.appliesNow ? `⚠ Le chef tourne aujourd’hui sur le fournisseur « ${esc(c.provider)} » : la case ne s’applique qu’à un tour servi par Claude.` : "",
+      c.routage ? "Le Routage du chef est en service : ses étapes suivent les cases routage.* ; cette case fixe les autres tours du chef." : "",
+    ].filter(Boolean).map(t => `<p class="mr-chef-note">${t}</p>`).join("");
+    const status = st.chefStatus ? `<span class="mr-chef-status" data-kind="${esc(st.chefStatus.kind)}" role="status">${esc(st.chefStatus.text)}</span>` : "";
+    return `<section class="mr-chef" aria-label="Model du chef" data-chef-case>
+      <h2 class="mr-h2">Chef</h2>
+      <p class="mr-chef-what">Model de chaque tour du chef (et de chef-2 / chef-3 s’ils existent), indépendant des cases du Routage et du défaut général. Appliqué dès le tour suivant, sans redémarrage. Un model choisi est explicite : s’il est indisponible, le tour du chef échoue avec un message clair, sans repli sur un autre model.</p>
+      <div class="mr-chef-row">
+        <label for="mr-chef-sel">Model du chef</label>
+        <select id="mr-chef-sel" class="mr-chef-select">${sel}</select>
+        <button type="button" class="mr-chef-default"${c.choice ? "" : " disabled"}>Revenir au défaut</button>
+        ${status}
+      </div>
+      <p class="mr-chef-eff">Prochain tour : <code data-chef-effective>${esc(c.effective?.model || "model par défaut de Claude Code")}</code> (${c.effective?.source === "chef-case" ? "case Chef" : c.effective?.source === "project" ? "model du projet chef" : "défaut général"})</p>
+      ${notes}
+      <h3 class="mr-h3">Réellement utilisé au dernier tour</h3>
+      <ul class="mr-chef-used-list">${used}</ul>
+      <details class="mr-chef-excl"><summary>Models non proposés, et pourquoi</summary>
+        <p>Le chef est une session Claude Code reprise d’un tour à l’autre, avec son CLAUDE.md, sa mémoire, ses autorisations, Bash et la lecture de fichiers, sur de longues sessions : seuls les models qui tiennent ce rôle sont proposés.</p>
+        <ul>${excl}</ul>
+      </details>
+    </section>`;
+  }
+
+  function renderChef() {
+    const wrap = root()?.querySelector("[data-chef-wrap]");
+    if (!wrap) return;
+    const html = chefHtml();
+    if (wrap._html === html) return;
+    const focused = document.activeElement && wrap.contains(document.activeElement) ? document.activeElement.className : null;
+    const open = wrap.querySelector("details.mr-chef-excl")?.open;
+    wrap.innerHTML = html;
+    wrap._html = html;
+    if (open) { const d = wrap.querySelector("details.mr-chef-excl"); if (d) d.open = true; }
+    if (focused) wrap.querySelector(`.${focused.split(" ")[0]}`)?.focus();
+  }
+
+  async function saveChef(value) {
+    const before = st.chef?.choice ? `anthropic|${st.chef.choice.model}` : "";
+    if (value === before) return;
+    const [provider, ...rest] = value.split("|");
+    st.chefStatus = { kind: "saving", text: "enregistrement…" };
+    renderChef();
+    try {
+      const r = await getJson("/api/chef-model", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(value ? { provider, model: rest.join("|") } : { default: true }),
+      });
+      st.chef = { ...st.chef, ...r };
+      st.chefStatus = { kind: "saved", text: `✓ enregistré · ${fmtTime(r.updatedAt || new Date().toISOString())} — appliqué au prochain tour du chef` };
+    } catch (e) {
+      st.chefStatus = { kind: "error", text: `✕ non enregistré : ${e.message}` };
+    }
+    renderChef();
+  }
+
   function renderShell() {
     const el = root();
     const body = $(".mr-body", el);
@@ -1331,6 +1418,7 @@
       <section class="mr-obs" ${st.showObs ? "" : "hidden"} aria-label="Classifications récentes des entrées">
         <h2 class="mr-h2">Classifications récentes</h2>${obsHtml()}
       </section>
+      <div class="mr-chef-wrap" data-chef-wrap></div>
       <div class="mr-reco-wrap" data-reco-wrap></div>
       <div class="mr-tabs" role="tablist" aria-label="Pipelines">${tabsHtml()}</div>
       <label class="mr-sugg-filter"><input type="checkbox" class="mr-sugg-only"${st.suggOnly ? " checked" : ""}>
@@ -1342,6 +1430,7 @@
         <ul class="mr-sources">${sourcesHtml()}</ul>
       </section>`;
     renderPanel();
+    renderChef();
     // A full render recreates the languages section empty and hidden: an open table must come back.
     if (global.Langue && global.Langue.renderModels) global.Langue.renderModels(el);
   }
@@ -1619,6 +1708,7 @@
       // Retour sur la vue : relire les choix (un autre navigateur a pu changer).
       getJson("/api/model-routing").then(r => { st.routing = r; patch(); }).catch(() => {});
       getJson("/api/model-recommendations").then(r => { st.reco = r; patch(); }).catch(() => {});
+      getJson("/api/chef-model").then(r => { st.chef = r; renderChef(); }).catch(() => {});
       loadGaps();
     }
     return true;
@@ -1655,6 +1745,8 @@
         patch();
         return;
       }
+      const chefSel = e.target.closest(".mr-chef-select");
+      if (chefSel) { saveChef(chefSel.value); return; }
       const sel = e.target.closest(".mr-select, .mr-select2");
       if (sel) save(sel);
     });
@@ -1675,6 +1767,7 @@
     el.addEventListener("click", (e) => {
       if (e.target.closest(".mr-back")) { back(); return; }
       if (e.target.closest(".mr-refresh")) { refreshLists(); return; }
+      if (e.target.closest(".mr-chef-default")) { saveChef(""); return; }
       if (e.target.closest(".mr-hist-btn")) { st.showHistory = !st.showHistory; patch(); return; }
       if (e.target.closest(".mr-health-btn")) { st.showHealth = !st.showHealth; patch(); if (st.showHealth) loadHealth(); return; }
       if (e.target.closest(".mr-health-reload")) { loadHealth(); return; }

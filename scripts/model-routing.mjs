@@ -33,6 +33,7 @@ import { voiceCatalogEntries } from './atelier.mjs';
 import { withSlotPrompt, pruneSlotPrompts, promptProblem, modelOfPosition, positionsOf, cleanPromptText, POSITION_LABELS } from './slot-prompts.mjs';
 import { scanVenvTools } from './project-env.mjs';
 import { createSuggestionSource, suggestionStatus, suggestionsMeta, withDecision, withoutDecision, undoProblem } from './prompt-suggestions.mjs';
+import { CHEF_MODEL_KEY, chefIncompatibility, choiceOf as chefChoiceOf } from './chef-model.mjs';
 
 export { PIPELINES, LEGACY_MAP, LOCAL_TOOLS, CAPS };
 
@@ -411,6 +412,37 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
   }
 
   /**
+   * The « Chef » case (0.245.0, scripts/chef-model.mjs): the model of every
+   * ordinary chef turn, independent of the routage.* cases and of the fleet
+   * default. `choice` null = back to the default. Only models able to hold the
+   * chef's role are accepted (400 with the reason otherwise).
+   */
+  function setChefModel(choice, by) {
+    let next = null;
+    if (choice) {
+      const { provider, model } = choice;
+      if (!PROVIDERS.includes(provider)) return { ok: false, status: 400, error: `fournisseur inconnu : ${provider}` };
+      if (typeof model !== 'string' || !MODEL_ID_RE.test(model)) return { ok: false, status: 400, error: 'identifiant de model invalide' };
+      const cat = catalog?.providers?.[provider];
+      const entry = cat?.models?.find(m => m.id === model) || null;
+      const why = chefIncompatibility(provider, model, entry);
+      if (why) return { ok: false, status: 400, error: `ne peut pas tenir le rôle du chef : ${why}` };
+      if (cat && cat.models.length && !entry) return { ok: false, status: 400, error: `absent de la liste ${PROVIDER_LABELS[provider]} : ${model}` };
+      next = { provider, model };
+    }
+    const data = readRouting();
+    const cur = chefChoiceOf(data);
+    if (fmt(cur) === fmt(next)) return { ok: true, status: 200, chefModel: cur, changed: false, updatedAt: data.updatedAt };
+    const at = new Date().toISOString();
+    const who = typeof by === 'string' ? by.slice(0, 40) : 'dashboard';
+    const { [CHEF_MODEL_KEY]: _old, ...rest } = data;
+    const history = [...data.history, { at, task: 'chef', from: fmt(cur), to: fmt(next), by: who }].slice(-HISTORY_MAX);
+    const written = { ...rest, ...(next ? { [CHEF_MODEL_KEY]: { ...next, at, by: who } } : {}), history, updatedAt: at };
+    writeRouting(written);
+    return { ok: true, status: 200, chefModel: chefChoiceOf(written), changed: true, updatedAt: at };
+  }
+
+  /**
    * Prompt of one model placement of a case (0.168.0, scripts/slot-prompts.mjs).
    * `text` empty or null removes it. The placement must exist now: second and
    * relecture only with a second model.
@@ -515,6 +547,7 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
       agentHarness: AGENT_HARNESS,
       harnessPending: HARNESS_PENDING_MSG,
       assignments: data.assignments,
+      chefModel: chefChoiceOf(data),
       slotPrompts: data.slotPrompts || {},
       suggestions: suggestionsMeta(readSuggestions().slots, data),
       updatedAt: data.updatedAt,
@@ -769,5 +802,5 @@ export function createModelRouting({ root, cacheFile, fetch: fetchImpl = globalT
     return decorateCatalog(catalog, catalogRules());
   }
 
-  return { view, setAssignment, setSlotPrompt, suggestionDetail, decideSuggestion, getCatalog, refresh, openrouterKey, routingFile, readRouting, effective, decideGap, gapDecisions };
+  return { view, setAssignment, setChefModel, setSlotPrompt, suggestionDetail, decideSuggestion, getCatalog, refresh, openrouterKey, routingFile, readRouting, effective, decideGap, gapDecisions };
 }

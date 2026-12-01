@@ -100,6 +100,7 @@ import { isModelTestLog } from './scripts/model-test.mjs';
 import { readPending, dependencyResult, releaseReady, staleEntries, markNotified, idOf as pendingIdOf, pendingLabel } from './scripts/routage-pending.mjs';
 // Vue « Models par tâche » (0.39.0) : catalogue + model-routing.json.
 import { createModelRouting, incompatibility } from './scripts/model-routing.mjs';
+import * as ChefModel from './scripts/chef-model.mjs';
 import { createRecommendations } from './scripts/model-reco.mjs';
 import { TODO_FILE, parseTodo, sortTodo, countTodo, rejectItem } from './scripts/todo-core.mjs';
 import { withListLock } from './scripts/todo-capture.mjs';
@@ -4150,6 +4151,54 @@ app.put('/api/model-routing/:task', express.json({ limit: '4kb' }), async (req, 
     res.json({ ok: true, task: req.params.task, role, assignment: r.assignment, changed: r.changed, updatedAt: r.updatedAt, ...(r.warning ? { warning: r.warning } : {}), ...(r.removedPrompts?.length ? { removedPrompts: r.removedPrompts } : {}) });
   } catch (e) {
     debugLog(`[model-routing] ${e.message}`);
+    res.status(500).json({ ok: false, error: 'enregistrement impossible' });
+  }
+});
+
+// The « Chef » case of the Models page (0.245.0, scripts/chef-model.mjs): the model
+// of every ordinary chef turn (chef-2 / chef-3 included), independent of the
+// routage.* cases and of the fleet default. Stored in model-routing.json (never
+// config.json); dispatch.mjs reads it at each chef turn, no restart.
+function chefModelView() {
+  const conductor = conductorName();
+  const chefProject = config.projects.find(p => p.name === conductor) || null;
+  const choice = ChefModel.choiceOf(modelRouting.readRouting());
+  const fallback = ChefModel.chefTurnModel({ project: chefProject, defaults: config.defaults });
+  const provider = chefProject?.provider || config.defaults?.provider || 'claude';
+  const names = [conductor, `${conductor}-2`, `${conductor}-3`];
+  const lastUsed = names
+    .map(name => ({ name, file: path.join(LOGS_DIR, `${name}.jsonl`) }))
+    .filter(x => x.name === conductor || fs.existsSync(x.file))
+    .map(x => ({ name: x.name, ...(ChefModel.lastChefModel(x.file) || { model: null }) }));
+  let routage = false;
+  try { routage = !!readEnforcement(__dirname).chef; } catch { /* unreadable: not in service */ }
+  return {
+    conductor, choice,
+    default: fallback,
+    effective: choice && provider === 'claude' ? { model: choice.model, source: 'chef-case' } : fallback,
+    provider, appliesNow: provider === 'claude', routage, lastUsed,
+  };
+}
+app.get('/api/chef-model', async (req, res) => {
+  try {
+    const catalog = await modelRouting.getCatalog();
+    res.json({ ok: true, ...chefModelView(), ...ChefModel.chefChoices(catalog) });
+  } catch (e) {
+    debugLog(`[chef-model] ${e.message}`);
+    res.status(500).json({ ok: false, error: 'lecture impossible' });
+  }
+});
+app.put('/api/chef-model', sameOriginOnly, express.json({ limit: '4kb' }), async (req, res) => {
+  try {
+    await modelRouting.getCatalog();
+    const b = req.body || {};
+    const choice = b.default === true || b.model == null || b.model === '' ? null : { provider: b.provider, model: b.model };
+    const r = modelRouting.setChefModel(choice, b.by);
+    if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error });
+    if (r.changed) console.log(`[chef-model] → ${choice ? `${choice.provider}:${choice.model}` : '(défaut)'}`);
+    res.json({ ok: true, chefModel: r.chefModel, changed: r.changed, updatedAt: r.updatedAt, ...chefModelView() });
+  } catch (e) {
+    debugLog(`[chef-model] ${e.message}`);
     res.status(500).json({ ok: false, error: 'enregistrement impossible' });
   }
 });

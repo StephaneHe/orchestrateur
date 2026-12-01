@@ -2433,6 +2433,35 @@ async function apiChecks(sb) {
     fs.rmSync(routingPath, { force: true });
     return 'trois emplacements, trois prompts';
   });
+  // 0.245.0 — « Fait en sorte que le modèle utilisé pour le chef puisse être configurable séparément du reste dans la page Models ».
+  await check(S, 'chef-model', 'Case « Chef » de la page Models : models capables du rôle seulement (exclus avec leur raison), choix enregistré dans model-routing.json hors des cases routage.* et jamais dans config.json, modèle du prochain tour et réellement utilisé, retour au défaut, origine étrangère refusée', async () => {
+    const routingPath = path.join(sb.root, 'model-routing.json');
+    const cfgBefore = fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8');
+    const probe = await fetch(`${sb.url}/api/chef-model`, { headers: H });
+    if (probe.status === 404) NA('case Chef absente de cet état du code');
+    let v = await probe.json();
+    assert(v.ok && v.eligible.length && v.eligible.every(m => /^claude-/.test(m.id) && !/haiku/.test(m.id)), `proposés : ${JSON.stringify(v.eligible?.map(m => m.id))}`);
+    assert(['openai', 'nvidia', 'openrouter'].every(p => v.excluded.some(x => x.provider === p && x.reason)) && v.excluded.some(x => /haiku/.test(x.model || '')), 'exclusions sans raison');
+    // No model in the chef project nor in config.defaults (the sandbox) = Claude Code's own default: model null, source 'default'.
+    assert(v.choice === null && v.effective && (v.effective.model || v.effective.source === 'default') && Array.isArray(v.lastUsed) && v.lastUsed[0]?.name === v.conductor, `vue initiale : ${JSON.stringify(v)}`);
+    const put = (body, headers = {}) => fetch(`${sb.url}/api/chef-model`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    assert((await put({ provider: 'openai', model: 'gpt-6-astra' })).status === 400, 'model OpenAI accepté pour le chef');
+    assert((await put({ provider: 'anthropic', model: 'claude-haiku-5-5' })).status === 400, 'Haiku accepté pour le chef');
+    assert((await put({ provider: 'anthropic', model: 'claude-sonnet-5-5' }, { Origin: 'http://evil.example' })).status === 403, 'origine étrangère acceptée');
+    const counts = { eligible: v.eligible.length, excluded: v.excluded.length };
+    const pick = v.eligible.find(m => m.id !== v.default?.model) || v.eligible[0];
+    const r = await put({ provider: 'anthropic', model: pick.id });
+    v = await r.json();
+    assert(r.status === 200 && v.choice?.model === pick.id && v.effective?.source === 'chef-case' && v.effective.model === pick.id, `choix : ${JSON.stringify(v)}`);
+    const stored = JSON.parse(fs.readFileSync(routingPath, 'utf8'));
+    assert(stored.chefModel?.model === pick.id && !stored.assignments?.['routage.chef'], 'model-routing.json : chefModel absent ou mêlé aux cases routage.*');
+    assert((await json('/api/model-routing')).chefModel?.model === pick.id, 'vue Models sans chefModel');
+    v = await (await put({ default: true })).json();
+    assert(v.choice === null && v.effective?.source !== 'chef-case' && !('chefModel' in JSON.parse(fs.readFileSync(routingPath, 'utf8'))), 'retour au défaut');
+    assert(fs.readFileSync(path.join(sb.root, 'config.json'), 'utf8') === cfgBefore, 'config.json modifié');
+    fs.rmSync(routingPath, { force: true });
+    return `${counts.eligible} models proposés, ${counts.excluded} exclusions expliquées`;
+  });
   // 0.170.0 — « Rajoutes ces promptes comme suggestion que je peux valider ou non sur la page Models ».
   await check(S, 'prompt-suggestions', 'Prompts suggérés : statut par emplacement dans la vue, détail (texte, justification, sources), valider (telle quelle ou modifiée), refuser, annuler, historique, prompt existant jamais remplacé sans confirmation, second seulement avec un second model, origine étrangère refusée, jamais dans config.json', async () => {
     const routingPath = path.join(sb.root, 'model-routing.json');
