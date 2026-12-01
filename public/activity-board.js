@@ -79,36 +79,18 @@
     return blocks ? `<div class="ab-head ab-occ-head">Couloirs et files</div>${blocks}` : "";
   }
 
-  // Demande utilisateur (2026-12-01) : « Je vois toujours 3 projets en "Actif en fond". psyAI,
-  // Ayor et Bookhaven. Que sont-ils en train de faire ? » — un service permanent s'affiche comme
-  // service (état, port, depuis quand), séparément de l'activité ; les fenêtres visibles restent
-  // signalées, à part.
-  /** Services et fenêtres d'un musicien (pur, testé sous Node). `name` : affiché si donné. */
-  function servicesHtml(entry, { name = "" } = {}) {
-    const C = global.ActivityCore;
-    const services = entry?.services || [];
-    const windows = entry?.windows || [];
-    if (!C || (!services.length && !windows.length)) return "";
-    const who = name ? `<b class="ab-project">${esc(name)}</b>` : "";
-    const svc = services.map((s) => `<div class="ab-row ab-service" data-service="${esc(s.name)}" data-svc-state="${esc(s.state)}"${s.declared ? ' data-declared="1"' : ""} title="${esc([s.why, s.cmd].filter(Boolean).join(" — "))}">
-          <span class="ab-mark">${s.state === "running" ? "⚙" : "⊘"}</span>${who}<span class="ab-text">${esc(C.serviceText(s))}${s.declared ? "" : " · reconnu (non déclaré)"}</span>
-        </div>`).join("");
-    const win = windows.map((w) => `<div class="ab-row ab-window" data-window="${esc(w.pid)}" title="${esc(w.cmd || "")}">
-          <span class="ab-mark">🪟</span>${who}<span class="ab-text">fenêtre visible${w.title ? ` « ${esc(w.title)} »` : ""}${w.service ? ` — service « ${esc(w.service)} »` : ""}${esc(since(C, w.sinceMs))} · à lancer sans fenêtre (bg.mjs service)</span>
-        </div>`).join("");
-    return svc + win;
-  }
-
-  /** Volet : services permanents et fenêtres visibles de tous les musiciens, hors activité (pur). */
-  function servicesBoardHtml(data) {
-    const by = data?.byProject || {};
-    const blocks = Object.keys(by).map((p) => servicesHtml(by[p], { name: p })).join("");
-    return blocks ? `<div class="ab-head ab-svc-head">Services permanents et fenêtres (pas une activité)</div>${blocks}` : "";
-  }
+  // Demande utilisateur (2026-12-01) : « Il faut faire la différence entre les services lancés sur
+  // le serveur (bookhaven, soundhive, vubox, ...) et les musiciens qui tournent. Il faut une
+  // distinction beaucoup plus nette » — ce volet ne montre que le TRAVAIL des musiciens ; les
+  // services du serveur ont leur compteur et leur volet à eux (services-board.js). Une fenêtre
+  // d'un vrai travail reste une ligne d'activité (élément `window`) ; celle d'un service est dans
+  // le tableau des services.
 
   // Confined mutable UI state of this panel (poll timer, last data, open or closed).
   const st = { data: null, timer: null, open: false };
   function of(name) { return st.data?.byProject?.[name] || null; }
+  // Set by start(): closes this panel when the services panel opens (one panel at a time).
+  let closeBoard = () => {};
 
   function paint() {
     const C = global.ActivityCore;
@@ -129,13 +111,15 @@
     }
     const board = document.getElementById("activity-board");
     if (board) {
-      const html = (rowsHtml(st.data) || `<div class="ab-row ab-calm">${esc(C ? C.counterText(0) : "")}</div>`) + occupancyBoardHtml(st.data) + servicesBoardHtml(st.data);
+      const html = (rowsHtml(st.data) || `<div class="ab-row ab-calm">${esc(C ? C.counterText(0) : "")}</div>`) + occupancyBoardHtml(st.data);
       const body = board.querySelector(".ab-body");
       if (body && body._html !== html) { body.innerHTML = html; body._html = html; }
       // A panel opened from the counter, never a block in the page flow: 30 live works must not
       // push the chef thread off the screen.
       board.hidden = !st.open;
     }
+    // Les services du serveur : leur propre compteur et leur propre volet, mêmes données.
+    try { global.ServicesBoard?.paint?.(st.data); } catch { /* volet des services absent */ }
     // Les cadres relisent l'activité (renderRail ne réécrit que ce qui change).
     try { global.Salle?.renderRail?.(); } catch { /* rail pas encore prêt */ }
     try { global.Salle?.renderDiveOccupancy?.(); } catch { /* page du musicien fermée */ }
@@ -152,7 +136,8 @@
 
   function start() {
     const count = document.getElementById("activity-count");
-    const setOpen = (open) => { st.open = open; paint(); };
+    const setOpen = (open) => { st.open = open; if (open) global.ServicesBoard?.close?.(); paint(); };
+    closeBoard = () => { if (st.open) setOpen(false); };
     if (count) count.addEventListener("click", (e) => { e.stopPropagation(); setOpen(!st.open); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && st.open) setOpen(false); });
     document.addEventListener("click", (e) => {
@@ -166,5 +151,5 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
   }
 
-  global.ActivityBoard = { rowsHtml, occupancyHtml, occupancyBoardHtml, servicesHtml, servicesBoardHtml, occupied, of, poll, get data() { return st.data; } };
+  global.ActivityBoard = { rowsHtml, occupancyHtml, occupancyBoardHtml, occupied, of, poll, close: () => closeBoard(), get data() { return st.data; } };
 })(globalThis);

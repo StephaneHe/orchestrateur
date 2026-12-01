@@ -23,7 +23,7 @@
 <!-- v0.45.0 — demandes d'autorisation interactives -->
 <link rel="stylesheet" href="./permissions.css?v=0.45.0">
 <link rel="stylesheet" href="./regress-live.css?v=0.119.0">
-<link rel="stylesheet" href="./activity-board.css?v=0.233.0">
+<link rel="stylesheet" href="./activity-board.css?v=0.243.0">
 <link rel="stylesheet" href="./auto-answer.css?v=0.123.0">
 <link rel="stylesheet" href="./notif-dock.css?v=0.123.0">
 <!-- v0.75.0 — panneau latéral à bascule (TODO ; désactivable : ui.sidePanel=false ou ?todo=0) -->
@@ -58,6 +58,9 @@
       <!-- 2026-11-26 : compteur global de tout ce qui travaille (activity-board.js) -->
       <button id="activity-count" class="pill activity-count" type="button" data-act="calm"
               title="Tout ce qui travaille en ce moment, tous musiciens (vue « Activité en cours »)"><span class="ac-dot"></span><span class="ac-text"></span></button>
+      <!-- 2026-12-01 : les services du serveur, à part du travail des musiciens (services-board.js) -->
+      <button id="services-count" class="pill services-count" type="button" data-svc="ok" hidden aria-expanded="false"
+              title="Services du serveur (serveurs, gardiens) — pas le travail des musiciens"><span class="sc-gear">⚙</span><span class="sc-run"></span><span class="sc-stop"></span></button>
       <button id="btn-projects" class="pill pill-projects" type="button" aria-pressed="false"
               title="Statut de chacun des projets (g puis p)"><span class="pp-k">▦ Projets</span></button>
       <button id="btn-models" class="pill pill-models" type="button" aria-pressed="false"
@@ -131,7 +134,8 @@
   <!-- 0.119.0 — non-régressions en cours (et finies il y a moins de 10 min) -->
   <div id="regress-band" class="regress-band" hidden aria-live="polite" aria-label="Non-régressions"></div>
   <div id="verify-band" class="regress-band verify-band" hidden aria-live="polite" aria-label="Vérifications en file"></div>
-  <section id="activity-board" class="activity-board" hidden aria-live="polite" aria-label="Activité en cours"><div class="ab-head">Activité en cours</div><div class="ab-body"></div></section>
+  <section id="activity-board" class="activity-board" hidden aria-live="polite" aria-label="Activité en cours"><div class="ab-head">Activité en cours — travail des musiciens</div><div class="ab-body"></div></section>
+  <section id="services-board" class="services-board" hidden aria-live="polite" aria-label="Services du serveur"><div class="svb-head">⚙ Services du serveur</div><div class="svb-body"></div></section>
 
   <!-- Attention band — one folded line, details on demand -------------- -->
   <div id="attention" class="attention" hidden></div>
@@ -476,14 +480,15 @@
 <script src="./tts.js?v=0.105.0"></script>
 <script src="./langue.js?v=0.51.0"></script>
 <script src="./regress-live.js?v=0.119.0"></script>
-<script src="./activity-core.js?v=0.218.0"></script>
-<script src="./activity-board.js?v=0.233.0"></script>
+<script src="./activity-core.js?v=0.243.0"></script>
+<script src="./activity-board.js?v=0.243.0"></script>
+<script src="./services-board.js?v=0.243.0"></script>
 <script src="./verify-queue.js?v=0.204.0"></script>
 <script src="./auto-answer.js?v=0.165.0"></script>
 <script src="./usage-meter.js?v=0.224.0"></script>
 <script src="./notif-dock.js?v=0.123.0"></script>
 <script src="./activite.js?v=0.168.0"></script>
-<script src="./salle.js?v=0.233.0"></script>
+<script src="./salle.js?v=0.243.0"></script>
 <script src="./projets.js?v=0.165.0"></script>
 <script src="./models.js?v=0.168.0"></script>
 <script src="./side-panel.js?v=0.75.0"></script>

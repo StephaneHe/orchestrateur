@@ -262,7 +262,10 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
     byProject[p] = Object.freeze({ state, headline: headlineOf(state, mine, wait, queue), items: mine, waiting: wait, queue, occupancy,
       services: services.filter(s => s.project === p), windows: windows.filter(w => w.project === p) });
   }
-  return { at: new Date(now).toISOString(), total: items.length, items, waiting, services, windows, byProject };
+  // 2026-12-01 (« Il faut faire la différence entre les services lancés sur le serveur […] et les
+  // musiciens qui tournent ») : the services have their own count, never added to `total`.
+  const serviceCounts = Object.freeze({ running: services.filter(s => s.state === 'running').length, stopped: services.filter(s => s.state !== 'running').length });
+  return { at: new Date(now).toISOString(), total: items.length, items, waiting, services, serviceCounts, windows, byProject };
 }
 
 /** One permanent service as shown (pure): name, state, port, since when, how it was known. */
@@ -273,7 +276,7 @@ export function serviceRow(u, now = Date.now()) {
   return Object.freeze({
     id: `svc:${u.project}:${s.name || u.pid}`, project: u.project, name: s.name || u.name || 'service',
     state: running ? 'running' : 'stopped', declared: !!s.declared, tooling: !!s.tooling, port: Number.isInteger(s.port) ? s.port : null,
-    ports: Array.isArray(s.ports) ? s.ports : [], task: s.task || null, why: s.why || null,
+    ports: Array.isArray(s.ports) ? s.ports : [], task: s.task || null, why: s.why || null, health: s.health || null,
     pid: running ? u.pid : null, window: !!u.window, cmd: running ? oneLine(u.cmd || u.name, 200) : null,
     startedAt: started, sinceMs: running ? (u.sinceMs ?? since(started, now)) : null,
   });
@@ -284,6 +287,10 @@ export function serviceRow(u, now = Date.now()) {
 // ---------------------------------------------------------------------------
 
 const portOfUrl = (u) => { try { const x = new URL(String(u)); return Number(x.port) || null; } catch { return null; } };
+/** The service's health page (check.url, else versionUrl), http(s) only — shown as a link. */
+const healthUrlOf = (d) => [d.check?.url, d.versionUrl].map((u) => {
+  try { const x = new URL(String(u)); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; }
+}).find(Boolean) || null;
 
 /**
  * The services a project declares (pure): operations.services.<name> →
@@ -300,7 +307,7 @@ export function declaredServicesOf(pipeline) {
     const tn = argv.findIndex(a => /^\/tn$/i.test(a));
     const port = Number.isInteger(d.port) ? d.port : portOfUrl(d.check?.url) || portOfUrl(d.versionUrl) || null;
     return Object.freeze({ name, process: typeof d.process === 'string' && d.process.trim() ? d.process.trim() : null, port, task: tn >= 0 ? argv[tn + 1] || null : null,
-      tooling: d.tooling === true, checkout: d.checkout === 'prod' ? 'prod' : null });
+      tooling: d.tooling === true, checkout: d.checkout === 'prod' ? 'prod' : null, health: healthUrlOf(d) });
   });
 }
 
@@ -505,7 +512,7 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
       return [...new Set(tree.flatMap(q => (listening && listening.get(q.pid)) || []))].sort((a, b) => a - b);
     };
     const declaredSvc = (d, ports, extraWhy = '') => ({ name: d.name, declared: true, process: d.process, port: d.port ?? ports[0] ?? null, ports, task: d.task,
-      tooling: !!d.tooling, why: `service ${d.tooling ? 'd’outillage ' : ''}déclaré${extraWhy}` });
+      tooling: !!d.tooling, health: d.health || null, why: `service ${d.tooling ? 'd’outillage ' : ''}déclaré${extraWhy}` });
     const under = (p) => Object.freeze(ancestors(p).map(a => a.pid));
     const serviceOf = (f) => {
       const p = byPid.get(f.pid);

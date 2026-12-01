@@ -843,9 +843,8 @@ gardien (BookHaven `bookhaven-watchdog.mjs`), pas du travail.
   nom, `running|stopped`, port, depuis quand, déclaré ou reconnu) et les fenêtres visibles dans
   `byProject[p].windows` ; ni `items`, ni l'état, ni le compteur `total`. Une fenêtre d'un vrai
   travail reste aussi un élément `window` d'activité.
-- **Affichage** : `ActivityCore.serviceText`, `ActivityBoard.servicesHtml` / `servicesBoardHtml` —
-  section « Services permanents et fenêtres (pas une activité) » du volet « Activité en cours » et de la
-  page du musicien, puce `⚙ N` sur la carte.
+- **Affichage** : voir « Services du serveur, à part du travail des musiciens (0.243.0) » ci-dessous
+  (la section du volet Activité et la puce `⚙ N` de la carte de la 0.241.0 n'existent plus).
 - **Lancer un service** : `node scripts/bg.mjs service [--project p] [--cwd dir] -- <commande>` —
   Win32_Process Create avec fenêtre cachée, hors registre du travail (`NOT_RECORDED`) ; consigne des
   musiciens (`backgroundRule`).
@@ -864,6 +863,30 @@ gardien (BookHaven `bookhaven-watchdog.mjs`), pas du travail.
   processus lancé par nssm/srvany/winsw compte comme une tâche planifiée. L'orchestrateur déclare
   les siens (`orchestrateur-server`, `orchestrateur-watchdog`) dans son `.orchestrateur/pipeline.json`.
 - Recette : `_test_permanent_services.mjs`.
+
+### Services du serveur, à part du travail des musiciens (0.243.0)
+
+Demande (2026-12-01) : « Il faut faire la différence entre les services lancés sur le serveur
+(bookhaven, soundhive, vubox, ...) et les musiciens qui tournent. Il faut une distinction beaucoup plus
+nette ». Deux notions, jamais mélangées :
+- **Travail des musiciens** (tours, vérifications, mises en prod, tâches détachées) : seul compté par
+  `#activity-count` (`total` de `/api/activity`), seul montré dans le volet « Activité en cours — travail
+  des musiciens » (`activity-board.js`) et sur les cartes (`salle.js` `cardHtml` : aucune marque de
+  service). Une fenêtre d'un vrai travail reste un élément `window` d'activité.
+- **Services du serveur** : leur compteur `#services-count` (violet, bordure pointillée, « ⚙ N en
+  marche ⊘ M arrêtés », caché s'il n'y en a aucun ; `ActivityCore.serviceCounts` /
+  `servicesCounterText`) et leur volet `#services-board` « ⚙ Services du serveur »
+  (`public/services-board.js`, même relevé que l'activité, aucune requête en plus) : tableau service,
+  projet, état, port, depuis quand, lien de santé, fenêtre visible (`ServicesBoard.tableHtml`). Un seul
+  volet ouvert à la fois (`ActivityBoard.close` / `ServicesBoard.close`). Téléphone : chaque service en
+  bloc de lignes « libellé | valeur ». La page du musicien montre ses services avec le même tableau sous
+  son propre titre violet, jamais dans l'occupation.
+- **Lien de santé** : `health` d'un service déclaré = `check.url`, sinon `versionUrl` (http(s) seulement,
+  `declaredServicesOf`) ; `ServicesBoard.healthHref` remplace une adresse locale (127.0.0.1, localhost)
+  par l'hôte du tableau de bord quand la page est ouverte d'une autre machine (Tailscale).
+- `/api/activity` : `serviceCounts` {running, stopped}, jamais ajouté à `total`.
+- Recettes : `_test_services_apart.mjs` (navigateur compris, `--shots <dir>`), contrôle HTTP
+  `activity-api`.
 
 ### Occupation des couloirs et des files (0.233.0)
 

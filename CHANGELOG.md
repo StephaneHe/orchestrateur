@@ -11,6 +11,31 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.243.0] - 2026-12-01
+
+User request of 2026-12-01: « Il faut faire la différence entre les services lancés sur le serveur
+(bookhaven, soundhive, vubox, ...) et les musiciens qui tournent. Il faut une distinction beaucoup
+plus nette » — 0.241.0 listed the services in a section of the « Activité en cours » panel and with
+a ⚙ chip on the musician's card: not clear enough. Two notions, never mixed.
+
+### Added
+- (server) Header: a services counter of its own, `#services-count` (violet, dashed: « ⚙ running ⊘
+  stopped »), next to the musicians' activity counter, opening its own panel « ⚙ Services du
+  serveur » (`public/services-board.js`): a table — service, project, state, port, since when, health
+  link, visible window. One panel at a time (opening one closes the other), Escape closes, phone:
+  each service is a block of labelled lines.
+- (server) `/api/activity`: `serviceCounts` {running, stopped}, never added to `total`; each
+  declared service carries `health` (its `check.url`, else `versionUrl`; http(s) only). The health
+  link opened from another machine (Tailscale) points at the dashboard's host instead of 127.0.0.1.
+- (server) `ActivityCore.serviceCounts` / `servicesCounterText`; `ServicesBoard.tableHtml` /
+  `boardHtml` / `healthHref`.
+
+### Changed
+- (server) The « Activité en cours » panel (« travail des musiciens ») and the musicians' cards show
+  the musicians' work only: the services section of the panel and the ⚙ chip of the cards are gone.
+  The musician's page keeps its own services under their own violet title « Services de ce projet
+  sur le serveur — pas du travail du musicien », as the same table.
+
 ## [0.242.0] - 2026-12-01
 
 User question of 2026-12-01: « Pourquoi Ayor comme service ? Et pourquoi pas Soundhive et vuBox ? »
@@ -10432,6 +10457,8 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.243.0]: ./
+[0.242.0]: ./
 [0.241.0]: ./
 [0.240.2]: ./
 [0.240.1]: ./

@@ -20,8 +20,8 @@
 //      the header counter), it is listed apart (byProject[p].services); a
 //      visible window stays reported apart (byProject[p].windows), and a window
 //      of real work stays activity;
-//   4. the dashboard: one indicator rule ignores services, the « Activité en
-//      cours » panel, the card and the musician's page show them apart;
+//   4. the dashboard: one indicator rule ignores services, the services table
+//      and the musician's page show them apart (layout: _test_services_apart.mjs);
 //   5. `bg.mjs service -- <command>` starts a service WITHOUT a window
 //      (Win32_Process Create, ShowWindow 0) and does not record it as work;
 //   6. helpers: netstat parsing, declared services parsing, script name;
@@ -166,14 +166,17 @@ try {
     const psy = b.psyAI.services.find(s => s.name === 'psyAI-server');
     ok(C.serviceText(psy) === 'service « psyAI-server » · en marche · port 7789 · depuis 8 h 00', 'texte d’un service : nom, état, port, depuis quand', C.serviceText(psy));
     ok(/arrêté/.test(C.serviceText(b.psyAI.services.find(s => s.name === 'psyAI-backup'))), 'texte d’un service arrêté');
-    const board = AB.servicesBoardHtml(activity);
-    ok(/Services permanents et fenêtres \(pas une activité\)/.test(board) && /data-service="serve_review.cmd"/.test(board) && /data-service="psyAI-server"/.test(board) && /data-window="21556"/.test(board), 'volet « Activité en cours » : section des services et des fenêtres, à part', board.slice(0, 400));
-    ok(/reconnu \(non déclaré\)/.test(board) && /bg\.mjs service/.test(board), 'service non déclaré signalé comme reconnu ; la fenêtre rappelle le lanceur sans fenêtre');
+    // Since 0.243.0 (« Il faut une distinction beaucoup plus nette ») the services are shown in
+    // their own panel (services-board.js), never in the activity panel nor on a card:
+    // scripts/_test_services_apart.mjs protects that layout.
+    vm.runInContext(read('public/services-board.js'), ctx);
+    const board = ctx.ServicesBoard.tableHtml(activity.services, activity.windows);
+    ok(/data-service="serve_review.cmd"/.test(board) && /data-service="psyAI-server"/.test(board) && /data-svc-state="stopped"/.test(board), 'tableau des services du serveur : chaque service, à part', board.slice(0, 400));
+    ok(/reconnu, non déclaré/.test(board) && /bg\.mjs service/.test(board), 'service non déclaré signalé comme reconnu ; la fenêtre visible rappelle le lanceur sans fenêtre');
     ok(!/psyAI|Ayor|BookHaven/.test(AB.rowsHtml(activity)), 'les lignes d’activité ne contiennent aucun service');
-    ok(AB.servicesHtml({ services: [], windows: [] }) === '', 'aucun service : rien');
+    ok(ctx.ServicesBoard.tableHtml([], []) === '', 'aucun service : rien');
     const salle = read('public/salle.js');
-    ok(/rc-chip-svc/.test(salle) && /servicesHtml\(entry\)/.test(salle), 'carte (puce ⚙) et page du musicien montrent ses services');
-    ok(/paint\(\)[\s\S]*servicesBoardHtml\(st\.data\)/.test(read('public/activity-board.js')), 'le volet peint la section des services');
+    ok(/ServicesBoard[\s\S]*tableHtml\([^)]*project: dive\.name/.test(salle), 'la page du musicien montre ses services sous leur propre titre');
   });
 
   await section('5. bg.mjs service : lancé sans fenêtre, hors registre du travail', () => {

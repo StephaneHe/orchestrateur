@@ -633,13 +633,12 @@
     if (ind?.state === "background" && ind.headline && m.state !== "input") line = ind.headline;
     const lineHtml = m.state === "input" && line ? questionHtml(line, { name: m.name, max: 90 }) : esc(String(line).replace(/\s+/g, " ").slice(0, 90));
     const indHtml = ind ? `<span class="act-ind" data-act="${esc(ind.state)}" title="${esc(ind.title + (ind.headline ? " — " + ind.headline : ""))}">${esc(ind.label)}</span>` : "";
-    // 2026-12-01 : ses services permanents, à part de l'activité (un service n'est pas du travail).
-    const svcs = activityOf(m)?.services || [];
-    const svcChip = svcs.length && global.ActivityCore
-      ? `<span class="rc-chip rc-chip-svc" data-services="${svcs.length}" title="${esc(svcs.map(s => global.ActivityCore.serviceText(s)).join("\n"))}">⚙ ${svcs.length}</span>` : "";
+    // 2026-12-01 (« Il faut une distinction beaucoup plus nette ») : la carte d'un musicien ne
+    // montre que son travail ; les services du serveur ont leur compteur et leur volet
+    // (services-board.js), jamais une marque sur la carte.
     return `<button class="rail-row rail-card" type="button" data-state="${esc(m.state)}" data-kind="${esc(d.kind)}" data-name="${esc(m.name)}" data-last="${last || 0}"${ind ? ` data-activity="${esc(ind.state)}"` : ""}>
         <span class="rc-top"><span class="rr-dot"></span><span class="rr-name">${esc(m.name)}</span>${indHtml}<span class="rc-age">${esc(age)}</span></span>
-        <span class="rr-state">${esc(d.glyph)} ${esc(d.word)}${q}${nr}${svcChip}</span>
+        <span class="rr-state">${esc(d.glyph)} ${esc(d.word)}${q}${nr}</span>
         <span class="rc-line">${line ? lineHtml : "&nbsp;"}</span>
       </button>`;
   }
@@ -1137,9 +1136,12 @@
     const AB = global.ActivityBoard;
     const entry = AB?.of?.(dive.name) || null;
     const occ = entry?.occupancy || null;
-    const svc = AB?.servicesHtml ? AB.servicesHtml(entry) : "";
+    // Ses services du serveur : le tableau des services (services-board.js), sous son propre
+    // titre, jamais dans l'occupation ni dans l'activité (2026-12-01, « distinction beaucoup plus nette »).
+    const SB = global.ServicesBoard;
+    const svc = SB ? SB.tableHtml(AB?.data?.services, AB?.data?.windows, { pageHost: location.hostname, project: dive.name }) : "";
     const html = (occ && AB.occupied(occ) ? `<div class="dq-title">Occupation des couloirs et de la file</div>${AB.occupancyHtml(occ)}` : "")
-      + (svc ? `<div class="dq-title">Services permanents et fenêtres (pas une activité)</div><div class="oc-block">${svc}</div>` : "");
+      + (svc ? `<div class="dq-title dq-svc-title">⚙ Services de ce projet sur le serveur — pas du travail du musicien</div><div class="svc-block">${svc}</div>` : "");
     if (box._html === html) return;
     box._html = html;
     box.innerHTML = html;

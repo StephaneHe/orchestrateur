@@ -985,6 +985,11 @@ async function apiChecks(sb) {
         assert(one.occupancy?.mainCopy?.job === job.id && Array.isArray(one.occupancy.lanes) && one.occupancy.lanes.length >= 1 && Array.isArray(one.occupancy.queue),
           `occupation : ${JSON.stringify(one.occupancy).slice(0, 300)}`);
       }
+      // 0.243.0 (« Il faut une distinction beaucoup plus nette »): services counted apart, never in `total`.
+      if (fs.readFileSync(path.join(sb.root, 'scripts', 'live-activity.mjs'), 'utf8').includes('serviceCounts')) {
+        assert(Number.isInteger(d.serviceCounts?.running) && Number.isInteger(d.serviceCounts?.stopped) && d.serviceCounts.running + d.serviceCounts.stopped === d.services.length && d.total === d.items.length,
+          `services à part : ${JSON.stringify({ total: d.total, items: d.items.length, serviceCounts: d.serviceCounts, services: d.services?.length })}`);
+      }
       const u = await fetch(sb.url + '/api/activity?project=__inconnu__', { headers: H });
       assert(u.status === 404, `projet inconnu → ${u.status}`);
       const w = await fetch(sb.url + '/api/activity', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: '{}' });

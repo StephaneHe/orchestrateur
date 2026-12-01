@@ -53,3 +53,47 @@
 .oc-row[data-oc="main-copy"] .oc-mark, .oc-row[data-qstate="held"] .oc-mark { color: #ffb000; }
 .dive-occupancy { padding: 8px 14px; border-top: 1px solid var(--card-border, #333); max-height: 32vh; overflow-y: auto; }
 .dive-occupancy[hidden] { display: none; }
+
+/* 2026-12-01 — « Il faut une distinction beaucoup plus nette » : the server's SERVICES get their
+   own colour (violet, never the green / blue / amber of the musicians' work), their own header
+   counter (⚙ running · ⊘ stopped) and their own panel, a table. */
+.services-count { display: inline-flex; align-items: center; gap: 3px; padding-inline: 7px; font-size: 0.75rem; cursor: pointer; white-space: nowrap;
+  border-style: dashed; border-color: #b48cff; color: #b48cff; }
+.services-count[hidden] { display: none; }
+.services-count .sc-gear { font-size: 0.8125rem; }
+.services-count .sc-stop { color: #ff5c5c; font-weight: 700; }
+.services-count .sc-stop:empty { display: none; }
+.services-count[data-svc="stopped"] { border-color: #ff5c5c; }
+/* Opaque: the table must stay readable over the chef thread (--card-bg is translucent). */
+.services-board { position: fixed; top: 64px; right: 12px; z-index: 185; width: min(60rem, calc(100vw - 24px));
+  max-height: 70vh; overflow: auto; background: var(--bg-1, #15110e); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--line, #333); border-left: 3px solid #b48cff; border-radius: 6px; padding: 4px 8px 8px; }
+.services-board[hidden] { display: none; }
+.services-board .svb-head { font-size: 0.6875rem; letter-spacing: 0.08em; text-transform: uppercase; color: #b48cff; margin: 2px 0 4px; }
+.svc-note { font-size: 0.6875rem; color: var(--fg-3, #888); margin-bottom: 6px; }
+.svc-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+.svc-table th { text-align: left; font-weight: 600; font-size: 0.6875rem; letter-spacing: 0.04em; color: var(--fg-3, #888);
+  border-bottom: 1px solid var(--line, #333); padding: 3px 6px; white-space: nowrap; }
+.svc-table td { padding: 3px 6px; border-bottom: 1px dashed var(--line, #333); vertical-align: baseline; font-family: var(--font-mono); }
+.svc-table td[data-label="État"], .svc-table td[data-label="Port"], .svc-table td[data-label="Depuis"],
+.svc-table td[data-label="Santé"], .svc-table td[data-label="Fenêtre"] { white-space: nowrap; }
+.svc-table .svc-kind { display: block; }
+.svc-table .svc-mark { color: #b48cff; }
+.svc-table .svc-kind { font-size: 0.625rem; color: var(--fg-3, #888); font-family: var(--font-ui, inherit); }
+.svc-row[data-svc-state="running"] .svc-state { color: #39d353; }
+.svc-row[data-svc-state="stopped"] .svc-state { color: #ff5c5c; font-weight: 700; }
+.svc-row[data-svc-state="stopped"] .svc-mark { color: #ff5c5c; }
+.svc-table .svc-dim { color: var(--fg-3, #888); }
+.svc-table .svc-win { color: #ffb000; }
+.svc-table .svc-health { color: #b48cff; }
+.dq-svc-title { color: #b48cff !important; margin-top: 6px; }
+.svc-block { border-top: 1px dashed #b48cff; padding-top: 4px; }
+@media (max-width: 767.98px) {
+  .services-count { min-width: 44px; min-height: 44px; justify-content: center; }
+  .services-board { top: auto; left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 80vh; z-index: 190; }
+  /* A phone: each service is a small block of labelled lines instead of a wide table. */
+  .svc-table thead { display: none; }
+  .svc-table tr { display: block; padding: 4px 0; border-bottom: 1px solid var(--line, #333); }
+  .svc-table td { display: grid; grid-template-columns: 5.5em 1fr; gap: 6px; border: 0; padding: 1px 2px; white-space: normal !important; }
+  .svc-table td::before { content: attr(data-label); color: var(--fg-3, #888); font-family: var(--font-ui, inherit); }
+}

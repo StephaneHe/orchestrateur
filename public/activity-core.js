@@ -78,5 +78,24 @@
     return parts.join(" · ");
   }
 
-  global.ActivityCore = Object.freeze({ LOOK, indicator, counterText, duration, itemText, serviceText });
+  // 2026-12-01 (« Il faut faire la différence entre les services lancés sur le serveur (bookhaven,
+  // soundhive, vubox, ...) et les musiciens qui tournent. Il faut une distinction beaucoup plus
+  // nette ») : the services have their own header counter, never the musicians' one.
+  /** {running, stopped, total} of a list of services (pure). */
+  function serviceCounts(services) {
+    const list = Array.isArray(services) ? services : [];
+    const running = list.filter((s) => s && s.state === "running").length;
+    return Object.freeze({ running, stopped: list.length - running, total: list.length });
+  }
+
+  /** « 5 services en marche · 1 arrêté », « aucun service déclaré » (pure). */
+  function servicesCounterText(services) {
+    const c = serviceCounts(services);
+    if (!c.total) return "aucun service connu sur le serveur";
+    const parts = [`${c.running} service${c.running > 1 ? "s" : ""} en marche`];
+    if (c.stopped) parts.push(`${c.stopped} arrêté${c.stopped > 1 ? "s" : ""}`);
+    return parts.join(" · ");
+  }
+
+  global.ActivityCore = Object.freeze({ LOOK, indicator, counterText, duration, itemText, serviceText, serviceCounts, servicesCounterText });
 })(globalThis);
