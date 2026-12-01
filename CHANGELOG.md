@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.244.1] - 2026-12-01
+
+### Fixed
+
+- (server) Release check of v0.242.0 refused by `_test_config_state_independence.mjs` (19 ok, 1 failed): its static guard
+  flagged `_test_prod_tracked_untouched.mjs` (0.239.1) as reading the real `model-routing.json`, while that suite only
+  writes into its own `fs.mkdtempSync` fixture (`ROOT = path.join(TMP, 'prod')`). The exemption only knew a variable
+  literally named `T`. The guard now judges each identifier: one bound to `fs.mkdtempSync(...)` or to `path.join(<such
+  an identifier>, ...)` is a fixture; any other `ROOT` / `REPO` / `DEV` / `REAL` read is still flagged, and a temporary
+  `ROOT` no longer excuses a real `DEV` in the same file (stricter than before). Four self-checks pin the guard.
+  Not caused by the services declarations of 0.242.0: sections 1-2 (switch states, byte-identical real root) were green.
 ## [0.244.0] - 2026-12-01
 
 User rule of 2026-12-01: « quand plusieurs process travaillent sur le même dossier, il faut une
@@ -10495,6 +10506,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.244.1]: ./
 [0.244.0]: ./
 [0.243.0]: ./
 [0.242.0]: ./

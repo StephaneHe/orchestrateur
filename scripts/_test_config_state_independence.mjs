@@ -92,14 +92,30 @@ ok(JSON.stringify(stateHashes(ROOT)) === JSON.stringify(ownBefore), 'fichiers d�
 // ---------------------------------------------------------------------------
 section('3. Garde statique : aucune suite ne lit l’état réel en direct');
 {
-  const STATE_RE = /path\.join\(\s*(ROOT|REPO|DEV|REAL)\s*,\s*'(model-routing|language-settings|permission-rules)\.json'\s*\)|readEnforcement\(\s*(ROOT|REPO)\s*\)/;
+  const STATE_RE = /path\.join\(\s*(ROOT|REPO|DEV|REAL)\s*,\s*'(?:model-routing|language-settings|permission-rules)\.json'\s*\)|readEnforcement\(\s*(ROOT|REPO)\s*\)/g;
+  // An identifier is throw-away when it is bound to fs.mkdtempSync(...) or to
+  // path.join(<throw-away identifier>, ...): a suite may read its own fixture.
+  // Judged per identifier, so a temp ROOT never excuses a real DEV or REPO.
+  const throwAwayIds = (src) => {
+    const bindings = [...src.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*(fs\.mkdtempSync\(|path\.join\(\s*([A-Za-z_$][\w$]*)\s*[,)])/g)];
+    const ids = new Set(bindings.filter(b => b[2].startsWith('fs.mkdtempSync')).map(b => b[1]));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const b of bindings) if (b[3] && ids.has(b[3]) && !ids.has(b[1])) { ids.add(b[1]); grew = true; }
+    }
+    return ids;
+  };
+  const readsRealState = (src) => {
+    const temp = throwAwayIds(src);
+    return [...src.matchAll(STATE_RE)].some(m => !temp.has(m[1] || m[2]));
+  };
+  // The guard itself: it still catches a real-root read, and lets a fixture through.
+  ok(readsRealState("const ROOT = path.resolve(__dirname, '..');\nread(path.join(ROOT, 'model-routing.json'));"), 'garde : une lecture de la vraie racine est signalée');
+  ok(readsRealState("const TMP = fs.mkdtempSync(x);\nconst ROOT = path.join(TMP, 'prod');\nconst DEV = path.resolve(here, '..');\nread(path.join(DEV, 'permission-rules.json'));"), 'garde : une racine temporaire n’excuse pas une autre racine réelle');
+  ok(readsRealState("const REPO = path.resolve(here);\nreadEnforcement(REPO);"), 'garde : readEnforcement de la vraie racine est signalé');
+  ok(!readsRealState("const TMP = fs.mkdtempSync(x);\nconst ROOT = path.join(TMP, 'prod');\nfs.writeFileSync(path.join(ROOT, 'model-routing.json'), '{}');"), 'garde : une racine dérivée d’un dossier temporaire (mkdtempSync) est une fixture');
   const offenders = fs.readdirSync(path.join(ROOT, 'scripts')).filter(f => /^_test_.*\.mjs$/.test(f) && f !== path.basename(fileURLToPath(import.meta.url)))
-    .filter(f => {
-      const src = fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8');
-      // A suite whose ROOT is a throw-away directory may read it (its own fixture).
-      if (/const ROOT\s*=\s*path\.join\(\s*T\b/.test(src) || /const ROOT\s*=\s*fs\.mkdtempSync/.test(src)) return false;
-      return STATE_RE.test(src);
-    });
+    .filter(f => readsRealState(fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8')));
   ok(!offenders.length, `aucune suite ne lit model-routing.json, language-settings.json ou permission-rules.json de la vraie racine (${offenders.length} trouvée(s))`, offenders.join(', '));
   for (const f of SUITES) ok(/tests\/real-config\.mjs/.test(fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8')), `${f} passe par tests/real-config.mjs`);
 }
