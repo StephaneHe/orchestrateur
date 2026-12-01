@@ -120,10 +120,20 @@ try {
   console.log('2. the race of the incident, without the rule (control)');
   const R2 = repo('r2', { 'a.txt': 'a\n' });
   const ev2 = path.join(T, 'ev2.jsonl');
-  const raw = ['X', 'Y'].map(n => spawn(process.execPath, [BUILD, n, ev2], { cwd: R2, stdio: 'ignore', windowsHide: true }));
-  await Promise.all(raw.map(exited));
-  const e2 = readEvents(ev2), x = span(e2, 'X'), y = span(e2, 'Y');
-  ok(overlap(x, y) && (x.classes < 25 || y.classes < 25), 'deux builds lancés ensemble sans verrou se chevauchent et l’un perd des classes (cas réel de l’APK 1.18.0)', { x, y });
+  // The damage takes two forms: a build loses classes, or (Windows) it dies writing into the out/
+  // the other one is deleting (EPERM/ENOENT) — its exit time then stands for its missing 'end'.
+  const raw = ['X', 'Y'].map(n => {
+    const c = spawn(process.execPath, [BUILD, n, ev2], { cwd: R2, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    const err = [];
+    c.stderr.on('data', (d) => err.push(d));
+    return exited(c).then((code) => ({ code, at: Date.now(), err: Buffer.concat(err).toString().trim().split('\n').slice(0, 2).join(' | ') }));
+  });
+  const [cx, cy] = await Promise.all(raw);
+  const e2 = readEvents(ev2);
+  const runOf = (name, c) => { const s = span(e2, name); return { ...s, end: s.end ?? c.at, code: c.code, crashed: c.code !== 0, err: c.code !== 0 ? c.err : undefined }; };
+  const x = runOf('X', cx), y = runOf('Y', cy);
+  const damaged = [x, y].some(b => (b.crashed && /EPERM|ENOENT|EBUSY|ENOTEMPTY|EACCES/.test(b.err)) || b.classes < 25);
+  ok(x.start && y.start && overlap(x, y) && damaged, 'deux builds lancés ensemble sans verrou se chevauchent et l’un perd des classes ou plante (cas réel de l’APK 1.18.0)', { x, y });
 
   console.log('3. a test command and a detached task on the same folder never overlap');
   for (const order of [['test', 'tâche'], ['tâche', 'test']]) {

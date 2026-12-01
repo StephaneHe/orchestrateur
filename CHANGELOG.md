@@ -11,6 +11,23 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.244.4] - 2026-12-01
+
+### Fixed
+
+- (server) Release check: the report of the release run cited the output log of a failed suite inside the tag's
+  copy, removed with it — the refusal of v0.244.1 pointed at a log that no longer existed although it had been copied
+  into the dev. `rescueSuiteOutputs` (release-check.mjs) keeps the logs in `.regress/suite-output/release-<tag>/` and
+  rewrites each `output` of the report to the kept copy; a log that could not be kept is marked `outputLost` instead
+  of being cited, and a failed copy is logged. `_test_release_check.mjs` runs the real `runReleaseCheck` on a fake
+  regression at a tag.
+- (tests) `_test_folder_isolation.mjs`: the control of step 2 (two builds in the same folder WITHOUT the lock
+  corrupt each other) only accepted lost classes, but on Windows one build often dies writing into the `out/` the
+  other is deleting (ENOENT) — the race happened, the control was red (v0.244.1 release check refused, reproduced
+  1 run in 6 at the tag). A build that crashes with a file error (EPERM/ENOENT/EBUSY/ENOTEMPTY/EACCES) while
+  overlapping now counts as damage too; its exit time stands for its missing end. Any other crash or no damage at all
+  still fails the control; steps 3–6 (the lock itself) are unchanged.
+
 ## [0.244.3] - 2026-12-01
 
 ### Fixed
@@ -10533,6 +10550,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.244.4]: ./
 [0.244.3]: ./
 [0.244.2]: ./
 [0.244.1]: ./

@@ -34,7 +34,12 @@ arrière ».
 - **Sortie d'une suite en échec** (0.73.0) : gardée en entier dans
   `.regress/suite-output/<label>-<horodatage>/<suite>.log`, référencée par
   le champ `output` de l'entrée du rapport (`scripts/suite-runner.mjs`).
-  Recette : `_test_failed_suite_output.mjs`.
+  Recette : `_test_failed_suite_output.mjs`. Dans la non-régression de mise en
+  prod (copie du tag, supprimée après), ces logs sont rapatriés dans
+  `.regress/suite-output/release-<tag>/…` de la dev et le champ `output` du
+  rapport est réécrit vers eux ; un log non rapatrié est marqué `outputLost`
+  (0.244.4, `rescueSuiteOutputs` de `release-check.mjs`, recette
+  `_test_release_check.mjs`).
 - **`--ref` voit le bon état** (0.74.3) : la copie extraite sous `.regress/`
   devient son propre dépôt git (`snapshotRepo` de `_regression_sandbox.mjs`),
   sinon les suites qui interrogent git remontent au dépôt dev, où rien de la

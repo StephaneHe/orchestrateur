@@ -32,6 +32,7 @@ import { gitSync } from './git-run.mjs';
 import { unlinkLinks } from './worktree-remove.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { recordFlaky } from './flaky-tests.mjs';
+import { writeFileAtomic } from './atomic-file.mjs';
 
 export const RELEASE_TESTS_RULE = [
   'Condition unique du passage en prod (--restart-when-idle, donc auto-release) : UNE non-régression ciblée lancée sur le contenu EXACT du tag (copie de la dev au tag),',
@@ -131,6 +132,41 @@ export function prepareWorktree({ dev, tag }) {
   return { dir, cleanup: () => dropWorktree({ dev, dir }) };
 }
 
+/** Where the output log of a release run (path relative to the tag's copy) lives once kept in the dev. */
+export function rescuedOutputPath(output, tag) {
+  const m = /^\.regress\/suite-output\/(.+)$/.exec(String(output || '').split(path.sep).join('/'));
+  return m ? `.regress/suite-output/release-${safe(tag)}/${m[1]}` : null;
+}
+
+/**
+ * The failed suites' full output lives in the tag's copy, removed right after the run: it is copied
+ * into the dev and the report's `output` paths are rewritten to the kept copy, so a refusal stays
+ * diagnosable (v0.244.1: the report cited a log of the removed copy). A log that could not be kept
+ * is marked `outputLost` in the report instead of pointing at nothing. → { copied, remapped, lost, error }
+ */
+export function rescueSuiteOutputs({ dev, dir, tag }) {
+  const so = path.join(dir, '.regress', 'suite-output');
+  let error = null, copied = false;
+  if (fs.existsSync(so)) {
+    try { fs.cpSync(so, path.join(dev, '.regress', 'suite-output', `release-${safe(tag)}`), { recursive: true }); copied = true; } catch (e) { error = e.message; }
+  }
+  const report = readReleaseReport(dev, tag);
+  if (!report || !Array.isArray(report.results)) return { copied, remapped: 0, lost: 0, error };
+  let remapped = 0, lost = 0;
+  const results = report.results.map((r) => {
+    if (!r?.output) return r;
+    const kept = rescuedOutputPath(r.output, tag);
+    if (kept && fs.existsSync(path.join(dev, kept))) { remapped++; return { ...r, output: kept }; }
+    if (fs.existsSync(path.join(dev, r.output))) return r;
+    lost++;
+    return { ...r, outputLost: `log de la copie du tag non rapatrié${error ? ` (${error})` : ''} : ${r.output}` };
+  });
+  if (remapped || lost) {
+    try { writeFileAtomic(reportPath(dev, tag), JSON.stringify({ ...report, results }, null, 2)); } catch (e) { error = error || e.message; }
+  }
+  return { copied, remapped, lost, error };
+}
+
 /** Links removed FIRST (a forced removal would follow the junction and empty node_modules), then the worktree. */
 export function dropWorktree({ dev, dir }) {
   for (const f of LOCAL_LINK) { const p = path.join(dir, f); if (fs.existsSync(p) || fs.lstatSync(p, { throwIfNoEntry: false })) removeLink(p); }
@@ -156,9 +192,8 @@ export function runReleaseCheck({ dev, tag, prodHead, timeoutMin = Number(proces
     env.ORCH_REGRESS_LAUNCHER = `mise en prod de ${tag}`;
     const res = runTestCommandSync({ cwd: wt.dir, command: 'node', args: releaseArgs({ since: prodHead, out, timeoutMin }), shell: false, env,
       timeoutMs: (timeoutMin + 10) * 60_000, keep: 20_000, onTick: (ms) => log(`non-régression de mise en prod en cours depuis ${Math.round(ms / 60_000)} min`), tickMs: 5 * 60_000 });
-    // Failed suites' full output lives in the worktree: kept in the dev before it is removed.
-    const so = path.join(wt.dir, '.regress', 'suite-output');
-    if (fs.existsSync(so)) try { fs.cpSync(so, path.join(dev, '.regress', 'suite-output', `release-${safe(tag)}`), { recursive: true }); } catch { /* best effort */ }
+    const rescue = rescueSuiteOutputs({ dev, dir: wt.dir, tag });
+    if (rescue.error) log(`logs des suites de la copie du tag non rapatriés : ${rescue.error}`);
     const report = readReleaseReport(dev, tag);
     if (report) recordFlaky(path.join(dev, '.regress'), (report.results || []).filter(x => x?.flaky), { label: `release ${tag}` });
     return { code: res.code, out: res.out || '', report, timedOut: !!res.timedOut };

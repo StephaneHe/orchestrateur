@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
-import { releaseVerdict, releaseArgs, isRedStep, RELEASE_TESTS_RULE, ensureReleaseCheck, reportName, dropWorktree } from './release-check.mjs';
+import { releaseVerdict, releaseArgs, isRedStep, RELEASE_TESTS_RULE, ensureReleaseCheck, reportName, dropWorktree, runReleaseCheck, rescuedOutputPath } from './release-check.mjs';
 import { runCheck, recurringUnstable, recordFlaky, unstableLines, retryable } from './flaky-tests.mjs';
 import { selectTargets, MAX_COVERING_SUITES } from './regression-targets.mjs';
 
@@ -143,6 +143,43 @@ console.log('dropWorktree never follows a junction');
     dropWorktree({ dev, dir });
     ok(!fs.existsSync(dir) && fs.existsSync(path.join(target, 'keep.js')), 'copie de release supprimée, cible d’une jonction imbriquée intacte');
   } finally { try { fs.unlinkSync(path.join(dir, 'links', 'nm')); } catch {} fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+// v0.244.1 (chef's task 2026-12-01): the release report cited the output log of a failed suite
+// inside the tag's copy, removed with it — the refusal was not diagnosable. The real release run
+// (runReleaseCheck, on a fake regression.mjs at the tag) keeps the log in the dev and the report
+// points at the kept copy; a log that could not be kept is marked, never cited as if present.
+console.log('a failed suite\'s log survives the removal of the tag\'s copy');
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-log-'));
+  const dev = path.join(root, 'dev'), tag = 'v9.9.8';
+  try {
+    fs.mkdirSync(path.join(dev, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(dev, '.gitignore'), '.regress/\nnode_modules\n');
+    fs.writeFileSync(path.join(dev, 'scripts', 'regression.mjs'), `import fs from 'node:fs';
+const out = process.argv[process.argv.indexOf('--out') + 1];
+fs.mkdirSync('.regress/suite-output/worktree-X', { recursive: true });
+fs.writeFileSync('.regress/suite-output/worktree-X/_test_a.mjs.log', 'assertion KO: la preuve');
+fs.writeFileSync(out, JSON.stringify({ commit: 'c', results: [
+  { id: 'suite:_test_a.mjs', status: 'KO', output: '.regress/suite-output/worktree-X/_test_a.mjs.log' },
+  { id: 'suite:_test_b.mjs', status: 'KO', output: '.regress/suite-output/worktree-Y/_test_b.mjs.log' },
+  { id: 'suite:_test_c.mjs', status: 'OK' } ] }));
+process.exit(1);
+`);
+    const g = (...a) => spawnSync('git', ['-C', dev, ...a], { encoding: 'utf8', windowsHide: true });
+    g('init', '-q'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init'); g('tag', tag);
+    const logs = [];
+    const r = runReleaseCheck({ dev, tag, prodHead: 'HEAD', timeoutMin: 2, log: (l) => logs.push(l) });
+    const a = r.report?.results?.find(x => x.id === 'suite:_test_a.mjs');
+    const b = r.report?.results?.find(x => x.id === 'suite:_test_b.mjs');
+    ok(!fs.existsSync(path.join(dev, '.regress', 'release', tag)), 'copie du tag supprimée après la ciblée', logs.join(' | '));
+    ok(a?.output === `.regress/suite-output/release-${tag}/worktree-X/_test_a.mjs.log`, 'le rapport cite le log rapatrié dans la dev', a);
+    ok(a && fs.readFileSync(path.join(dev, a.output), 'utf8') === 'assertion KO: la preuve', 'le log rapatrié est lisible et complet');
+    ok(b && /non rapatrié/.test(b.outputLost || ''), 'un log introuvable est signalé perdu, jamais cité comme présent', b);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(dev, '.regress', reportName(tag)), 'utf8'));
+    ok(onDisk.results[0].output === a?.output, 'le rapport sur disque est réécrit (lu par prod-jump et le chef)');
+    ok(rescuedOutputPath('.regress\\suite-output\\w\\f.log', tag) === `.regress/suite-output/release-${tag}/w/f.log` && rescuedOutputPath('ailleurs/f.log', tag) === null, 'chemin rapatrié : séparateurs Windows acceptés, hors suite-output refusé');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
 console.log(`\n${pass} ok, ${fail} KO`);
