@@ -306,6 +306,12 @@ with `NEEDS_USER_INPUT: <reformulated>` instead of `[ANSWER]`.
   `unlinkLinks`; CLI `node scripts/worktree-remove.mjs <wt>`), never a bare `git worktree remove`:
   git follows a junction and empties its target (dev `node_modules`, 2026-11-30)
   ([server-runtime.md](docs/claude/server-runtime.md)).
+- Two processes launched by the orchestrator never work in the same folder (user rule
+  2026-12-01): work defined by a commit (publication, tag check) → its own git copy,
+  `scripts/isolated-copy.mjs` (`createIsolatedCopy`); work on the live folder (tests, builds,
+  detached tasks) → `scripts/folder-lock.mjs` (`takeFolderSync` / `withFolderSync`, through
+  `suite-lock.mjs` for tests), waits, folder lock BEFORE suite lock
+  ([server-runtime.md](docs/claude/server-runtime.md)).
 - Any file using `child_process` loads `scripts/no-window.cjs`; every `Win32_Process Create`
   goes through `wmiCreateScript` ([server-runtime.md](docs/claude/server-runtime.md)).
 - A test command → `scripts/test-process.mjs`; a headless browser → `scripts/headless-browser.mjs`

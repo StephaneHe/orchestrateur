@@ -40,6 +40,7 @@ import { derivedToken } from './local-secret.mjs';
 import { relayLaneNote } from './limit-signal.mjs';
 import { renameRetry, writeFileAtomic } from './atomic-file.mjs';
 import { lockedSuiteRun } from './suite-lock.mjs';
+import { withFolderSync } from './folder-lock.mjs';
 import { runTestCommandSync, suiteStuck, leftoverText, hasBrowser, cutAtDeadline } from './test-process.mjs';
 import { notificationReportText } from './turn-report.mjs';
 import { readBranchLog } from './dual-run.mjs';
@@ -632,7 +633,8 @@ function runTestCommand(ctx, cwd, command, full = true, { budget = true } = {}) 
 function lockedTestCommand(ctx, cwd, command, full) {
   return lockedSuiteRun({ root: ctx.root, cwd, who: `${ctx.projectName || 'projet'} · ${ctx.run || 'exécution'}`, key: command, full, onWait: ctx.onSuiteWait },
     // ORCH_SUITE_LOCK_HELD: the command (regression.mjs) must not wait for the lock we hold.
-    ({ heldKey }) => runCommand(cwd, command, { ...ctx.testEnv, ...stepLauncherEnv(ctx), ORCH_SUITE_LOCK_HELD: heldKey }, testTimeoutMs(ctx.cfg) * timeoutFactor(ctx.testTimeoutFactor), ctx.testTick));
+    // heldEnv also names the folder this run holds (folder-lock.mjs): its children never wait for it.
+    ({ heldKey, heldEnv }) => runCommand(cwd, command, { ...ctx.testEnv, ...stepLauncherEnv(ctx), ...(heldEnv || {}), ORCH_SUITE_LOCK_HELD: heldKey }, testTimeoutMs(ctx.cfg) * timeoutFactor(ctx.testTimeoutFactor), ctx.testTick));
 }
 
 /**
@@ -717,9 +719,17 @@ export function suiteProgressText(cwd) {
 
 // La commande vient du fichier VERSIONNÉ du projet (.orchestrateur/pipeline.json),
 // jamais d'une entrée réseau : un shell est nécessaire (« npm test »).
+// 2026-12-01 (« quand plusieurs process travaillent sur le même dossier, il faut une séparation
+// faite par git ») : every command of a run (build, checks, scanners, tests) holds the folder
+// (folder-lock.mjs) and waits while another process launched by the orchestrator works there.
+// Mutable on purpose: the run's wait reporter, set once per run (main), read by runCommand.
+let folderWaitReporter = null;
 function runCommand(cwd, command, env, timeoutMs = TEST_TIMEOUT_MS, tick = null) {
   if (!command) return { ok: true, code: 0, out: '' };
-  const t = runCommandTicking(cwd, command, env, timeoutMs, { onTick: tick });
+  const base = env || process.env;
+  const t = withFolderSync({ dir: cwd, who: `commande de pipeline « ${String(command).slice(0, 60)} »`, kind: 'pipeline', env: { ...process.env, ...base },
+    onWait: (text) => { try { folderWaitReporter?.(`commande en attente : ${text}`); } catch { /* display only */ } } },
+  ({ folderEnv }) => runCommandTicking(cwd, command, { ...base, ...folderEnv }, timeoutMs, { onTick: tick }));
   if (t.leftovers?.length) reportLeftovers({ command, ...t });
   if (t.browserRule && !t.browserRule.ok) reportBrowserRule({ command, ...t });
   return t;
@@ -4399,7 +4409,9 @@ async function runPipelineInner(o) {
       const [cmd, ...args] = eff.repair;
       const ok = ['npm', 'pip'].includes(cmd);
       const t0 = Date.now();
-      const rr = ok ? spawnSync(process.platform === 'win32' && cmd === 'npm' ? 'npm.cmd' : cmd, args, { cwd, encoding: 'utf8', windowsHide: true, shell: false, timeout: 15 * 60_000 }) : { status: 64, stderr: 'commande de réparation non autorisée' };
+      // An install writes in the folder: it holds it like any command of the run (folder-lock.mjs).
+      const rr = ok ? withFolderSync({ dir: cwd, who: `réparation « ${cmd} »`, kind: 'pipeline', onWait: (text) => { try { folderWaitReporter?.(`réparation en attente : ${text}`); } catch { /* display only */ } } },
+        ({ folderEnv }) => spawnSync(process.platform === 'win32' && cmd === 'npm' ? 'npm.cmd' : cmd, args, { cwd, env: { ...process.env, ...folderEnv }, encoding: 'utf8', windowsHide: true, shell: false, timeout: 15 * 60_000 })) : { status: 64, stderr: 'commande de réparation non autorisée' };
       writeEvent({ type: 'system', subtype: 'pipeline_repair', pipeline: { run }, command: eff.repair, code: rr.status, ms: Date.now() - t0,
         output: String((rr.stdout || '') + (rr.stderr || '') || rr.error?.message || '').slice(-2000),
         text: `réparation « ${eff.repair.join(' ')} » : ${rr.status === 0 ? 'réussie' : `échec (code ${rr.status ?? rr.error?.code ?? '?'})`}` });
@@ -4677,6 +4689,7 @@ async function runPipelineInner(o) {
     text: `vérification par les tests en cours depuis ${fmtDur(ms)}${suiteProgressText(ctx.cwd)}` });
   // Suite lock waits (suite-lock.mjs) are said in the musician's log.
   ctx.onSuiteWait = (text) => writeEvent({ type: 'system', subtype: 'pipeline_progress', pipeline: { run, step: current?.id || null, tests: true, suiteLock: true }, text });
+  folderWaitReporter = ctx.onSuiteWait;
   // Processes a test command left open, closed by the orchestrator (0.194.0): said in the log.
   leftoverHook = (t) => writeEvent({ type: 'system', subtype: 'pipeline_leftover_processes', pipeline: { run, step: current?.id || null },
     command: t.command, timedOut: !!t.timedOut, heldOpen: !!t.heldOpen, leftovers: t.leftovers.slice(0, 30),

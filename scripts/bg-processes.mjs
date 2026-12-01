@@ -490,6 +490,12 @@ export async function withRecordedProcess(root, spec, fn, conclude) {
  *        musician?, wakeSource?, chefWakeKey?, deadlineMin?, cwd?, env?}
  * → {ok, entry, out} | {ok:false, entry, out}.
  */
+/** A detached process outlives its launcher: it never inherits the folders the launcher holds (folder-lock.mjs). Pure. */
+export function detachedEnv(env, spec = {}) {
+  const { ORCH_FOLDER_LOCK_HELD: _held, ...rest } = { ...env, ...(spec.env || {}) };
+  return rest;
+}
+
 export function launchDetached(root, spec, { env = process.env, now = Date.now() } = {}) {
   const kind = KINDS[spec.kind];
   if (!kind?.script && !spec.scriptPath) throw new Error(`le type ${spec.kind} n’a pas de script détaché`);
@@ -503,12 +509,12 @@ export function launchDetached(root, spec, { env = process.env, now = Date.now()
     return { ok: true, entry, out: 'test' };
   }
   if (env.ORCH_BG_SYNC === '1') {
-    const r = spawnSync(process.execPath, argv, { cwd: spec.cwd || root, env: { ...env, ...(spec.env || {}) }, encoding: 'utf8', windowsHide: true, timeout: 600_000 });
+    const r = spawnSync(process.execPath, argv, { cwd: spec.cwd || root, env: detachedEnv(env, spec), encoding: 'utf8', windowsHide: true, timeout: 600_000 });
     return { ok: r.status === 0, entry, out: `${r.stdout || ''}${r.stderr || ''}`, code: r.status };
   }
   if (process.platform !== 'win32' || spec.env) {
     // A launch that needs its own environment (tokens) keeps a detached spawn: the record still closes it.
-    const c = spawn(process.execPath, argv, { cwd: spec.cwd || root, env: { ...env, ...(spec.env || {}) }, detached: true, stdio: 'ignore', windowsHide: true });
+    const c = spawn(process.execPath, argv, { cwd: spec.cwd || root, env: detachedEnv(env, spec), detached: true, stdio: 'ignore', windowsHide: true });
     c.on('error', () => {});
     c.unref();
     return { ok: !!c.pid, entry, out: String(c.pid || '') };

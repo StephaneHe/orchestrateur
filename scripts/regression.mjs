@@ -3232,7 +3232,7 @@ async function takeSuiteLock() {
   let maxFull = 1;
   try { maxFull = T.readTuningValues(REPO).suiteMax; } catch { /* default */ }
   const lock = L.acquireSuiteLock({ dir: L.suiteLockDir(), project: key, label: path.basename(L.sharedRoot(REPO)), who: `non-régression ${label} (pid ${process.pid})`, tree, key: cmdKey,
-    full: !(selection && !selection.full), maxFull, onWait: (t) => console.log(`   ${t}`) });
+    full: !(selection && !selection.full), maxFull, onWait: (t) => console.log(`   ${t}`), folder: REPO });
   if (lock.reused) {
     const prev = lock.result || {};
     try { if (prev.report && fs.existsSync(prev.report)) { fs.mkdirSync(path.dirname(path.resolve(reportOut())), { recursive: true }); fs.copyFileSync(prev.report, path.resolve(reportOut())); } } catch { /* report only */ }
@@ -3242,6 +3242,8 @@ async function takeSuiteLock() {
   if (!lock.held) process.on('exit', (code) => lock.release({ code, report: path.resolve(reportOut()) }));
   // Inherited by the suites: an engine run of a fixture project inside a suite must not wait for the slot we hold.
   process.env.ORCH_SUITE_LOCK_HELD = key;
+  // 2026-12-01 (folder-lock.mjs): the suites inherit the folder this run holds too.
+  if (lock.folderKey) process.env.ORCH_FOLDER_LOCK_HELD = [...new Set([...String(process.env.ORCH_FOLDER_LOCK_HELD || '').split(';').filter(Boolean), lock.folderKey])].join(';');
 }
 
 async function main() {

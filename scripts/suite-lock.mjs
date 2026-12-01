@@ -55,6 +55,7 @@ export function contentFingerprint(cwd) {
   return `fp:${sum.digest('hex')}`;
 }
 import { readTuningValues } from './pipeline-tuning.mjs';
+import { takeFolderSync, envWithHeld, HELD_ENV as FOLDER_HELD_ENV } from './folder-lock.mjs';
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const safe = (s) => String(s || 'projet').replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -96,9 +97,17 @@ export function lockedSuiteRun({ root, cwd, who, key = '', full = true, onWait =
   let maxFull = 1;
   try { maxFull = readTuningValues(root).suiteMax; } catch { /* default */ }
   const prev = process.env.ORCH_SUITE_LOCK_HELD;
-  const r = withSuiteLock({ dir: suiteLockDir(), project, label: path.basename(sharedRoot(cwd)), who, tree, key, full, maxFull, onWait }, () => {
+  const prevFolder = process.env[FOLDER_HELD_ENV];
+  // 2026-12-01: the folder of `cwd` is held too (folder-lock.mjs): never a test command while
+  // another process (a detached task, a build) works in the same folder.
+  const r = withSuiteLock({ dir: suiteLockDir(), project, label: path.basename(sharedRoot(cwd)), who, tree, key, full, maxFull, onWait, folder: cwd }, ({ folderKey: fk } = {}) => {
     process.env.ORCH_SUITE_LOCK_HELD = project;
-    try { return fn({ heldKey: project }); } finally { if (prev === undefined) delete process.env.ORCH_SUITE_LOCK_HELD; else process.env.ORCH_SUITE_LOCK_HELD = prev; }
+    const heldEnv = { ORCH_SUITE_LOCK_HELD: project, ...(fk ? { [FOLDER_HELD_ENV]: envWithHeld(process.env, fk)[FOLDER_HELD_ENV] } : {}) };
+    if (heldEnv[FOLDER_HELD_ENV]) process.env[FOLDER_HELD_ENV] = heldEnv[FOLDER_HELD_ENV];
+    try { return fn({ heldKey: project, heldEnv }); } finally {
+      if (prev === undefined) delete process.env.ORCH_SUITE_LOCK_HELD; else process.env.ORCH_SUITE_LOCK_HELD = prev;
+      if (prevFolder === undefined) delete process.env[FOLDER_HELD_ENV]; else process.env[FOLDER_HELD_ENV] = prevFolder;
+    }
   });
   return r.result;
 }
@@ -126,8 +135,23 @@ function tryTake(file, info, liveness) {
  * else `{reused:false, release(result)}`: the caller runs, then calls release —
  * with the JSON-serialisable result to leave for a waiter on the same tree.
  */
-export function acquireSuiteLock({ dir, project, label = project, who = 'inconnu', tree = '', key = '', full = false, maxFull = 1, pollMs = 500, repeatMs = 30_000, onWait = null, startOf = processStartMs }) {
+export function acquireSuiteLock({ dir, project, label = project, who = 'inconnu', tree = '', key = '', full = false, maxFull = 1, pollMs = 500, repeatMs = 30_000, onWait = null, startOf = processStartMs, folder = null }) {
   fs.mkdirSync(dir, { recursive: true });
+  // An ancestor holding this project's suite lock owns its folders too: nothing to take.
+  if ((process.env.ORCH_SUITE_LOCK_HELD || '') === String(project)) return { reused: false, held: true, release() {} };
+  // 2026-12-01 (folder-lock.mjs): the folder BEFORE the suite lock, the same order everywhere
+  // (a detached task holding its folder may run a suite: the reverse order would deadlock).
+  const folderLock = folder ? takeFolderSync({ dir: folder, who, kind: 'tests', pollMs, repeatMs, startOf,
+    onWait: (text, holder) => { try { onWait?.(`suite en attente du verrou : ${text}`, holder); } catch { /* never breaks the run */ } } }) : null;
+  try {
+    const l = acquireProjectSuiteLock({ dir, project, label, who, tree, key, full, maxFull, pollMs, repeatMs, onWait, startOf });
+    const folderKey = folderLock && !folderLock.held ? folderLock.key : null;
+    if (l.reused) { folderLock?.release(); return { ...l, folderKey }; }
+    return { ...l, folderKey, release: (result) => { try { l.release(result); } finally { folderLock?.release(); } } };
+  } catch (e) { folderLock?.release(); throw e; }
+}
+
+function acquireProjectSuiteLock({ dir, project, label, who, tree, key, full, maxFull, pollMs, repeatMs, onWait, startOf }) {
   const liveness = { startOf };
   const info = { pid: process.pid, who, project, label, tree, since: new Date().toISOString() };
   const projFile = path.join(dir, `project-${safe(project)}.lock`);
@@ -190,7 +214,7 @@ export function withSuiteLock(opts, fn) {
   const l = acquireSuiteLock(opts);
   if (l.reused) return l;
   let result;
-  try { result = fn(); } catch (e) { l.release(undefined); throw e; }
+  try { result = fn({ folderKey: l.folderKey || null }); } catch (e) { l.release(undefined); throw e; }
   l.release(result);
   return { reused: false, result };
 }

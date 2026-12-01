@@ -19,6 +19,12 @@
 // post-commit hook (tools/release-hook.mjs there) runs `release` on the serving
 // orchestrator, detached through bg.mjs, after a commit that raises versionCode.
 //
+// 2026-12-01 — the build ALWAYS happens in the publication's own git copy (a worktree at
+// the release commit, isolated-copy.mjs), never in the app's working copy, where a
+// musician's build or a test command may be running (APK 1.18.0, published without most
+// of its classes: user rule « quand plusieurs process travaillent sur le même dossier, il
+// faut une séparation faite par git. ça ne doit pas se reproduire »).
+//
 // Usage:
 //   node scripts/app-publish.mjs status  [--checkout <app repo>] [--root <dir>] [--app <name>]   exit 1 when behind
 //   node scripts/app-publish.mjs publish [--checkout <app repo>] [--root <dir>] [--app <name>] [--apk <file>] [--no-build]
@@ -33,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 import { readApkVersion } from './apk-version.mjs';
 import { renameRetry } from './atomic-file.mjs';
 import { gitSync } from './git-run.mjs';
+import { createIsolatedCopy } from './isolated-copy.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** The companion app's own repository (0.238.0). */
@@ -137,31 +144,68 @@ export function publishApk({ apk, root = ROOT, app = 'orchestrateur', now = new 
   return { ok: true, version, versioned, latest };
 }
 
+/** The release commit of a checkout (its HEAD), or null when git cannot tell. */
+export function releaseCommit(checkout) {
+  const r = gitSync(['-C', checkout, 'rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' });
+  return r.status === 0 ? String(r.stdout || '').trim() || null : null;
+}
+
+/** Version of the app's code AT a commit (never the working copy's), or null. */
+export function commitVersion(checkout, sha) {
+  if (!sha) return null;
+  const r = gitSync(['-C', checkout, 'show', `${sha}:${GRADLE_FILE.split(path.sep).join('/')}`], { encoding: 'utf8' });
+  return r.status === 0 ? gradleVersionOf(r.stdout) : null;
+}
+
+/** Ignored files a gradle build needs in its own copy (the SDK location). */
+export const BUILD_FILES_COPIED = Object.freeze(['local.properties']);
+
 /**
- * Makes the published APK match the checkout's code: nothing when it already does;
- * otherwise reuses an APK already built at that exact versionCode, or builds one,
- * then publishes it. `build` is injected by the tests.
- * → { status: 'up-to-date'|'published'|'failed', code?: 'APK_BEHIND', why, ... }
+ * Makes the published APK match the code of the checkout's RELEASE COMMIT (HEAD): nothing
+ * when it already does; otherwise builds that commit in its own git copy (isolated-copy.mjs),
+ * publishes the APK built there, and removes the copy.
+ *
+ * 2026-12-01 (user rule « quand plusieurs process travaillent sur le même dossier, il faut une
+ * séparation faite par git. ça ne doit pas se reproduire »): APK 1.18.0 was published without
+ * most of its classes, built in the working copy while a musician's build and the pipeline's
+ * test command rewrote it. A publication NEVER builds in the working copy and never publishes an
+ * APK found there (another build may be writing it); the version is read at the commit, so a
+ * publication started before the release commit publishes nothing new.
+ * `build` and `isolate` are injected by the tests.
+ * → { status: 'up-to-date'|'published'|'failed', code?: 'APK_BEHIND', why, commit?, isolated?, ... }
  */
-export function ensurePublished({ checkout = APP_REPO, root = ROOT, app = 'orchestrateur', build = runGradle, noBuild = false, logFile = null, now = new Date() } = {}) {
-  const st = appStatus({ checkout, root, app });
-  if (!st.code) return { status: 'failed', code: 'APK_BEHIND', why: `version du code illisible (${path.join(checkout, GRADLE_FILE)})` };
-  if (!st.behind) return { status: 'up-to-date', why: st.why, version: st.code };
-  const matches = (b) => b && b.versionCode === st.code.versionCode;
-  let built = builtApk(checkout);
-  let gradle = null;
-  if (!matches(built)) {
-    if (noBuild) return { status: 'failed', code: 'APK_BEHIND', why: `${st.why} ; aucune APK construite en ${st.code.versionCode} et construction désactivée` };
-    gradle = build(checkout, { logFile });
-    built = builtApk(checkout);
-    if (!gradle.ok || !matches(built)) {
-      const what = gradle.ok ? `l'APK construite est en ${built ? built.versionCode : '?'}, pas en ${st.code.versionCode}` : `construction en échec (code ${gradle.code ?? '?'}${gradle.error ? `, ${gradle.error}` : ''})`;
-      return { status: 'failed', code: 'APK_BEHIND', why: `${st.why} ; ${what}`, tail: gradle.tail || '' };
+export function ensurePublished({ checkout = APP_REPO, root = ROOT, app = 'orchestrateur', build = runGradle, noBuild = false, logFile = null, now = new Date(), isolate = createIsolatedCopy } = {}) {
+  const sha = releaseCommit(checkout);
+  if (!sha) return { status: 'failed', code: 'APK_BEHIND', why: `${checkout} n'est pas un dépôt git lisible : une APK est toujours construite dans une copie git propre au commit de release` };
+  const code = commitVersion(checkout, sha);
+  if (!code) return { status: 'failed', code: 'APK_BEHIND', why: `version du code illisible au commit ${sha.slice(0, 7)} (${GRADLE_FILE})` };
+  const file = publishedApkPath(root, app);
+  const published = fs.existsSync(file) ? safeApkVersion(file) || { versionName: null, versionCode: null } : null;
+  const lag = apkLag({ code, published });
+  if (!lag.behind) return { status: 'up-to-date', why: lag.why, version: code, commit: sha };
+  if (noBuild) return { status: 'failed', code: 'APK_BEHIND', why: `${lag.why} ; construction désactivée, et une APK de la copie de travail n'est jamais publiée (un autre build peut l'écrire)` };
+  const copy = isolate({ checkout, ref: sha, root, label: `app-publish-${app}`, copy: BUILD_FILES_COPIED });
+  if (!copy.ok) return { status: 'failed', code: 'APK_BEHIND', why: `${lag.why} ; copie git séparée impossible : ${copy.why}` };
+  const where = { commit: sha, isolated: copy.dir };
+  let out;
+  try {
+    const gradle = build(copy.dir, { logFile });
+    const built = builtApk(copy.dir);
+    if (!gradle.ok || !built || built.versionCode !== code.versionCode) {
+      const what = gradle.ok ? `l'APK construite est en ${built ? built.versionCode : '?'}, pas en ${code.versionCode}` : `construction en échec (code ${gradle.code ?? '?'}${gradle.error ? `, ${gradle.error}` : ''})`;
+      out = { status: 'failed', code: 'APK_BEHIND', why: `${lag.why} ; ${what}`, tail: gradle.tail || '', ...where };
+    } else {
+      const p = publishApk({ apk: built.file, root, app, now });
+      out = p.ok ? { status: 'published', why: `APK ${baseVersionName(p.version.versionName)} (${p.version.versionCode}) publiée, construite au commit ${sha.slice(0, 7)} dans sa propre copie git`, built: true, ...p, ...where }
+        : { status: 'failed', code: 'APK_BEHIND', why: `${lag.why} ; ${p.why}`, ...where };
     }
+  } catch (e) {
+    out = { status: 'failed', code: 'APK_BEHIND', why: `${lag.why} ; ${e.message}`, ...where };
+  } finally {
+    const rm = copy.remove();
+    out = { ...(out || {}), copyRemoved: !!rm?.ok, ...(rm?.ok ? {} : { copyLeft: `${copy.dir} : ${rm?.why || 'non supprimée'}` }) };
   }
-  const p = publishApk({ apk: built.file, root, app, now });
-  if (!p.ok) return { status: 'failed', code: 'APK_BEHIND', why: `${st.why} ; ${p.why}` };
-  return { status: 'published', why: `APK ${baseVersionName(p.version.versionName)} (${p.version.versionCode}) publiée`, built: !!gradle, ...p };
+  return out;
 }
 
 /** Tracked files changed in the app repo (an APK built there would carry them), or null when git cannot tell. */
@@ -202,7 +246,7 @@ export async function defaultApkWake({ root, checkout, release, text }) {
  * → the ensurePublished result plus `woken`, or { status: 'failed', code: 'APK_BEHIND', … }.
  */
 export async function publishRelease({ checkout = APP_REPO, root = ROOT, publish = null, notify = defaultNotify, apkWake = defaultApkWake, log = () => {} } = {}) {
-  const code = codeVersion(checkout);
+  const code = commitVersion(checkout, releaseCommit(checkout)) || codeVersion(checkout);
   const release = code ? `app ${code.versionName} (${code.versionCode})` : 'app';
   let r;
   try {
@@ -224,6 +268,7 @@ async function cli() {
   const checkout = path.resolve(opt('--checkout') || APP_REPO);
   const root = path.resolve(opt('--root') || ROOT);
   const app = opt('--app') || 'orchestrateur';
+  // `status` compares the working copy's code (what is being prepared); publish/release use the release commit.
   if (cmd === 'status') {
     const s = appStatus({ checkout, root, app });
     console.log(JSON.stringify(s, null, 2));

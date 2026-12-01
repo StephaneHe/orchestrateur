@@ -21,7 +21,8 @@
 //
 // The runner waits for the project's suite lock (scripts/suite-lock.mjs: ONE
 // heavy verification at a time per project; --full also takes a machine-wide
-// slot), runs the command through scripts/test-process.mjs (nothing survives
+// slot) and, first, for its folder (folder-lock.mjs, 2026-12-01: never while a
+// detached task or a build launched by the orchestrator works there), runs the command through scripts/test-process.mjs (nothing survives
 // it), then:
 //   - before the command, for a delivery (--commit, main checkout), the stale-test
 //     review of the pipelines (0.223.0, delivery-stale-review.mjs): a red trial of
@@ -664,7 +665,7 @@ async function wakeUp(root, job) {
   addNotice(path.join(root, 'logs'), job.project, { id: job.id, text: wakeText(job), source: 'verification', callback: job.callback || null });
   const args = wakeArgs(job, { dispatchPath: path.join(root, 'scripts', 'dispatch.mjs'), enforced: enforcedProject(root, job.project) });
   const env = { ...process.env };
-  for (const k of ['ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_TURN_CALLBACK', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD', 'ANTHROPIC_API_KEY']) delete env[k];
+  for (const k of ['ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_TURN_ID', 'ORCH_STEP_TOKEN', 'ORCH_TURN_CALLBACK', 'ORCH_REQUEST_ID', 'ORCH_SUITE_LOCK_HELD', 'ORCH_FOLDER_LOCK_HELD', 'ANTHROPIC_API_KEY']) delete env[k];
   // Detached: the musician's turn outlives this runner.
   const c = spawn(process.execPath, args, { cwd: root, env, detached: true, stdio: 'ignore' });
   c.on('error', () => {});

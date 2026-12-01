@@ -16,8 +16,9 @@
  *   I:\Dev\<project>\android\app\build\outputs\apk\release\*.apk
  *   I:\Dev\<project>\app\build\outputs\apk\debug\*.apk            (standard Android projects)
  *   I:\Dev\<project>\app\build\outputs\apk\release\*.apk
- *   I:\Dev\orchestrateur-android\app\build\outputs\apk\debug\*.apk   (special: orchestrateur app, its own
- *   I:\Dev\orchestrateur-android\app\build\outputs\apk\release\*.apk   repository since 0.238.0, ORCH_ANDROID_ROOT)
+ *   orchestrateur (the companion app): never read from its working copy — built at its release
+ *   commit in its own git copy by app-publish.mjs (2026-12-01). Other projects: read under the
+ *   folder lock (folder-lock.mjs), never while a build or test launched by the orchestrator runs there.
  */
 
 import fs from 'fs';
@@ -25,7 +26,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { registerDownloadApp } from './downloads-register.mjs';
 import { readApkVersion } from './apk-version.mjs';
-import { APP_REPO, APK_OUTPUTS } from './app-publish.mjs';
+import { ensurePublished } from './app-publish.mjs';
+import { takeFolderSync, holderText } from './folder-lock.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Test roots only (never set in prod): orchestrator root and projects root.
@@ -41,7 +43,7 @@ if (!project) {
 
 // Search paths for APK
 const searchPaths = project === 'orchestrateur'
-  ? APK_OUTPUTS.map(rel => path.join(APP_REPO, rel))
+  ? [] // built by app-publish.mjs in its own copy, never read here (see below)
   : [
     path.join(DEV_ROOT, project, 'android', 'app', 'build', 'outputs', 'apk', 'debug'),
     path.join(DEV_ROOT, project, 'android', 'app', 'build', 'outputs', 'apk', 'release'),
@@ -62,6 +64,30 @@ function findLatestApk(dir) {
 const apkOpt = process.argv.indexOf('--apk');
 let apkSrc = apkOpt > 0 && process.argv[apkOpt + 1] ? path.resolve(process.argv[apkOpt + 1]) : null;
 if (apkSrc && !fs.existsSync(apkSrc)) { console.error(`[copy-build] APK not found: ${apkSrc}`); process.exit(1); }
+
+// 2026-12-01 (user rule « quand plusieurs process travaillent sur le même dossier, il faut une
+// séparation faite par git. ça ne doit pas se reproduire ») — the companion app's APK is never
+// taken from its working copy (APK 1.18.0, half-built by concurrent builds there): it is built at
+// the release commit in its own git copy by app-publish.mjs.
+if (project === 'orchestrateur' && !apkSrc) {
+  const r = ensurePublished({ root: ROOT, logFile: path.join(ROOT, 'logs', 'app-publish', 'orchestrateur-gradle.log') });
+  console[r.status === 'failed' ? 'error' : 'log'](`[copy-build] orchestrateur : ${r.status} — ${r.why}`);
+  process.exit(r.status === 'failed' ? 1 : 0);
+}
+// Any other project: its build outputs are read while no other process launched by the
+// orchestrator works in its folder (a build or a test command there may be writing them).
+const projectDir = path.join(DEV_ROOT, project);
+let folderLock = null;
+if (!apkSrc && fs.existsSync(projectDir)) {
+  try {
+    folderLock = takeFolderSync({ dir: projectDir, who: `copy-build ${project}`, kind: 'publication', timeoutMs: 30 * 60_000,
+      onWait: (t) => console.log(`[copy-build] ${t}`) });
+  } catch (e) {
+    console.error(`[copy-build] ${e.code === 'FOLDER_BUSY' ? `refused: ${project}'s folder is busy (${holderText(e.holder)}), its APK may be half-built` : e.message}`);
+    process.exit(3);
+  }
+  process.on('exit', () => folderLock?.release());
+}
 for (const dir of apkSrc ? [] : searchPaths) {
   apkSrc = findLatestApk(dir);
   if (apkSrc) break;

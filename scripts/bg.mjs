@@ -7,7 +7,7 @@
 // chain (LoRA training + video) started by a musician through `cmd /c` ran
 // outside every register while its card said « au repos ».
 //
-//   node scripts/bg.mjs run [--label "<what>"] [--eta-min N] [--project <p>] [--cwd <dir>] -- <command> [args…]
+//   node scripts/bg.mjs run [--label "<what>"] [--eta-min N] [--project <p>] [--cwd <dir>] [--isolate] -- <command> [args…]
 //   node scripts/bg.mjs progress <b-id> "<text>"     (e.g. « époque 3/10 »)
 //   node scripts/bg.mjs list [--project <p>]
 //
@@ -18,6 +18,12 @@
 // and its end is notified (the musician is woken, the chef and the user told).
 // The musician is the turn's (ORCH_TURN_PROJECT), else --project, else the
 // musician whose folder is the current directory.
+//
+// 2026-12-01 (« quand plusieurs process travaillent sur le même dossier, il faut une
+// séparation faite par git ») : the task never shares its folder with another process
+// the orchestrator launched (folder-lock.mjs) — it waits for it to be free, or, with
+// --isolate, works in its own git copy of the current content, removed at its end
+// (bg-task.mjs).
 //
 //   node scripts/bg.mjs service [--project <p>] [--cwd <dir>] -- <command> [args…]
 //
@@ -51,8 +57,9 @@ export function parseArgs(argv) {
   const head = dash >= 0 ? argv.slice(0, dash) : argv;
   const command = dash >= 0 ? argv.slice(dash + 1) : [];
   const opt = (k) => { const i = head.indexOf(k); return i >= 0 ? head[i + 1] : undefined; };
-  const positional = head.filter((a, i) => !a.startsWith('--') && !(i > 0 && head[i - 1].startsWith('--')));
-  return { cmd: head[0], positional: positional.slice(1), command, root: opt('--root'), label: opt('--label'), etaMin: opt('--eta-min'), project: opt('--project'), cwd: opt('--cwd') };
+  const FLAGS = new Set(['--isolate']);
+  const positional = head.filter((a, i) => !a.startsWith('--') && !(i > 0 && head[i - 1].startsWith('--') && !FLAGS.has(head[i - 1])));
+  return { cmd: head[0], positional: positional.slice(1), command, root: opt('--root'), label: opt('--label'), etaMin: opt('--eta-min'), project: opt('--project'), cwd: opt('--cwd'), isolate: head.includes('--isolate') };
 }
 
 function projects(root) {
@@ -73,7 +80,7 @@ function main() {
     const r = launchDetached(root, {
       kind: 'musician-task', project, label, command: commandText, etaMin: a.etaMin, ref: null,
       requester: process.env.ORCH_TURN_PROJECT ? `tour de ${project}` : 'ligne de commande',
-      args: ['--cwd', cwd, '--', ...a.command],
+      args: ['--cwd', cwd, ...(a.isolate ? ['--isolate'] : []), '--', ...a.command],
     });
     if (!r.ok) { console.error(`[bg] lancement impossible : ${r.out}`); return 1; }
     console.log(`${r.entry.id} — tâche détachée inscrite pour ${project} : « ${label} »${r.entry.etaAt ? `, fin estimée ${r.entry.etaAt}` : ''}. Journal : logs/bg-processes/${r.entry.id}.log. Avancement : node scripts/bg.mjs progress ${r.entry.id} "<texte>".`);
@@ -107,7 +114,7 @@ function main() {
     for (const e of rows) console.log(`${e.id}  ${e.project}  depuis ${e.createdAt}${e.progress ? `  ${e.progress.text}` : ''}  ${e.label}`);
     return 0;
   }
-  console.error('usage : node scripts/bg.mjs run [--label …] [--eta-min N] [--project p] [--cwd dir] -- <commande> | service [--project p] [--cwd dir] -- <commande> | progress <b-id> "<texte>" | list [--project p]');
+  console.error('usage : node scripts/bg.mjs run [--label …] [--eta-min N] [--project p] [--cwd dir] [--isolate] -- <commande> | service [--project p] [--cwd dir] -- <commande> | progress <b-id> "<texte>" | list [--project p]');
   return 64;
 }
 

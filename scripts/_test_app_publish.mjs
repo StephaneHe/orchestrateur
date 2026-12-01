@@ -8,9 +8,12 @@
 // Protected, on shipped code (scripts/app-publish.mjs, auto-release.mjs, copy-build.mjs,
 // downloads-registry.mjs), with APKs built in a temporary folder (tests/apk-fixture.mjs):
 //   1. the lag verdict is decided by the versionCode;
-//   2. ensurePublished reuses an APK already built at the code's versionCode, builds one
-//      otherwise, publishes it (versioned copy + latest.apk), never downgrades, and reports
-//      APK_BEHIND when the build fails or produces another version;
+//   2. ensurePublished builds the release commit in its own git copy (2026-12-01, user rule « quand
+//      plusieurs process travaillent sur le même dossier, il faut une séparation faite par git » —
+//      replaces 0.236.0's reuse of an APK found in the working copy, which may be half-built by
+//      another build: scripts/_test_folder_isolation.mjs), publishes it (versioned copy +
+//      latest.apk), never downgrades, and reports APK_BEHIND when the build fails or produces
+//      another version;
 //   3. an app release publishes (publishRelease, from the app repo's post-commit hook since
 //      0.238.0, user decision of 2026-11-30: « la publication est déclenchée par les releases
 //      de l'app, plus par les mises en prod du serveur ») and wakes the chef with APK_BEHIND
@@ -44,6 +47,14 @@ function checkout(dir, name, code) {
   fs.writeFileSync(path.join(dir, AP.GRADLE_FILE), gradle(name, code));
   return dir;
 }
+// A git checkout of the app (a publication builds its release commit), its publication root apart.
+function gitCheckout(dir, name, code) {
+  checkout(dir, name, code);
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'app/build\n');
+  const g = (...a) => gitSync(['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: dir, encoding: 'utf8' });
+  g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'release');
+  return dir;
+}
 function putApk(file, name, code) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, buildApk({ versionName: `${name}-debug`, versionCode: code }));
@@ -60,34 +71,38 @@ try {
   ok(AP.apkLag({ code: { versionName: '1.0.0', versionCode: 1 }, published: null }).behind, 'aucune APK publiée ⇒ en retard');
 
   console.log('2. ensurePublished');
-  const co = checkout(path.join(T, 'prod'), '1.17.1', 48);
-  putApk(AP.publishedApkPath(co, 'orchestrateur'), '1.15.1', 46);
-  ok(AP.appStatus({ checkout: co, root: co }).behind, 'appStatus : 1.15.1 publiée sous un code 1.17.1 ⇒ en retard');
+  const co = gitCheckout(path.join(T, 'prod'), '1.17.1', 48);
+  const coRoot = path.join(T, 'prod-root');
+  putApk(AP.publishedApkPath(coRoot, 'orchestrateur'), '1.15.1', 46);
+  ok(AP.appStatus({ checkout: co, root: coRoot }).behind, 'appStatus : 1.15.1 publiée sous un code 1.17.1 ⇒ en retard');
   let builds = 0;
   const fakeBuild = (name, code, okBuild = true) => (dir) => { builds++; if (okBuild) putApk(builtPath(dir), name, code); return { ok: okBuild, code: okBuild ? 0 : 1, tail: okBuild ? '' : 'BUILD FAILED' }; };
   // An old APK in the build output (the prod checkout's 2026-10-09 one): never reused.
   putApk(builtPath(co), '1.0.0', 30);
-  let r = AP.ensurePublished({ checkout: co, root: co, build: fakeBuild('1.17.1', 48), now: new Date('2026-11-30T12:00:00Z') });
+  let r = AP.ensurePublished({ checkout: co, root: coRoot, build: fakeBuild('1.17.1', 48), now: new Date('2026-11-30T12:00:00Z') });
   ok(r.status === 'published' && builds === 1 && r.built, 'APK construite absente à la bonne version ⇒ construction, puis publication', r);
-  ok(readApkVersion(AP.publishedApkPath(co, 'orchestrateur')).versionCode === 48, 'latest.apk porte désormais 48');
-  ok(fs.existsSync(path.join(co, 'builds', 'orchestrateur', 'orchestrateur-v1.17.1-2026-11-30T12-00-00.apk')), 'copie versionnée orchestrateur-v1.17.1-<date>.apk');
-  r = AP.ensurePublished({ checkout: co, root: co, build: fakeBuild('9.9.9', 99) });
+  ok(readApkVersion(AP.publishedApkPath(coRoot, 'orchestrateur')).versionCode === 48, 'latest.apk porte désormais 48');
+  ok(fs.existsSync(path.join(coRoot, 'builds', 'orchestrateur', 'orchestrateur-v1.17.1-2026-11-30T12-00-00.apk')), 'copie versionnée orchestrateur-v1.17.1-<date>.apk');
+  r = AP.ensurePublished({ checkout: co, root: coRoot, build: fakeBuild('9.9.9', 99) });
   ok(r.status === 'up-to-date' && builds === 1, 'déjà à jour ⇒ ni construction ni publication', r);
 
-  const co2 = checkout(path.join(T, 'prod2'), '1.18.0', 49);
-  putApk(AP.publishedApkPath(co2, 'orchestrateur'), '1.17.1', 48);
+  const co2 = gitCheckout(path.join(T, 'prod2'), '1.18.0', 49);
+  const co2Root = path.join(T, 'prod2-root');
+  putApk(AP.publishedApkPath(co2Root, 'orchestrateur'), '1.17.1', 48);
   putApk(builtPath(co2), '1.18.0', 49);
-  r = AP.ensurePublished({ checkout: co2, root: co2, build: () => { throw new Error('ne doit pas construire'); } });
-  ok(r.status === 'published' && !r.built, 'APK déjà construite au bon versionCode ⇒ publiée sans reconstruire', r);
+  const before2 = builds;
+  r = AP.ensurePublished({ checkout: co2, root: co2Root, build: fakeBuild('1.18.0', 49) });
+  ok(r.status === 'published' && r.built && builds === before2 + 1 && r.isolated && !r.isolated.startsWith(co2 + path.sep), 'APK au bon versionCode dans la copie de travail ⇒ jamais reprise : construite au commit dans sa propre copie (2026-12-01)', r);
 
-  const co3 = checkout(path.join(T, 'prod3'), '1.19.0', 50);
-  putApk(AP.publishedApkPath(co3, 'orchestrateur'), '1.17.1', 48);
-  r = AP.ensurePublished({ checkout: co3, root: co3, build: fakeBuild('x', 0, false) });
+  const co3 = gitCheckout(path.join(T, 'prod3'), '1.19.0', 50);
+  const co3Root = path.join(T, 'prod3-root');
+  putApk(AP.publishedApkPath(co3Root, 'orchestrateur'), '1.17.1', 48);
+  r = AP.ensurePublished({ checkout: co3, root: co3Root, build: fakeBuild('x', 0, false) });
   ok(r.status === 'failed' && r.code === 'APK_BEHIND' && /construction en échec/.test(r.why), 'construction en échec ⇒ APK_BEHIND', r);
-  r = AP.ensurePublished({ checkout: co3, root: co3, build: fakeBuild('1.18.9', 49) });
+  r = AP.ensurePublished({ checkout: co3, root: co3Root, build: fakeBuild('1.18.9', 49) });
   ok(r.status === 'failed' && r.code === 'APK_BEHIND' && /pas en 50/.test(r.why), 'APK construite à une autre version ⇒ APK_BEHIND, rien publié', r);
-  ok(readApkVersion(AP.publishedApkPath(co3, 'orchestrateur')).versionCode === 48, 'la publication précédente reste servie');
-  const down = AP.publishApk({ apk: putApk(path.join(T, 'old.apk'), '1.0.0', 10), root: co3 });
+  ok(readApkVersion(AP.publishedApkPath(co3Root, 'orchestrateur')).versionCode === 48, 'la publication précédente reste servie');
+  const down = AP.publishApk({ apk: putApk(path.join(T, 'old.apk'), '1.0.0', 10), root: co3Root });
   ok(!down.ok && /rétrograder/.test(down.why), 'publishApk refuse de rétrograder', down);
 
   console.log('3. publication by an app release, never by a server jump');

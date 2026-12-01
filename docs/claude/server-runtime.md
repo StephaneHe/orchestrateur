@@ -143,6 +143,53 @@ entrant dans les jonctions (déjà arrivé le 2026-10-30).
 - Tests : `_test_worktree_remove.mjs` (la cause, reproduite sur une vraie jonction ; module ; CLI),
   `_test_clean_copy_check.mjs`, `_test_release_check.mjs`, `_test_dual_model.mjs`.
 
+## Un seul processus par dossier : séparation par git (0.244.0)
+
+Règle de l'utilisateur (2026-12-01) : « quand plusieurs process travaillent sur le même dossier, il
+faut une séparation faite par git. ça ne doit pas se reproduire ». L'APK 1.18.0 de l'app compagnon a
+été publiée sans la plupart de ses classes (plantage au démarrage) : le build de publication
+(`app-publish.mjs`, tâche détachée), un build du musicien et la commande de test du pipeline ont
+tourné en même temps dans `I:\Dev\orchestrateur-android` (post-mortem
+`p-20261201T082639-aaf5b1` de ce dépôt).
+
+- **Travail défini par un commit → sa propre copie git.** `scripts/isolated-copy.mjs`
+  `createIsolatedCopy({checkout, ref, root, label, snapshot, copy})` : `git worktree add --detach` au
+  commit (ou, `snapshot`, au contenu courant : `git stash create`, qui n'écrit rien dans la copie,
+  plus les fichiers non suivis non ignorés), approvisionnée comme un couloir (`lanes.copy` /
+  `lanes.link`, plus `copy` : fichiers ignorés nécessaires au build, ex. `local.properties`), à côté
+  des couloirs du projet (`lanes.dir`) sinon `<racine>/lanes/_isolated/`, jamais dans le projet ;
+  `remove()` passe par `worktree-remove.mjs`. Seul chemin pour une copie de processus.
+  - `app-publish.mjs` : `ensurePublished` lit la version **au commit de release** (HEAD), construit
+    TOUJOURS dans sa copie à ce commit, publie l'APK construite là, supprime la copie (même en échec) ;
+    jamais une APK de la copie de travail (`--no-build` échoue au lieu d'en reprendre une) ; une
+    publication lancée avant le commit de release ne publie rien de neuf.
+  - `copy-build.mjs orchestrateur` (sans `--apk`) passe par `ensurePublished`.
+  - Déjà isolés avant : vérification de mise en prod (`release-check.mjs`, worktree du tag), copie
+    propre (`clean-copy-check.mjs`), non-régression a posteriori, couloirs.
+- **Travail défini par le contenu vivant du dossier → verrou du dossier, attente.**
+  `scripts/folder-lock.mjs` : un verrou par dossier (racine de la copie git ; un couloir est son
+  propre dossier), fichiers dans `folderLockDir()` (`%TEMP%\orchestrateur-folder-locks`,
+  `ORCH_FOLDER_LOCK_DIR` pour les tests), détenteur mort repris (`holderAlive`), rien n'est tué ;
+  les descendants héritent `ORCH_FOLDER_LOCK_HELD` (jamais d'attente de leur ancêtre) ; un lancement
+  détaché ne l'hérite jamais (`detachedEnv` de `bg-processes.mjs`). Ordre partout : **dossier avant
+  verrou de suite** (une tâche qui tient son dossier peut lancer une suite).
+  - `suite-lock.mjs` : `acquireSuiteLock({folder})` / `lockedSuiteRun` (cwd) → commandes de test du
+    moteur, `verify-job.mjs`, `release-tree-check.mjs`, `test-catalog.mjs` ; `regression.mjs` tient
+    `REPO`. L'attente s'annonce « suite en attente du verrou : dossier occupé, en attente : … ».
+  - `pipeline-engine.mjs` : `runCommand` (build, contrôles, scanners, commandes de traduction) et la
+    réparation `npm`/`pip install` tiennent leur dossier ; attente dite dans le journal du musicien.
+  - `bg-task.mjs` (`bg.mjs run`) : la tâche tient son dossier, attend s'il est occupé (dit dans son
+    journal et son avancement) ; `bg.mjs run --isolate` : sa propre copie du contenu courant,
+    supprimée à la fin (ce qu'elle y écrit disparaît avec elle).
+  - `copy-build.mjs <projet>` : lit les sorties de build sous le verrou du dossier (refus, code 3,
+    après 30 min d'attente).
+- Limite assumée : le tour d'un musicien (`claude -p`) et les commandes qu'il tape lui-même ne
+  prennent pas le verrou (il est le propriétaire de sa copie ; la règle TEST PÉRIMÉ le couvre) ; tout
+  ce que l'orchestrateur lance, lui, s'isole ou attend.
+- Test : `_test_folder_isolation.mjs` (vrais processus concurrents : la course reproduite sans la
+  règle, commande de test et tâche détachée jamais chevauchées dans les deux ordres, `--isolate`,
+  publication au commit dans sa copie, héritage, moteur) ; `_test_app_publish.mjs`.
+
 ## Aucune fenêtre console visible (0.196.0)
 
 Demande utilisateur (2026-11-23) : « Il y a plein de fenetres node qui s'ouvrent et se ferment, de

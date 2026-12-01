@@ -11,6 +11,44 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.244.0] - 2026-12-01
+
+User rule of 2026-12-01: « quand plusieurs process travaillent sur le même dossier, il faut une
+séparation faite par git. ça ne doit pas se reproduire ». The companion app's APK 1.18.0 was published
+without 1 584 of its 2 078 classes (crash at start): the publication build (`app-publish.mjs`, a
+detached task), a musician's build and the pipeline's test command ran at the same time in the same
+checkout (post-mortem p-20261201T082639-aaf5b1 of orchestrateur-android). Applied by the code to every
+process the orchestrator launches in a project's folder.
+
+### Added
+- (server) `scripts/isolated-copy.mjs` — THE way a process gets its own git copy of a project:
+  `createIsolatedCopy` (detached worktree at a commit, or at the folder's current content through
+  `git stash create` + untracked files, provisioned like a lane, plus ignored build files such as
+  `local.properties`; next to the project's lanes, never inside it), removed through
+  `worktree-remove.mjs`.
+- (server) `scripts/folder-lock.mjs` — one lock per folder (a git working tree's top level),
+  machine-wide; a second process waits (its wait is said), a dead holder is taken over, descendants
+  inherit `ORCH_FOLDER_LOCK_HELD`, a detached launch never does. Taken BEFORE the suite lock,
+  everywhere.
+- (server) `bg.mjs run --isolate`: the detached task works in its own git copy of the current
+  content, removed at its end.
+- (server) `scripts/_test_folder_isolation.mjs`: real concurrent processes on one folder — the race
+  of the incident reproduced without the rule, a test command and a detached task never overlapping
+  (both orders), `--isolate`, the publication at its release commit in its own copy.
+
+### Changed
+- (server) `app-publish.mjs`: an APK is ALWAYS built at the release commit (HEAD, version read at
+  that commit) in its own git copy, removed afterwards even on failure; an APK found in the working
+  copy is never published (`--no-build` fails instead); a publication started before the release
+  commit publishes nothing new. Replaces 0.236.0's reuse of an APK already built in the checkout.
+- (server) `copy-build.mjs orchestrateur` goes through `app-publish`; other projects' build outputs
+  are read under their folder's lock (refused, code 3, after 30 min).
+- (server) Test commands (engine, `verify-job.mjs`, `release-tree-check.mjs`, `test-catalog.mjs`,
+  `regression.mjs`) hold their folder through `suite-lock.mjs`; every other command of a pipeline
+  run (build, checks, scanners, translation commands, `npm`/`pip` repair) holds it too; a
+  musician's detached task (`bg-task.mjs`) holds its folder and waits while another process works
+  there (said in its log and progress).
+
 ## [0.243.0] - 2026-12-01
 
 User request of 2026-12-01: « Il faut faire la différence entre les services lancés sur le serveur
@@ -10457,6 +10495,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.244.0]: ./
 [0.243.0]: ./
 [0.242.0]: ./
 [0.241.0]: ./
