@@ -2378,7 +2378,8 @@ function backgroundRule(notifyTo) {
     `\nSERVICE PERMANENT (serveur, gardien, qui ne finit jamais) : ce n'est pas une tâche ; lance-le sans fenêtre par ` +
     `node "${path.join(ROOT, 'scripts', 'bg.mjs')}" service -- <commande> et déclare-le dans .orchestrateur/pipeline.json ` +
     `(operations.services.<nom> : "process" = un extrait de sa ligne de commande, "port") : il s'affiche alors comme service ` +
-    `(état, port, depuis quand), jamais comme « actif en fond ».` +
+    `(état, port, depuis quand), jamais comme « actif en fond ». Un serveur d'outillage (qui sert des brouillons, des aperçus) ` +
+    `se déclare de même, avec "tooling": true ; jamais par bg.mjs run.` +
     // 2026-11-24 (« Ne plus attendre en boucle »): a long verification never keeps a turn alive.
     `\nVÉRIFICATION LONGUE (tests, non-régression ciblée, build) : jamais de boucle d'attente (sleep, Monitor, sondage). ` +
     `Lance-la DÉTACHÉE : node "${path.join(ROOT, 'scripts', 'verify-job.mjs')}" launch ${projectName} [--label "<quoi>"] ` +

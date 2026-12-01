@@ -24,7 +24,14 @@
 //      cours » panel, the card and the musician's page show them apart;
 //   5. `bg.mjs service -- <command>` starts a service WITHOUT a window
 //      (Win32_Process Create, ShowWindow 0) and does not record it as work;
-//   6. helpers: netstat parsing, declared services parsing, script name.
+//   6. helpers: netstat parsing, declared services parsing, script name;
+//   7. the same for the whole fleet (2026-12-01, « Pourquoi Ayor comme service ?
+//      Et pourquoi pas Soundhive et vuBox ? »): declared services without a
+//      window (soundhive), started by nssm with a relative script or living in
+//      another folder (vuBox), declared by port only (proxy listeners ignored),
+//      started by `bg.mjs run` (Ayor's review server: a tooling service, not
+//      work), the orchestrator's own services (production checkout only); a
+//      relative script under another project's folder is never attributed.
 //
 //   node scripts/_test_permanent_services.mjs
 // ============================================================================
@@ -52,6 +59,8 @@ const section = async (title, fn) => {
   try { await fn(); } catch (e) { ok(false, `${title} : ${e.message}`); }
 };
 const read = (rel) => { try { return fs.readFileSync(path.join(ROOT, rel), 'utf8'); } catch { return ''; } };
+// The server entry, named through package.json (a literal would read as a coverage of that file).
+const ENTRY = JSON.parse(read('package.json')).main;
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'perm-services-'));
 const DEV = path.join(TMP, 'Dev');
@@ -187,6 +196,99 @@ try {
     const rule = read('scripts/dispatch.mjs');
     ok(/SERVICE PERMANENT/.test(rule) && /bg\.mjs'\)\}" service -- <commande>/.test(rule) && /operations\.services\.<nom>/.test(rule), 'la consigne des musiciens : un service se lance par bg.mjs service et se déclare');
     ok(/'scripts\/bg\.mjs': Object\.freeze\(\{ count: 1/.test(read('scripts/bg-processes.mjs')), 'le lancement de service est justifié dans NOT_RECORDED (registre des lancements détachés)');
+  });
+
+  // User (2026-12-01, verbatim): « Pourquoi Ayor comme service ? Et pourquoi pas Soundhive et vuBox ? »
+  // → the same treatment for the whole fleet: every declared permanent service is shown as a
+  // service, window or not, whoever started it; Ayor's review server is a tooling service.
+  await section('7. Traitement uniforme de la flotte : soundhive, vuBox, Ayor (outillage), port seul, orchestrateur', () => {
+    const fleet = ['soundhive', 'vuBox', 'Ayor', 'psyProfile', 'Other', 'orchestrateur', 'orchestrateur-dev'].map(n => ({ name: n, path: path.join(DEV, n) }));
+    const decl = {
+      soundhive: { 'soundhive-service': { process: 'scripts\\soundhive-service.mjs', port: 4200 }, 'soundhive-server': { process: 'server\\dist\\index.js', port: 4200 } },
+      vuBox: { 'vubox-watchdog': { process: 'scripts/vubox-watchdog.mjs' }, 'vubox-server': { process: `I:\\Dev\\vuBox-win\\${ENTRY}`, port: 3001 } },
+      Ayor: { 'serve-review': { process: 'tools\\serve_review', port: 8741, tooling: true } },
+      psyProfile: { 'psyProfile-server': { check: { url: 'http://127.0.0.1:7788/api/version' } } },
+      Other: { 'other-relay': { process: 'scripts/relay.mjs' } },
+      orchestrateur: { 'orchestrateur-server': { process: ENTRY, port: 7777, checkout: 'prod' } },
+      'orchestrateur-dev': { 'orchestrateur-server': { process: ENTRY, port: 7777, checkout: 'prod' } },
+    };
+    for (const p of fleet) {
+      fs.mkdirSync(path.join(p.path, '.orchestrateur'), { recursive: true });
+      fs.writeFileSync(path.join(p.path, '.orchestrateur', 'pipeline.json'), JSON.stringify({ operations: { services: decl[p.name] } }));
+    }
+    fs.writeFileSync(path.join(DEV, 'orchestrateur-dev', '.orchestrateur-instance.json'), JSON.stringify({ role: 'dev' }));
+    const declared = readDeclaredServices(fleet);
+    ok(declared.orchestrateur?.length === 1 && !declared['orchestrateur-dev'], 'checkout « prod » : listé pour la production, jamais pour la copie de développement', Object.keys(declared));
+    ok(declared.Ayor[0].tooling === true, 'tooling: true lu');
+    const D = (n) => path.join(DEV, n);
+    const NODE = '"C:\\Program Files\\nodejs\\node.exe"';
+    const procs = [
+      { pid: 2636, ppid: 900, created: ago(400 * H), name: 'svchost.exe', cmd: SCHED },
+      { pid: 6972, ppid: 1808, created: ago(400 * H), name: 'nssm.exe', cmd: 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WinGet\\Links\\nssm.exe' },
+      // soundhive: scheduled task, no window, supervisor + server.
+      { pid: 4512, ppid: 2636, created: ago(190 * H), name: 'node.exe', cmd: `${NODE} "${D('soundhive')}\\scripts\\soundhive-service.mjs"` },
+      { pid: 61564, ppid: 4512, created: ago(100 * H), name: 'node.exe', cmd: `${NODE} ${D('soundhive')}\\server\\dist\\index.js` },
+      // vuBox: nssm runs a RELATIVE script (cwd unknown); the server lives in another folder.
+      { pid: 7852, ppid: 6972, created: ago(190 * H), name: 'node.exe', cmd: `${NODE} scripts\\vubox-watchdog.mjs` },
+      { pid: 7792, ppid: 6972, created: ago(190 * H), name: 'node.exe', cmd: `${NODE} supervisor.js` },
+      { pid: 59072, ppid: 7792, created: ago(80 * H), name: 'node.exe', cmd: `${NODE} I:\\Dev\\vuBox-win\\${ENTRY}` },
+      // Ayor: review server started by `bg.mjs run` (recorded as a task).
+      { pid: 59512, ppid: 1, created: ago(3 * H), name: 'node.exe', cmd: `${NODE} "I:\\orch\\scripts\\bg-run.mjs" "I:\\orch" "b-1" "--" "I:\\orch\\scripts\\bg-task.mjs" "--cwd" "${D('Ayor')}" "--" "cmd" "/c" "tools\\serve_review.cmd"` },
+      { pid: 53752, ppid: 59512, created: ago(3 * H - 1000), name: 'cmd.exe', cmd: 'cmd /c tools\\serve_review.cmd' },
+      { pid: 48148, ppid: 53752, created: ago(3 * H - 2000), name: 'python.exe', cmd: 'python.exe -u tools\\serve_review.py' },
+      // psyProfile: declared by its port only; tailscaled also listens on it (a proxy, never the project).
+      { pid: 11472, ppid: 1, created: ago(400 * H), name: 'tailscaled.exe', cmd: '"C:\\Program Files\\Tailscale\\tailscaled.exe" /subproc' },
+      { pid: 31176, ppid: 2636, created: ago(60 * H), name: 'node.exe', cmd: `${NODE} "${D('psyProfile')}\\scripts\\psyprofile-service.mjs"` },
+      { pid: 22028, ppid: 31176, created: ago(60 * H), name: 'node.exe', cmd: `${NODE} ${D('psyProfile')}\\src\\start.mjs` },
+      // Other: a relative scripts/relay.mjs run by a turn of ANOTHER project is not Other's service.
+      { pid: 900001, ppid: 1, created: ago(2 * H), name: 'node.exe', cmd: `${NODE} "I:\\orch\\scripts\\dispatch.mjs" ${D('soundhive')}` },
+      { pid: 900002, ppid: 900001, created: ago(2 * H), name: 'node.exe', cmd: `${NODE} scripts\\relay.mjs` },
+      // The production orchestrator's server.
+      { pid: 51620, ppid: 1, created: ago(14 * H), name: 'node.exe', cmd: `node "${D('orchestrateur')}\\${ENTRY}"` },
+    ];
+    const listen = parseListening([
+      '  TCP    127.0.0.1:4200   0.0.0.0:0   LISTENING   61564',
+      '  TCP    0.0.0.0:3001     0.0.0.0:0   LISTENING   59072',
+      '  TCP    127.0.0.1:8741   0.0.0.0:0   LISTENING   48148',
+      '  TCP    100.1.2.3:7788   0.0.0.0:0   LISTENING   11472',
+      '  TCP    127.0.0.1:7788   0.0.0.0:0   LISTENING   22028',
+      '  TCP    0.0.0.0:7777     0.0.0.0:0   LISTENING   51620',
+    ].join('\r\n'));
+    const watch = createProcessWatch({ projects: fleet });
+    const f = watch.observe({ processes: procs, turns: [], registeredPids: [59512], windows: [], declared, listening: listen, now });
+    const svc = (p, n) => f.find(x => x.project === p && x.service?.name === n);
+    ok(svc('soundhive', 'soundhive-service')?.pid === 4512 && svc('soundhive', 'soundhive-server')?.pid === 61564 && svc('soundhive', 'soundhive-server').service.port === 4200, 'soundhive : superviseur et serveur, sans fenêtre, reconnus', f.filter(x => x.project === 'soundhive'));
+    ok(svc('vuBox', 'vubox-watchdog')?.pid === 7852, 'vuBox : gardien lancé par nssm avec un script relatif (aucun dossier dans sa ligne) reconnu', svc('vuBox', 'vubox-watchdog'));
+    ok(svc('vuBox', 'vubox-server')?.pid === 59072 && svc('vuBox', 'vubox-server').service.port === 3001, 'vuBox : serveur déclaré par chemin absolu (dossier vuBox-win) reconnu', svc('vuBox', 'vubox-server'));
+    const ay = svc('Ayor', 'serve-review');
+    ok(ay?.pid === 59512 && ay.service.tooling && ay.service.port === 8741, 'Ayor : serveur des brouillons lancé par bg.mjs run = service d’outillage, port 8741', ay);
+    const pp = svc('psyProfile', 'psyProfile-server');
+    ok(pp?.pid === 22028 && pp.service.port === 7788, 'déclaration par port seul : le processus qui écoute (le proxy tailscaled écarté)', pp);
+    ok(svc('Other', 'other-relay')?.service.state === 'stopped', 'un script relatif lancé sous un dossier d’un autre projet n’est jamais attribué', svc('Other', 'other-relay'));
+    ok(svc('orchestrateur', 'orchestrateur-server')?.pid === 51620 && !f.some(x => x.project === 'orchestrateur-dev' && x.service), 'orchestrateur : serveur de production listé ; rien d’« arrêté » pour la copie de développement');
+    const unknown = createProcessWatch({ projects: [{ name: 'W', path: D('W') }] }).observe({
+      processes: [procs[1], { pid: 5, ppid: 6972, created: ago(3 * H), name: 'node.exe', cmd: `node "${D('W')}\\svc.mjs"` }],
+      turns: [{ project: 'W', pid: 4, startedAt: ago(4 * H), endedAt: ago(2 * H) }], windows: [], declared: {}, listening: new Map(), now });
+    ok(unknown[0]?.service && /service Windows/.test(unknown[0].service.why), 'non déclaré : un processus lancé par nssm est reconnu comme service', unknown);
+
+    // The task recorded by bg.mjs run for Ayor's server is the service, not « actif en fond ».
+    const root = path.join(TMP, 'root7');
+    fs.mkdirSync(path.join(root, 'logs', 'bg-processes'), { recursive: true });
+    const entry = { id: 'b-20261201T054802-4cbf87', kind: 'musician-task', project: 'Ayor', label: 'serve-review (port 8741)', pid: 59512, since: ago(3 * H), createdAt: ago(3 * H), command: 'cmd /c tools\\serve_review.cmd', state: 'running' };
+    fs.writeFileSync(path.join(root, 'logs', 'bg-processes', `${entry.id}.json`), JSON.stringify(entry));
+    const work = { ...entry, id: 'b-20261201T060000-aaaaaa', project: 'Ayor', label: 'traduction', pid: 777, command: 'python translate.py' };
+    fs.writeFileSync(path.join(root, 'logs', 'bg-processes', `${work.id}.json`), JSON.stringify(work));
+    const act = collectActivity(root, { config: { projects: fleet }, unregistered: f, now, alive: ({ pid }) => pid === 59512 || pid === 777 });
+    const A = act.byProject.Ayor;
+    ok(A.items.length === 1 && A.items[0].id === work.id && A.services.some(s => s.name === 'serve-review' && s.tooling && s.state === 'running'), 'Ayor : la tâche bg.mjs run du serveur devient son service ; une vraie tâche reste du travail', A);
+    for (const p of ['soundhive', 'vuBox', 'psyProfile', 'orchestrateur']) ok(act.byProject[p].state === 'rest' && act.byProject[p].services.length >= 1, `${p} : au repos, services listés`, act.byProject[p]);
+    const ctx = vm.createContext({});
+    ctx.globalThis = ctx;
+    vm.runInContext(read('public/activity-core.js'), ctx);
+    ok(/^service d’outillage « serve-review » · en marche · port 8741/.test(ctx.ActivityCore.serviceText(A.services.find(s => s.name === 'serve-review'))), 'texte : « service d’outillage »');
+    const own = declaredServicesOf(JSON.parse(read('.orchestrateur/pipeline.json')));
+    ok(own.some(d => d.name === 'orchestrateur-server' && d.process === ENTRY && d.port === 7777 && d.checkout === 'prod') && own.some(d => d.name === 'orchestrateur-watchdog' && d.checkout === 'prod'), 'l’orchestrateur déclare ses propres services (serveur, gardien), production seulement', own);
+    ok(/"tooling": true/.test(read('scripts/dispatch.mjs')), 'la consigne des musiciens mentionne le service d’outillage');
   });
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });

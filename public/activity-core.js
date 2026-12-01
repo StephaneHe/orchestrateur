@@ -70,7 +70,8 @@
   // depuis quand. indicator() ne le lit pas.
   /** « service « psyAI-server » · en marche · port 7789 · depuis 8 h 02 » (pur). */
   function serviceText(s) {
-    const parts = [`service « ${s.name} »`, s.state === "running" ? "en marche" : "arrêté"];
+    // 2026-12-01 (« Pourquoi Ayor comme service ? ») : un serveur d'outillage (tooling) est dit tel.
+    const parts = [`${s.tooling ? "service d’outillage" : "service"} « ${s.name} »`, s.state === "running" ? "en marche" : "arrêté"];
     if (s.port) parts.push(`port ${s.port}`);
     if (s.sinceMs != null) parts.push(`depuis ${duration(s.sinceMs)}`);
     if (s.window) parts.push("🪟 fenêtre visible");

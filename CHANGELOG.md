@@ -11,6 +11,34 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.242.0] - 2026-12-01
+
+User question of 2026-12-01: « Pourquoi Ayor comme service ? Et pourquoi pas Soundhive et vuBox ? »
+— soundhive and vuBox run permanently without a window and were shown nowhere; the same treatment
+for the whole fleet.
+
+### Added
+- (server) `operations.services.<name>.tooling: true` marks a tooling server (Ayor's review server
+  of the mail drafts, port 8741): shown « service d'outillage ». `checkout: "prod"` marks a service of
+  the production checkout only (never listed « arrêté » for a checkout whose
+  `.orchestrateur-instance.json` says role dev).
+- (server) The orchestrator declares its own services in `.orchestrateur/pipeline.json`:
+  `orchestrateur-server` (`server.js`, port 7777) and `orchestrateur-watchdog`, production only.
+
+### Changed
+- (server) Declared services are matched for the whole fleet, window or not, whoever started them:
+  the `process` fragment matches when the command line names the project's folder, when the fragment
+  is an absolute path (vuBox's server lives in `I:\Dev\vuBox-win`), or, for a fragment with a path
+  separator, when neither the process nor its ancestors name any folder of the fleet (vuBox's
+  watchdog, started by nssm with a relative script). A declaration with a `port` and no `process` is
+  matched by the listener of that port (system listeners and the `tailscaled` proxy excluded).
+- (server) A `bg.mjs run` task whose command starts a declared service of its project is that
+  service, never « actif en fond » (Ayor's review server).
+- (server) Undeclared, a long process started by nssm / srvany / winsw is recognised as a service like
+  one of the Task Scheduler.
+- (server) Musicians' rule: a tooling server is declared too, with `"tooling": true`, never launched
+  by `bg.mjs run`.
+
 ## [0.241.0] - 2026-12-01
 
 User report of 2026-12-01: « Je vois toujours 3 projets en "Actif en fond". psyAI, Ayor et

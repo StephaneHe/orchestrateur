@@ -849,6 +849,20 @@ gardien (BookHaven `bookhaven-watchdog.mjs`), pas du travail.
 - **Lancer un service** : `node scripts/bg.mjs service [--project p] [--cwd dir] -- <commande>` —
   Win32_Process Create avec fenêtre cachée, hors registre du travail (`NOT_RECORDED`) ; consigne des
   musiciens (`backgroundRule`).
+- **Toute la flotte, même règle (0.242.0)** — « Pourquoi Ayor comme service ? Et pourquoi pas Soundhive
+  et vuBox ? » : soundhive et vuBox tournaient sans fenêtre et n'étaient vus nulle part. Les services
+  déclarés sont cherchés dans toute la table des processus, fenêtre ou non, quel que soit le lanceur :
+  le fragment `process` correspond si la ligne nomme le dossier du projet, si le fragment est un
+  chemin absolu (`I:\Dev\vuBox-win\server.js`), ou — fragment avec un séparateur — si ni le processus
+  ni ses ancêtres ne nomment un dossier de la flotte (gardien lancé par nssm avec un script relatif ;
+  un script relatif lancé sous un tour d'un autre projet n'est jamais attribué). Une déclaration avec
+  `port` sans `process` est rapprochée par le port (écouteur système ou proxy `tailscaled` écarté).
+  Une tâche `bg.mjs run` dont la commande lance un service déclaré du projet est ce service, pas du
+  travail. Champs : `tooling: true` (serveur d'outillage, « service d'outillage » à l'écran : le serveur
+  des brouillons d'Ayor), `checkout: "prod"` (service de la copie de production seulement, jamais
+  « arrêté » sur une copie dont `.orchestrateur-instance.json` dit `role: dev`). Non déclaré, un
+  processus lancé par nssm/srvany/winsw compte comme une tâche planifiée. L'orchestrateur déclare
+  les siens (`orchestrateur-server`, `orchestrateur-watchdog`) dans son `.orchestrateur/pipeline.json`.
 - Recette : `_test_permanent_services.mjs`.
 
 ### Occupation des couloirs et des files (0.233.0)

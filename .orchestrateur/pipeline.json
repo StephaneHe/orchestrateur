@@ -61,5 +61,20 @@
     ],
     "inPlace": true,
     "timeoutMin": 120
+  },
+  "operations": {
+    "services": {
+      "orchestrateur-server": {
+        "description": "The production dashboard server (scheduled task, restarted by the watchdog); never restarted by a typed operation",
+        "process": "server.js",
+        "port": 7777,
+        "checkout": "prod"
+      },
+      "orchestrateur-watchdog": {
+        "description": "Auto-restart guardian of the production server (scheduled task)",
+        "process": "scripts/server-watchdog.mjs",
+        "checkout": "prod"
+      }
+    }
   }
 }

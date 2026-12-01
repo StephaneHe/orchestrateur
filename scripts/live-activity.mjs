@@ -51,6 +51,20 @@
 // port, since when), and a declared service with no matching process is listed
 // « arrêté ». Visible windows stay reported, apart too (byProject[p].windows); the
 // window of a service is not activity.
+//
+// Uniform for the whole fleet (2026-12-01, user, verbatim: « Pourquoi Ayor comme
+// service ? Et pourquoi pas Soundhive et vuBox ? »): a declared service is found
+// whether or not it has a window and whoever started it — its `process` fragment
+// is matched on the command line when the line names the project's folder, when
+// the fragment is an absolute path (vuBox-win\server.js), or, for a fragment with
+// a path separator, when neither the process nor its ancestors name any folder of
+// the fleet (a watchdog started by nssm with a relative script); a declaration with
+// a port and no `process` is matched by the port. A declared service started by
+// `bg.mjs run` is still a service, not a background task. `tooling: true` marks a
+// tooling server (Ayor's review server), `checkout: "prod"` a service of the
+// production checkout only (not listed for a checkout whose .orchestrateur-instance.json
+// says role dev). Undeclared, a process started by nssm counts like one of the
+// Task Scheduler.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -69,6 +83,11 @@ export const MIN_UNREGISTERED_AGE_MS = 5 * 60_000;
 export const SERVICE_MIN_AGE_MS = 60 * 60_000;
 /** The Task Scheduler service: a process it started is a scheduled task's. */
 const SCHEDULER = /\bsvchost(?:\.exe)?\b.*\s-s\s+Schedule\b/i;
+/** A Windows service wrapper: a process it started is a Windows service's. */
+const SERVICE_WRAPPER = /(?:^|[\\/\s"])(?:nssm|srvany|winsw)(?:\.exe)?\b/i;
+/** Listeners that are never a project's own server (system programs, the tailscale proxy). */
+const NOT_A_PROJECT_LISTENER = (p) => /^(?:tailscaled|svchost|lsass|wininit|services|system)(?:\.exe)?$/i.test(String(p.name || ''))
+  || /\\windows\\system32\\/i.test(String(p.cmd || ''));
 /** Ended turns remembered by the safety net (their detached children are attributed to them). */
 export const TURN_MEMORY_MS = 7 * 24 * 3600_000;
 /** Processes of the orchestrator itself, never a musician's work. */
@@ -177,9 +196,14 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
   }
 
   // 3. Recorded background processes (bg-processes.mjs), the musicians' own detached tasks included.
+  // A task whose command starts one of its project's declared services is that service, not work.
+  const runningDeclared = (unregistered || []).filter(u => u?.service?.declared && u.service.process && Number.isInteger(u.pid));
+  const launchesService = (e) => runningDeclared.some(u => u.project === e.project
+    && (u.pid === e.pid || (u.under || []).includes(e.pid)) && norm(e.command || e.label).includes(norm(u.service.process)));
   const runsOfBg = new Set();
   for (const e of readBgEntries(root)) {
     if (e.state !== 'running' || !e.pid || !alive({ pid: e.pid, since: e.since })) continue;
+    if (e.kind === 'musician-task' && launchesService(e)) continue;
     if (e.kind === 'pipeline-run') { if (e.ref) runsOfBg.add(e.ref); if (turnPids.get(e.pid) === e.project) continue; }
     const what = BG_KINDS[e.kind]?.label || e.kind;
     push({ id: e.id, ref: e.id, kind: e.kind, project: e.project,
@@ -248,7 +272,7 @@ export function serviceRow(u, now = Date.now()) {
   const started = running ? u.created || null : null;
   return Object.freeze({
     id: `svc:${u.project}:${s.name || u.pid}`, project: u.project, name: s.name || u.name || 'service',
-    state: running ? 'running' : 'stopped', declared: !!s.declared, port: Number.isInteger(s.port) ? s.port : null,
+    state: running ? 'running' : 'stopped', declared: !!s.declared, tooling: !!s.tooling, port: Number.isInteger(s.port) ? s.port : null,
     ports: Array.isArray(s.ports) ? s.ports : [], task: s.task || null, why: s.why || null,
     pid: running ? u.pid : null, window: !!u.window, cmd: running ? oneLine(u.cmd || u.name, 200) : null,
     startedAt: started, sinceMs: running ? (u.sinceMs ?? since(started, now)) : null,
@@ -263,9 +287,10 @@ const portOfUrl = (u) => { try { const x = new URL(String(u)); return Number(x.p
 
 /**
  * The services a project declares (pure): operations.services.<name> →
- * [{name, process, port, task}]. `process`: a fragment of the service's command line
- * (e.g. "scripts/psyai-service.mjs"); `port`: declared, else that of check.url / versionUrl;
- * `task`: the scheduled task named after /TN in argv.
+ * [{name, process, port, task, tooling, checkout}]. `process`: a fragment of the service's
+ * command line (e.g. "scripts/psyai-service.mjs"); `port`: declared, else that of check.url /
+ * versionUrl; `task`: the scheduled task named after /TN in argv; `tooling`: a tooling server,
+ * not the product; `checkout: "prod"`: listed for the production checkout only.
  */
 export function declaredServicesOf(pipeline) {
   const services = pipeline?.operations?.services;
@@ -274,9 +299,13 @@ export function declaredServicesOf(pipeline) {
     const argv = Array.isArray(d.argv) ? d.argv.map(String) : [];
     const tn = argv.findIndex(a => /^\/tn$/i.test(a));
     const port = Number.isInteger(d.port) ? d.port : portOfUrl(d.check?.url) || portOfUrl(d.versionUrl) || null;
-    return Object.freeze({ name, process: typeof d.process === 'string' && d.process.trim() ? d.process.trim() : null, port, task: tn >= 0 ? argv[tn + 1] || null : null });
+    return Object.freeze({ name, process: typeof d.process === 'string' && d.process.trim() ? d.process.trim() : null, port, task: tn >= 0 ? argv[tn + 1] || null : null,
+      tooling: d.tooling === true, checkout: d.checkout === 'prod' ? 'prod' : null });
   });
 }
+
+/** Is this project folder a development checkout (its .orchestrateur-instance.json says role dev)? */
+const isDevCheckout = (dir) => readJson(path.join(dir, '.orchestrateur-instance.json'))?.role === 'dev';
 
 // Parsed declarations re-read only when pipeline.json changes: confined cache.
 const declCache = new Map();
@@ -291,8 +320,9 @@ export function readDeclaredServices(projects) {
     try { st = fs.statSync(f); } catch { continue; }
     const key = `${st.mtimeMs}:${st.size}`;
     const hit = declCache.get(f);
-    const list = hit?.key === key ? hit.list : declaredServicesOf(readJson(f));
-    if (hit?.key !== key) declCache.set(f, { key, list });
+    const all = hit?.key === key ? hit.list : declaredServicesOf(readJson(f));
+    if (hit?.key !== key) declCache.set(f, { key, list: all });
+    const list = all.some(d => d.checkout === 'prod') && isDevCheckout(dir) ? all.filter(d => d.checkout !== 'prod') : all;
     if (list.length) out[p.name] = list;
   }
   return out;
@@ -462,42 +492,59 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
    */
   function withServices(findings, { processes, byPid, ancestors, created, declared, listening, now }) {
     const dirOf = new Map(dirs.map(d => [d.name, d.dir]));
-    const matches = (p, d, project) => !!d.process && norm(p.cmd).includes(norm(d.process)) && namesDir(p.cmd, dirOf.get(project) || '');
+    const absolute = (f) => /^(?:[a-z]:[\\/]|\\\\)/i.test(f);
+    const namesFleetDir = (q) => dirs.some(x => namesDir(q.cmd, x.dir));
+    const matches = (p, d, project) => {
+      if (!d.process || !norm(p.cmd).includes(norm(d.process))) return false;
+      if (absolute(d.process) || namesDir(p.cmd, dirOf.get(project) || '')) return true;
+      // A relative script outside every folder of the fleet (cwd unknown: a Windows service's).
+      return /[\\/]/.test(d.process) && ![p, ...ancestors(p)].some(namesFleetDir);
+    };
     const portsOf = (p) => {
       const tree = processes.filter(q => q.pid === p.pid || ancestors(q).some(a => a.pid === p.pid));
       return [...new Set(tree.flatMap(q => (listening && listening.get(q.pid)) || []))].sort((a, b) => a - b);
     };
+    const declaredSvc = (d, ports, extraWhy = '') => ({ name: d.name, declared: true, process: d.process, port: d.port ?? ports[0] ?? null, ports, task: d.task,
+      tooling: !!d.tooling, why: `service ${d.tooling ? 'd’outillage ' : ''}déclaré${extraWhy}` });
+    const under = (p) => Object.freeze(ancestors(p).map(a => a.pid));
     const serviceOf = (f) => {
       const p = byPid.get(f.pid);
       if (!p) return null;
       const decl = (declared[f.project] || []).find(d => matches(p, d, f.project));
       const ports = portsOf(p);
-      if (decl) return { name: decl.name, declared: true, port: decl.port ?? ports[0] ?? null, ports, task: decl.task, why: 'service déclaré' };
+      if (decl) return declaredSvc(decl, ports);
       const age = created(p) != null ? now - created(p) : 0;
       if (age < SERVICE_MIN_AGE_MS) return null;
-      const sched = ancestors(p).some(a => SCHEDULER.test(a.cmd || ''));
-      if (!sched && !ports.length) return null;
+      const anc = ancestors(p);
+      const sched = anc.some(a => SCHEDULER.test(a.cmd || ''));
+      const wrapped = !sched && anc.some(a => SERVICE_WRAPPER.test(a.cmd || a.name || ''));
+      if (!sched && !wrapped && !ports.length) return null;
       return { name: scriptNameOf(p.cmd, p.name), declared: false, port: ports[0] ?? null, ports,
-        why: sched ? 'lancé par une tâche planifiée' : `à l’écoute du port ${ports[0]}` };
+        why: sched ? 'lancé par une tâche planifiée' : wrapped ? 'lancé par un service Windows' : `à l’écoute du port ${ports[0]}` };
     };
-    const marked = findings.map(f => { const s = serviceOf(f); return s ? Object.freeze({ ...f, service: Object.freeze(s) }) : f; });
+    const marked = findings.map(f => { const s = serviceOf(f); return s ? Object.freeze({ ...f, under: under(byPid.get(f.pid)), service: Object.freeze(s) }) : f; });
     const seenSvc = new Set(marked.filter(f => f.service?.declared).map(f => `${f.project}:${f.service.name}`));
     const seenPid = new Set(marked.map(f => f.pid));
+    // A port-only declaration: the listener, unless it is a system program or a proxy (tailscale serve
+    // listens for a project without being it) or names another folder of the fleet.
+    const listenerOf = (port, project) => processes.find(p => ((listening && listening.get(p.pid)) || []).includes(port)
+      && !NOT_A_PROJECT_LISTENER(p)
+      && ((chain) => chain.some(q => namesDir(q.cmd, dirOf.get(project) || '')) || !chain.some(namesFleetDir))([p, ...ancestors(p)])) || null;
     const extra = [];
     for (const [project, list] of Object.entries(declared || {})) {
       for (const d of list) {
-        if (!d.process || seenSvc.has(`${project}:${d.name}`)) continue;
-        const hits = processes.filter(p => matches(p, d, project));
+        if ((!d.process && !d.port) || seenSvc.has(`${project}:${d.name}`)) continue;
+        const hits = d.process ? processes.filter(p => matches(p, d, project)) : [listenerOf(d.port, project)].filter(Boolean);
         const top = hits.find(p => !ancestors(p).some(a => hits.includes(a)));
         if (top && seenPid.has(top.pid)) continue;
         if (top) {
           const ports = portsOf(top);
           extra.push(Object.freeze({ pid: top.pid, project, name: top.name, cmd: oneLine(top.cmd, 300), created: top.created,
-            sinceMs: created(top) != null ? now - created(top) : 0, why: 'service déclaré',
-            service: Object.freeze({ name: d.name, declared: true, port: d.port ?? ports[0] ?? null, ports, task: d.task, why: 'service déclaré' }) }));
+            sinceMs: created(top) != null ? now - created(top) : 0, why: 'service déclaré', under: under(top),
+            service: Object.freeze(declaredSvc(d, ports, d.process ? '' : ` (à l’écoute du port ${d.port})`)) }));
         } else {
           extra.push(Object.freeze({ pid: null, project, name: d.name, why: 'service déclaré',
-            service: Object.freeze({ name: d.name, declared: true, port: d.port, ports: [], task: d.task, state: 'stopped', why: 'aucun processus ne correspond' }) }));
+            service: Object.freeze({ ...declaredSvc(d, []), port: d.port, state: 'stopped', why: d.process ? 'aucun processus ne correspond' : `personne n’écoute le port ${d.port}` }) }));
         }
       }
     }
