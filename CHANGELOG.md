@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.244.2] - 2026-12-01
+
+### Fixed
+
+- (server) A red Gradle test command named no failed test: `gradlew testDebugUnitTest -q` only prints « There were
+  failing tests. See the report at …/index.html », and the engine reads failures from the output only (✖ / not ok /
+  FAIL / `Class > test FAILED`). Incident p-20261201T082639-aaf5b1 (orchestrateur-android): Rouge refused twice
+  (« l'échec ne cite pas le test ajouté »), then a SUITE_NO_FAILURE pause. New `scripts/junit-reports.mjs`: for a
+  Gradle project (Gradle build file or wrapper at its root), the failed and errored test cases of the JUnit XML reports
+  written during the run (`<module>/build/test-results/**/TEST-*.xml`; older reports ignored) are appended to the red
+  output in Gradle's console form (`Class > test FAILED`, message, `N tests completed, M failed`), so
+  `test-failures.mjs`, the Rouge check, `suiteFailWhy` and the pause diagnosis name them. Wired in the engine's
+  `runCommand`, `clean-copy-check.mjs` and `idle-regression-runner.mjs`. Green commands and non-Gradle projects are
+  unchanged. Test: `_test_junit_reports.mjs` (real engine, quiet Gradle-like command).
+
 ## [0.244.1] - 2026-12-01
 
 ### Fixed
@@ -10506,6 +10521,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.244.2]: ./
 [0.244.1]: ./
 [0.244.0]: ./
 [0.243.0]: ./

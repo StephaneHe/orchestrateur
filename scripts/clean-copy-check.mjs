@@ -30,6 +30,7 @@ import { runTestCommandSync } from './test-process.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
 import { provisionPipelineLane, PIPELINE_LINKS } from './lanes.mjs';
 import { parseTestOutput, describeFailures, failureLines, compactFailures } from './test-failures.mjs';
+import { withJunitFailures } from './junit-reports.mjs';
 import { runCopySetup, setupFailures } from './copy-setup.mjs';
 import { acquireSuiteLock, suiteLockDir, sharedRoot, projectKey } from './suite-lock.mjs';
 import { readTuningValues } from './pipeline-tuning.mjs';
@@ -185,14 +186,16 @@ export function checkCleanCopy({ dir, testCommand, commit = 'HEAD', timeoutMs = 
     let maxFull = 1; try { maxFull = readTuningValues(sharedRoot(dir)).suiteMax; } catch { /* default */ }
     const lock = acquireSuiteLock({ dir: suiteLockDir(), project: lockKey, label: path.basename(sharedRoot(dir)), who: `copie propre ${String(sha).slice(0, 7)}`, full: true, maxFull });
     let t;
+    const started = Date.now();
     try {
       // test-process.mjs: nothing the tests start survives them, timeout included (0.194.0).
       t = runTestCommandSync({ cwd: wt, command: a.cmd, args: a.shell ? [] : a.args, shell: a.shell, timeoutMs, keep: 4 * 1024 * 1024,
         env: { ...env, ORCH_REGRESS_LIVE: '0', ORCH_SUITE_LOCK_HELD: lockKey } });
     } finally { lock.release(undefined); }
-    const output = `${w.out}$ ${commandText(testCommand)}   (copie propre ${wt}, commit ${sha})\n${t.out || ''}`;
     const timedOut = t.timedOut;
     const code = t.code ?? 1;
+    // Gradle (-q) names its failed tests in its JUnit XML reports only (junit-reports.mjs).
+    const output = withJunitFailures(`${w.out}$ ${commandText(testCommand)}   (copie propre ${wt}, commit ${sha})\n${t.out || ''}`, { cwd: wt, since: started, ok: code === 0 && !timedOut });
     if (code === 0 && !timedOut) return done({ ok: true, code: 0, failures: null, ignored: [], output });
     const failures = parseTestOutput(output, { code: timedOut ? null : code });
     if (timedOut) { failures.kind = 'not-run'; failures.reason = `délai dépassé (${Math.round(timeoutMs / 60_000)} min)`; }

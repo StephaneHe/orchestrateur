@@ -27,6 +27,7 @@ import { isProdRoot } from './prod-guard.mjs';
 import { LAUNCHER, isUnusable } from './idle-regression.mjs';
 import { addCleanWorktree, removeWorktree, ignoredHints } from './clean-copy-check.mjs';
 import { parseTestOutput, compactFailures, koIds } from './test-failures.mjs';
+import { withJunitFailures } from './junit-reports.mjs';
 import { setupFailures } from './copy-setup.mjs';
 import { acquireSuiteLock, suiteLockDir, sharedRoot, projectKey } from './suite-lock.mjs';
 import { readTuningValues } from './pipeline-tuning.mjs';
@@ -69,6 +70,7 @@ export async function runStep(step) {
     lock = acquireSuiteLock({ dir: suiteLockDir(), project: lockKey, label: path.basename(sharedRoot(step.path)), who: `non-régression a posteriori ${step.commit?.slice(0, 7) || ''}`,
       full: !step.argv.includes('--only-suites'), maxFull, onWait: (t) => write(`[idle-regression] ${t}\n`) });
     const from = fs.fstatSync(logFd).size;
+    const started = Date.now();
     // test-process.mjs (0.194.0): every process the command starts is closed at its end, and named
     // in the log. No timeout of its own here (the idle sweep stops the runner); 0 = none.
     const runOne = async (command, argv, sh) => {
@@ -90,7 +92,8 @@ export async function runStep(step) {
       if (rep && Array.isArray(rep.results)) { ko = rep.results.filter(x => x.status === 'KO').map(x => x.id); reportRel = path.join(cwd, step.report); }
     } else {
       // 0.145.0: the failed tests themselves, never just « testCommand ».
-      const output = readSegment(step.logFile, from);
+      // Gradle (-q) names its failed tests in its JUnit XML reports only (junit-reports.mjs).
+      const output = withJunitFailures(readSegment(step.logFile, from), { cwd, since: started, ok: code === 0 });
       const f = parseTestOutput(output, { code });
       ko = koIds(f, code);
       if (code !== 0) {

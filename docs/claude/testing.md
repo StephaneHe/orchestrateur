@@ -429,6 +429,17 @@ testCommand » pour 1 test sur 559).
   `fixText` disent « Échec : … » avec une ligne par test, jamais « KO :
   testCommand ». Lire la sortie d'une machine n'est pas du routage par
   mots-clés.
+- **Rapports JUnit XML de Gradle** (0.244.2, `scripts/junit-reports.mjs`,
+  `withJunitFailures`) : `gradlew … -q` n'écrit que « There were failing
+  tests. See the report at … » (incident p-20261201T082639-aaf5b1 : Rouge
+  refusé deux fois, puis pause SUITE_NO_FAILURE). Une commande de test ROUGE
+  d'un projet Gradle (fichier `settings.gradle(.kts)`, `build.gradle(.kts)` ou
+  `gradlew` à la racine) reçoit, ajoutés à sa sortie, les tests en échec des
+  `<module>/build/test-results/**/TEST-*.xml` écrits pendant la commande, sous
+  la forme de la console Gradle (`Classe > test FAILED`, message, `N tests
+  completed, M failed`). Branché dans `runCommand` du moteur (toutes les
+  étapes, contrôle Rouge compris), `clean-copy-check.mjs` et
+  `idle-regression-runner.mjs`. Test : `_test_junit_reports.mjs`.
 - Redémarrage nécessaire pour le balayage servi (`idle-regression.mjs`,
   `chef-alerts.mjs`) ; le runner, `pipeline-onboard.mjs` et `new-project.mjs`
   sont actifs tout de suite.

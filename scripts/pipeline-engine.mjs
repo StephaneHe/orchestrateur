@@ -85,6 +85,7 @@ import { hasVersionLinks, missingVersionLink } from './changelog-links.mjs';
 import { cachedSuite } from './suite-cache.mjs';
 import * as Rework from './aside-rework.mjs';
 import { parseTestOutput, failureLines } from './test-failures.mjs';
+import { withJunitFailures } from './junit-reports.mjs';
 import * as CodePrinciples from './code-principles.mjs';
 import * as Exploit from './exploitation.mjs';
 import * as Loop from './loop-guard.mjs';
@@ -727,9 +728,12 @@ let folderWaitReporter = null;
 function runCommand(cwd, command, env, timeoutMs = TEST_TIMEOUT_MS, tick = null) {
   if (!command) return { ok: true, code: 0, out: '' };
   const base = env || process.env;
-  const t = withFolderSync({ dir: cwd, who: `commande de pipeline « ${String(command).slice(0, 60)} »`, kind: 'pipeline', env: { ...process.env, ...base },
+  const started = Date.now();
+  const ran = withFolderSync({ dir: cwd, who: `commande de pipeline « ${String(command).slice(0, 60)} »`, kind: 'pipeline', env: { ...process.env, ...base },
     onWait: (text) => { try { folderWaitReporter?.(`commande en attente : ${text}`); } catch { /* display only */ } } },
   ({ folderEnv }) => runCommandTicking(cwd, command, { ...base, ...folderEnv }, timeoutMs, { onTick: tick }));
+  // A red Gradle run names its failed tests in its JUnit XML reports, not always in its output (-q).
+  const t = ran.ok ? ran : { ...ran, out: withJunitFailures(ran.out, { cwd, since: started }) };
   if (t.leftovers?.length) reportLeftovers({ command, ...t });
   if (t.browserRule && !t.browserRule.ok) reportBrowserRule({ command, ...t });
   return t;
