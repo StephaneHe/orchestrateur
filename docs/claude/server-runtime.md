@@ -180,6 +180,9 @@ Plainte utilisateur (2026-11-27) : « Il y a des fenetyres dos qui s'ouvrent ? P
   change). **Simule par défaut** ; `--apply` (administrateur, action de l'utilisateur) sauvegarde les
   actions d'origine dans `logs/hidden-tasks-backup-<horodatage>.json`, `--restore <fichier>` les remet.
   Idempotent (déjà `--headless` : inchangée) ; plusieurs actions : jamais modifiée.
+- **Service permanent hors tâche planifiée** (0.241.0) : `bg.mjs service -- <commande>` le lance sans
+  fenêtre ; la fenêtre d'un service reste signalée, dans la section des services, pas comme activité
+  ([dashboard.md](dashboard.md), « Services permanents »).
 - Recette : `_test_console_windows.mjs`.
 
 ## Jamais deux serveurs ; balayages par index ; aucun navigateur orphelin (0.195.0)

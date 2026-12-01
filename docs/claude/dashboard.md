@@ -826,6 +826,31 @@ détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
   consigne sont actifs tout de suite.
 - Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.
 
+### Services permanents, à part de l'activité (0.241.0)
+
+Constat (2026-12-01) : « Je vois toujours 3 projets en "Actif en fond". psyAI, Ayor et Bookhaven. Que
+sont-ils en train de faire ? » — un serveur (Ayor `serve_review`, psyAI `psyai-service.mjs`) et un
+gardien (BookHaven `bookhaven-watchdog.mjs`), pas du travail.
+- **Reconnaissance** (`withServices` dans `createProcessWatch`, `live-activity.mjs`) : une trouvaille
+  du filet est un service si sa ligne de commande contient le `process` d'un service que le projet
+  déclare (`.orchestrateur/pipeline.json` → `operations.services.<nom>` : `process`, `port` ; port
+  sinon tiré de `check.url` / `versionUrl` ; `declaredServicesOf`, `readDeclaredServices`, relus au
+  changement du fichier) et nomme le dossier du projet ; sinon, non déclarée, si elle vit depuis
+  `SERVICE_MIN_AGE_MS` (1 h) **et** a été lancée par le Planificateur de tâches (ancêtre `svchost … -s
+  Schedule`) ou écoute un port TCP (elle ou un descendant ; `proc-tree.mjs listListeningAsync`,
+  `netstat -ano`). Un service déclaré sans processus est listé « arrêté ». Pas de mot-clé sur les noms.
+- **Jamais une activité** : `collectActivity` met les services dans `byProject[p].services` (`serviceRow` :
+  nom, `running|stopped`, port, depuis quand, déclaré ou reconnu) et les fenêtres visibles dans
+  `byProject[p].windows` ; ni `items`, ni l'état, ni le compteur `total`. Une fenêtre d'un vrai
+  travail reste aussi un élément `window` d'activité.
+- **Affichage** : `ActivityCore.serviceText`, `ActivityBoard.servicesHtml` / `servicesBoardHtml` —
+  section « Services permanents et fenêtres (pas une activité) » du volet « Activité en cours » et de la
+  page du musicien, puce `⚙ N` sur la carte.
+- **Lancer un service** : `node scripts/bg.mjs service [--project p] [--cwd dir] -- <commande>` —
+  Win32_Process Create avec fenêtre cachée, hors registre du travail (`NOT_RECORDED`) ; consigne des
+  musiciens (`backgroundRule`).
+- Recette : `_test_permanent_services.mjs`.
+
 ### Occupation des couloirs et des files (0.233.0)
 
 Demande (2026-11-27) : « un affichage clair sur le dashboard et dans la page du musicien, de

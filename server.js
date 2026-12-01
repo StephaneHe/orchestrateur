@@ -6501,7 +6501,7 @@ async function sweepActivityWatch(why) {
     const before = new Set(activityWatch.found.map(keyOf));
     for (const x of found) {
       if (before.has(keyOf(x))) continue;
-      debugLog(`[activité] ${why} : ${x.window ? `fenêtre visible « ${x.title || ''} »` : 'processus non inscrit'} de ${x.project} (pid ${x.pid}, ${x.why}) : ${x.cmd}`);
+      debugLog(`[activité] ${why} : ${x.window ? `fenêtre visible « ${x.title || ''} »` : x.service ? `service « ${x.service.name} »${x.service.state === 'stopped' ? ' arrêté' : ''}` : 'processus non inscrit'} de ${x.project} (pid ${x.pid}, ${x.why}) : ${x.cmd || ''}`);
       // 2026-11-30 (« Il y a des fenetyres dos qui… »): a new visible window is told to its musician.
       if (x.window && config.projects.find(p => p.name === x.project)) {
         await fs.promises.appendFile(path.join(LOGS_DIR, `${x.project}.jsonl`), '\n' + JSON.stringify(LiveActivity.windowNotice(x)) + '\n').catch(e => debugLog(`[activité] fenêtre ${x.pid} : ${e.message}`));

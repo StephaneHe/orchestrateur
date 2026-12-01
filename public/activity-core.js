@@ -64,5 +64,18 @@
     return parts.join(" · ");
   }
 
-  global.ActivityCore = Object.freeze({ LOOK, indicator, counterText, duration, itemText });
+  // 2026-12-01 (« Je vois toujours 3 projets en "Actif en fond". psyAI, Ayor et Bookhaven. Que
+  // sont-ils en train de faire ? ») : un service permanent (serveur, gardien) n'est pas une
+  // activité ; /api/activity le donne à part (byProject[p].services) avec son état, son port et
+  // depuis quand. indicator() ne le lit pas.
+  /** « service « psyAI-server » · en marche · port 7789 · depuis 8 h 02 » (pur). */
+  function serviceText(s) {
+    const parts = [`service « ${s.name} »`, s.state === "running" ? "en marche" : "arrêté"];
+    if (s.port) parts.push(`port ${s.port}`);
+    if (s.sinceMs != null) parts.push(`depuis ${duration(s.sinceMs)}`);
+    if (s.window) parts.push("🪟 fenêtre visible");
+    return parts.join(" · ");
+  }
+
+  global.ActivityCore = Object.freeze({ LOOK, indicator, counterText, duration, itemText, serviceText });
 })(globalThis);

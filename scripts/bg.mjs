@@ -18,15 +18,32 @@
 // and its end is notified (the musician is woken, the chef and the user told).
 // The musician is the turn's (ORCH_TURN_PROJECT), else --project, else the
 // musician whose folder is the current directory.
+//
+//   node scripts/bg.mjs service [--project <p>] [--cwd <dir>] -- <command> [args…]
+//
+// 2026-12-01 (« Je vois toujours 3 projets en "Actif en fond"… »): a PERMANENT
+// service of a project (a server, a watchdog) is started WITHOUT a window and is
+// NOT recorded as work — it never ends by design, so it has no end to notify. It
+// is declared in the project's .orchestrateur/pipeline.json (operations.services,
+// with its `process` fragment) and the activity view lists it apart, as a service.
 // ============================================================================
 
 import './no-window.cjs'; // no console window for child processes
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { launchDetached, setProgress, readEntries, projectForDir, BG_ID_RE } from './bg-processes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const { wmiCreateScript } = createRequire(import.meta.url)('./no-window.cjs');
+
+/** The command line of a hidden service start (pure): runs in `cwd`, never through a shell string of ours. */
+export function serviceCommandLine(command, cwd) {
+  const q = (s) => (/[\s"&|<>^]/.test(String(s)) ? `"${String(s).replace(/"/g, '')}"` : String(s));
+  return `cmd /c cd /d ${q(cwd)} && ${command.map(q).join(' ')}`;
+}
 
 /** Options before `--`, the command after it (pure). */
 export function parseArgs(argv) {
@@ -62,6 +79,20 @@ function main() {
     console.log(`${r.entry.id} — tâche détachée inscrite pour ${project} : « ${label} »${r.entry.etaAt ? `, fin estimée ${r.entry.etaAt}` : ''}. Journal : logs/bg-processes/${r.entry.id}.log. Avancement : node scripts/bg.mjs progress ${r.entry.id} "<texte>".`);
     return 0;
   }
+  if (a.cmd === 'service') {
+    if (!a.command.length) { console.error('[bg] commande absente : node scripts/bg.mjs service [--project p] [--cwd dir] -- <commande> [args…]'); return 64; }
+    const project = a.project || process.env.ORCH_TURN_PROJECT || projectForDir(root, process.cwd());
+    const known = projects(root).find(p => p.name === project);
+    if (!known) { console.error(`[bg] musicien inconnu de config.json : ${project || '(aucun)'} — passer --project <nom>`); return 64; }
+    const cwd = path.resolve(a.cwd || known.path || known.cwd || process.cwd());
+    const line = serviceCommandLine(a.command, cwd);
+    if (process.env.ORCH_BG_LAUNCH_LOG) { fs.appendFileSync(process.env.ORCH_BG_LAUNCH_LOG, JSON.stringify({ service: true, project, line }) + '\n'); console.log(`service lancé sans fenêtre (test) : ${line}`); return 0; }
+    if (process.platform !== 'win32') { console.error('[bg] service : Windows seulement (Win32_Process Create sans fenêtre)'); return 1; }
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', wmiCreateScript(line)], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    if (r.status !== 0 || String(r.stdout).trim() !== '0') { console.error(`[bg] lancement du service impossible : ${`${r.stdout || ''}${r.stderr || ''}`.trim().slice(0, 300)}`); return 1; }
+    console.log(`service de ${project} lancé sans fenêtre, hors registre du travail (un service n'est pas une activité) : ${line}. Déclare-le dans .orchestrateur/pipeline.json (operations.services.<nom>.process) pour qu'il soit nommé et suivi « arrêté » s'il tombe.`);
+    return 0;
+  }
   if (a.cmd === 'progress') {
     const [id, ...text] = a.positional;
     if (!BG_ID_RE.test(String(id)) || !text.length) { console.error('[bg] usage : node scripts/bg.mjs progress <b-id> "<texte>"'); return 64; }
@@ -76,7 +107,7 @@ function main() {
     for (const e of rows) console.log(`${e.id}  ${e.project}  depuis ${e.createdAt}${e.progress ? `  ${e.progress.text}` : ''}  ${e.label}`);
     return 0;
   }
-  console.error('usage : node scripts/bg.mjs run [--label …] [--eta-min N] [--project p] [--cwd dir] -- <commande> | progress <b-id> "<texte>" | list [--project p]');
+  console.error('usage : node scripts/bg.mjs run [--label …] [--eta-min N] [--project p] [--cwd dir] -- <commande> | service [--project p] [--cwd dir] -- <commande> | progress <b-id> "<texte>" | list [--project p]');
   return 64;
 }
 

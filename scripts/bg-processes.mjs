@@ -90,6 +90,7 @@ export const KINDS = Object.freeze({
 export const NOT_RECORDED = Object.freeze({
   'server.js': Object.freeze({ count: 7, why: 'tours de musicien et du chef (fin lue par la lecture de fond : result, ou result synthétique d’un tour mort), réveil d’un musicien par un avis de fin, notification de bureau, taskkill, maintenance quotidienne (rapport au chef par elle-même)' }),
   'scripts/bg-processes.mjs': Object.freeze({ count: 3, why: 'launchDetached lui-même (Win32_Process Create, spawn détaché hors Windows ou avec un environnement propre) et la mention de cette liste' }),
+  'scripts/bg.mjs': Object.freeze({ count: 1, why: '`bg.mjs service` : service permanent d’un projet (serveur, gardien) lancé sans fenêtre ; il ne finit jamais par conception, la vue d’activité le suit comme service (« en marche » / « arrêté ») et non comme travail' }),
   'scripts/browser-rule.mjs': Object.freeze({ count: 1, why: 'gardien d’un navigateur partagé (ferme le navigateur à la mort de son lanceur)' }),
   'scripts/headless-browser.mjs': Object.freeze({ count: 1, why: 'gardien d’un navigateur sans écran' }),
   'scripts/chef-turn.mjs': Object.freeze({ count: 1, why: 'tour du chef en ombre : n’écrit que logs/chef-shadow/, aucun effet' }),

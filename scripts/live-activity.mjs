@@ -39,6 +39,18 @@
 // it descends from a turn, was started during one in the musician's folder, or is
 // a console program naming that folder (a scheduled task's console). The server
 // writes one line in that musician's journal per new window.
+//
+// Permanent services (2026-12-01, user, verbatim: « Je vois toujours 3 projets en
+// "Actif en fond". psyAI, Ayor et Bookhaven. Que sont-ils en train de faire ? »):
+// a server or a watchdog of a project is not work. A finding of the net is a
+// SERVICE when its command line contains the `process` fragment of a service the
+// project declares in .orchestrateur/pipeline.json (operations.services.<name>),
+// or, undeclared, when it has lived SERVICE_MIN_AGE_MS and was started by the Task
+// Scheduler or listens on a TCP port (it or a descendant). A service never makes
+// its musician active: it is listed apart (byProject[p].services: name, state,
+// port, since when), and a declared service with no matching process is listed
+// « arrêté ». Visible windows stay reported, apart too (byProject[p].windows); the
+// window of a service is not activity.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -46,13 +58,17 @@ import path from 'node:path';
 import { readEntries as readBgEntries, KINDS as BG_KINDS } from './bg-processes.mjs';
 import { readJobs as readVerifyJobs } from './verify-job.mjs';
 import { holderAlive } from './process-identity.mjs';
-import { listProcessesAsync, listWindowedAsync } from './proc-tree.mjs';
+import { listProcessesAsync, listWindowedAsync, listListeningAsync } from './proc-tree.mjs';
 import { maxParallelInfo, laneFiles, lockHolder, readTask } from './lanes.mjs';
 import { holdsMainCopy } from './queue-requeue.mjs';
 
 export const STATES = Object.freeze(['turn', 'background', 'waiting', 'rest']);
 /** A process younger than this is not reported by the safety net (a short command). */
 export const MIN_UNREGISTERED_AGE_MS = 5 * 60_000;
+/** An undeclared long process is recognised as a permanent service only past this age. */
+export const SERVICE_MIN_AGE_MS = 60 * 60_000;
+/** The Task Scheduler service: a process it started is a scheduled task's. */
+const SCHEDULER = /\bsvchost(?:\.exe)?\b.*\s-s\s+Schedule\b/i;
 /** Ended turns remembered by the safety net (their detached children are attributed to them). */
 export const TURN_MEMORY_MS = 7 * 24 * 3600_000;
 /** Processes of the orchestrator itself, never a musician's work. */
@@ -183,10 +199,19 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
     push({ id: r.run, ref: r.run, kind: 'pipeline-run', project: r.project, label: `pipeline ${r.pipeline || ''}${r.mode ? ` (${r.mode})` : ''} en cours`, pid: r.pid, startedAt: r.startedAt, sinceMs: since(r.startedAt, now) });
   }
 
-  // 5. The safety net: unrecorded long processes.
+  // 5. The safety net: unrecorded long processes. Permanent services and visible windows are
+  // listed apart; a service (window or not) is never activity.
+  const services = [];
+  const windows = [];
   for (const u of unregistered || []) {
     if (!u?.project) continue;
     const started = u.created || null;
+    if (u.window) windows.push(Object.freeze({ id: `win:${u.pid}`, project: u.project, pid: u.pid, title: oneLine(u.title, 160), cmd: oneLine(u.cmd || u.name, 200),
+      service: u.service?.name || null, why: u.why || null, startedAt: started, sinceMs: u.sinceMs ?? since(started, now) }));
+    if (u.service) {
+      services.push(serviceRow(u, now));
+      continue;
+    }
     if (u.window) {
       push({ id: `win:${u.pid}`, kind: 'window', project: u.project, registered: false, pid: u.pid, window: true,
         label: `fenêtre visible${u.title ? ` « ${oneLine(u.title, 80)} »` : ''} : ${oneLine(u.cmd || u.name, 140)}`, startedAt: started, sinceMs: u.sinceMs ?? since(started, now) });
@@ -197,7 +222,7 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
   }
 
   const byProject = {};
-  const projectsSeen = [...new Set([...names, ...items.map(i => i.project), ...waiting.map(w => w.project)])];
+  const projectsSeen = [...new Set([...names, ...items.map(i => i.project), ...waiting.map(w => w.project), ...services.map(s => s.project), ...windows.map(w => w.project)])];
   for (const p of projectsSeen) {
     const mine = items.filter(i => i.project === p);
     const wait = waiting.filter(w => w.project === p);
@@ -210,9 +235,73 @@ export function collectActivity(root, { now = Date.now(), unregistered = [], con
     const mainJobs = jobs.filter(j => j.project === p && holdsMainCopy(j, { now, alive: jobAlive }));
     const mainJob = mainJobs.find(j => j.state === 'running') || mainJobs[0] || null;
     const occupancy = occupancyOf({ lanes, mainJob, queue: entries, now });
-    byProject[p] = Object.freeze({ state, headline: headlineOf(state, mine, wait, queue), items: mine, waiting: wait, queue, occupancy });
+    byProject[p] = Object.freeze({ state, headline: headlineOf(state, mine, wait, queue), items: mine, waiting: wait, queue, occupancy,
+      services: services.filter(s => s.project === p), windows: windows.filter(w => w.project === p) });
   }
-  return { at: new Date(now).toISOString(), total: items.length, items, waiting, byProject };
+  return { at: new Date(now).toISOString(), total: items.length, items, waiting, services, windows, byProject };
+}
+
+/** One permanent service as shown (pure): name, state, port, since when, how it was known. */
+export function serviceRow(u, now = Date.now()) {
+  const s = u.service || {};
+  const running = s.state !== 'stopped' && Number.isInteger(u.pid);
+  const started = running ? u.created || null : null;
+  return Object.freeze({
+    id: `svc:${u.project}:${s.name || u.pid}`, project: u.project, name: s.name || u.name || 'service',
+    state: running ? 'running' : 'stopped', declared: !!s.declared, port: Number.isInteger(s.port) ? s.port : null,
+    ports: Array.isArray(s.ports) ? s.ports : [], task: s.task || null, why: s.why || null,
+    pid: running ? u.pid : null, window: !!u.window, cmd: running ? oneLine(u.cmd || u.name, 200) : null,
+    startedAt: started, sinceMs: running ? (u.sinceMs ?? since(started, now)) : null,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Permanent services declared by the projects (.orchestrateur/pipeline.json)
+// ---------------------------------------------------------------------------
+
+const portOfUrl = (u) => { try { const x = new URL(String(u)); return Number(x.port) || null; } catch { return null; } };
+
+/**
+ * The services a project declares (pure): operations.services.<name> →
+ * [{name, process, port, task}]. `process`: a fragment of the service's command line
+ * (e.g. "scripts/psyai-service.mjs"); `port`: declared, else that of check.url / versionUrl;
+ * `task`: the scheduled task named after /TN in argv.
+ */
+export function declaredServicesOf(pipeline) {
+  const services = pipeline?.operations?.services;
+  if (!services || typeof services !== 'object') return [];
+  return Object.entries(services).filter(([, d]) => d && typeof d === 'object').map(([name, d]) => {
+    const argv = Array.isArray(d.argv) ? d.argv.map(String) : [];
+    const tn = argv.findIndex(a => /^\/tn$/i.test(a));
+    const port = Number.isInteger(d.port) ? d.port : portOfUrl(d.check?.url) || portOfUrl(d.versionUrl) || null;
+    return Object.freeze({ name, process: typeof d.process === 'string' && d.process.trim() ? d.process.trim() : null, port, task: tn >= 0 ? argv[tn + 1] || null : null });
+  });
+}
+
+// Parsed declarations re-read only when pipeline.json changes: confined cache.
+const declCache = new Map();
+/** { project: [declared services] } read from each project's .orchestrateur/pipeline.json. */
+export function readDeclaredServices(projects) {
+  const out = {};
+  for (const p of projects || []) {
+    const dir = p?.path || p?.cwd;
+    if (!p?.name || !dir) continue;
+    const f = path.join(dir, '.orchestrateur', 'pipeline.json');
+    let st;
+    try { st = fs.statSync(f); } catch { continue; }
+    const key = `${st.mtimeMs}:${st.size}`;
+    const hit = declCache.get(f);
+    const list = hit?.key === key ? hit.list : declaredServicesOf(readJson(f));
+    if (hit?.key !== key) declCache.set(f, { key, list });
+    if (list.length) out[p.name] = list;
+  }
+  return out;
+}
+
+/** The script a command line runs, for an undeclared service's name (pure). */
+export function scriptNameOf(cmd, fallback = 'service') {
+  const m = String(cmd || '').match(/[^\s"'\\/]+\.(?:mjs|cjs|js|py|cmd|bat|ps1|jar)\b/gi);
+  return m ? m[m.length - 1] : fallback;
 }
 
 // User request (2026-11-27, verbatim): « Il faudra aussi penser, après tout ce qui est en
@@ -296,7 +385,7 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
   const attributed = new Map();  // `${pid}:${created}` → {project, why}
   const dirs = projects.filter(p => p?.name && p?.path).map(p => ({ name: p.name, dir: p.path }));
 
-  function observe({ processes = [], turns: seen = [], registeredPids = [], windows = [], now = Date.now() } = {}) {
+  function observe({ processes = [], turns: seen = [], registeredPids = [], windows = [], declared = {}, listening = new Map(), now = Date.now() } = {}) {
     for (const t of seen) {
       if (!t?.project || !t.pid) continue;
       const k = `${t.project}:${t.pid}:${t.startedAt}`;
@@ -363,7 +452,56 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
       if (ancestors(p).some(a => found.has(a.pid) && now - (created(a) ?? now) >= minAgeMs)) continue;
       out.push(Object.freeze({ pid: p.pid, project: c.project, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age, why: c.why }));
     }
-    return [...windowed, ...out];
+    return withServices([...windowed, ...out], { processes, byPid, ancestors, created, declared, listening, now });
+  }
+
+  /**
+   * Marks the permanent services among the findings and adds the declared ones the net did not
+   * attribute (running: the top process matching `process` and naming the project's folder;
+   * else « arrêté » when a `process` is declared).
+   */
+  function withServices(findings, { processes, byPid, ancestors, created, declared, listening, now }) {
+    const dirOf = new Map(dirs.map(d => [d.name, d.dir]));
+    const matches = (p, d, project) => !!d.process && norm(p.cmd).includes(norm(d.process)) && namesDir(p.cmd, dirOf.get(project) || '');
+    const portsOf = (p) => {
+      const tree = processes.filter(q => q.pid === p.pid || ancestors(q).some(a => a.pid === p.pid));
+      return [...new Set(tree.flatMap(q => (listening && listening.get(q.pid)) || []))].sort((a, b) => a - b);
+    };
+    const serviceOf = (f) => {
+      const p = byPid.get(f.pid);
+      if (!p) return null;
+      const decl = (declared[f.project] || []).find(d => matches(p, d, f.project));
+      const ports = portsOf(p);
+      if (decl) return { name: decl.name, declared: true, port: decl.port ?? ports[0] ?? null, ports, task: decl.task, why: 'service déclaré' };
+      const age = created(p) != null ? now - created(p) : 0;
+      if (age < SERVICE_MIN_AGE_MS) return null;
+      const sched = ancestors(p).some(a => SCHEDULER.test(a.cmd || ''));
+      if (!sched && !ports.length) return null;
+      return { name: scriptNameOf(p.cmd, p.name), declared: false, port: ports[0] ?? null, ports,
+        why: sched ? 'lancé par une tâche planifiée' : `à l’écoute du port ${ports[0]}` };
+    };
+    const marked = findings.map(f => { const s = serviceOf(f); return s ? Object.freeze({ ...f, service: Object.freeze(s) }) : f; });
+    const seenSvc = new Set(marked.filter(f => f.service?.declared).map(f => `${f.project}:${f.service.name}`));
+    const seenPid = new Set(marked.map(f => f.pid));
+    const extra = [];
+    for (const [project, list] of Object.entries(declared || {})) {
+      for (const d of list) {
+        if (!d.process || seenSvc.has(`${project}:${d.name}`)) continue;
+        const hits = processes.filter(p => matches(p, d, project));
+        const top = hits.find(p => !ancestors(p).some(a => hits.includes(a)));
+        if (top && seenPid.has(top.pid)) continue;
+        if (top) {
+          const ports = portsOf(top);
+          extra.push(Object.freeze({ pid: top.pid, project, name: top.name, cmd: oneLine(top.cmd, 300), created: top.created,
+            sinceMs: created(top) != null ? now - created(top) : 0, why: 'service déclaré',
+            service: Object.freeze({ name: d.name, declared: true, port: d.port ?? ports[0] ?? null, ports, task: d.task, why: 'service déclaré' }) }));
+        } else {
+          extra.push(Object.freeze({ pid: null, project, name: d.name, why: 'service déclaré',
+            service: Object.freeze({ name: d.name, declared: true, port: d.port, ports: [], task: d.task, state: 'stopped', why: 'aucun processus ne correspond' }) }));
+        }
+      }
+    }
+    return [...marked, ...extra];
   }
   const state = () => ({ turns: [...turns.values()], attributed: [...attributed] });
   const restore = (s) => {
@@ -401,11 +539,13 @@ export function registeredPids(root) {
  * asynchronously (never on the event loop), then observe(). → findings, or null
  * when the table could not be read (the previous findings are kept by the caller).
  */
-export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync, listWindows = listWindowedAsync } = {}) {
-  const [table, windows] = await Promise.all([listProcesses({ after: now - 1 }), listWindows()]);
+export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync, listWindows = listWindowedAsync, listListening = listListeningAsync } = {}) {
+  const [table, windows, listening] = await Promise.all([listProcesses({ after: now - 1 }), listWindows(), listListening()]);
   if (!table) return null;
   const processes = Array.isArray(table) ? table : table.processes || [];
-  return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), windows: windows || [], now: Date.now() });
+  const cfg = config || readConfig(root);
+  const declared = readDeclaredServices((cfg.projects || []).map(p => ({ name: p.name, path: p.path || p.cwd })));
+  return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), windows: windows || [], declared, listening: listening || new Map(), now: Date.now() });
 }
 
 /** The journal line a musician receives for a new visible window of its own (pure). */

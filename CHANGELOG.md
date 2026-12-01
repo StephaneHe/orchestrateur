@@ -11,6 +11,33 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.241.0] - 2026-12-01
+
+User report of 2026-12-01: « Je vois toujours 3 projets en "Actif en fond". psyAI, Ayor et
+Bookhaven. Que sont-ils en train de faire ? » — Ayor's review server (port 8741, visible cmd window),
+BookHaven's watchdog (visible node window) and psyAI's server (« processus non inscrit »): permanent
+services, not work.
+
+### Added
+- (server) Permanent services, apart from activity (`live-activity.mjs`): a finding of the activity
+  safety net is a service when its command line contains the `process` fragment of a service the
+  project declares in `.orchestrateur/pipeline.json` (`operations.services.<name>`: new `process` and
+  `port` fields; port otherwise from `check.url`), or, undeclared, when it has lived one hour and was
+  started by the Task Scheduler or listens on a TCP port (itself or a descendant;
+  `proc-tree.mjs listListeningAsync`). A declared service with no process is listed « arrêté ».
+  `/api/activity` gives them in `byProject[p].services` (name, running/stopped, port, since when) and
+  the visible windows in `byProject[p].windows`; neither counts as activity nor in the header counter.
+- (dashboard) « Services permanents et fenêtres (pas une activité) » section in the « Activité en
+  cours » panel and on the musician's page, `⚙ N` chip on the card (`ActivityCore.serviceText`,
+  `ActivityBoard.servicesHtml`).
+- (server) `bg.mjs service [--project p] [--cwd dir] -- <command>`: starts a permanent service
+  without a window (Win32_Process Create, ShowWindow 0), outside the register of background work;
+  the musicians' end-of-turn rule tells them to use it and to declare the service.
+
+### Changed
+- (server) A visible window of a service is reported in the services section, no longer as activity;
+  a window of real work stays an activity item.
+
 ## [0.240.2] - 2026-11-30
 
 ### Changed
@@ -10377,6 +10404,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.241.0]: ./
 [0.240.2]: ./
 [0.240.1]: ./
 [0.240.0]: ./

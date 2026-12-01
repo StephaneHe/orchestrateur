@@ -2374,6 +2374,11 @@ function backgroundRule(notifyTo) {
     `Elle survit à ton tour, s'affiche sur ta carte (quoi, depuis quand, avancement, fin estimée ; avancement : ` +
     `node "${path.join(ROOT, 'scripts', 'bg.mjs')}" progress <id> "<texte>"), et sa fin te réveille et prévient « ${notifyTo} » ` +
     `(journal : logs/bg-processes/<id>.log de l'orchestrateur ; aucun notify.mjs à ajouter) — dis-le explicitement dans ta réponse.` +
+    // 2026-12-01 (« Je vois toujours 3 projets en "Actif en fond"… »): a permanent service is not work.
+    `\nSERVICE PERMANENT (serveur, gardien, qui ne finit jamais) : ce n'est pas une tâche ; lance-le sans fenêtre par ` +
+    `node "${path.join(ROOT, 'scripts', 'bg.mjs')}" service -- <commande> et déclare-le dans .orchestrateur/pipeline.json ` +
+    `(operations.services.<nom> : "process" = un extrait de sa ligne de commande, "port") : il s'affiche alors comme service ` +
+    `(état, port, depuis quand), jamais comme « actif en fond ».` +
     // 2026-11-24 (« Ne plus attendre en boucle »): a long verification never keeps a turn alive.
     `\nVÉRIFICATION LONGUE (tests, non-régression ciblée, build) : jamais de boucle d'attente (sleep, Monitor, sondage). ` +
     `Lance-la DÉTACHÉE : node "${path.join(ROOT, 'scripts', 'verify-job.mjs')}" launch ${projectName} [--label "<quoi>"] ` +

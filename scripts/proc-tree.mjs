@@ -111,6 +111,30 @@ export function listWindowedAsync() {
   });
 }
 
+// ── Listening TCP ports (2026-12-01: a permanent service shows its port) ─────
+/** `netstat -ano` → Map<pid, port[]> of listening TCP sockets (pure). */
+export function parseListening(text) {
+  const byPid = new Map();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = /^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTEN\w*\s+(\d+)\s*$/i.exec(line);
+    if (!m) continue;
+    const pid = Number(m[2]), port = Number(m[1]);
+    const prev = byPid.get(pid) || [];
+    if (!prev.includes(port)) byPid.set(pid, [...prev, port].sort((a, b) => a - b));
+  }
+  return byPid;
+}
+
+/** Listening ports by pid, asynchronously; null when unreadable. */
+export function listListeningAsync() {
+  const [exe, args] = process.platform === 'win32' ? ['netstat.exe', ['-ano']] : ['netstat', ['-tlnp']];
+  return new Promise((resolve) => {
+    execFile(exe, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      resolve(err ? null : parseListening(stdout));
+    });
+  });
+}
+
 // ── Proof (pure) ─────────────────────────────────────────────────────────────
 /** A creation time (CIM: 7 fractional digits; ISO: 3) in ms; NaN when unknown (pure). */
 export function createdMs(s) {
