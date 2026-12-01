@@ -53,7 +53,14 @@ export async function browserChecks(sb, t) {
 
   const pageErrors = [];
   const wire = (page) => {
-    page.on('pageerror', (e) => pageErrors.push(e.message));
+    // The first stack frame and the page's hash name the faulty script line: a bare message
+    // ("Cannot read properties of null") was not enough to find the cause of a release refusal.
+    page.on('pageerror', (e) => {
+      const frame = String(e.stack || '').split('\n').find((l) => /^\s+at /.test(l))?.trim() || '';
+      let where = '';
+      try { where = new URL(page.url()).hash; } catch { /* page closed */ }
+      pageErrors.push([e.message, frame, where && `page ${where}`].filter(Boolean).join(' — '));
+    });
     page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'note de recette' : undefined).catch(() => {}));
   };
   const hash = (page) => page.evaluate(() => location.hash);
@@ -1425,18 +1432,34 @@ export async function browserChecks(sb, t) {
         assert(await until(async () => (await domIds()).length >= 3, 10_000), `éléments affichés : ${(await domIds()).length}`);
         const d0 = await domIds();
         const row = (id) => `#dive .dq-item[data-queue-open="${id}"]`;
+        // A row's box, waited for (null while the row is not laid out yet).
+        const boxOf = async (sel) => (await until(() => page.locator(sel).boundingBox().catch(() => null), 5000)) || assert(false, `ligne non affichée : ${sel}`);
+        // Mouse drag of the last row to the top; `repaint`: the queue is repainted while the
+        // button is down, before the 6 px threshold (a poll landing mid-press).
+        const dragLastToTop = async (ids, { repaint = false } = {}) => {
+          const a = await boxOf(`${row(ids[ids.length - 1])} .dq-head`);
+          const b = await boxOf(row(ids[0]));
+          await page.mouse.move(a.x + 20, a.y + a.height / 2);
+          await page.mouse.down();
+          if (repaint) await page.evaluate(() => window.Salle.renderDive());
+          for (let k = 1; k <= 8; k++) await page.mouse.move(a.x + 20, a.y + a.height / 2 + (b.y + 2 - a.y - a.height / 2) * k / 8);
+          await page.mouse.up();
+          const want = [ids[ids.length - 1], ...ids.slice(0, -1)];
+          assert(await until(async () => (await srvIds()).join() === want.join(), 6000), `ordre du serveur : ${(await srvIds()).join()} (attendu ${want.join()})`);
+          assert(await until(async () => (await domIds()).join() === want.join(), 3000), 'ordre affiché différent');
+          await sleep(400);
+          assert(!(await page.evaluate(() => window.Salle.queueDetailId)), 'le glisser a ouvert le détail');
+          return want;
+        };
         // 1. Mouse drag: the last row to the top.
-        const a = await page.locator(`${row(d0[d0.length - 1])} .dq-head`).boundingBox();
-        const b = await page.locator(row(d0[0])).boundingBox();
-        await page.mouse.move(a.x + 20, a.y + a.height / 2);
-        await page.mouse.down();
-        for (let k = 1; k <= 8; k++) await page.mouse.move(a.x + 20, a.y + a.height / 2 + (b.y + 2 - a.y - a.height / 2) * k / 8);
-        await page.mouse.up();
-        const want = [d0[d0.length - 1], ...d0.slice(0, -1)];
-        assert(await until(async () => (await srvIds()).join() === want.join(), 6000), `ordre du serveur : ${(await srvIds()).join()} (attendu ${want.join()})`);
-        assert((await domIds()).join() === want.join(), 'ordre affiché différent');
-        await sleep(400);
-        assert(!(await page.evaluate(() => window.Salle.queueDetailId)), 'le glisser a ouvert le détail');
+        const want1 = await dragLastToTop(d0);
+        // 1b. Release check of v0.244.2 refused (2026-12-01): a repaint between the press and
+        // the drag threshold detached the pressed row, the next move threw
+        // « Cannot read properties of null (reading 'querySelectorAll') ». The repaint now waits
+        // for the release and the drag still applies.
+        const errsBefore = pageErrors.length;
+        const want = await dragLastToTop(want1, { repaint: true });
+        assert(pageErrors.length === errsBefore, `erreur JS pendant un glisser repeint : ${pageErrors.slice(errsBefore).join(' | ')}`);
         // 2. Keyboard: Alt+↓ moves the focused row one place down.
         await page.focus(row(want[0]));
         await page.keyboard.press('Alt+ArrowDown');

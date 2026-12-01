@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.244.3] - 2026-12-01
+
+### Fixed
+
+- (server) Dashboard: a repaint of a musician's queue while the mouse button was down on one of its rows, before the
+  6 px drag threshold, replaced the pressed row; the next pointer move read the parent of the detached row and threw
+  « Cannot read properties of null (reading 'querySelectorAll') » (release check of v0.244.2 refused by prod-jump,
+  `navigateur:js-errors` red twice; `navigateur:queue-drag` flaky). The queue repaint is now held from the press, not
+  only once the drag started, and runs after the release (after the click for a plain click); a drag whose row was
+  replaced anyway is dropped instead of throwing. `navigateur:queue-drag` drags once more with a repaint forced
+  mid-press and fails on any JavaScript error; `navigateur:js-errors` now reports the first stack frame and the page.
+
 ## [0.244.2] - 2026-12-01
 
 ### Fixed
@@ -10521,6 +10533,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.244.3]: ./
 [0.244.2]: ./
 [0.244.1]: ./
 [0.244.0]: ./

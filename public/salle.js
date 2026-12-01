@@ -1246,7 +1246,10 @@
   function paintDiveQueue(el) {
     const box = $(".dive-queue", el);
     if (!box) return;
-    if (qdrag.on) { qdrag.pendingPaint = true; return; }
+    // Held from pointerdown, not only once the drag started: a repaint between the press and the
+    // 6 px threshold detached the pressed row, and the next pointermove read the parent of a
+    // detached row (null.querySelectorAll, refused release check of v0.244.2).
+    if (qdrag.row) { qdrag.pendingPaint = true; return; }
     const list = diveQueue.entries;
     if (!list.length && !diveQueue.error) { box.hidden = true; box.innerHTML = ""; return; }
     box.hidden = false;
@@ -1301,7 +1304,11 @@
     document.addEventListener("pointermove", onQueuePointerMove);
     document.addEventListener("pointerup", onQueuePointerUp);
     document.addEventListener("pointercancel", onQueuePointerCancel);
+    // A release outside the window may never reach us: the held repaint must not wait forever.
+    window.addEventListener("blur", onQueueBlur);
   }
+
+  function onQueueBlur() { onQueuePointerCancel({ pointerId: qdrag.pointer }); }
 
   function onQueuePointerMove(e) {
     if (e.pointerId !== qdrag.pointer || !qdrag.row) return;
@@ -1312,6 +1319,7 @@
     }
     e.preventDefault();
     const box = qdrag.row.parentElement;
+    if (!box) { onQueuePointerCancel(e); return; }   // row replaced anyway: drop the drag
     const rows = [...box.querySelectorAll(":scope > .dq-item")].filter(r => r !== qdrag.row);
     const next = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
     if (next) { if (qdrag.row.nextElementSibling !== next) box.insertBefore(qdrag.row, next); }
@@ -1322,6 +1330,7 @@
     document.removeEventListener("pointermove", onQueuePointerMove);
     document.removeEventListener("pointerup", onQueuePointerUp);
     document.removeEventListener("pointercancel", onQueuePointerCancel);
+    window.removeEventListener("blur", onQueueBlur);
     if (qdrag.row) qdrag.row.classList.remove("is-dragging");
     const out = { was: qdrag.on, row: qdrag.row, before: qdrag.before };
     Object.assign(qdrag, { on: false, row: null, pointer: null, before: null });
@@ -1331,8 +1340,14 @@
   function onQueuePointerUp(e) {
     if (e.pointerId !== qdrag.pointer) return;
     const { was, row, before } = endQueueDrag();
-    if (!was) return;
+    if (!was) {
+      // A plain click: the repaint held during the press runs after the click has opened the
+      // detail (repainting now would replace the row under the click).
+      if (qdrag.pendingPaint) setTimeout(flushQueuePaint, 0);
+      return;
+    }
     qdrag.suppressClickUntil = Date.now() + 400;
+    if (!row.parentElement) { flushQueuePaint(); return; }
     const ids = queueRowIds(row.parentElement);
     if (ids.join("|") !== before.join("|")) saveQueueOrder(ids);
     else { qdrag.pendingPaint = false; const el = diveEl(); if (el) paintDiveQueue(el); }
@@ -1340,7 +1355,15 @@
 
   function onQueuePointerCancel(e) {
     if (e.pointerId !== qdrag.pointer) return;
-    if (endQueueDrag().was) { qdrag.pendingPaint = false; const el = diveEl(); if (el) paintDiveQueue(el); }
+    const { was } = endQueueDrag();
+    if (was || qdrag.pendingPaint) flushQueuePaint();
+  }
+
+  function flushQueuePaint() {
+    if (qdrag.row) return;   // a new press already holds the repaint
+    qdrag.pendingPaint = false;
+    const el = diveEl();
+    if (el) paintDiveQueue(el);
   }
 
   function moveQueueByKey(row, dir) {
