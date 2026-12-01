@@ -11,6 +11,22 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.245.1] - 2026-12-01
+
+### Fixed
+
+- (server) Light Development no longer escalates to full on what a change removes or rewrites without changing.
+  User feedback (2026-12-01): « agent-local : c'est beaucoup trop long pour quelque chose d'aussi petit ». Run
+  p-20261201T200309-63166a (remove an SSH skill, add a PowerShell tool) went light → full after 80 s on « 12 fichiers,
+  1988 lignes, 1 nouveau fichier de code », then took about 40 min and 11 TDD items. The 1988 lines were mostly line
+  endings rewritten (the project's HTML page 696+696 lines for 5 real ones, `toolkit.py` 241+241 for 1) and deleted files.
+  `lightScope` (pipeline-engine.mjs, pure part `scopeOfChange`) now measures with `git diff --numstat
+  --ignore-cr-at-eol`, counts ADDED lines only, ignores files that were only deleted from, docs (`.md`, `.rst`,
+  `.adoc`) and generated files (`__pycache__/`, `*.pyc`, `node_modules/`, lockfiles such as `package-lock.json`,
+  `poetry.lock`, `uv.lock`, `Cargo.lock`), and a new code file escalates by itself only above 100 lines
+  (`LIGHT_SCOPE.newCodeLines`; its lines still count towards the 150). A rename counts under its new path, a binary
+  as one file. Recipe: `_test_pipeline_gates.mjs` §5 (the agent-local case, pure and through git).
+
 ## [0.245.0] - 2026-12-01
 
 ### Added
@@ -10574,6 +10590,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.245.1]: ./
 [0.245.0]: ./
 [0.244.4]: ./
 [0.244.3]: ./

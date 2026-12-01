@@ -528,8 +528,14 @@ par le model de la case `routage.classifier`.**
     un second incrément. Sans incrément dans l'exécution, rien ne change
     (refus). Recette : `_test_release_prebump.mjs`.
 - **Montée léger → complet** : après 4b en léger, `lightScope` mesure le
-  changement (plus de 3 fichiers, plus de 150 lignes, ou un nouveau fichier de
-  code, hors tests). Au-delà :
+  changement (plus de 3 fichiers, plus de 150 lignes AJOUTÉES, ou un nouveau
+  fichier de code de plus de 100 lignes, hors tests). Depuis 0.245.1 (partie
+  pure `scopeOfChange`) : `--ignore-cr-at-eol` (des fins de ligne réécrites ne
+  comptent pas), lignes supprimées et fichiers seulement supprimés hors
+  périmètre, docs (`.md`, `.rst`, `.adoc`) et fichiers générés (`__pycache__`,
+  `*.pyc`, `node_modules`, lockfiles : `outOfLightScope`) hors périmètre. Cas
+  d'origine : agent-local, « 12 fichiers, 1988 lignes » pour un petit
+  changement. Au-delà :
   - `state.mode = complet`, `escalated` ;
   - insertion de `liste-tests, @loop` ;
   - événement `system/pipeline_escalate` ;

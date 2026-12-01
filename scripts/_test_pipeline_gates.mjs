@@ -163,6 +163,42 @@ r = await go(['Ajoute une fonction double', '--mode', 'leger']);
 ok(r.code === 0 && !r.evs.some(e => e.subtype === 'pipeline_escalate') && seq(r.done) === 'rouge,vert,revue,livrer', 'changement localisé (fichier existant, 2 lignes) : reste léger');
 reset();
 
+// 0.245.1 — user feedback (2026-12-01): « agent-local : c'est beaucoup trop long pour quelque chose d'aussi petit ».
+// Run p-20261201T200309-63166a (remove an SSH skill, add a PowerShell tool) went léger → complet on
+// « 12 fichiers, 1988 lignes, 1 nouveau fichier de code »: deletions, line endings rewritten, docs.
+{
+  const real = E.scopeOfChange({
+    numstat: ['123\t125\tREADME.md', '6\t7\trequirements.txt', '0\t0\tskills/.gitkeep', '0\t9\tskills/ssh/SKILL.md', '0\t98\tskills/ssh/ssh.py',
+      '0\t8\tskills/ssh_notes.md', '0\t0\tstatic/page.html', '1\t1\ttoolkit.py', '40\t2\ttests/test_powershell.py', '0\t0\tpackage-lock.json'],
+    untracked: [{ path: 'tools/powershell.py', lines: 72 }, { path: 'tools/__pycache__/powershell.cpython-312.pyc', lines: 400 }, { path: 'docs/powershell.md', lines: 60 }],
+    testGlobs: ['tests/**'],
+  });
+  ok(!real.over && real.files === 3 && real.lines === 79 && real.newCode === 0, `cas agent-local (suppression massive + petit outil) : reste léger — ${JSON.stringify(real)}`);
+  const big = E.scopeOfChange({ numstat: ['120\t3\tsrc/a.py', '40\t0\tsrc/b.py'], untracked: [{ path: 'src/c.py', lines: 30 }] });
+  ok(big.over && /190 lignes ajoutées/.test(big.why), `lignes de code ajoutées au-delà de 150 : monte encore (${big.why})`);
+  const newBig = E.scopeOfChange({ untracked: [{ path: 'src/engine.py', lines: 101 }] });
+  ok(newBig.over && newBig.newCode === 1 && E.scopeOfChange({ untracked: [{ path: 'src/tool.py', lines: 100 }] }).over === false, 'nouveau fichier de code : monte au-delà de 100 lignes, pas en deçà');
+  ok(E.scopeOfChange({ numstat: ['5\t0\tsrc/{old => new}/x.py', '3\t1\tsrc/y.py', '1\t0\tz.js', '1\t0\tw.js'] }).files === 4 && E.scopeOfChange({ numstat: ['-\t-\tassets/logo.png'] }).files === 1, 'renommage compté sous son nouveau chemin, binaire compté comme fichier');
+
+  // The same through git: a skill folder removed, a file whose line endings are rewritten, a small new tool.
+  const g = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-lightscope-'));
+  const run = (...a) => spawnSync('git', ['-C', g, ...a], { encoding: 'utf8', windowsHide: true });
+  run('init', '-q'); run('config', 'user.email', 't@t'); run('config', 'user.name', 't'); run('config', 'core.autocrlf', 'false');
+  const lf = Array.from({ length: 700 }, (_, i) => `line ${i}`).join('\n') + '\n';
+  fs.mkdirSync(path.join(g, 'skills', 'ssh'), { recursive: true });
+  fs.writeFileSync(path.join(g, 'page.html'), lf);
+  fs.writeFileSync(path.join(g, 'skills', 'ssh', 'ssh.py'), Array.from({ length: 300 }, (_, i) => `x${i} = ${i}`).join('\n') + '\n');
+  run('add', '-A'); run('commit', '-q', '-m', 'base');
+  const base = run('rev-parse', 'HEAD').stdout.trim();
+  fs.rmSync(path.join(g, 'skills'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(g, 'page.html'), lf.split('\n').join('\r\n').replace('line 5\r', 'line five\r'));
+  fs.mkdirSync(path.join(g, 'tools'));
+  fs.writeFileSync(path.join(g, 'tools', 'powershell.py'), Array.from({ length: 60 }, (_, i) => `y${i} = ${i}`).join('\n') + '\n');
+  const sc = E.lightScope(g, base, { testGlobs: [] });
+  ok(!sc.over && sc.files === 2 && sc.lines === 62, `git : 300 lignes supprimées + 700 fins de ligne réécrites + 1 ligne changée + outil de 60 lignes : reste léger — ${JSON.stringify(sc)}`);
+  fs.rmSync(g, { recursive: true, force: true });
+}
+
 // ---------------------------------------------------------------------------
 section('6. Chaque limite prévient l’utilisateur : log, dashboard (input), chef');
 const limitCase = async (label, args, env, want) => {

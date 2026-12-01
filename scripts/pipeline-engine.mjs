@@ -131,7 +131,8 @@ export const LIMITS = {
   refactorMinLines: 10,    // 4c sautée si 4b a changé moins de lignes
 };
 // Garde-fou du léger (plan §4) : au-delà, l'exécution monte en complet.
-export const LIGHT_SCOPE = { files: 3, lines: 150 };
+// newCodeLines (0.245.1): a new code file escalates by itself only above this size.
+export const LIGHT_SCOPE = Object.freeze({ files: 3, lines: 150, newCodeLines: 100 });
 const PLAIN_STEP = {
   comprendre: 'comprendre la demande', concevoir: 'concevoir la solution', 'liste-tests': 'établir la liste des tests',
   rouge: 'écrire un test, qui doit d’abord échouer', vert: 'écrire le code qui fait passer le test', refactor: 'nettoyer le code',
@@ -7051,24 +7052,53 @@ export function noEscalateRequested(text) {
 }
 
 const CODE_RE = /\.(m?js|cjs|ts|tsx|jsx|kt|kts|java|py|go|rs|cs|swift|c|cc|cpp|h)$/i;
-/** Périmètre d'un changement léger, hors tests et artefacts (plan §4 : plus de
- *  3 fichiers, plus de 150 lignes ou un NOUVEAU fichier de code ⇒ complet). */
-export function lightScope(cwd, base, cfg) {
-  const isRun = (f) => isLocalOnly(f) || f.startsWith('.orchestrateur/');
-  let files = 0, lines = 0, newCode = 0;
-  for (const l of git(cwd, ['diff', '--numstat', base]).out.split('\n').filter(Boolean)) {
-    const [a, b, f] = l.split('\t');
-    if (!f || isRun(f) || isTestFile(f, cfg.testGlobs)) continue;
-    files++; lines += (Number(a) || 0) + (Number(b) || 0);
-  }
-  for (const f of git(cwd, ['ls-files', '-o', '--exclude-standard']).out.split('\n').filter(Boolean)) {
-    if (isRun(f) || isTestFile(f, cfg.testGlobs)) continue;
-    files++;
-    try { lines += fs.readFileSync(path.join(cwd, f), 'utf8').split('\n').length; } catch {}
-    if (CODE_RE.test(f)) newCode++;
-  }
-  const why = [files > LIGHT_SCOPE.files && `${files} fichiers`, lines > LIGHT_SCOPE.lines && `${lines} lignes`, newCode && `${newCode} nouveau(x) fichier(s) de code`].filter(Boolean).join(', ');
+// Outside the light scope (0.245.1): prose, and files a tool writes (caches,
+// compiled bytecode, dependency lockfiles) — they say nothing of the change's size.
+const SCOPE_DOC_RE = /\.(md|markdown|rst|adoc)$/i;
+const SCOPE_GENERATED_RE = /(^|\/)(__pycache__|node_modules|\.gradle|\.pytest_cache|\.mypy_cache|\.ruff_cache)\/|\.py[co]$|(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum|gradle\.lockfile)$/i;
+export function outOfLightScope(f) {
+  const p = String(f).replace(/^"|"$/g, '').split('\\').join('/');
+  return SCOPE_DOC_RE.test(p) || SCOPE_GENERATED_RE.test(p);
+}
+/** Destination path of a `git diff --numstat` path (`a => b`, `dir/{a => b}/f`). */
+function numstatPath(raw) {
+  const s = String(raw || '');
+  if (!s.includes(' => ')) return s;
+  return s.replace(/\{[^{}]* => ([^{}]*)\}/, '$1').replace(/^.* => /, '').replace(/\/\//g, '/');
+}
+/**
+ * Pure part of lightScope: `numstat` = lines of `git diff --numstat`, `untracked`
+ * = [{path, lines}] of the new untracked files. Only what the change ADDS counts
+ * (0.245.1, run p-20261201T200309-63166a: a removed skill and line endings
+ * rewritten made « 12 fichiers, 1988 lignes » of a small change): a file only
+ * deleted from is not scope, deleted lines are not scope, tests / docs /
+ * generated files are not scope. Plan §4: more than 3 files, more than 150
+ * lines, or a new code file of more than 100 lines ⇒ complet.
+ */
+export function scopeOfChange({ numstat = [], untracked = [], testGlobs = [] } = {}) {
+  const ignored = (f) => !f || isLocalOnly(f) || f.startsWith('.orchestrateur/') || isTestFile(f, testGlobs) || outOfLightScope(f);
+  const tracked = numstat.map(l => l.split('\t')).map(([a, , raw]) => ({ f: numstatPath(raw), binary: a === '-', added: Number(a) || 0 }))
+    .filter(x => !ignored(x.f) && (x.binary || x.added > 0));
+  const fresh = untracked.filter(u => !ignored(u.path));
+  const newCodeFiles = fresh.filter(u => CODE_RE.test(u.path) && u.lines > LIGHT_SCOPE.newCodeLines);
+  const files = tracked.length + fresh.length;
+  const lines = tracked.reduce((n, x) => n + x.added, 0) + fresh.reduce((n, u) => n + u.lines, 0);
+  const newCode = newCodeFiles.length;
+  const why = [files > LIGHT_SCOPE.files && `${files} fichiers`, lines > LIGHT_SCOPE.lines && `${lines} lignes ajoutées`, newCode && `${newCode} nouveau(x) fichier(s) de code de plus de ${LIGHT_SCOPE.newCodeLines} lignes`].filter(Boolean).join(', ');
   return { files, lines, newCode, over: !!why, why };
+}
+/** Périmètre d'un changement léger (plan §4), mesuré sur le dossier : voir scopeOfChange. */
+export function lightScope(cwd, base, cfg) {
+  // --ignore-cr-at-eol: rewriting line endings changes no line (agent-local: 696+696 « lines » for 5 real ones).
+  const numstat = git(cwd, ['diff', '--numstat', '--ignore-cr-at-eol', base]).out.split('\n').filter(Boolean);
+  const untracked = git(cwd, ['ls-files', '-o', '--exclude-standard']).out.split('\n').filter(Boolean)
+    .filter(f => !outOfLightScope(f))
+    .map(f => {
+      let lines = 0;
+      try { lines = fs.readFileSync(path.join(cwd, f), 'utf8').split('\n').length; } catch {}
+      return { path: f, lines };
+    });
+  return scopeOfChange({ numstat, untracked, testGlobs: cfg.testGlobs });
 }
 
 /** True for a snapshot of a folder outside git (the chef's): see walkSnapshot. */
