@@ -2599,6 +2599,20 @@ prompt = prompt + langMod.languageRule(LANG_TARGET, LANG_WORK.working);
 // du mode double, ni un tour d'étape (le moteur vérifie le résultat final).
 const LANG_GATE = !DUAL_BRANCH && !PIPE_STEP;
 
+// Restoration of the main chef's fresh session (chef-state.mjs): the block reaches the
+// model only, at the head of the prompt; the thread's `user_prompt` stays the original text.
+let restoreTrace = null;
+if (projectName === CONDUCTOR && provider === 'claude' && !sessionId && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
+    && !CHEF_HANDOFF && CHEF_SLOT == null) {
+  try {
+    const cs = await import('./chef-state.mjs');
+    const reason = NEW_SESSION ? 'new-session' : 'no-session';
+    const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason });
+    prompt = block + prompt;
+    restoreTrace = { reason, size: block.length };
+  } catch (e) { console.error(`[dispatch] restauration du chef : ${e.message}`); }
+}
+
 // ---------- env scrub -------------------------------------------------------
 
 const env = { ...process.env };
@@ -2809,6 +2823,7 @@ async function gateFinalText(text) {
   return { text };
 }
 // Trace du --new-session : ce tour ne reprend PAS la session précédente.
+if (restoreTrace) userPromptEvent.restore = restoreTrace;
 if (NEW_SESSION && provider === 'claude') {
   userPromptEvent.newSession = true;
   if (archivedSession) userPromptEvent.archivedSession = path.basename(archivedSession);

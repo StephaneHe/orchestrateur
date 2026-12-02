@@ -63,7 +63,7 @@ const run = (project, prompt, extra = []) => {
   try { raw = fs.readFileSync(path.join(T, 'logs', `${project}.jsonl`), 'utf8'); } catch { /* pas de log */ }
   const log = raw.split('\n').filter(Boolean)
     .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-  return { r, prompt: argv.find(a => a.startsWith(prompt)) || '', log };
+  return { r, prompt: argv.find(a => a.includes(prompt)) || '', log };
 };
 const m = run('M', 'Ajoute le mode sombre');
 ok(m.r.status === 0, `dispatch musicien terminé (exit ${m.r.status})`);
