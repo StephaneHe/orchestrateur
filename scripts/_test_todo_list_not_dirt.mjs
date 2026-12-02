@@ -4,7 +4,7 @@
 // never holds a musician's queue (2026-12-02)
 // ============================================================================
 //
-// Defect seen on agent-local and jellyfin (2026-12-02): the hold « la copie
+// Defect seen on two private projects (2026-12-02): the hold « la copie
 // principale a 1 fichier(s) non commité(s) qu'aucune exécution en pause
 // n'explique (TODO_LIST.md) » blocked the queue. TODO_LIST.md is kept up to
 // date by the musician every turn (fleet rule), so its sole modification is

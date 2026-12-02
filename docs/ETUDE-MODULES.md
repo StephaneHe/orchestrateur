@@ -5,7 +5,7 @@ projet en modules aux frontières claires, un **sous-musicien** par module (sess
 périmètre d'écriture et de tests limités au module), le musicien du projet comme
 **intégrateur**, des contrats entre modules testés des deux côtés, et
 `orchestrateur-android` rattaché comme sous-musicien. Aucun code modifié par cette
-étude. Version mesurée : v0.247.5.
+étude. Version mesurée : v0.247.6.
 
 Sources des chiffres : `scripts/regression-perimeters.json` (10 périmètres,
 309 suites), le graphe d'imports de `scripts/regression-targets.mjs`

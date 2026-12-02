@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.247.6] - 2026-12-02
+
+### Fixed
+- Documentation: private project names replaced by neutral wording in `docs/claude/turns-queue.md` and in the header of `scripts/_test_todo_list_not_dirt.mjs`; `docs/claude/pipelines-core.md` now states that the `TODO_LIST.md` exemption applies to the clean tree (and what derives from it), not to fingerprints nor to "nothing to deliver".
+
 ## [0.247.5] - 2026-12-02
 
 ### Fixed
@@ -10683,6 +10688,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.247.6]: ./
 [0.247.5]: ./
 [0.247.4]: ./
 [0.247.3]: ./

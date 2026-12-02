@@ -328,7 +328,8 @@ par le model de la case `routage.classifier`.**
   livrer ». Une livraison qui les commiterait est refusée.
 - **`isFleetNotes`** (moteur, 0.247.5) : le `TODO_LIST.md` de la racine (notes du
   musicien, mises à jour à chaque tour) ne compte pas pour la précondition
-  « arbre propre » (`uncommittedFiles`, `needs.clean`), seulement là : contrairement
+  « arbre propre » (`uncommittedFiles`, `needs.clean`), pour l'arbre propre (et ce qui en dérive), pas pour les
+  empreintes ni « rien à livrer » : contrairement
   à `isLocalOnly`, sa livraison n'est pas refusée. Voir turns-queue.md.
 - **Relevé** : `scripts/pipeline-health.mjs` (`computeHealth`),
   `GET /api/pipeline-health` (cache de 30 s, `?refresh=1`), panneau
