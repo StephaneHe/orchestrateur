@@ -133,6 +133,17 @@ export const LIMITS = {
 // Garde-fou du léger (plan §4) : au-delà, l'exécution monte en complet.
 // newCodeLines (0.245.1): a new code file escalates by itself only above this size.
 export const LIGHT_SCOPE = Object.freeze({ files: 3, lines: 150, newCodeLines: 100 });
+// Micro lane (user request 2026-12-01): a small fix is ONE call (test + code), checked by the
+// program, with no separate Review. Same measure as the light scope (scopeOfChange: added lines
+// only, no line endings, no deletions, docs or generated files, tests apart); above it the run climbs.
+export const MICRO_SCOPE = Object.freeze({ files: 2, lines: 40 });
+/** Where a micro run goes after its call: null (stays micro), 'leger' (a Review is added) or 'complet'. */
+export function microClimb(scope) {
+  if (scope.over) return { to: 'complet', why: scope.why };
+  const why = [scope.files > MICRO_SCOPE.files && `${scope.files} fichiers`, scope.lines > MICRO_SCOPE.lines && `${scope.lines} lignes ajoutées`,
+    scope.newCode && 'nouveau fichier de code'].filter(Boolean).join(', ');
+  return why ? { to: 'leger', why } : { to: null, why: '' };
+}
 const PLAIN_STEP = {
   comprendre: 'comprendre la demande', concevoir: 'concevoir la solution', 'liste-tests': 'établir la liste des tests',
   rouge: 'écrire un test, qui doit d’abord échouer', vert: 'écrire le code qui fait passer le test', refactor: 'nettoyer le code',
@@ -155,7 +166,7 @@ export function plainStep(id) {
 export const GENERIC_MODES = { redaction: ['document'], discussion: ['verification'], recherche: ['interne'] };
 const MODE_LABEL = { document: 'document existant', verification: 'vérification', interne: 'interne' };
 export function pipelineLabel(pipeline, mode) {
-  if (pipeline === 'dev') return mode === 'complet' ? 'Développement complet' : 'Développement léger';
+  if (pipeline === 'dev') return mode === 'complet' ? 'Développement complet' : mode === 'micro' ? 'Développement micro' : 'Développement léger';
   if (GENERIC_MODES[pipeline]?.includes(mode)) return `${pipeline === 'discussion' ? 'Discussion' : PIPELINES.find(p => p.id === pipeline)?.label || pipeline} — ${MODE_LABEL[mode]}`;
   if (pipeline === 'video' && mode === Montage.MONTAGE_MODE) return `${PIPELINES.find(p => p.id === 'video')?.label || 'Montage vidéo'} — d’après une référence`;
   if (pipeline === 'discussion') return 'Discussion';
@@ -326,6 +337,8 @@ export function planSteps(pipeline, { mode = 'leger', kind = 'simple', tuning = 
     // Per-item Review (« c+d », part c): each item is reviewed right after its
     // loop, inside « @loop » — there is no whole-run Review any more.
     if (mode === 'complet') return ['comprendre', 'concevoir', 'liste-tests', '@loop', 'livrer'].map(id => D[id]);
+    // Micro (2026-12-01): test and code in one call (a mechanical edit: the code alone), then delivery.
+    if (mode === 'micro') return [kind !== 'mecanique' ? D['rouge-vert'] : D.vert, D.livrer];
     return [...(kind !== 'mecanique' ? [D.rouge] : []), D.vert, D.revue, D.livrer];
   }
   const cat = catalogOf(pipeline);
@@ -1673,7 +1686,7 @@ export function validateTasks(root, tasks) {
     if (!t.renvoi_chef && (t.projet === conductor || new RegExp(`^${conductor}-\\d+$`).test(t.projet))) return `${n} : le chef ne se délègue pas de tâche (s’il doit agir lui-même : « renvoi_chef »)`;
     if (t.apres != null && tasks[t.apres - 1]?.renvoi_chef) return `${n} : « apres » ne peut pas désigner une tâche renvoyée au chef (elle part à la fin de ce tour)`;
     if (!ENGINE_PIPELINES.includes(t.pipeline) || t.pipeline === 'routage') return `${n} : pipeline inconnu « ${t.pipeline} »`;
-    if (t.mode != null && !['leger', 'complet', ...(GENERIC_MODES[t.pipeline] || [])].includes(t.mode)) return `${n} : mode « ${t.mode} » (leger ou complet${GENERIC_MODES[t.pipeline] ? `, ou ${GENERIC_MODES[t.pipeline].join(', ')}` : ''})`;
+    if (t.mode != null && !['leger', 'complet', ...(t.pipeline === 'dev' ? ['micro'] : []), ...(GENERIC_MODES[t.pipeline] || [])].includes(t.mode)) return `${n} : mode « ${t.mode} » (micro, leger ou complet${GENERIC_MODES[t.pipeline] ? `, ou ${GENERIC_MODES[t.pipeline].join(', ')}` : ''})`;
     if (typeof t.demande !== 'string' || t.demande.trim().length < 8) return `${n} : demande absente ou trop courte`;
     if (t.apres != null && !(Number.isInteger(t.apres) && t.apres >= 1 && t.apres <= i)) return `${n} : « apres » doit désigner une tâche précédente (1 à ${i})`;
     // 0.58.0: resuming a paused run is explicit, and only a real paused run of
@@ -4289,7 +4302,7 @@ async function runPipelineInner(o) {
   fs.mkdirSync(runDir, { recursive: true });
   fs.mkdirSync(artDir, { recursive: true });
   const modes = catalogOf(pipeline)?.modes;
-  const mode = state?.mode || (pipeline === 'dev' && o.mode === 'complet' ? 'complet' : pipeline === 'discussion' && o.mode === 'verification' ? 'verification' : modes ? (modes[o.mode] ? o.mode : Object.keys(modes)[0]) : 'leger');
+  const mode = state?.mode || (pipeline === 'dev' && (o.mode === 'complet' || o.mode === 'micro') ? o.mode : pipeline === 'discussion' && o.mode === 'verification' ? 'verification' : modes ? (modes[o.mode] ? o.mode : Object.keys(modes)[0]) : 'leger');
   // The nature of a dev request comes from the classifier model or --kind
   // (0.66.0) — never guessed from its words.
   const kind = state?.kind || (pipeline === 'dev' ? o.kind || null : pipeline === 'incident' ? 'bugfix' : null);
@@ -6532,6 +6545,37 @@ async function runPipelineInner(o) {
     if (step.id === 'liste-tests' && (last.crit?.items || []).filter(i => !i.done).length > (state.budgets?.items || limits.items)) {
       return pauseForLimit({ limit: 'items', value: limits.items, step, why: `${last.crit.items.filter(i => !i.done).length} items listés (maximum ${limits.items}) — découper la demande en plusieurs exécutions` });
     }
+    // Guard of the light lane (plan §4), shared with the micro lane: beyond the light
+    // scope, the run climbs to full at step 3 — said, never silent.
+    const climbIfOver = (scope, from) => {
+      // --no-escalate (0.159.0): the run stays light, delivers what is done
+      // and hands what goes beyond its scope back as a separate request.
+      if (scope.over && state.noEscalate) {
+        const excerpt = String(state.request || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+        const rest = `ce qui dépasse le périmètre du mode léger (${scope.why}) dans la demande « ${excerpt} » — à vérifier dans le compte rendu de cette exécution`;
+        if (!(state.splitOff || []).includes(rest)) {
+          state.splitOff = [...(state.splitOff || []), rest];
+          fs.writeFileSync(path.join(artDir, 'reste.md'), ['# Reste à demander séparément', '', ...state.splitOff.map((t, i) => `${i + 1}. ${t}`), ''].join('\n'));
+        }
+        writeEvent({ type: 'system', subtype: 'pipeline_escalate_refused', pipeline: { run, mode: from }, scope,
+          text: `⇥ périmètre dépassé (${scope.why}), montée en complet refusée (pas de montée en complet demandée) : ce qui est fait est livré, le reste à demander séparément (reste.md)` });
+      } else if (scope.over) {
+        state.mode = ctx.mode = 'complet';
+        state.escalated = ctx.escalated = true;
+        stepDefs = devDefs('complet');
+        state.plan.splice(state.index + 1, 0, 'liste-tests', '@loop');
+        // Per-item Review from here on: the light Review planned after the
+        // loop goes, the light work is reviewed on its own (group 0) first.
+        const lightReview = state.plan.indexOf('revue', state.index + 3);
+        if (lightReview >= 0) state.plan.splice(lightReview, 1);
+        state.itemReview = true;
+        state.pendingGroupReview = 0;
+        Object.assign(state, { itemDelivery: true, lastDelivered: state.lastDelivered || base, delivered: state.delivered || [], aside: state.aside || [] });
+        state.plan.splice(state.plan.lastIndexOf('livrer'), 0, '@aside');
+        writeEvent({ type: 'system', subtype: 'pipeline_escalate', pipeline: { run, from, to: 'complet' }, scope,
+          text: `⇧ périmètre dépassé (${scope.why}) : l'exécution monte en Développement complet — liste de tests, puis un test à la fois, chaque item relu juste après sa boucle` });
+      }
+    };
     if (step.id === 'vert') {
       const codeFiles = (last.rec.changed || []).filter(f => !isTestFile(f, cfg.testGlobs));
       state.lastGreenLines = lineDelta(cwd, last.before, last.after, codeFiles);
@@ -6554,36 +6598,22 @@ async function runPipelineInner(o) {
       }
       // Garde-fou du léger (plan §4) : au-delà du périmètre, montée en complet
       // à l'étape 3 — annoncée, jamais en silence.
-      if (state.mode === 'leger' && !afterReview && !state.escalated) {
-        const scope = lightScope(cwd, base, cfg);
-        // --no-escalate (0.159.0): the run stays light, delivers what is done
-        // and hands what goes beyond its scope back as a separate request.
-        if (scope.over && state.noEscalate) {
-          const excerpt = String(state.request || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-          const rest = `ce qui dépasse le périmètre du mode léger (${scope.why}) dans la demande « ${excerpt} » — à vérifier dans le compte rendu de cette exécution`;
-          if (!(state.splitOff || []).includes(rest)) {
-            state.splitOff = [...(state.splitOff || []), rest];
-            fs.writeFileSync(path.join(artDir, 'reste.md'), ['# Reste à demander séparément', '', ...state.splitOff.map((t, i) => `${i + 1}. ${t}`), ''].join('\n'));
-          }
-          writeEvent({ type: 'system', subtype: 'pipeline_escalate_refused', pipeline: { run, mode: 'leger' }, scope,
-            text: `⇥ périmètre dépassé (${scope.why}), montée en complet refusée (pas de montée en complet demandée) : ce qui est fait est livré, le reste à demander séparément (reste.md)` });
-        } else if (scope.over) {
-          state.mode = ctx.mode = 'complet';
-          state.escalated = ctx.escalated = true;
-          stepDefs = devDefs('complet');
-          state.plan.splice(state.index + 1, 0, 'liste-tests', '@loop');
-          // Per-item Review from here on: the light Review planned after the
-          // loop goes, the light work is reviewed on its own (group 0) first.
-          const lightReview = state.plan.indexOf('revue', state.index + 3);
-          if (lightReview >= 0) state.plan.splice(lightReview, 1);
-          state.itemReview = true;
-          state.pendingGroupReview = 0;
-          Object.assign(state, { itemDelivery: true, lastDelivered: state.lastDelivered || base, delivered: state.delivered || [], aside: state.aside || [] });
-          state.plan.splice(state.plan.lastIndexOf('livrer'), 0, '@aside');
-          writeEvent({ type: 'system', subtype: 'pipeline_escalate', pipeline: { run, from: 'leger', to: 'complet' }, scope,
-            text: `⇧ périmètre dépassé (${scope.why}) : l'exécution monte en Développement complet — liste de tests, puis un test à la fois, chaque item relu juste après sa boucle` });
-        }
-      }
+      if (state.mode === 'leger' && !afterReview && !state.escalated) climbIfOver(lightScope(cwd, base, cfg), 'leger');
+    }
+    // Micro lane (2026-12-01): after its single call, the program measures what the change adds;
+    // above the micro threshold a Review is added (light), above the light one the run goes full.
+    if (pipeline === 'dev' && state.mode === 'micro' && (step.id === 'rouge-vert' || step.id === 'vert') && !last.crit?.covered) {
+      const scope = lightScope(cwd, base, cfg);
+      const climb = microClimb(scope);
+      if (climb.to) {
+        state.mode = ctx.mode = 'leger';
+        stepDefs = devDefs('leger');
+        state.plan.splice(state.plan.lastIndexOf('livrer'), 0, 'revue');
+        if (climb.to === 'leger') writeEvent({ type: 'system', subtype: 'pipeline_escalate', pipeline: { run, from: 'micro', to: 'leger' }, scope,
+          text: `⇧ au-delà de la voie micro (${climb.why}) : une Revue séparée est ajoutée — l'exécution passe en Développement léger` });
+        else climbIfOver(scope, 'micro');
+      } else writeEvent({ type: 'system', subtype: 'pipeline_micro_kept', pipeline: { run }, scope,
+        text: `· voie micro gardée (${scope.files} fichier(s), ${scope.lines} ligne(s) ajoutée(s)) : livraison sous les contrôles du programme, sans revue séparée` });
     }
     // Stale tests (user decision 2026-11-26): a mandatory pass between the code
     // and its verification, as soon as tests depend on what the step changed.

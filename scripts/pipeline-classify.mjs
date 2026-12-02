@@ -77,7 +77,7 @@ const interfaceRule = (choices) => (choices.some(p => p.id === INTERFACE_PIPELIN
   ? `${INTERFACE_RULE}${choices.some(p => p.id === DESIGN_PIPELINE) ? 'design only polishes the look of the screens as they are (critique, then display corrections); rethinking the screens themselves → interface. ' : ''}`
   : '');
 const interfaceField = (choices) => (choices.some(p => p.id === INTERFACE_PIPELINE) ? ',"interface":true|false' : '');
-const modeList = (choices) => `${choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? '"leger"|"complet"|"document"|"verification"|"interne"' : '"leger"|"complet"'}${choices.some(p => p.id === 'video') ? '|"montage"' : ''}`;
+const modeList = (choices) => `${choices.some(p => GENERIC_PIPELINES.includes(p.id)) ? '"micro"|"leger"|"complet"|"document"|"verification"|"interne"' : '"micro"|"leger"|"complet"'}${choices.some(p => p.id === 'video') ? '|"montage"' : ''}`;
 // Modes of a media pipeline offered without a switch (2026-11-09, accord « 7. oui »): a rule of MEANING, never keywords.
 export const MEDIA_MODES = Object.freeze({ video: Object.freeze(['montage']) });
 export const MONTAGE_RULE = 'video with mode "montage" = EDIT a new video from raw footage (rushes) in the style of a REFERENCE video the user gives or names: analyse the reference\'s style, sort the rushes, an editing plan the user validates, the edit, then the user\'s review. Any other video work (subtitles, chapters, transcription, cutting one video, a summary) → video with its usual mode. ';
@@ -156,7 +156,7 @@ export function classificationPrompt(text, fixed = {}, choices = CHOICES, contex
     meetingRule(choices) +
     genericRule(choices) +
     (routeHints ? routeHintRules(choices.map(p => p.id)) : '') +
-    'For dev: mode "complet" for a new feature or behaviour, "leger" for a small fix or a mechanical edit; if unsure between the two → "leger". ' +
+    'For dev: mode "complet" for a new feature or behaviour, "leger" for a small fix or a mechanical edit, "micro" for a tiny local fix (a few lines in one or two files: a return code, a message, a condition); if unsure between "leger" and "complet" → "leger", between "micro" and "leger" → "micro" (a micro run climbs by itself when the change is bigger). ' +
     'For dev, also the nature: "bugfix" (a defect to reproduce then fix), "mecanique" (a mechanical edit that changes no behaviour: rename, replace, reformat), or "comportement" (a behaviour to add or change). ' +
     'Other pipelines: mode "complet" unless the request is clearly small.\n' +
     'If the request asks for an ACTION that no pipeline covers, answer "discussion" and set "lacune" to one sentence proposing the missing pipeline or step; otherwise leave it out.\n' +
@@ -176,7 +176,7 @@ export function parseClassification(answer, fixed = {}, choices = CHOICES) {
   const generic = choices.some(p => GENERIC_PIPELINES.includes(p.id));
   const asked = typeof j.mode === 'string' ? j.mode.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') : '';
   const genericMode = (generic && GENERIC_MODES[pipeline]?.includes(asked)) || MEDIA_MODES[pipeline]?.includes(asked) ? asked : null;
-  const mode = fixed.mode || genericMode || (asked === 'complet' ? 'complet' : asked === 'leger' ? 'leger' : (generic && Object.values(GENERIC_MODES).flat().includes(asked)) || Object.values(MEDIA_MODES).flat().includes(asked) ? 'complet' : null);
+  const mode = fixed.mode || genericMode || (asked === 'complet' ? 'complet' : asked === 'leger' ? 'leger' : asked === 'micro' && pipeline === 'dev' ? 'micro' : asked === 'micro' ? 'leger' : (generic && Object.values(GENERIC_MODES).flat().includes(asked)) || Object.values(MEDIA_MODES).flat().includes(asked) ? 'complet' : null);
   if (!mode) return null;
   // The nature is part of the classification of a dev request: no default.
   const kind = pipeline === 'dev' ? KINDS[String(j.nature || '').trim().toLowerCase()] || null : null;
@@ -371,7 +371,7 @@ export function routingTaskPrompt(task, fixed = {}, choices = CHOICES, { routeHi
     meetingRule(choices) +
     genericRule(choices) +
     (routeHints ? routeHintRules(choices.map(p => p.id)) : '') +
-    'For dev: mode "complet" for a new feature or behaviour, "leger" for a small fix or a mechanical edit; if unsure between the two → "leger"; ' +
+    'For dev: mode "complet" for a new feature or behaviour, "leger" for a small fix or a mechanical edit, "micro" for a tiny local fix (a few lines in one or two files: a return code, a message, a condition); if unsure between "leger" and "complet" → "leger", between "micro" and "leger" → "micro" (a micro run climbs by itself when the change is bigger); ' +
     'and the nature: "bugfix", "mecanique" (no behaviour change) or "comportement". Other pipelines: mode "complet" unless the task is clearly small.\n' +
     'If the task is ambiguous (you cannot tell what is wanted, or which of two pipelines), do NOT guess: set "question" to the question to ask the user. ' +
     'If the task asks for an ACTION that no pipeline covers, set "lacune" to one sentence proposing the missing pipeline or step.\n' +

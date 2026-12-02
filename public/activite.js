@@ -239,7 +239,7 @@
     let pipe = "";
     if (t.pipeline) {
       const p = t.pipeline;
-      const PIPE_LABEL = { discussion: "Discussion", dev: p.mode === "complet" ? "Développement complet" : "Développement léger",
+      const PIPE_LABEL = { discussion: "Discussion", dev: p.mode === "complet" ? "Développement complet" : p.mode === "micro" ? "Développement micro" : "Développement léger",
         incident: "Incident", recherche: "Recherche", audit: "Audit sécurité", maintenance: "Maintenance", nouveau: "Nouveau projet",
         donnees: "Données", redaction: "Rédaction", reunion: "Compte rendu de réunion", routage: "Routage (chef)", images: "Images", video: "Montage vidéo", audio: "Audio" };
       const ST = { ok: "✓", refused: "✕ refusé", failed: "✕ échec", model_unavailable: "⏸ model indisponible", launch_failed: "⚡ n’a pas démarré", launch_refused: "⛔ lancement refusé par l’orchestrateur", running: "● en cours", skipped: "↷ sautée" };

@@ -899,7 +899,7 @@ export function cmdFix({ root, logsDir, id, pipeline = null, mode = null, projet
   if (t.state !== 'à_traiter') return refuse(2, `${r.id}#${t.n} n’est pas à traiter (état ${t.state})`);
   if (projet && projects && !projects.includes(projet)) return refuse(64, `projet inconnu de config.json : ${projet}`);
   if (pipeline && !/^[a-z][a-z0-9-]{1,30}$/.test(pipeline)) return refuse(64, `pipeline invalide : ${pipeline}`);
-  if (mode && !['leger', 'léger', 'complet'].includes(mode)) return refuse(64, `mode invalide : ${mode}`);
+  if (mode && !['micro', 'leger', 'léger', 'complet'].includes(mode)) return refuse(64, `mode invalide : ${mode}`);
   if (after) {
     const a = parseTaskId(after);
     if (!a || a.request !== r.id || a.n === t.n || !r.tasks.some(x => x.n === a.n)) return refuse(64, `--after : tâche de la même demande attendue (${after})`);

@@ -57,7 +57,7 @@ export const reportPath = (dev, tag) => path.join(dev, '.regress', reportName(ta
 
 /** The argv of the release run (run in the tag's worktree). */
 export function releaseArgs({ since, out, timeoutMin = DEFAULT_TIMEOUT_MIN }) {
-  return ['scripts/regression.mjs', '--targeted', '--since', since, '--no-express', '--no-full', '--no-cap', '--timeout-min', String(timeoutMin), '--out', out];
+  return ['scripts/regression.mjs', '--targeted', '--since', since, '--no-express', '--no-full', '--no-cap', '--no-failed-first', '--timeout-min', String(timeoutMin), '--out', out];
 }
 
 /** A Red step of TDD (rouge, rouge-vert…) launched this run: its reds are wanted, never a verdict. */

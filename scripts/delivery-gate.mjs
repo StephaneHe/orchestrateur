@@ -76,6 +76,8 @@ export function checkReport(report, { tree, knownKo = [] } = {}) {
   const reasons = [];
   if (!report || !Array.isArray(report.results)) return { ok: false, reasons: ['rapport de non-régression illisible'], accepted: [] };
   if (report.stale) reasons.push(`rapport périmé : le contenu a changé pendant l'exécution (${report.label || '?'}, ${report.at || '?'}) — relancer la non-régression sur le contenu final`);
+  // 2026-12-01 (failed-first.mjs): a run that stopped after replaying the red tests never delivers, even all green.
+  if (report.failedFirst?.incomplete) reasons.push(`rapport de la seule phase des tests rouges (${report.label || '?'}, ${report.at || '?'}) : la vérification ciblée entière n'a pas été jouée`);
   if (report.timeout) reasons.push(`rapport incomplet : délai dépassé (${report.timeout.limitMin} min), ${report.timeout.notRun?.length ?? '?'} suite(s) non jouée(s) (${report.label || '?'}, ${report.at || '?'})`);
   // tree: one tree, or the trees that count as this content (pre-commit: before and after the test list sync).
   const trees = [].concat(tree || []);

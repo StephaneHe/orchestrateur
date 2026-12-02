@@ -46,7 +46,7 @@ const PREFIXES = [
   [/^\/(vidéo|video)\b/i, 'video'],
   [/^\/(audio|son)\b/i, 'audio'],
 ];
-const MODE_PREFIX = [[/(^|\s)\/(léger|leger)\b/i, 'leger'], [/(^|\s)\/complet\b/i, 'complet']];
+const MODE_PREFIX = [[/(^|\s)\/micro\b/i, 'micro'], [/(^|\s)\/(léger|leger)\b/i, 'leger'], [/(^|\s)\/complet\b/i, 'complet']];
 // Generics (pipelines phase 1): explicit choices too, recognised only with the
 // switch `generic` on for the project (off = exactly as before).
 const GENERIC_PREFIXES = [

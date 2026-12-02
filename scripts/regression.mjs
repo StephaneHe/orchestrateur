@@ -69,6 +69,7 @@ import { createStaleWatch, changedPaths, staleMessage, killOwnTree } from './sta
 import { createLiveRun } from './regression-live.mjs';
 import { gitSync } from './git-run.mjs';
 import * as BR from './browser-rule.mjs';
+import * as FF from './failed-first.mjs';
 
 // 0.125.0, user rule: never a non-regression in production (this checkout or
 // --dir), whatever the mode. First statement: nothing is written before it.
@@ -234,7 +235,16 @@ function record(stage, id, name, status, detail = '', extra = null) {
 class NotApplicable extends Error {}
 const NA = (why) => { throw new NotApplicable(why); };
 // Express lane (0.185.0): only the HTTP and browser checks that cover the changed files.
-const onlyChecks = selection?.checks && (selection.kind === 'express' || selection.kind === 'only') ? new Set(selection.checks.map(c => c.id)) : null;
+// `let`: the red-first phase narrows it to the red walks, then restores it (confined to main()).
+let onlyChecks = selection?.checks && (selection.kind === 'express' || selection.kind === 'only') ? new Set(selection.checks.map(c => c.id)) : null;
+// 2026-12-01 (failed-first.mjs): after a red targeted run, the next comparable one replays the red
+// tests alone first. Never from a pipeline step (its expected reds must not become the memory).
+const failedFirstOn = flag('--targeted') && !flag('--no-failed-first')
+  && !LAUNCHER_ENV.ORCH_TURN_STEP && !LAUNCHER_ENV.ORCH_REGRESS_PIPELINE_RUN && !LAUNCHER_ENV.ORCH_REGRESS_PIPELINE_STEP;
+const ffFile = FF.memoryPath(REGRESS_DIR);
+const ffKey = FF.memoryKey({ root: REPO, argv });
+// Set when the run stopped after the red phase: written in the report, refused at delivery.
+let failedFirstTrace = null;
 // 0.211.0 (user decision 2026-11-25): a failing HTTP or browser check is replayed once;
 // green the second time = OK marked `flaky` (listed by flaky-tests.mjs, never blocking);
 // red twice = KO, both errors kept.
@@ -3216,6 +3226,7 @@ function writeReport(tree, extra = {}) {
     // 0.211.0: who launched it (a Red step of TDD never makes a production verdict, release-check.mjs).
     launchedBy: { project: process.env.ORCH_TURN_PROJECT || null, step: process.env.ORCH_TURN_STEP || null },
     ...(results.some(r => r.flaky) ? { flaky: results.filter(r => r.flaky).map(r => r.id) } : {}),
+    ...(failedFirstTrace ? { failedFirst: failedFirstTrace } : {}),
     ...extra, counts: c, results };
   fs.writeFileSync(out, JSON.stringify(report, null, 2));
   return { report, out, c, mode: reportMode };
@@ -3225,6 +3236,7 @@ async function abortStale(info) {
   console.log(`\n${staleMessage(diff)}`);
   for (const c of liveSuites) killOwnTree(c.pid);
   try { const sb = await sbPromise; if (sb && !flag('--keep')) await sb.stop(); } catch { /* not started */ }
+  if (failedFirstOn) FF.writeMemory(ffFile, FF.memoryAfter({ key: ffKey, results, complete: false, at: new Date().toISOString() }));
   const { out, c, report: rep } = writeReport(info.start, { stale: { ...info, changed: diff.paths, more: diff.more } });
   live?.finish({ status: 'stale', counts: c, reportAt: rep.at, durationS: Math.round((Date.now() - t0) / 1000) });
   console.log(`=== PÉRIMÉE : arrêtée après ${Math.round((Date.now() - t0) / 1000)} s — rapport (refusé à la livraison) : ${out}`);
@@ -3240,6 +3252,7 @@ async function abortTimeout(limitMin) {
   console.log(`\n${RT.timeoutLines(bilan).join('\n')}`);
   for (const c of liveSuites) killOwnTree(c.pid);
   try { const sb = await sbPromise; if (sb && !flag('--keep')) await sb.stop(); } catch { /* not started */ }
+  if (failedFirstOn) FF.writeMemory(ffFile, FF.memoryAfter({ key: ffKey, results, complete: false, at: new Date().toISOString() }));
   const { out, c, report: rep } = writeReport(worktreeTree(REPO), { timeout: { ...bilan, httpNotRun: !results.some(r => r.stage === 'http'), browserNotRun: !results.some(r => r.stage === 'browser') } });
   live?.finish({ status: 'timeout', counts: c, reportAt: rep.at, durationS: Math.round((Date.now() - t0) / 1000) });
   console.log(`=== DÉLAI DÉPASSÉ : arrêtée après ${Math.round((Date.now() - t0) / 1000)} s — rapport (refusé à la livraison) : ${out}`);
@@ -3275,39 +3288,8 @@ async function takeSuiteLock() {
   if (lock.folderKey) process.env.ORCH_FOLDER_LOCK_HELD = [...new Set([...String(process.env.ORCH_FOLDER_LOCK_HELD || '').split(';').filter(Boolean), lock.folderKey])].join(';');
 }
 
-async function main() {
-  fs.mkdirSync(REGRESS_DIR, { recursive: true });
-  await takeSuiteLock();
-  console.log(`\n=== Non-régression — état testé : ${label} ===\n`);
-  if (process.env.ORCH_REGRESS_LIVE !== '0') {
-    try {
-      live = createLiveRun({ root: REPO, label, mode: requestedMode(), argv: process.argv.slice(2), env: LAUNCHER_ENV });
-      live.setReport(path.relative(REPO, path.resolve(reportOut())).split(path.sep).join('/'));
-      // Any other way out (crash, early exit) still leaves a final status.
-      process.on('exit', (code) => { if (!live.finished) live.finish({ status: code === 0 ? 'ok' : 'error', durationS: Math.round((Date.now() - t0) / 1000) }); });
-    } catch (e) { console.log(`   (suivi en direct indisponible : ${e.message})`); }
-  }
-  const deadlineMin = RT.targetedDeadlineMin({ targeted: flag('--targeted'), timeoutMin: opt('--timeout-min'), envMin: process.env.ORCH_REGRESS_TIMEOUT_MIN,
-    noFull: flag('--no-full') || process.env.ORCH_UNIT_DELIVERY === '1', express: selection?.kind === 'express' });
-  if (deadlineMin) setTimeout(() => { abortTimeout(deadlineMin); }, deadlineMin * 60_000).unref?.();
-  if (source.worktree && !flag('--no-stale-stop')) {
-    staleWatch = createStaleWatch({ read: () => worktreeTree(REPO), onStale: (info) => { abortStale(info); } });
-    if (staleWatch.start) console.log(`   contenu testé : arbre ${staleWatch.start.slice(0, 10)} — arrêt immédiat s’il change en cours de route`);
-  }
-  // 0.221.0, browser rule: ONE shared browser for the whole run when no outer
-  // test command provides one (its suites and the browser stage inherit it).
-  if (!flag('--no-suites') || !flag('--no-browser')) {
-    const rb = BR.startRunBrowser({ cwd: REPO });
-    if (rb?.error) console.log(`   navigateur partagé du passage non démarré : ${rb.error}`);
-    else if (rb) {
-      // Process-wide on purpose: every suite, the test instance and the browser stage read it.
-      Object.assign(process.env, rb.env);
-      // Provided, not launched by a test: an enclosing test command must not count it.
-      if (process.env.ORCH_BROWSER_ACCOUNTED) { try { fs.appendFileSync(process.env.ORCH_BROWSER_ACCOUNTED, rb.pids.map(p => `${p}\n`).join('')); } catch { /* outer gone */ } }
-      process.on('exit', () => rb.close());
-      console.log(`   navigateur partagé du passage : ${rb.env.ORCH_BROWSER_CDP}`);
-    }
-  }
+// The stages of a run (suites, test instance, HTTP, browser) on the CURRENT `selection`.
+async function runStages() {
   if (!flag('--no-suites')) { console.log('── 1. Suites node'); await runSuites(); }
 
   const narrowed = selection && !selection.full;
@@ -3348,6 +3330,85 @@ async function main() {
       record(stage, rest.join(':'), id, 'KO', 'parcours demandé non joué (identifiant inconnu de cet état du code, ou étage non lancé)');
     }
   }
+}
+
+// Red-first (failed-first.mjs): replay ONLY the red tests of the last comparable complete run,
+// as a narrow « only » selection through the same stages. Resolves the results of that phase.
+async function playRed(red) {
+  const full = { selection, onlyChecks };
+  const { suites, checks } = FF.selectionOf(red);
+  selection = { kind: 'only', since: null, changed: [], full: false, suites: suites.map(file => ({ file, reasons: ['tests rouges rejoués d’abord'] })),
+    checks: checks.map(id => ({ id })), http: checks.some(id => id.startsWith('http:')), browser: checks.some(id => id.startsWith('navigateur:')) };
+  onlyChecks = checks.length ? new Set(checks) : null;
+  results.length = 0;
+  try { await runStages(); } finally { selection = full.selection; onlyChecks = full.onlyChecks; }
+  return results.slice();
+}
+
+async function main() {
+  fs.mkdirSync(REGRESS_DIR, { recursive: true });
+  await takeSuiteLock();
+  console.log(`\n=== Non-régression — état testé : ${label} ===\n`);
+  if (process.env.ORCH_REGRESS_LIVE !== '0') {
+    try {
+      live = createLiveRun({ root: REPO, label, mode: requestedMode(), argv: process.argv.slice(2), env: LAUNCHER_ENV });
+      live.setReport(path.relative(REPO, path.resolve(reportOut())).split(path.sep).join('/'));
+      // Any other way out (crash, early exit) still leaves a final status.
+      process.on('exit', (code) => { if (!live.finished) live.finish({ status: code === 0 ? 'ok' : 'error', durationS: Math.round((Date.now() - t0) / 1000) }); });
+    } catch (e) { console.log(`   (suivi en direct indisponible : ${e.message})`); }
+  }
+  const deadlineMin = RT.targetedDeadlineMin({ targeted: flag('--targeted'), timeoutMin: opt('--timeout-min'), envMin: process.env.ORCH_REGRESS_TIMEOUT_MIN,
+    noFull: flag('--no-full') || process.env.ORCH_UNIT_DELIVERY === '1', express: selection?.kind === 'express' });
+  if (deadlineMin) setTimeout(() => { abortTimeout(deadlineMin); }, deadlineMin * 60_000).unref?.();
+  if (source.worktree && !flag('--no-stale-stop')) {
+    staleWatch = createStaleWatch({ read: () => worktreeTree(REPO), onStale: (info) => { abortStale(info); } });
+    if (staleWatch.start) console.log(`   contenu testé : arbre ${staleWatch.start.slice(0, 10)} — arrêt immédiat s’il change en cours de route`);
+  }
+  // 0.221.0, browser rule: ONE shared browser for the whole run when no outer
+  // test command provides one (its suites and the browser stage inherit it).
+  if (!flag('--no-suites') || !flag('--no-browser')) {
+    const rb = BR.startRunBrowser({ cwd: REPO });
+    if (rb?.error) console.log(`   navigateur partagé du passage non démarré : ${rb.error}`);
+    else if (rb) {
+      // Process-wide on purpose: every suite, the test instance and the browser stage read it.
+      Object.assign(process.env, rb.env);
+      // Provided, not launched by a test: an enclosing test command must not count it.
+      if (process.env.ORCH_BROWSER_ACCOUNTED) { try { fs.appendFileSync(process.env.ORCH_BROWSER_ACCOUNTED, rb.pids.map(p => `${p}\n`).join('')); } catch { /* outer gone */ } }
+      process.on('exit', () => rb.close());
+      console.log(`   navigateur partagé du passage : ${rb.env.ORCH_BROWSER_CDP}`);
+    }
+  }
+  // 2026-12-01: after a red comparable run, the red tests alone first; still red = stop, no whole run.
+  let redPlan = { red: null, reason: null };
+  if (failedFirstOn) {
+    redPlan = FF.plan({ memory: FF.readMemory(ffFile), key: ffKey });
+    if (redPlan.red) console.log(`
+=== Tests rouges du passage précédent rejoués d'abord (${redPlan.red.length}) : ${redPlan.red.join(', ')}${redPlan.deferred?.length ? ` — parcours navigateur rouges laissés à la ciblée entière : ${redPlan.deferred.join(', ')}` : ''}`);
+    else console.log(`
+=== Rejeu des rouges d'abord : non applicable — ${redPlan.reason}`);
+  } else if (flag('--targeted')) console.log(`
+=== Rejeu des rouges d'abord : désactivé (--no-failed-first ou étape de pipeline)`);
+  const outcome = await FF.runFailedFirst({ red: redPlan.red, playRed, playFull: async () => { results.length = 0; await runStages(); } });
+  if (outcome.phase === 'red') {
+    const redIds = outcome.failed.map(f => f.id);
+    for (const f of outcome.failed) console.log(`  KO [rouge] ${f.id} — ${f.why}`);
+    // A red test that never produced a result (unknown, not played) is a KO of the report, never a silent green.
+    for (const f of outcome.failed.filter(f => !results.some(r => r.id === f.id && r.status === 'KO'))) {
+      const at = results.findIndex(r => r.id === f.id);
+      if (at >= 0) results.splice(at, 1);
+      record(f.id.split(':')[0], f.id.split(':').slice(1).join(':'), f.id, 'KO', f.why);
+    }
+    failedFirstTrace = { phase: 'red', incomplete: true, requested: redPlan.red, failed: redIds };
+    FF.writeMemory(ffFile, { key: ffKey, at: new Date().toISOString(), complete: true, red: redIds });
+    staleWatch?.stop();
+    const { report, out, c } = writeReport(staleWatch?.start || worktreeTree(REPO));
+    live?.finish({ status: 'ko', counts: c, reportAt: report.at, durationS: Math.round((Date.now() - t0) / 1000) });
+    console.log(`
+=== CIBLÉE ARRÊTÉE AUX TESTS ROUGES : ${redIds.join(', ')} — la vérification ciblée entière n'a pas été lancée — rapport (refusé à la livraison) : ${out}`);
+    console.log('=== LIVRAISON : REFUSÉE — tests rouges toujours rouges, corriger puis relancer');
+    process.exit(1);
+  }
+  if (redPlan.red) failedFirstTrace = { phase: 'full', requested: redPlan.red, failed: [] };
 
   // The tested content is recorded: a delivery is checked against EXACTLY this
   // tree by scripts/delivery-gate.mjs (0.71.3). Since 0.94.0 it is the tree the
@@ -3360,6 +3421,7 @@ async function main() {
   const tree = staleWatch?.start || (source.worktree ? worktreeTree(REPO)
     : source.ref ? (gitSync(['-C', REPO, 'rev-parse', `${source.ref}^{tree}`], { encoding: 'utf8' }).stdout || '').trim() || null : null);
   const { report, out, c, mode } = writeReport(tree);
+  if (failedFirstOn) FF.writeMemory(ffFile, FF.memoryAfter({ key: ffKey, results, complete: true, at: new Date().toISOString() }));
   const unstable = results.filter(r => r.flaky);
   if (unstable.length) {
     Flaky?.recordFlaky(REGRESS_DIR, unstable, { label });

@@ -129,6 +129,7 @@
         "scripts/regression-files.mjs",
         "scripts/release-check.mjs",
         "scripts/flaky-tests.mjs",
+        "scripts/failed-first.mjs",
         "scripts/private-names.mjs",
         "scripts/android-contract.mjs"
       ],
@@ -142,6 +143,7 @@
         "_test_targeted_regression.mjs",
         "_test_regression_perimeters.mjs",
         "_test_failed_suite_output.mjs",
+        "_test_failed_first.mjs",
         "_test_parallel_suites.mjs",
         "_test_stale_run.mjs",
         "_test_ref_snapshot.mjs",
@@ -217,6 +219,7 @@
             "_test_dev_split.mjs",
             "_test_express_delivery.mjs",
             "_test_failed_suite_output.mjs",
+            "_test_failed_first.mjs",
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
             "_test_no_prod_regression.mjs",
@@ -1186,6 +1189,7 @@
         "_test_pipeline_entries.mjs",
         "_test_pipeline_gaps.mjs",
         "_test_pipeline_gates.mjs",
+        "_test_micro_lane.mjs",
         "_test_pipeline_media.mjs",
         "_test_video_montage.mjs",
         "_test_video_pipeline_name.mjs",
@@ -1306,7 +1310,8 @@
             "_test_slot_prompts.mjs",
             "_test_verify_jobs.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs"
+            "_test_video_pipeline_name.mjs",
+            "_test_micro_lane.mjs"
           ]
         },
         {
@@ -1419,7 +1424,8 @@
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
             "_test_video_pipeline_name.mjs",
-            "_test_chef_model.mjs"
+            "_test_chef_model.mjs",
+            "_test_micro_lane.mjs"
           ]
         },
         {
@@ -1515,7 +1521,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_chef_model.mjs"
+            "_test_chef_model.mjs",
+            "_test_micro_lane.mjs"
           ]
         },
         {
@@ -1627,7 +1634,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_chef_model.mjs"
+            "_test_chef_model.mjs",
+            "_test_micro_lane.mjs"
           ]
         },
         {
@@ -1734,7 +1742,8 @@
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
             "_test_video_pipeline_name.mjs",
-            "_test_chef_model.mjs"
+            "_test_chef_model.mjs",
+            "_test_micro_lane.mjs"
           ]
         },
         {

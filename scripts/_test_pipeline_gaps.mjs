@@ -26,7 +26,7 @@ const t = (name, cond, extra = '') => { if (cond) { ok++; console.log(`  ✓ ${n
 console.log('\n── 1. Décision Q9 : dans le doute, mode LÉGER — une consigne du model');
 {
   const p = classificationPrompt('ajoute une option dans la page des réglages');
-  t('la consigne du model : hésitation léger / complet → léger', /if unsure between the two → "leger"/.test(p));
+  t('la consigne du model : hésitation léger / complet → léger', /if unsure between "leger" and "complet" → "leger"/.test(p));
   t('/complet explicite l’emporte (choix de l’utilisateur, pas une recherche de mots)', explicitChoice({ text: '/complet ajoute une option de couleur' }).mode === 'complet');
   t('le mode imposé par l’utilisateur est transmis au model, qui ne décide que le reste', /The user already chose mode "complet"/.test(classificationPrompt('x', { mode: 'complet' })));
 }

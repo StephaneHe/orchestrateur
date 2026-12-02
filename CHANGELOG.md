@@ -11,6 +11,41 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.246.0] - 2026-12-02
+
+### Added
+
+- (server) Development « micro » lane. User request (2026-12-01), after « c'est beaucoup trop long pour quelque
+  chose d'aussi petit »: « un seul appel qui code et teste, contrôlé par le programme, sans revue séparée sous un
+  seuil de lignes ». Mode `micro` of the Development pipeline (pipeline-engine.mjs): plan `rouge-vert, livrer`
+  (a mechanical edit: `vert, livrer`), no Review; the red is proven by the program, Livrer keeps its checks (green
+  suite, version, CHANGELOG, requirement). After the call the change is measured like the light scope of 0.245.1
+  (added lines only, no line endings, deletions, docs or generated files): above `MICRO_SCOPE` (2 files, 40 added
+  lines, or a new code file above 100 lines) a Review is added and the run goes light; above the light scope it climbs
+  to full through the same climb as the light lane. Known by the classifier (tiny local fix → micro; unsure
+  micro/light → micro), the `/micro` prefix, the selector option « Dév. micro », `dispatch.mjs --mode micro`,
+  `pipelineMode` and the Routage. Recipe: `_test_micro_lane.mjs` (pure and end to end).
+- (server) After a red targeted check, the next comparable one replays the red tests alone first. User request
+  (2026-12-01): « si un test échoue, relancer d'abord ce seul test, et ne refaire la vérification complète que s'il
+  passe » (0.245.0 cost three 19-minute targeted runs for two errors in its own test). `scripts/failed-first.mjs`,
+  wired in `regression.mjs --targeted` (so in verify-job): the red ids of the last complete run of the same folder
+  and options are replayed first (suites and HTTP walks mixed); still red ⇒ stop in failure naming them,
+  without starting the whole targeted run, report marked `failedFirst.incomplete` and refused by the delivery gate;
+  all green ⇒ the whole targeted run. A red test not found, not played or not applicable is never counted green.
+  Red browser walks are never replayed alone (they share one page prepared by the walks before them; played
+  alone, `navigateur:queue-held` failed on a page never loaded): they wait for the whole targeted run.
+  Never from a pipeline step, `--no-failed-first` turns it off. The production rule is unchanged: the release check
+  of a tag passes `--no-failed-first` (whole targeted run). Recipe: `_test_failed_first.mjs` (pure, and end to end
+  on a private copy of the runner).
+
+### Fixed
+
+- (server) Browser walks `rail-no-running` and `cards-order` count a card as in flight by the rail's own rule
+  (live/think state OR a turn / background job on the activity board, `salle.js` `inFlight`), not by its state alone:
+  a musician whose pipeline run had just gone to the background sat among the running cards while marked « unread »,
+  and both walks read that as a disorder (red twice in one targeted run). `queue-held` now says what the page showed
+  (cards on, card present) and what the server said when the « retenue » chip is missing.
+
 ## [0.245.1] - 2026-12-01
 
 ### Fixed
@@ -10590,6 +10625,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.246.0]: ./
 [0.245.1]: ./
 [0.245.0]: ./
 [0.244.4]: ./

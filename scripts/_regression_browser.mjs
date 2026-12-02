@@ -1073,7 +1073,11 @@ export async function browserChecks(sb, t) {
     await check(B, 'rail-no-running', 'Pilotage sans bloc « En cours » : la place va aux cadres, tours en cours en tête', async () => {
       if (!(await page.locator('[data-fold="cards"]').count())) NA('cadres absents de cet état du code');
       if ((await railHeads()).some(h => /^En cours \(/.test(h))) NA('bloc « En cours » encore présent dans cet état du code (avant 0.32.0)');
-      const states = await page.evaluate(() => [...document.querySelectorAll('.rail-card')].map(c => c.dataset.state));
+      // In flight = the rail's own rule (salle.js inFlight): live/think state OR a turn / background job on the
+      // activity board. A musician whose pipeline run just went to the background sits there while marked « unread »
+      // (omega after the HTTP stage, 2026-12-02: « live,unread,live,… » was the rule applied, not a disorder).
+      const states = await page.evaluate(() => [...document.querySelectorAll('.rail-card')].map(c =>
+        ['turn', 'background'].includes(window.ActivityBoard?.of?.(c.dataset.name)?.state) ? 'live' : c.dataset.state));
       const isLive = (x) => x === 'live' || x === 'think';
       const firstRest = states.findIndex(x => !isLive(x));
       assert(firstRest === -1 || states.slice(firstRest).every(x => !isLive(x)), `un cadre en cours après un cadre au repos : ${states.join(',')}`);
@@ -1507,7 +1511,13 @@ export async function browserChecks(sb, t) {
         await page.evaluate(() => window.App.pollPupitre());
         if (!(await page.locator('#rail-body .rail-card').count()) && await page.locator('#rail-body [data-fold="cards"]').count()) await page.click('#rail-body [data-fold="cards"]');
         const chip = '#rail-body .rail-card[data-name="alpha"] [data-queue-held]';
-        assert(await until(async () => (await page.locator(chip).count()) > 0, 10_000), 'pastille « retenue » absente du cadre');
+        if (!await until(async () => (await page.locator(chip).count()) > 0, 10_000)) {
+          // 2026-12-02: red twice in one targeted run while the server had detected the hold; say what the page showed.
+          const seen = await page.evaluate(() => ({ cardsOn: !!window.Activite?.cardsOn?.(), cards: document.querySelectorAll('#rail-body .rail-card').length,
+            alpha: !!document.querySelector('#rail-body .rail-card[data-name="alpha"]'), hash: location.hash })).catch(e => ({ error: e.message }));
+          const row = (await api('/api/pupitre')).fleet.find(r => r.name === 'alpha');
+          throw new Error(`pastille « retenue » absente du cadre — page ${JSON.stringify(seen)} ; serveur : queued=${!!qid} lingering=${!!row?.lingering} queueHeld=${JSON.stringify(row?.queueHeld || null)}`);
+        }
         assert(/1 retenue/.test(await page.locator(chip).first().textContent()), 'texte de la pastille');
         await setHash(page, '#/m/alpha');
         assert(await until(async () => (await page.locator('#dive .dq-held').count()) === 1, 10_000), 'bandeau absent de la file');
@@ -2374,7 +2384,9 @@ export async function browserChecks(sb, t) {
       // Un musicien EN COURS écrit sans cesse dans son log (eps, dans le bac à
       // sable) : il peut légitimement passer devant. alpha, qui vient de finir un
       // tour, doit précéder tous les autres.
-      const read = () => page.evaluate(() => [...document.querySelectorAll('.rail-card')].map(c => ({ n: c.dataset.name, s: c.dataset.state, t: Number(c.dataset.last) })));
+      // In flight follows the rail's own rule (live/think state OR a turn / background job on the activity board).
+      const read = () => page.evaluate(() => [...document.querySelectorAll('.rail-card')].map(c => ({ n: c.dataset.name, t: Number(c.dataset.last),
+        s: ['turn', 'background'].includes(window.ActivityBoard?.of?.(c.dataset.name)?.state) ? 'live' : c.dataset.state })));
       const live = (x) => x.s === 'live' || x.s === 'think';
       const sorted = (o) => {
         const rest = o.filter(x => !live(x));
@@ -4311,7 +4323,7 @@ export async function browserChecks(sb, t) {
         });
         try {
           const opts = await lp.locator('#composer-pipeline option').evaluateAll(os => os.map(o => o.value));
-          assert(opts.join() === 'auto,discussion,dev:leger,dev:complet,reunion', `options : ${opts}`);
+          assert(opts.join() === 'auto,discussion,dev:micro,dev:leger,dev:complet,reunion', `options : ${opts}`);
           assert(await lp.getAttribute('#composer-pipeline', 'aria-label'), 'aria-label absent');
           await lp.selectOption('#composer-pipeline', 'dev:complet');
           await lp.fill('#composer-input', 'ajoute une page de statistiques (recette sélecteur)');

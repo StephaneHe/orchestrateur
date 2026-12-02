@@ -470,6 +470,7 @@ ${process.env.FAKE_CLAUDE_TOOL_OUTPUT}` : ''}` },
 //   FAKE_PIPE_REQ_ROW=1          4b de chaque item ajoute sa ligne au registre des exigences
 //   0.143.0 (vitesse) : « rouge-vert » écrit le test puis le code de l'item ; FAKE_PIPE_RG_NOFAIL=<k>[,…]
 //                               y écrit un test qui passe sans le code (preuve du rouge refusée) ;
+//                               FAKE_PIPE_RG_LINES=<n> y ajoute n lignes de code, FAKE_PIPE_BIG=1 4 fichiers (voie micro)
 //                               « REVUE_ITEMS=1,2 » (relecture groupée) : un constat par item, {"item", "text"} ;
 //                               FAKE_PIPE_REVIEW_UNNAMED=1[:n] y ajoute un constat sans item
 //   « [FAKE_LONG_REPORT] » dans la demande : compte rendu final de plusieurs
@@ -611,7 +612,11 @@ function pipelineStep(text) {
         ? `test('pipe item ${k}${j ? ` extra ${j}` : ''}', async () => {\n  const m = await import('../src/pipe.mjs');\n  assert.equal(m.id(${k}), ${k});\n});\n`
         : `test('pipe item ${k}${j ? ` extra ${j}` : ''}', async () => {\n  const m = await import('../src/pipe-${k}.mjs');\n  assert.equal(m.f(2), ${2 * k});\n});\n`;
       w(`test/pipe-${k}.test.mjs`, `import { test } from 'node:test';\nimport assert from 'node:assert';\n${Array.from({ length: extra + 1 }, (_, j) => one(j)).join('')}`);
-      w(`src/pipe-${k}.mjs`, `export const f = (x) => x * ${k};\n`);
+      // Micro lane (2026-12-01): FAKE_PIPE_RG_LINES=<n> adds n code lines (beyond the micro
+      // threshold), FAKE_PIPE_BIG=1 four more code files (beyond the light one).
+      const more = Number(process.env.FAKE_PIPE_RG_LINES || 0);
+      w(`src/pipe-${k}.mjs`, `export const f = (x) => x * ${k};\n${Array.from({ length: more }, (_, j) => `export const l${j} = ${j};\n`).join('')}`);
+      if (process.env.FAKE_PIPE_BIG === '1') for (let i = 1; i <= 4; i++) w(`src/extra-${i}.mjs`, `export const e${i} = ${i};\n`);
       w(artefact, `# Rouge + Vert\n\nTest « pipe item ${k} » (test/pipe-${k}.test.mjs) : échouait, src/pipe-${k}.mjs n’existait pas. Code : f(x) = ${k}x.\n`);
       break;
     }

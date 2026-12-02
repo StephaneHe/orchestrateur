@@ -540,7 +540,22 @@ par le model de la case `routage.classifier`.**
   - insertion de `liste-tests, @loop` ;
   - événement `system/pipeline_escalate` ;
   - mention dans le résultat.
-- **Mode et nature** : `--mode leger|complet` et `--kind
+- **Voie « micro »** (0.246.0, demande utilisateur du 2026-12-01 : « un seul appel
+  qui code et teste, contrôlé par le programme, sans revue séparée sous un seuil de
+  lignes »). Mode `micro` du Développement : plan `rouge-vert, livrer` (mécanique :
+  `vert, livrer`), aucune Revue. Le rouge est prouvé par le programme
+  (`checkRedGreen`), Livrer garde ses contrôles (suite verte, version, CHANGELOG,
+  exigence ; `codeDeliver` s'il est allumé). Après l'appel, `lightScope` (même mesure
+  que le léger) et `microClimb` : au-delà de `MICRO_SCOPE` (2 fichiers, 40 lignes
+  ajoutées, ou un nouveau fichier de code de plus de 100 lignes) → `leger`, une
+  `revue` insérée avant Livrer (`pipeline_escalate` micro → leger) ; au-delà de
+  `LIGHT_SCOPE` → complet par la même montée que le léger (`climbIfOver`, `from:
+  'micro'`) ; sinon `pipeline_micro_kept`. Connue du classement (« micro » pour une
+  petite correction locale ; hésitation micro/léger → micro), du préfixe `/micro`, du
+  sélecteur « Dév. micro », de `--mode micro`, de `pipelineMode` et du Routage.
+  Recette : `_test_micro_lane.mjs` (pur + bout en bout, faux claude
+  `FAKE_PIPE_RG_LINES`, `FAKE_PIPE_BIG`).
+- **Mode et nature** : `--mode micro|leger|complet` et `--kind
   simple|bugfix|mecanique` (0.66.0), ou les préfixes `/léger` et `/complet`.
   Sinon, le model de classement décide : nouvelle fonctionnalité → complet,
   hésitation → léger (Q9). Le moteur ne devine plus la nature (`devKind`

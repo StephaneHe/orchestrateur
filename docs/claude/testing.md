@@ -484,6 +484,30 @@ il faut en faire une regle ».
   musicien.
 - Recette : `_test_stale_run.mjs`.
 
+## Après un échec, les tests rouges d'abord (0.246.0)
+
+Demande utilisateur (2026-12-01) : « si un test échoue, relancer d'abord ce seul test, et ne
+refaire la vérification complète que s'il passe ». Module pur `scripts/failed-first.mjs`,
+câblé dans `regression.mjs` (donc aussi `verify-job`).
+
+- Mémoire `.regress/failed-first.json`, réécrite à la fin de chaque `--targeted` : les
+  identifiants rouges (`suite:`, `http:`, `navigateur:`) du dernier passage COMPLET de la même
+  clé (dossier + options, hors `--out` / `--label`). Passage interrompu, périmé ou hors délai ⇒
+  mémoire vide.
+- Relance comparable après un rouge : seuls ces tests passent d'abord (sélection `only`, mêmes
+  étages). Encore rouges ⇒ arrêt, code 1, les noms affichés, rapport `failedFirst.incomplete`
+  refusé par `checkReport` (même tout vert). Un rouge introuvable, non joué ou NA reste rouge.
+  Tous verts ⇒ la vérification ciblée entière, une fois (`failedFirst.phase: 'full'`).
+- Les parcours navigateur rouges ne sont jamais rejoués seuls (`replayableAlone`) : ils
+  partagent une page préparée par les parcours qui les précèdent (`navigateur:queue-held` seul
+  échoue sur une page jamais chargée, 2026-12-02). Ils restent à la ciblée entière ; seuls des
+  parcours navigateur rouges ⇒ passage normal, raison affichée.
+- Jamais depuis une étape de pipeline (`ORCH_TURN_STEP`, `ORCH_REGRESS_PIPELINE_*`) ni avec
+  `--no-failed-first`. Règle de mise en prod inchangée : `release-check.mjs` passe
+  `--no-failed-first` (ciblée entière sur le tag).
+- Recette : `_test_failed_first.mjs` (pur, plus un bout en bout sur une copie privée du
+  runner : ordre des exécutions observé).
+
 ## Toute demande utilisateur devient un test de non-régression (0.36.0)
 
 Règle utilisateur, pour toute la flotte : « que ce soit pour le chef ou pour

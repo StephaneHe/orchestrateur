@@ -28,7 +28,7 @@ export const WAVE_SIZE = 6;
 export const REF_RE = /^[A-Za-z0-9_-]{1,16}$/;
 const RUN_RE = /^p-\d{8}T\d{6}-[0-9a-f]{6}$/;
 const RUN_TERMINAL = new Set(['done', 'abandoned', 'failed', 'interrupted']);
-const MODES = ['leger', 'complet', 'document', 'verification', 'interne'];
+const MODES = ['micro', 'leger', 'complet', 'document', 'verification', 'interne'];
 
 export const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const plain = (s) => String(s || '').replace(/\s+/g, ' ').trim();
