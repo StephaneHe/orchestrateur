@@ -11,6 +11,20 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.247.3] - 2026-12-02
+
+### Fixed
+
+- (server) The full non-regression run after the fact was red since 2026-11-21 (last green full run 81c1437) on two
+  suites that pass in the targeted run, because the full run tests an extracted copy of the commit
+  (`.regress/<sha>-code-*`) that has no `node_modules` of its own:
+  `_test_browser_rule_own_repo.mjs` (since 4f482f7, v0.221.0) built `ROOT/node_modules/playwright-core/index.mjs`
+  by hand, missing in that copy (ERR_MODULE_NOT_FOUND, then « INNER 0 » in the nested count); it now resolves
+  `playwright-core` like a bare import (`import.meta.resolve`), which finds the checkout's `node_modules` above
+  the copy. `_test_failed_first.mjs` (0.246.0) launched child processes without loading `scripts/no-window.cjs`,
+  which `_test_no_window.mjs` refuses; it now loads it. No assertion was changed. Reproduced red then green with
+  `regression.mjs --ref <commit> --only-suites _test_browser_rule_own_repo.mjs,_test_no_window.mjs`.
+
 ## [0.247.2] - 2026-12-02
 
 ### Fixed
@@ -10659,6 +10673,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.247.3]: ./
 [0.247.2]: ./
 [0.247.0]: ./
 [0.246.1]: ./

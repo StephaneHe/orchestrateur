@@ -37,6 +37,9 @@ import { readBrowserDecl, findBrowserExe, exemptionOf, startSharedBrowser, SHARE
 import { runTestCommandAsync } from './test-process.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Resolved like a bare import, never as ROOT/node_modules: the full run's code copy
+// (.regress/<sha>-code-*) has no node_modules of its own, Node finds the checkout's one above it.
+const PLAYWRIGHT = import.meta.resolve('playwright-core');
 
 test('this repository\'s browser suites reuse one shared browser, and the rule is enforced', { skip: !findBrowserExe(process.env) && 'NA : ni Edge ni Chrome' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-rule-own-'));
@@ -46,7 +49,7 @@ test('this repository\'s browser suites reuse one shared browser, and the rule i
     fs.mkdirSync(path.join(p, '.orchestrateur'), { recursive: true });
     fs.writeFileSync(path.join(p, '.orchestrateur', 'pipeline.json'), JSON.stringify({ testCommand: 'node suite.mjs', browser: decl }));
     const launcher = pathToFileURL(path.join(ROOT, 'scripts', 'headless-browser.mjs')).href;
-    const playwright = pathToFileURL(path.join(ROOT, 'node_modules', 'playwright-core', 'index.mjs')).href;
+    const playwright = PLAYWRIGHT;
     // Two consecutive users of the launcher, as two parts of one browser suite.
     fs.writeFileSync(path.join(p, 'suite.mjs'), `
 const { chromium } = await import('${playwright}');
@@ -127,7 +130,7 @@ test('browsers counted by an inner command are never counted again two levels up
     const q = path.join(dir, 'q');
     fs.mkdirSync(q, { recursive: true });
     const launcher = pathToFileURL(path.join(ROOT, 'scripts', 'headless-browser.mjs')).href;
-    const playwright = pathToFileURL(path.join(ROOT, 'node_modules', 'playwright-core', 'index.mjs')).href;
+    const playwright = PLAYWRIGHT;
     const tp = pathToFileURL(path.join(ROOT, 'scripts', 'test-process.mjs')).href;
     fs.writeFileSync(path.join(q, 'two.mjs'), `
 const { chromium } = await import('${playwright}');
