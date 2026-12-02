@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { gitSync } from './git-run.mjs';
-import { isLocalOnly } from './pipeline-engine.mjs';
+import { isLocalOnly, isFleetNotes } from './pipeline-engine.mjs';
 
 // 'budget' (0.203.0, usage-budget.mjs): postponed to spread heavy work over the
 // Claude 5-hour window; waits until its `until`, never released by a result.
@@ -152,7 +152,7 @@ export function verifyBlocker({ jobs = [], project, now = Date.now(), alive = pi
 export function treeDirt(dir, { git = gitSync } = {}) {
   const r = git(['-C', dir, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
   if (!r || r.status !== 0) return null;
-  return String(r.stdout || '').split('\n').filter(l => l.trim() && !isLocalOnly(l.slice(3)));
+  return String(r.stdout || '').split('\n').filter(l => l.trim() && !isLocalOnly(l.slice(3)) && !isFleetNotes(l.slice(3)));
 }
 
 /** Validates a `heldBy` received over HTTP (server.js), or null. */

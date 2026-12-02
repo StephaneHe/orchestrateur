@@ -326,6 +326,10 @@ par le model de la case `routage.classifier`.**
 - **`isLocalOnly`** (moteur) : `.claude/` et les artefacts d'exécution ne
   comptent ni pour l'arbre propre, ni pour les empreintes, ni pour « rien à
   livrer ». Une livraison qui les commiterait est refusée.
+- **`isFleetNotes`** (moteur, 0.247.5) : le `TODO_LIST.md` de la racine (notes du
+  musicien, mises à jour à chaque tour) ne compte pas pour la précondition
+  « arbre propre » (`uncommittedFiles`, `needs.clean`), seulement là : contrairement
+  à `isLocalOnly`, sa livraison n'est pas refusée. Voir turns-queue.md.
 - **Relevé** : `scripts/pipeline-health.mjs` (`computeHealth`),
   `GET /api/pipeline-health` (cache de 30 s, `?refresh=1`), panneau
   « 📈 Mise en service » de la page Models.

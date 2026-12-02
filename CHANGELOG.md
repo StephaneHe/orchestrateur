@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.247.5] - 2026-12-02
+
+### Fixed
+- A modified, uncommitted `TODO_LIST.md` no longer holds a musician's queue ("main copy has 1 uncommitted file that no paused run explains (TODO_LIST.md)"). The file is kept up to date by the musician on every turn, so it is now excluded from the clean-tree check (and from what derives from it: blocking of a paused run, the `pending` list of `rebaseOnResume`), not from fingerprints nor from "nothing to deliver". Covered by `scripts/_test_todo_list_not_dirt.mjs`.
+
 ## [0.247.4] - 2026-12-02
 
 ### Fixed
@@ -10678,6 +10683,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.247.5]: ./
 [0.247.4]: ./
 [0.247.3]: ./
 [0.247.2]: ./

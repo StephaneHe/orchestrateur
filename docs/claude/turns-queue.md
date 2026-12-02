@@ -116,6 +116,14 @@ que ca n'arrive plus ».
   balayage la draine aussitôt, sans nouvelle période d'attente. git sans
   réponse ⇒ jamais « propre », la règle du délai reste. `dispatch.mjs` note le
   couloir de la retenue. Recette : `_test_queue_dirty_release.mjs`.
+  **`TODO_LIST.md` n'est jamais une saleté** (0.247.5, vu sur agent-local et
+  jellyfin le 2026-12-02) : le fichier de notes du musicien, tenu à jour à chaque
+  tour (règle de flotte), exclu comme les fichiers locaux — `isFleetNotes` de
+  `pipeline-engine.mjs`, racine seulement (`docs/TODO_LIST.md` compte).
+  S'applique à `treeDirt` et à `uncommittedFiles` : la retenue `dirty`, le refus
+  de démarrage `needs.clean`, le blocage d'une exécution en pause
+  (`dispatch.mjs`, `verify-job.mjs`) et la liste « pending » de `rebaseOnResume`
+  ne le voient plus. Recette : `_test_todo_list_not_dirt.mjs`.
   **Copie propre comprise, réponses de pause prioritaires** (0.148.0, défaut
   vu en prod sur [projet] : pause de processus avec le dernier item commité,
   copie propre, tête de file lancée par-dessus, réponse du chef mise en fin de

@@ -528,9 +528,13 @@ function freshTestList(cwd) {
 export function pipelineNeeds(pipeline, mode) {
   return pipeline === 'dev' ? { tests: true, clean: true } : { ...(catalogOf(pipeline)?.needs || {}), ...(catalogOf(pipeline)?.needsByMode?.[mode] || {}) };
 }
-/** Uncommitted files of a checkout, machine-local files excluded (the « clean tree » precondition). */
+/** The musician's own running notes (root TODO_LIST.md, updated every turn by fleet rule): never dirt for a queue hold or a clean-tree precondition. */
+export function isFleetNotes(f) {
+  return String(f).replace(/^"|"$/g, '').split('\\').join('/') === 'TODO_LIST.md';
+}
+/** Uncommitted files of a checkout, machine-local files and the fleet notes excluded (the « clean tree » precondition). */
 export function uncommittedFiles(cwd) {
-  return git(cwd, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3)));
+  return git(cwd, ['status', '--porcelain']).out.split('\n').filter(l => l && !isLocalOnly(l.slice(3)) && !isFleetNotes(l.slice(3)));
 }
 
 // Un dépôt git ne cesse pas d'en être un pendant une exécution : la réponse
