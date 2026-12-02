@@ -6879,6 +6879,12 @@ async function runPipelineInner(o) {
     const rep = (readArtefact(ctx, 'verification-ecrans.md') || '').trim();
     if (rep) result = `${result}\n\n**Interface** — maquette validée, réalisation par parcours, revue visuelle sur captures réelles\n\n${rep.slice(0, 6000)}`;
   }
+  // 0.246.1: a service that will not be restarted on this delivery is said in the report (never in silence).
+  if (pipeline !== 'discussion') {
+    const svcWarn = Ops.undeliverableServices(readJson(path.join(cwd, '.orchestrateur', 'pipeline.json')))
+      .map(({ name }) => `- ⚠ ${Ops.noRestartCommandText(projectName, name)}`);
+    if (svcWarn.length) result = `${result}\n\n**Services**\n${svcWarn.join('\n')}`;
+  }
   return finish({ code: 0, result });
 }
 

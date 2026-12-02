@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.246.1] - 2026-12-02
+
+### Fixed
+
+- (server) A fleet service declared `"restartOnDelivery": true` without a restart command (`argv`) is no longer
+  skipped in silence on delivery (a site project was delivered 1.5.0 → 1.8.0 and kept serving 1.4.0, with no message
+  and nothing in the rollout state). `service-rollout.mjs sweep` records it in `logs/service-rollout.json`
+  (`status: "no-argv"`, version, reason) and warns the chef once per delivered version (« service X déclaré
+  restartOnDelivery sans commande de relance : non relancé »); the report of a pipeline run of the project gets a
+  « Services » section with the same warning; `service-rollout.mjs check [--project p]` lists such declarations
+  (exit 1). Once `argv` is added, the delivered version that never went into service is restarted at the next sweep.
+  Recipe: `_test_auto_release.mjs` §6a.
+
 ## [0.246.0] - 2026-12-02
 
 ### Added
@@ -10625,6 +10638,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.246.1]: ./
 [0.246.0]: ./
 [0.245.1]: ./
 [0.245.0]: ./

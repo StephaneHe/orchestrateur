@@ -30,7 +30,7 @@ import { releaseCommits, ensureTags, devInstance, armFromHook, rollout, watchThe
 import { readEntries, audience, deliverNotices } from './bg-processes.mjs';
 import { defaultFrom, devCopies } from './prod-jump.mjs';
 import { waitIdleThenRestart } from './prod-jump-restart.mjs';
-import { deliveryServices, dueRollouts, servedFromBody, excludedProjects, restartWhenIdle, sweep, readState, projectVersion } from './service-rollout.mjs';
+import { deliveryServices, dueRollouts, servedFromBody, excludedProjects, restartWhenIdle, sweep, readState, projectVersion, undeliverableServices, checkDeclarations } from './service-rollout.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
@@ -250,6 +250,37 @@ try {
   w(PJ, 'package.json', JSON.stringify({ name: 'proj', version: '1.1.0' }));
   sweep({ root: TR, logsDir: path.join(TR, 'logs'), launch: (a) => { waiters.push(a); return { ok: true }; } });
   ok(waiters.length === 1 && waiters[0].version === '1.1.0' && projectVersion(PJ) === '1.1.0', 'balayage : version livrée ⇒ une attente de redémarrage lancée');
+
+  section('6a. Service « restartOnDelivery » SANS commande de relance (0.246.1) : signalé, jamais en silence');
+  // Chef request (2026-12-01): « un service déclaré avec "restartOnDelivery": true mais SANS argv est aujourd'hui ignoré
+  // en silence à la livraison […] Fais-le signaler » (tuteurMaths-site delivered 1.5.0 → 1.8.0, still serving 1.4.0).
+  const noArgv = { check: { url: 'http://x/' }, restartOnDelivery: true, versionUrl: 'http://x/api/version' };
+  ok(undeliverableServices({ operations: { services: { site: noArgv, ok: svc, emptyArgv: { ...noArgv, argv: [] }, off: { check: {} } } } }).map(s => s.name).join() === 'site,emptyArgv'
+    && !deliveryServices({ operations: { services: { site: noArgv } } }).length, 'détection : restartOnDelivery sans argv (absent ou vide) ; un service sans restartOnDelivery n’est pas concerné');
+  const TN = path.join(R, 'troot-noargv'), PN = path.join(R, 'proj-noargv');
+  w(PN, 'package.json', JSON.stringify({ name: 'site', version: '1.5.0' }));
+  w(PN, '.orchestrateur/pipeline.json', JSON.stringify({ operations: { services: { 'site-web': noArgv } } }));
+  w(TN, 'config.json', JSON.stringify({ conductor: 'chef', projects: [{ name: 'siteproj', path: PN }] }));
+  const warned = [], nWaiters = [];
+  const sweepN = () => sweep({ root: TN, logsDir: path.join(TN, 'logs'), launch: (a) => { nWaiters.push(a); return { ok: true }; }, warn: (a) => warned.push(a) });
+  const n1 = sweepN();
+  ok(n1.length === 1 && n1[0].action === 'no-argv' && n1[0].warned && warned.length === 1 && !nWaiters.length
+    && /service site-web déclaré restartOnDelivery sans commande de relance : non relancé/.test(warned[0].text) && /1\.5\.0/.test(warned[0].text), `livraison : le chef est prévenu (« ${warned[0]?.text} »)`);
+  const st1 = readState(path.join(TN, 'logs')).siteproj?.['site-web'];
+  ok(st1?.status === 'no-argv' && st1.version === '1.5.0' && /non relancé/.test(st1.why), 'trace dans l’état des relances (logs/service-rollout.json) : statut no-argv, version, raison');
+  sweepN();
+  ok(warned.length === 1, 'même version : prévenu une seule fois, pas à chaque fin de tour');
+  w(PN, 'package.json', JSON.stringify({ name: 'site', version: '1.8.0' }));
+  sweepN();
+  ok(warned.length === 2 && /1\.8\.0/.test(warned[1].text), 'nouvelle version livrée, toujours sans commande : prévenu de nouveau');
+  w(PN, '.orchestrateur/pipeline.json', JSON.stringify({ operations: { services: { 'site-web': { ...noArgv, argv: ['node', 'restart.mjs'] } } } }));
+  sweepN();
+  ok(nWaiters.length === 1 && nWaiters[0].version === '1.8.0' && warned.length === 2, 'commande ajoutée : la version livrée jamais mise en service est relancée aussitôt');
+  w(PN, '.orchestrateur/pipeline.json', JSON.stringify({ operations: { services: { 'site-web': noArgv } } }));
+  const decl = checkDeclarations({ root: TN });
+  ok(decl.length === 1 && decl[0].project === 'siteproj' && decl[0].service === 'site-web' && /sans commande de relance/.test(decl[0].text), 'contrôle des déclarations (service-rollout.mjs check) : le service est listé');
+  ok(/undeliverableServices\(readJson\(path\.join\(cwd, '\.orchestrateur', 'pipeline\.json'\)\)\)/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'pipeline-engine.mjs'), 'utf8'))
+    && /\*\*Services\*\*/.test(fs.readFileSync(path.join(ROOT, 'scripts', 'pipeline-engine.mjs'), 'utf8')), 'rapport de livraison d’une exécution de pipeline : section « Services » avec l’avertissement');
 
   section('6b. Projet Python (exigence 2026-11-20) : version lue, livraison détectée, service redémarré');
   const PY = path.join(R, 'pyproj'), TP = path.join(R, 'troot-py');

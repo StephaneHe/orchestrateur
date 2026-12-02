@@ -33,7 +33,11 @@
 // State: logs/service-rollout.json (this module only). Journal:
 // logs/service-rollout/<project>-<service>.log.
 //
-// Usage: node scripts/service-rollout.mjs sweep [--project p] | status
+// A service with "restartOnDelivery": true but no "argv" is never restarted: the
+// sweep records it (status "no-argv") and warns the chef once per version; the
+// delivery report of a pipeline run says it; `check` lists them (exit 1).
+//
+// Usage: node scripts/service-rollout.mjs sweep [--project p] | status | check [--project p]
 //        node scripts/service-rollout.mjs wait --project p --service s --version X.Y.Z
 // ============================================================================
 
@@ -43,7 +47,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { waitIdleThenRestart, busyMusicians } from './prod-jump-restart.mjs';
-import { defaultExec, waitForUrl } from './typed-operations.mjs';
+import { defaultExec, waitForUrl, hasRestartCommand, NO_RESTART_COMMAND, undeliverableServices, noRestartCommandText } from './typed-operations.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.DISPATCH_ROOT_FOR_TESTS || path.resolve(HERE, '..');
@@ -54,8 +58,19 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 export function deliveryServices(cfg) {
   const s = cfg?.operations?.services;
   if (!s || typeof s !== 'object') return [];
-  return Object.entries(s).filter(([n, d]) => NAME_RE.test(n) && d && d.restartOnDelivery === true && Array.isArray(d.argv) && d.argv.length)
+  return Object.entries(s).filter(([n, d]) => NAME_RE.test(n) && d && d.restartOnDelivery === true && hasRestartCommand(d))
     .map(([name, def]) => ({ name, def }));
+}
+
+// 0.246.1: re-exported for the rollout's callers; the rule lives in typed-operations.mjs.
+export { NO_RESTART_COMMAND, undeliverableServices, noRestartCommandText };
+/** Declaration problems of every fleet project's services (the `check` command). → [{project, service, text}] */
+export function checkDeclarations({ root = ROOT } = {}) {
+  const config = readJson(path.join(root, 'config.json')) || { projects: [] };
+  const skip = excludedProjects(config);
+  return (config.projects || []).filter(p => p.path && !skip.has(p.name)).flatMap(p =>
+    undeliverableServices(readJson(path.join(p.path, '.orchestrateur', 'pipeline.json')))
+      .map(({ name }) => ({ project: p.name, service: name, text: noRestartCommandText(p.name, name) })));
 }
 
 /** The version a project delivers: package.json, else versionName of the app's gradle file, else Python metadata. */
@@ -122,6 +137,8 @@ export function dueRollouts({ project, version, services, state }) {
   return services.map(({ name }) => {
     const known = state?.[project]?.[name];
     if (!known) return { service: name, version, action: 'baseline' };
+    // Recorded while it had no restart command: the version it names was never put in service.
+    if (known.status === NO_RESTART_COMMAND) return { service: name, version, action: 'restart' };
     return known.version === version ? null : { service: name, version, action: 'restart' };
   }).filter(Boolean);
 }
@@ -156,16 +173,34 @@ export function excludedProjects(config) {
   return out;
 }
 
-/** One sweep: baselines recorded, a waiter launched per service due. */
-export function sweep({ root = ROOT, logsDir = path.join(root, 'logs'), only = null, launch = launchWaiter } = {}) {
+/** The chef is told (once per service and version) of a service that cannot be restarted. */
+export function notifyChef({ root = ROOT, project, text }) {
+  spawnSync(process.execPath, [path.join(root, 'scripts', 'notify.mjs'), 'chef', text, '--source', 'service-rollout', '--about', project], { cwd: root, windowsHide: true, timeout: 60_000 });
+}
+
+/** One sweep: baselines recorded, a waiter launched per service due, a service without restart command reported. */
+export function sweep({ root = ROOT, logsDir = path.join(root, 'logs'), only = null, launch = launchWaiter, warn = notifyChef } = {}) {
   const config = readJson(path.join(root, 'config.json')) || { projects: [] };
   const skip = excludedProjects(config);
   const done = [];
   for (const p of config.projects || []) {
     if (skip.has(p.name) || (only && p.name !== only) || !p.path) continue;
-    const services = deliveryServices(readJson(path.join(p.path, '.orchestrateur', 'pipeline.json')));
-    if (!services.length) continue;
-    for (const d of dueRollouts({ project: p.name, version: projectVersion(p.path), services, state: readState(logsDir) })) {
+    const cfg = readJson(path.join(p.path, '.orchestrateur', 'pipeline.json'));
+    const services = deliveryServices(cfg);
+    const broken = undeliverableServices(cfg);
+    if (!services.length && !broken.length) continue;
+    const version = projectVersion(p.path);
+    for (const { name } of broken) {
+      const known = readState(logsDir)?.[p.name]?.[name];
+      const text = noRestartCommandText(p.name, name, version);
+      const already = known?.status === NO_RESTART_COMMAND && (known.version || null) === (version || null);
+      if (!already) {
+        recordService(logsDir, p.name, name, { version, at: new Date().toISOString(), status: NO_RESTART_COMMAND, why: text });
+        warn({ root, project: p.name, service: name, text });
+      }
+      done.push({ project: p.name, service: name, version, action: NO_RESTART_COMMAND, warned: !already, text });
+    }
+    for (const d of dueRollouts({ project: p.name, version, services, state: readState(logsDir) })) {
       if (d.action === 'baseline') { recordService(logsDir, p.name, d.service, { version: d.version, at: new Date().toISOString(), status: 'baseline' }); done.push({ project: p.name, ...d }); continue; }
       const lf = lockFile(logsDir, p.name, d.service);
       const holder = readJson(lf);
@@ -247,7 +282,13 @@ async function main() {
   const logsDir = path.join(ROOT, 'logs');
   if (argv[0] === 'sweep') { for (const d of sweep({ only: opt('--project') })) console.log(JSON.stringify(d)); return; }
   if (argv[0] === 'status') { console.log(JSON.stringify(readState(logsDir), null, 2)); return; }
-  if (argv[0] !== 'wait') { console.error('usage: service-rollout.mjs sweep [--project p] | status | wait --project p --service s --version X.Y.Z'); process.exit(64); }
+  if (argv[0] === 'check') {
+    const issues = checkDeclarations().filter(i => !opt('--project') || i.project === opt('--project'));
+    for (const i of issues) console.log(`⚠ ${i.text}`);
+    if (!issues.length) console.log('déclarations des services : aucun service restartOnDelivery sans commande de relance');
+    process.exit(issues.length ? 1 : 0);
+  }
+  if (argv[0] !== 'wait') { console.error('usage: service-rollout.mjs sweep [--project p] | status | check [--project p] | wait --project p --service s --version X.Y.Z'); process.exit(64); }
   const project = opt('--project'), service = opt('--service'), version = opt('--version');
   const config = readJson(path.join(ROOT, 'config.json')) || { projects: [] };
   const p = (config.projects || []).find(x => x.name === project);

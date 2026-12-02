@@ -118,6 +118,12 @@ ce sera utile ». Procédure complète : `docs/DEV-PROD.md`.
   « non vérifiable » sans `versionUrl`). Balayage détaché à la fin de chaque tour
   du projet (`dispatch.mjs`) ; premier passage = version de départ notée, sans
   redémarrage. État `logs/service-rollout.json`. Recette : `_test_auto_release.mjs`.
+  Sans `argv` (0.246.1) : jamais relancé, mais jamais en silence — le balayage
+  note `status: "no-argv"` (version, raison) dans l'état et prévient le chef une
+  fois par version ; le rapport d'une exécution de pipeline du projet a une
+  section « Services » ; `node scripts/service-rollout.mjs check [--project p]`
+  liste ces déclarations (code 1). La commande ajoutée, la version livrée jamais
+  mise en service est relancée au balayage suivant.
 - **`TODO_LIST.md` n'est pas versionné** (0.74.2, « Une TODO list ne devrait
   pas etre dans git ») : `.gitignore`, fichier gardé sur le disque. Au bond,
   `prod-jump --apply` le remet sur le disque de la prod depuis

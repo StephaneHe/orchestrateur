@@ -43,6 +43,25 @@ const TAG_RE = /^(?!-)[\w.+/-]{1,80}$/;
 const REMOTE_RE = /^(?!-)[\w.-]{1,60}$/;
 const NAME_RE = /^[\w.-]{1,60}$/;
 
+// Services restarted on delivery (service-rollout.mjs), checked here so the engine's
+// report and the rollout share one rule. 0.246.1: "restartOnDelivery": true WITHOUT a
+// restart command ("argv") used to be skipped in silence (a site delivered 1.5.0 → 1.8.0
+// kept serving 1.4.0, no message, nothing in logs/service-rollout.json).
+export const NO_RESTART_COMMAND = 'no-argv';
+/** A declared service has a usable restart command (pure). */
+export const hasRestartCommand = (d) => Array.isArray(d?.argv) && d.argv.length > 0 && d.argv.every(a => typeof a === 'string' && a.trim());
+/** Services that opted in to restartOnDelivery but have no restart command (pure). → [{name}] */
+export function undeliverableServices(cfg) {
+  const s = cfg?.operations?.services;
+  if (!s || typeof s !== 'object') return [];
+  return Object.entries(s).filter(([n, d]) => NAME_RE.test(n) && d && typeof d === 'object' && d.restartOnDelivery === true && !hasRestartCommand(d))
+    .map(([name]) => ({ name }));
+}
+/** The warning for one such service (delivery report, chef, rollout state). */
+export function noRestartCommandText(project, service, version = null) {
+  return `${project} : service ${service} déclaré restartOnDelivery sans commande de relance : non relancé${version ? ` (version livrée ${version} pas en service)` : ''} — ajouter "argv" (la commande de redémarrage) à operations.services.${service} de .orchestrateur/pipeline.json`;
+}
+
 /** spawnSync with an argv array, never a shell. → { code, out } */
 export function defaultExec(argv, { cwd, env, timeoutMs = 10 * 60_000, input } = {}) {
   const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', windowsHide: true, shell: false, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, ...(input != null ? { input } : {}) });
