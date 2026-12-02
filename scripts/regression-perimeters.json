@@ -154,6 +154,7 @@
         "_test_todo_untracked.mjs",
         "_test_dev_split.mjs",
         "_test_regression_live.mjs",
+        "_test_regression_help.mjs",
         "_test_config_state_independence.mjs",
         "_test_no_prod_regression.mjs",
         "_test_idle_regression.mjs",
@@ -182,6 +183,7 @@
             "_test_prod_jump_release.mjs",
             "_test_regression_files.mjs",
             "_test_regression_live.mjs",
+            "_test_regression_help.mjs",
             "_test_release_check.mjs",
             "_test_stale_run.mjs",
             "_test_todo_untracked.mjs"
@@ -200,6 +202,7 @@
             "_test_idle_regression.mjs",
             "_test_prod_jump_release.mjs",
             "_test_regression_live.mjs",
+            "_test_regression_help.mjs",
             "_test_stale_run.mjs"
           ]
         },
@@ -209,6 +212,7 @@
             "_test_auto_release.mjs",
             "_test_idle_regression.mjs",
             "_test_regression_live.mjs",
+            "_test_regression_help.mjs",
             "_test_stale_run.mjs"
           ]
         },
@@ -229,6 +233,7 @@
             "_test_ref_snapshot.mjs",
             "_test_regression_files.mjs",
             "_test_regression_live.mjs",
+            "_test_regression_help.mjs",
             "_test_release_check.mjs",
             "_test_stale_run.mjs",
             "_test_todo_untracked.mjs"
@@ -241,6 +246,7 @@
             "_test_fixture_speed.mjs",
             "_test_idle_regression.mjs",
             "_test_regression_live.mjs",
+            "_test_regression_help.mjs",
             "_test_stale_run.mjs"
           ]
         },

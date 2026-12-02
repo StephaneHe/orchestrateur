@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.247.4] - 2026-12-02
+
+### Fixed
+- `node scripts/regression.mjs --help` (or `-h`) used to start a real full test run instead of printing the usage. It now prints the usage and exits without launching anything. An unknown option is now refused with exit code 64 instead of silently starting a suite. New suite `_test_regression_help.mjs` protects both behaviours.
+
 ## [0.247.3] - 2026-12-02
 
 ### Fixed
@@ -10673,6 +10678,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.247.4]: ./
 [0.247.3]: ./
 [0.247.2]: ./
 [0.247.0]: ./

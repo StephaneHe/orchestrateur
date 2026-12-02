@@ -90,6 +90,27 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
 
+// 2026-12-02: --help used to start a full run. Help and unknown options are settled
+// before anything else is read or started.
+const KNOWN_OPTIONS = new Set([
+  '--compare', '--count', '--coverage-map', '--dir', '--file', '--full', '--hard', '--held', '--hors-pipeline',
+  '--jobs', '--keep', '--md', '--mode', '--model', '--no-browser', '--no-cap', '--no-express', '--no-failed-first',
+  '--no-full', '--no-stale-stop', '--no-suites', '--only-checks', '--only-suites', '--out', '--perimeters',
+  '--pipeline', '--pipeline-step', '--port', '--prod', '--ref', '--restart-check', '--shots', '--since',
+  '--source', '--targeted', '--timeout-min', '--help', '-h',
+]);
+if (flag('--help') || flag('-h')) {
+  const header = fs.readFileSync(new URL(import.meta.url), 'utf8').split(/\r?\n/).slice(1);
+  const end = header.findIndex(l => !l.startsWith('//'));
+  console.log(header.slice(0, end < 0 ? header.length : end).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+  process.exit(0);
+}
+const unknownOption = argv.find(a => a.startsWith('-') && !KNOWN_OPTIONS.has(a));
+if (unknownOption) {
+  console.error(`option inconnue : ${unknownOption} (voir --help)`);
+  process.exit(64);
+}
+
 // ---------------------------------------------------------------------------
 // Comparaison de deux rapports
 // ---------------------------------------------------------------------------
