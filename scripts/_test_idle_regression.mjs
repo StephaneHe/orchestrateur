@@ -33,7 +33,7 @@ import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import * as IR from './idle-regression.mjs';
-import { runStep } from './idle-regression-runner.mjs';
+import { runStep, endClosure } from './idle-regression-runner.mjs';
 import { selectTargets } from './regression-targets.mjs';
 import { regressionAlerts, alertLine, KINDS } from './chef-alerts.mjs';
 import { preflight, jumpPlan } from './prod-jump.mjs';
@@ -534,6 +534,18 @@ section('9. Pas de correction sur un test déjà corrigé en tête ; commit faut
   for (let i = 0; i < 5; i++) { now += 3 * 60 * MIN; IR.sweep(deps()); }
   ok(IR.readState(L).projects['orchestrateur-dev'].lastGreen?.commit === head && launched.length === 2, '(11) version passée VERTE : jamais relancée, même 15 h plus tard');
   fs.rmSync(L, { recursive: true, force: true }); fs.rmSync(C, { recursive: true, force: true });
+}
+
+// (12) 2026-12-02: a bisect step wakes nobody (neither chef nor user); only the conclusion does (raiseRed alert).
+{
+  const mk = (kind) => ({ kind, commit: 'abcdef1234567', logFile: 'x.log' });
+  for (const code of [0, 1]) {
+    const c = endClosure(mk('bisect'), code === 0 ? {} : { ko: ['suite:a.mjs'] }, code);
+    ok(c.quiet === true, `(12) étape de bissection (code ${code}) : clôture silencieuse`);
+  }
+  ok(endClosure(mk('full'), { ko: ['suite:a.mjs'] }, 1).quiet !== true, '(12) complète rouge : avis habituel (réveil du chef)');
+  ok(endClosure(mk('full'), {}, 0).quiet !== true, '(12) complète verte : avis habituel');
+  ok(endClosure(mk('clean-check'), {}, 1).quiet !== true, '(12) copie propre rouge : avis habituel');
 }
 
 console.log(`\n${pass} OK, ${fail} KO`);

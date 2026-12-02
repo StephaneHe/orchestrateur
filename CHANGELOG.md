@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.247.2] - 2026-12-02
+
+### Fixed
+- Idle non-regression bisection no longer wakes the chef at every step: an intermediate step (« bisect de <project> sur <commit> », red or green) now closes silently in the registry only, with no chef wake-up and no notice shown to the user (0.247.0 rule: no notice that asks for nothing). Only the conclusion (faulty commit found and fix launched, or bisection impossible) keeps its alert, sent once. Covered by `scripts/_test_idle_regression.mjs`.
+
+## [0.247.1] - 2026-12-02
+
+### Fixed
+
+- (server) A step of the idle non-regression bisect (« bisect de <projet> sur <commit> », red or green) no longer wakes the chef nor shows a notice to the user: `endClosure` of `scripts/idle-regression-runner.mjs` closes a bisect step quietly (ledger only). Only the conclusion (culprit found and fix launched, or search impossible) is raised, once, by the sweep. Test: `_test_idle_regression.mjs` (12).
+
 ## [0.247.0] - 2026-12-02
 
 ### Added
@@ -10648,6 +10659,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.247.2]: ./
 [0.247.0]: ./
 [0.246.1]: ./
 [0.246.0]: ./

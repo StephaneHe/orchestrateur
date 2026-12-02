@@ -114,6 +114,29 @@ export async function runStep(step) {
   }
 }
 
+/**
+ * The end notice of one step (pure). A bisect step is an intermediate step: it asks nothing
+ * of anyone, so it closes quietly (ledger only, no wake of the chef, nothing for the user);
+ * the conclusion (culprit found / search impossible) is raised by the sweep (raiseRed).
+ */
+export function endClosure(step, res, code) {
+  const short = String(step.commit || '').slice(0, 7);
+  const quiet = step.kind === 'bisect' ? { quiet: true } : {};
+  if (isUnusable(res)) return {
+    outcome: 'failed',
+    cause: `infrastructure : essai inexploitable (${step.kind} sur ${short}), préparation en échec (code ${code}${res.why ? `, ${res.why}` : ''}), aucun test lancé`,
+    next: `rien à corriger dans le projet : nouvel essai plus tard ; si cela se répète, voir ${step.logFile} et « git worktree list » du projet`,
+    ...quiet,
+  };
+  return {
+    outcome: code === 0 ? 'ok' : res.refused ? 'refused' : 'failed',
+    cause: code === 0 ? `${step.kind} verte sur ${short}`
+      : res.refused ? 'refusée : la cible est une prod'
+      : `${step.kind} rouge sur ${short} (code ${code})${res.ko?.length ? ` — KO : ${res.ko.slice(0, 6).join(' ; ')}` : res.why ? ` — ${res.why}` : ''}`,
+    next: code === 0 ? 'rien' : 'le balayage d’inactivité cherche le commit fautif et lance la correction (voie Incident) ; voir node scripts/idle-regression.mjs status',
+    ...(step.kind === 'bisect' && !res.refused ? quiet : {}),
+  };
+}
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const step = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -122,16 +145,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let res = {};
   try { res = JSON.parse(fs.readFileSync(step.resultFile, 'utf8')); } catch { /* no result */ }
   const { reportEnd } = await import('./bg-processes.mjs');
-  reportEnd(isUnusable(res) ? {
-    outcome: 'failed',
-    cause: `infrastructure : essai inexploitable (${step.kind} sur ${String(step.commit || '').slice(0, 7)}), préparation en échec (code ${code}${res.why ? `, ${res.why}` : ''}), aucun test lancé`,
-    next: `rien à corriger dans le projet : nouvel essai plus tard ; si cela se répète, voir ${step.logFile} et « git worktree list » du projet`,
-  } : {
-    outcome: code === 0 ? 'ok' : res.refused ? 'refused' : 'failed',
-    cause: code === 0 ? `${step.kind} verte sur ${String(step.commit || '').slice(0, 7)}`
-      : res.refused ? 'refusée : la cible est une prod'
-      : `${step.kind} rouge sur ${String(step.commit || '').slice(0, 7)} (code ${code})${res.ko?.length ? ` — KO : ${res.ko.slice(0, 6).join(' ; ')}` : res.why ? ` — ${res.why}` : ''}`,
-    next: code === 0 ? 'rien' : 'le balayage d’inactivité cherche le commit fautif et lance la correction (voie Incident) ; voir node scripts/idle-regression.mjs status',
-  });
+  reportEnd(endClosure(step, res, code));
   process.exit(code);
 }
