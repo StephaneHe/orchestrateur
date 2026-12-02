@@ -140,6 +140,7 @@ import * as WakeTriage from './scripts/chef-wake-triage.mjs';
 import { idleWaitingWake } from './scripts/chef-idle-waiting.mjs';
 import { limitEventOf, limitSignals } from './scripts/limit-signal.mjs';
 import { closeDeadMainTurn, lastTurnEventType } from './scripts/orphan-turn.mjs';
+import { flagStaleNotices } from './scripts/stale-notices.mjs';
 import { tagEvents, fleetIndex, requestTurnTasks, runProjectReader, resolveProject, taggedWith, countTagged } from './scripts/chat-tags.mjs';
 import { TerminalRouter, discussionArgs, encodeFrame, targetOf, HOLD_TIMEOUT_MS } from './scripts/terminal-route.mjs';
 import { pipelineOptsFrom, pipelineArgs, withPipelinePrefix } from './scripts/pipeline-entry-opts.mjs';
@@ -5517,7 +5518,18 @@ app.get('/api/conductor-chat', (req, res) => {
   });
   // 0.222.0: what brings the user nothing is flagged, never dropped (TurnCore.isServiceMessage,
   // the one rule of the dashboard and the app).
-  const flagged = msgs.map(m => globalThis.TurnCore.isServiceMessage(m) ? { ...m, service: true } : m);
+  // 0.247.0: and what is out of date or asks nothing (scripts/stale-notices.mjs). A run's
+  // status changes, so it is read fresh (only for the runs the window names).
+  const runStatus = new Map();
+  const statusOf = (run) => {
+    if (!runStatus.has(run)) {
+      let s = null;
+      try { s = JSON.parse(fs.readFileSync(path.join(LOGS_DIR, 'runs', run, 'run.json'), 'utf8')).status || null; } catch { /* unknown run */ }
+      runStatus.set(run, s);
+    }
+    return runStatus.get(run);
+  };
+  const flagged = flagStaleNotices(msgs.map(m => globalThis.TurnCore.isServiceMessage(m) ? { ...m, service: true } : m), statusOf);
   if (project) return res.json(flagged.filter(m => taggedWith(m.projects, project)).slice(-n));
   const out = flagged.slice(-n);
   // Les tickets ENCORE EN FILE n'ont produit aucun événement : ils n'existent

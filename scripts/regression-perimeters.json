@@ -274,6 +274,7 @@
         "scripts/config-reload.mjs",
         "scripts/notify-source.mjs",
         "scripts/chat-tags.mjs",
+        "scripts/stale-notices.mjs",
         "scripts/project-roots.mjs",
         "scripts/downloads-registry.mjs",
         "scripts/downloads-register.mjs",
@@ -333,6 +334,7 @@
         "_test_chat_tags.mjs",
         "_test_supervision_thread.mjs",
         "_test_service_messages.mjs",
+        "_test_stale_notices.mjs",
         "_test_server_single_instance.mjs",
         "_test_turn_survival.mjs",
         "_test_restart_no_loss.mjs",
@@ -385,6 +387,7 @@
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_service_messages.mjs",
+            "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
@@ -422,6 +425,7 @@
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_service_messages.mjs",
+            "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
@@ -438,6 +442,7 @@
             "_test_restart_no_loss.mjs",
             "_test_server_single_instance.mjs",
             "_test_service_messages.mjs",
+            "_test_stale_notices.mjs",
             "_test_turn_survival.mjs"
           ]
         },
@@ -467,6 +472,7 @@
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_service_messages.mjs",
+            "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
@@ -499,6 +505,7 @@
             "_test_server_log_guard.mjs",
             "_test_server_single_instance.mjs",
             "_test_service_messages.mjs",
+            "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
@@ -532,6 +539,7 @@
             "_test_review_decisions.mjs",
             "_test_server_single_instance.mjs",
             "_test_service_messages.mjs",
+            "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"

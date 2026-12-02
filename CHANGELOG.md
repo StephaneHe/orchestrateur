@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.247.0] - 2026-12-02
+
+### Added
+- Stale and no-action notices are no longer shown to the user: `scripts/stale-notices.mjs` (`staleReason()`) hides, by default, a notice whose object is closed (run done / failed / abandoned, acknowledged question, version already in prod) and a process-level pause notice with nothing to ask the user (« tranché par : chef », duplicates of one event, chef-only information). A pause notice is also hidden once its run is no longer paused (run resumed after the answer). The hidden notices stay in the consultable history.
+- Immediate clean-up of the existing notices with the same rules.
+- Regression suite `scripts/_test_stale_notices.mjs` (trigger case included: the `pipeline-limit` notice of an abandoned run).
+
+### Changed
+- The pipeline-limit view, the notification dock, the chef thread and the musician cards apply the same rule; the API used by the Android app follows it (see `docs/ANDROID-PARITY.md`).
+
 ## [0.246.1] - 2026-12-02
 
 ### Fixed
@@ -10638,6 +10648,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.247.0]: ./
 [0.246.1]: ./
 [0.246.0]: ./
 [0.245.1]: ./
