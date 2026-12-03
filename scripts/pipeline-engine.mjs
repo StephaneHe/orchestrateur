@@ -4088,6 +4088,23 @@ function checkCriteria(ctx, step, before, after) {
  * 0 terminée, 2 pause (question à l'utilisateur), 64/65 refus avant écriture.
  */
 /**
+ * The commit a fold may go back to, never below a delivered item: the deepest of
+ * lastDelivered / base and every commit recorded in state.delivered that sits on
+ * HEAD's history (incident 2026-12-03: a stale lastDelivered took delivered items
+ * 7, 8, 9 off the branch when a run was closed).
+ */
+function deliveredFloor(cwd, state) {
+  const head = headOf(cwd);
+  let floor = state.lastDelivered || state.base;
+  const recorded = (state.delivered || []).flatMap(d => [d?.commit, ...(d?.commits || [])]).filter(Boolean);
+  for (const c of recorded) {
+    if (c === floor || !headIsAncestor(cwd, c, head)) continue;
+    if (!floor || headIsAncestor(cwd, floor, c)) floor = c;
+  }
+  return floor;
+}
+
+/**
  * Grouped Review (0.143.0): the batch's provisional commits — never reviewed —
  * go back to the work tree (soft reset to the last delivered commit) when the
  * run ends without delivering them (abandoned, failed, closed by command).
@@ -4105,7 +4122,7 @@ export function unfoldBatch(cwd, state, { checkHead = false } = {}) {
   // are folded with the batch; their file goes back to the run's own version.
   const autos = checkHead ? acceptedAutoCommits(cwd, state) : [];
   const before = headOf(cwd);
-  if (!foldTo(cwd, state.lastDelivered || state.base)) return false;
+  if (!foldTo(cwd, deliveredFloor(cwd, state))) return false;
   if (autos.length) undoAutoFiles(cwd, autos, state.pausedHead);
   state.batch = { ...state.batch, seq: [], folded: true };
   const after = headOf(cwd);

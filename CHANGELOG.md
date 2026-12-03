@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.1] - 2026-12-03
+
+### Fixed
+- Closing or abandoning a paused run (`close-run.mjs --by chef`) no longer removes already delivered item commits from the branch. `unfoldBatch` used to fold (`reset --soft`) down to `lastDelivered`/`base`; when `lastDelivered` lagged behind the commits listed in `state.delivered`, the branch went back below delivered items (incident 2026-12-03, orchestrateur-dev items 7, 8, 9, and vuBox). A new `deliveredFloor` computes the deepest safe point: the fold never goes below any delivered commit still in HEAD's history. Only the unfinished provisional work returns to the working tree.
+
+### Added
+- Non-regression suite `_test_close_keeps_delivered.mjs`: throwaway git repo reproducing the incident (lagging `lastDelivered`), checks `unfoldBatch` and `closePausedRun --by chef` keep every delivered commit.
+
 ## [0.249.0] - 2026-12-03
 
 ### Added
@@ -10712,6 +10720,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.1]: ./
 [0.249.0]: ./
 [0.248.1]: ./
 [0.248.0]: ./
