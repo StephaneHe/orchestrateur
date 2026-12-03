@@ -318,3 +318,9 @@ groupée par un `reset --soft` vers le dernier commit livré : les 4 commits ont
   mis de côté gardent leur propre contrôle de conflit à la réapplication. La base de version d'une
   release mesurée après un recalage part du commit recalé.
 - Redémarrage inutile (moteur, dispatch). Recette : `_test_run_head_guard.mjs`.
+
+## Item sans code produit : jamais compté comme fait (0.249.0)
+
+Incident vuBox (2026-12-03) : des commits « feat(item 4/5/6) » ne portaient que des tests rouges et ont été comptés comme items livrés.
+- `item-delivery.mjs` : `isTestsOnly(files)` (tests `_test_*`, `_regression*`, `tests?/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*-e2e.*`, docs, `changelog.d/`, markdown) ; `commitWork` accepte un message-fonction des fichiers indexés et renvoie `files`.
+- Un commit d'item sans code produit s'intitule `test(item N): tests only (red), no production code — …`. `state.delivered` porte `testsOnly: true`, l'événement `pipeline_item_delivered` dit « TESTS SEULS (rouge) … NON livré comme fonction faite » (livraison seule et groupée), et les listes passées à Livrer le disent aussi : il le signale comme restant à faire. Recette : `_test_item_tests_only_commit.mjs`.

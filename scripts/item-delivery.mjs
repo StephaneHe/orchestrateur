@@ -60,14 +60,33 @@ export function commitWork(cwd, message, only = null) {
   // One call per path: a pathspec unknown to the index makes the whole call fail.
   for (const p of LOCAL_ONLY) git(cwd, ['restore', '-q', '--staged', '--', p]);
   if (git(cwd, ['diff', '--cached', '--quiet']).ok) return { ok: true, empty: true };
-  const c = git(cwd, [...identity(cwd), 'commit', '-q', '-m', message]);
+  // `message` may be a function of the staged file list (marks a tests-only commit).
+  const staged = git(cwd, ['diff', '--cached', '--name-only']).out.split(/\r?\n/).filter(Boolean);
+  const msg = typeof message === 'function' ? message(staged) : message;
+  const c = git(cwd, [...identity(cwd), 'commit', '-q', '-m', msg]);
   if (!c.ok) { git(cwd, ['reset', '-q']); return { ok: false, err: c.err || c.out || 'git commit a échoué' }; }
-  return { ok: true, commit: head(cwd) };
+  return { ok: true, commit: head(cwd), files: staged };
 }
 
+// Not production code: tests (this repo's _test_*/_regression* and tests/, other projects' test/ and
+// __tests__/ folders, *.test.* / *.spec.* / *-e2e.* files), docs, changelog fragments, markdown.
+const NON_PRODUCTION = [/(^|\/)_test_[^/]*$/, /(^|\/)_regression[^/]*$/, /(^|\/)tests?\//, /(^|\/)__tests__\//,
+  /\.(test|spec)\.[^/]+$/, /-e2e\.[^/]+$/, /^docs\//, /^changelog\.d\//, /\.md$/i];
+
+/** True when every changed file is a test or a doc (see NON_PRODUCTION): an item commit with no production code (0.249.0). */
+export const isTestsOnly = (files) => files.length > 0 && files.every(f => NON_PRODUCTION.some(r => r.test(f.replace(/\\/g, '/'))));
+
+/** Delivered entries that really are done: the tests-only ones (red, no production code) are not. */
+export const doneDelivered = (list) => (list || []).filter(d => !d.testsOnly);
+
+/** Suffix naming a tests-only delivered entry wherever the chef reads the list. */
+export const testsOnlyMark = (d) => (d.testsOnly ? ' [TESTS SEULS (rouge), aucun code produit — pas livré comme fonction faite]' : '');
+
 /** Commit message of a delivered item (English, the item text kept verbatim). */
-export function itemCommitMessage({ group, text, run, cases }) {
-  const subject = group === 0
+export function itemCommitMessage({ group, text, run, cases, testsOnly = false }) {
+  const subject = testsOnly
+    ? `test(item ${group}): tests only (red), no production code — ${String(text || '').replace(/\(\s*tests?\s*:\s*\d+\s*\)\s*/i, '').replace(/\s+/g, ' ').trim()}`
+    : group === 0
     ? 'feat: work done before switching to the full Development'
     : `feat(item ${group}): ${String(text || '').replace(/\(\s*tests?\s*:\s*\d+\s*\)\s*/i, '').replace(/\s+/g, ' ').trim()}`;
   const extra = cases > 1 ? `\n\nIncludes ${cases - 1} case(s) attached by its review.` : '';

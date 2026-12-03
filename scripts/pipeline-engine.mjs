@@ -60,7 +60,7 @@ import { checkMediaFiles, listedFiles, wordErrorRate } from './media-check.mjs';
 import * as Meeting from './meeting-check.mjs';
 import { countTests, addedTests, itemTestsVerdict } from './item-tests.mjs';
 import { groupOf, groupCases, groupReady, insertAttachedCases, worktreeTree, treeDiff } from './item-review.mjs';
-import { foldTo, commitWork, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
+import { foldTo, commitWork, isTestsOnly, doneDelivered, testsOnlyMark, itemCommitMessage, setAsideWork, reapplyWork, head as headOf } from './item-delivery.mjs';
 import { headMoved, movedText, safeSoftReset, acceptedAutoCommits, undoAutoFiles, foreignFiles, foreignCommits, isAncestor as headIsAncestor, rebaseOnResume, porcelainPaths, undeliveredStepFiles, AUTO_COMMITS } from './run-head-guard.mjs';
 import { readFragments } from './lanes.mjs';
 import { DECLARED_RESOURCES } from './lane-rules.mjs';
@@ -1327,7 +1327,7 @@ export function stepPrompt(ctx, step, extra) {
       if (cfg.requirements) L.push(`3. ajoute D'OFFICE la ligne de la demande dans ${cfg.requirements} (date, demande verbatim, tests associés, version) — c'est obligatoire à chaque livraison, personne d'autre ne le fera ;`);
       if (ctx.release) {
         // Per-item delivery (0.64.0): the items are already committed; this is the release commit.
-        const it = (d) => (d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group} « ${d.text} »`);
+        const it = (d) => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group} « ${d.text} »`}${d.testsOnly ? ' [TESTS SEULS (rouge), aucun code produit : à ne PAS décrire comme fonction faite, à signaler comme restant à faire]' : ''}`;
         L.splice(L.length - (cfg.requirements ? 3 : 2), 0, `Les items sont DÉJÀ livrés par l'orchestrateur, chacun dans son propre commit — ne les refais pas : ${ctx.release.delivered.map(d => `${it(d)} (${d.commit.slice(0, 7)})`).join(' ; ')}. Cette livraison est la VERSION qui les regroupe : l'entrée CHANGELOG et la ligne d'exigence décrivent ces items.`);
         if (ctx.release.aside.length) L.push(`Items MIS DE CÔTÉ, non livrés (ne les mentionne que comme « restant à faire ») : ${ctx.release.aside.map(a => it(a)).join(' ; ')}.`);
         L.push(ctx.prebump && !ctx.lane
@@ -1367,7 +1367,7 @@ function deliveryTextPrompt(L, ctx, art, T) {
   if (ctx.deliveryNotes?.length) L.push(`Constats de documentation de la relecture, non bloquants : ${ctx.deliveryNotes.map(d => d.description).join(' ; ')}. Mentionne-les dans ${art('livraison.md')} (## Livré).`);
   if (ctx.acceptedDefects?.length) L.push(`Défauts ACCEPTÉS explicitement par l'utilisateur : ${ctx.acceptedDefects.map(d => `${d.item != null ? `[item ${d.item}] ` : ''}${d.description}`).join(' ; ')}. Mentionne-les dans l'entrée (problèmes connus).`);
   if (ctx.release) {
-    const it = (d) => (d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group} « ${d.text} »`);
+    const it = (d) => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group} « ${d.text} »`}${d.testsOnly ? ' [TESTS SEULS (rouge), aucun code produit : à ne PAS décrire comme fonction faite, à signaler comme restant à faire]' : ''}`;
     L.push(`Items DÉJÀ livrés, chacun dans son commit : ${ctx.release.delivered.map(d => `${it(d)} (${d.commit.slice(0, 7)})`).join(' ; ')}. L'entrée décrit ces items.`);
     if (ctx.release.aside.length) L.push(`Items MIS DE CÔTÉ, non livrés (seulement « restant à faire ») : ${ctx.release.aside.map(a => it(a)).join(' ; ')}.`);
   }
@@ -3277,7 +3277,7 @@ export function reclaimOrphanedRun(logsDir, run, { alive = pidAlive, why = null 
   state.orphaned = { pid: state.pid ?? null, at, index: state.index ?? null, step: stepId, lastStep: lastDone?.key || null, why: cause };
   // Smart pause (0.122.0): an interruption is a transient cause, stated.
   const d = diagnosePause({ limit: 'orphaned', why: cause });
-  const menu = fixMenu(d, smartMenu(d, { delivered: (state.delivered || []).length }));
+  const menu = fixMenu(d, smartMenu(d, { delivered: doneDelivered(state.delivered).length }));
   state.diagnosis = { at, limit: 'orphaned', step: stepId, kind: d.kind, transient: d.transient, cause: d.cause, source: d.source, evidence: d.evidence, options: menu.options, recommend: menu.recommend };
   state.question = `${state.project} : l’exécution ${run} (${pipelineLabel(state.pipeline, state.mode)}) s’est arrêtée ${where} sans finir : ${cause}. `
     + `Répondez « continuer » pour la reprendre là où elle s’est arrêtée (je recommande), ou « abandonner » pour la clore (ce qui est déjà livré reste livré).`;
@@ -4907,7 +4907,7 @@ async function runPipelineInner(o) {
     }
     const slotInfo = sid && stepDefs[sid]?.chain?.length ? resolveCase(readAssignments(root), stepDefs[sid].chain) : null;
     const mctx = { step, slot: input.slot || slotInfo?.slot || null, model: input.model || slotInfo?.model || null,
-      delivered: (state.delivered || []).length, hasLock: fs.existsSync(path.join(cwd, 'package-lock.json')), durationText: fmtDur(limits.runMs),
+      delivered: doneDelivered(state.delivered).length, hasLock: fs.existsSync(path.join(cwd, 'package-lock.json')), durationText: fmtDur(limits.runMs),
       modelDelivered: !!state.modelDeliver, ...(sid && stepDefs[sid]?.crit ? { coveredAllowed: acceptsCovered(stepDefs[sid]) } : {}), ...menuCtx };
     let menu = fixMenu(d, smartMenu(d, mctx));
     // Anti-loop of a delivery step (0.140.0): the same error of Livrer twice in a
@@ -5131,7 +5131,7 @@ async function runPipelineInner(o) {
         heldOpen: !!lastTest.heldOpen, leftovers: (lastTest.leftovers || []).slice(0, 30) } : null, itemsLeft: left, itemsDone: state.itemsDone || 0, itemsMax: maxItems, item: ctx.item || state.item || null,
         written: limit === 'item_tests' ? value : undefined, defects, codeDelivery,
         aside: (state.aside || []).map(a => ({ group: a.group, limit: a.limit, reason: ASIDE_WORDS[a.limit] || a.limit, why: plainWhy(a.why) })),
-        delivered: (state.delivered || []).length, provisional: (state.batch?.seq || []).map(p => ({ group: p.group, commit: p.commit })),
+        delivered: doneDelivered(state.delivered).length, provisional: (state.batch?.seq || []).map(p => ({ group: p.group, commit: p.commit })),
         extra: { rounds: value, duration: fmtDur(limits.runMs) } },
       menuCtx: { canAccept, keep: limit === 'items' && (state.itemsDone || 0) === 0 ? maxItems : 0, restoreQueue: (state.restoreQueue || []).length, conflicts: state.asideGrouped ? (state.aside || []).filter(a => a.conflict).length : 0 } });
   };
@@ -5636,14 +5636,16 @@ async function runPipelineInner(o) {
     foldTo(cwd, state.lastDelivered || base);
     state.checkpoints = 0;
     freshTestList(cwd);   // the item's commit carries the list of tests with its new suites
-    const c = commitWork(cwd, itemCommitMessage({ group: g, text: groupText(g), run, cases: groupCases(readItems(), g).length }));
+    const c = commitWork(cwd, (files) => itemCommitMessage({ group: g, text: groupText(g), run, cases: groupCases(readItems(), g).length, testsOnly: isTestsOnly(files) }));
     if (!c.ok || c.empty) return c;
     state.lastDelivered = c.commit;
     if (state.redoHints?.[g]) { state.redoHints = { ...state.redoHints }; delete state.redoHints[g]; }
-    state.delivered = [...(state.delivered || []), { group: g, text: groupText(g).slice(0, 300), commit: c.commit }];
+    const testsOnly = isTestsOnly(c.files || []);
+    state.delivered = [...(state.delivered || []), { group: g, text: groupText(g).slice(0, 300), commit: c.commit, ...(testsOnly ? { testsOnly: true } : {}) }];
     state.releasePending = true;
-    writeEvent({ type: 'system', subtype: 'pipeline_item_delivered', pipeline: { run, item: g }, commit: c.commit,
-      text: `📦 ${groupLabel(g)} livré dans son propre commit ${c.commit.slice(0, 7)}` });
+    writeEvent({ type: 'system', subtype: 'pipeline_item_delivered', pipeline: { run, item: g }, commit: c.commit, ...(testsOnly ? { testsOnly: true } : {}),
+      text: testsOnly ? `⚠ ${groupLabel(g)} : TESTS SEULS (rouge), aucun code produit — commit ${c.commit.slice(0, 7)}, NON livré comme fonction faite`
+        : `📦 ${groupLabel(g)} livré dans son propre commit ${c.commit.slice(0, 7)}` });
     return c;
   };
   // Doc-only review findings kept after one correction round: they do not block,
@@ -5676,10 +5678,12 @@ async function runPipelineInner(o) {
     const gs = b.folded ? [...new Set([...b.groups, ...groups])] : groups;
     const g0 = groups[0];
     freshTestList(cwd);
-    const c = commitWork(cwd, message || itemCommitMessage({ group: g0, text: groupText(g0), run, cases: groupCases(readItems(), g0).length }).replace('delivered item by item.', 'provisional commit, delivered after its grouped review.'));
+    const c = commitWork(cwd, message || ((files) => itemCommitMessage({ group: g0, text: groupText(g0), run, cases: groupCases(readItems(), g0).length, testsOnly: isTestsOnly(files) }).replace('delivered item by item.', 'provisional commit, delivered after its grouped review.')));
     if (!c.ok) return c;
     const sha = c.empty ? headOf(cwd) : c.commit;
-    for (const g of gs) b.seq.push({ commit: sha, group: g });
+    // An empty commit brought nothing for this item; a tests-only one brought no production code.
+    const testsOnly = !!c.empty || isTestsOnly(c.files || []);
+    for (const g of gs) b.seq.push({ commit: sha, group: g, ...(testsOnly ? { testsOnly: true } : {}) });
     for (const g of groups) if (!b.groups.includes(g)) b.groups.push(g);
     b.reviewed = b.reviewed.filter(x => !groups.includes(x));
     b.folded = false;
@@ -5712,10 +5716,13 @@ async function runPipelineInner(o) {
     const lastAt = b.seq.map(s => s.commit).lastIndexOf(p.commit);
     for (const g of p.groups) {
       const commits = [...new Set(b.seq.slice(0, lastAt + 1).filter(s => s.group === g).map(s => s.commit))];
-      state.delivered = [...(state.delivered || []), { group: g, text: groupText(g).slice(0, 300), commit: commits.at(-1), commits }];
+      const mine = b.seq.slice(0, lastAt + 1).filter(s => s.group === g);
+      const testsOnly = mine.length > 0 && mine.every(s => s.testsOnly);
+      state.delivered = [...(state.delivered || []), { group: g, text: groupText(g).slice(0, 300), commit: commits.at(-1), commits, ...(testsOnly ? { testsOnly: true } : {}) }];
       if (state.redoHints?.[g]) { state.redoHints = { ...state.redoHints }; delete state.redoHints[g]; }
-      writeEvent({ type: 'system', subtype: 'pipeline_item_delivered', pipeline: { run, item: g }, commit: commits.at(-1), commits, batch: true,
-        text: `📦 ${groupLabel(g)} livré (relu dans un lot) : ${commits.map(c => c.slice(0, 7)).join(', ')}` });
+      writeEvent({ type: 'system', subtype: 'pipeline_item_delivered', pipeline: { run, item: g }, commit: commits.at(-1), commits, batch: true, ...(testsOnly ? { testsOnly: true } : {}),
+        text: testsOnly ? `⚠ ${groupLabel(g)} : TESTS SEULS (rouge), aucun code produit (relu dans un lot) : ${commits.map(c => c.slice(0, 7)).join(', ')} — NON livré comme fonction faite`
+          : `📦 ${groupLabel(g)} livré (relu dans un lot) : ${commits.map(c => c.slice(0, 7)).join(', ')}` });
     }
     state.lastDelivered = p.commit;
     state.releasePending = true;
@@ -6056,7 +6063,7 @@ async function runPipelineInner(o) {
     ctx.versionBase = ctx.releaseBase ? (rebased && (state.releases || []).length <= rebased.releases ? rebased.onto : ((state.releases || []).at(-1)?.commit || base)) : null;
     ctx.prebump = ctx.releaseBase ? bumpedInRun(cwd, cfg, ctx.versionBase, ctx.releaseBase) : null;
     if (state.itemDelivery && step.id === 'livrer' && !state.releasePending) {
-      const why = (state.delivered || []).length ? 'tous les items livrés sont déjà dans une version' : 'aucun item livré';
+      const why = doneDelivered(state.delivered).length ? 'tous les items livrés sont déjà dans une version' : 'aucun item livré';
       const key = `${String(state.steps.length + 1).padStart(2, '0')}-${id}`;
       state.steps.push({ id, key, title: step.title, status: 'skipped', why, attempt: 1, durationMs: 0 });
       writeEvent({ type: 'system', subtype: 'pipeline_step_done', pipeline: { run, step: id, key, attempt: 1 }, status: 'skipped', why, durationMs: 0, text: `étape ${step.title} : sautée — ${why}` });
@@ -6868,7 +6875,7 @@ async function runPipelineInner(o) {
       `- ${ownCommitsLine(cwd, state)}\n` +
       `- Étapes : ${state.steps.filter(s => s.status === 'ok').map(s => `${s.title.split(' ')[0]} ${s.model || 'défaut'}`).join(' → ')}\n` +
       (state.mode === 'complet' ? `- TDD : ${state.itemsDone || 0} item(s) de la liste de tests, un à la fois (4a → 4b → 4c)\n` : '') +
-      ((state.delivered || []).length ? `- Livraison par item : ${state.delivered.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} → ${d.commit.slice(0, 7)}`).join(' ; ')}, puis la version (${(state.releases || []).map(r => `${r.version || '?'} ${r.commit.slice(0, 7)}`).join(', ')})\n` : '') +
+      ((state.delivered || []).length ? `- Livraison par item : ${state.delivered.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} → ${d.commit.slice(0, 7)}${testsOnlyMark(d)}`).join(' ; ')}, puis la version (${(state.releases || []).map(r => `${r.version || '?'} ${r.commit.slice(0, 7)}`).join(', ')})\n` : '') +
       discardedText(state, '- ') +
       ((state.redone || []).length ? `- ↻ Refait(s) à partir du code actuel (leur correctif ne s’appliquait plus) : ${state.redone.map(x => `item ${x.group}${(state.delivered || []).some(d => d.group === x.group) ? ' (livré)' : ''}`).join(' ; ')}
 ` : '') +
@@ -6944,7 +6951,7 @@ async function answerPausedRunInner({ logsDir, project, projectName, run, answer
     const d = t.ok
       ? diagnosePause({ known: { kind: 'provider_transient', cause: `Le model ${last.model || ''} répond au test : son indisponibilité était passagère.` } })
       : diagnosePause({ known: { kind: 'launch', cause: `Le model ${last.model || ''} échoue au test (${String(t.why || '').slice(0, 200)}) : c’est lui qui est en cause.`, proof: { kind: 'model-test', text: `test du model en échec : ${String(t.why || '').slice(0, 160)}` } } });
-    const menu = fixMenu(d, smartMenu(d, { step: { id: last.id, label: plainStep(last.id) }, slot: last.slot, model: last.model, delivered: (state.delivered || []).length }));
+    const menu = fixMenu(d, smartMenu(d, { step: { id: last.id, label: plainStep(last.id) }, slot: last.slot, model: last.model, delivered: doneDelivered(state.delivered).length }));
     if (!t.ok) menu.recommend = { key: 'changer le model', why: 'le test prouve que ce model ne répond pas : un nouvel essai avec lui échouerait encore.' };
     state.diagnosis = { ...(state.diagnosis || {}), at: new Date().toISOString(), kind: d.kind, transient: d.transient, cause: d.cause, source: 'code', ...(d.proof ? { proof: d.proof } : {}), options: menu.options, recommend: menu.recommend };
     save();
@@ -6979,11 +6986,11 @@ async function answerPausedRunInner({ logsDir, project, projectName, run, answer
     state.status = 'abandoned'; state.abandonedBy = answer; state.endedAt = new Date().toISOString();
     save();
     writeEvent({ type: 'system', subtype: 'pipeline_summary', pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' },
-      text: `exécution ${run} arrêtée ${chefDecision ? 'par décision du chef' : 'à la demande de l’utilisateur'} (« ${answer} ») — ${(state.delivered || []).length ? `${state.delivered.length} item(s) déjà livré(s), le reste non livré` : 'rien n’est livré'}${kept.length ? ` ; commits provisoires conservés : ${keptList}` : ''}${fold ? ` — ${foldText(fold)}` : ''}` });
+      text: `exécution ${run} arrêtée ${chefDecision ? 'par décision du chef' : 'à la demande de l’utilisateur'} (« ${answer} ») — ${doneDelivered(state.delivered).length ? `${doneDelivered(state.delivered).length} item(s) déjà livré(s), le reste non livré` : 'rien n’est livré'}${doneDelivered(state.delivered).length < (state.delivered || []).length ? ` (${(state.delivered || []).length - doneDelivered(state.delivered).length} item(s) en tests seuls, rouge, sans code produit)` : ''}${kept.length ? ` ; commits provisoires conservés : ${keptList}` : ''}${fold ? ` — ${foldText(fold)}` : ''}` });
     const ds = state.delivered || [], as = state.aside || [];
     const sugg = chefDecision && state.chefPause?.suggestions?.length ? `**Demandes séparées suggérées** (une par item bloqué, à envoyer ensuite) :\n${state.chefPause.suggestions.map(s => `- ${s}`).join('\n')}\n\n` : '';
     text = (chefDecision ? `${decisionText({ key: answer, reason: chefDecision.reason })}\n\n` : '') + (ds.length
-      ? `■ Exécution arrêtée ${whose} (« ${answer} »). Les items déjà livrés restent dans leurs commits : ${ds.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} (${d.commit.slice(0, 7)})`).join(' ; ')}. Le reste n’est pas livré.\n\n`
+      ? `■ Exécution arrêtée ${whose} (« ${answer} »). Les items déjà livrés restent dans leurs commits : ${ds.map(d => `${d.group === 0 ? 'travail d’avant la montée en complet' : `item ${d.group}`} (${d.commit.slice(0, 7)})${testsOnlyMark(d)}`).join(' ; ')}. Le reste n’est pas livré.\n\n`
       : `■ Exécution arrêtée ${whose} (« ${answer} »). Rien n’est livré${hadProvisional ? '' : ', aucun commit n’a été fait'}.\n\n`) + sugg +
       (fold ? `${foldText(fold)}\n\n` : '') +
       (as.length ? `Items mis de côté, non livrés — leurs modifications sont gardées hors du projet (à réappliquer avec « git apply » si vous voulez les reprendre) :\n${as.map(a => `- ${a.group === 0 ? 'travail d’avant la montée en complet' : `item ${a.group}`} : \`${a.patch}\` (${(a.files || []).slice(0, 10).join(', ')})${a.conflict ? ' — ne s’applique plus sur le travail livré depuis' : ''}`).join('\n')}\n\n` : '') +
