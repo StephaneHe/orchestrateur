@@ -744,6 +744,7 @@
         "_test_maxparallel_default.mjs",
         "_test_dev_pilot_first.mjs",
         "_test_context_calibration.mjs",
+        "_test_session_thresholds.mjs",
         "_test_step_session_reuse.mjs",
         "_test_code_principles.mjs",
         "_test_question_full.mjs",

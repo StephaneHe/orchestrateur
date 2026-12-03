@@ -40,6 +40,10 @@
 // ============================================================================
 
 export const CONTEXT_MAX_TOKENS_DEFAULT = 150_000;
+// A big continuation idle for longer than this has lost its prompt cache: resuming it
+// rewrites the whole context, so it starts fresh instead.
+export const SESSION_MAX_IDLE_SECONDS_DEFAULT = 3600;
+export const SESSION_IDLE_MIN_TOKENS_DEFAULT = 80_000;
 export function contextMaxTokens(env = process.env) {
   const n = Number(env.ORCH_CONTEXT_MAX_TOKENS);
   return Number.isFinite(n) && n >= 1000 ? n : CONTEXT_MAX_TOKENS_DEFAULT;
@@ -64,7 +68,8 @@ export function lastContextTokens(lines) {
  * → { resume, regenerate, reason } (reason in French: it is shown in the log).
  */
 export function sessionDecision({ hasSession, forceNew = false, forceResume = false, sameTask = false, source = null,
-  prompt = '', state = null, awaitingChef = false, contextTokens = null, maxTokens = CONTEXT_MAX_TOKENS_DEFAULT } = {}) {
+  prompt = '', state = null, awaitingChef = false, contextTokens = null, maxTokens = CONTEXT_MAX_TOKENS_DEFAULT,
+  lastCallAt = null, now = Date.now(), maxIdleSeconds = SESSION_MAX_IDLE_SECONDS_DEFAULT, idleMinTokens = SESSION_IDLE_MIN_TOKENS_DEFAULT } = {}) {
   if (!hasSession) return { resume: false, regenerate: false, reason: 'aucune session à reprendre' };
   if (forceNew) return { resume: false, regenerate: false, reason: 'session neuve demandée (--new-session)' };
   const why = forceResume ? 'reprise demandée (--resume-session)'
@@ -75,7 +80,17 @@ export function sessionDecision({ hasSession, forceNew = false, forceResume = fa
     : null;
   if (!why) return { resume: false, regenerate: false, reason: `nouvelle tâche (venue de ${source}) : contexte minimal, sans l’historique des autres développements` };
   if (contextTokens != null && contextTokens > maxTokens) {
-    return { resume: false, regenerate: true, reason: `${why}, mais la session est trop longue (${contextTokens} tokens > ${maxTokens}) : session neuve, contexte de la tâche régénéré` };
+    return { resume: false, regenerate: true, cause: 'size', reason: `${why}, mais la session est trop longue (${contextTokens} tokens > ${maxTokens}) : session neuve, contexte de la tâche régénéré` };
+  }
+  // Idle age: unknown (missing, invalid or future timestamp) never rotates a session.
+  const callMs = lastCallAt == null ? NaN : typeof lastCallAt === 'number' ? lastCallAt : Date.parse(lastCallAt);
+  const idleSeconds = Number.isFinite(callMs) && callMs <= now ? (now - callMs) / 1000 : null;
+  const idleApplies = contextTokens != null && contextTokens >= idleMinTokens && idleSeconds != null && idleSeconds > maxIdleSeconds;
+  if (idleApplies && forceResume) {
+    return { resume: true, regenerate: false, exception: 'resume-session', reason: `${why} : exception à la règle d’inactivité (${Math.round(idleSeconds)} s > ${maxIdleSeconds} s, ${contextTokens} tokens), session reprise malgré le cache expiré` };
+  }
+  if (idleApplies) {
+    return { resume: false, regenerate: true, cause: 'idle', reason: `${why}, mais la session est inactive depuis ${Math.round(idleSeconds)} s (> ${maxIdleSeconds} s, ${contextTokens} tokens) : cache expiré, session neuve, contexte de la tâche régénéré` };
   }
   return { resume: true, regenerate: false, reason: why };
 }
