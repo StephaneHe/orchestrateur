@@ -512,3 +512,14 @@ par la réconciliation, 10 redémarrages du gardien dans la journée.
 - Recettes : `_test_registry_hygiene.mjs` (dont la mesure : boucle jamais bloquée plus de ~1 s
   avec 2 000 demandes et un journal de 100 Mo), `_test_requests_registry.mjs`,
   `_test_reconcile_incremental.mjs`, `_test_loop_lag.mjs`.
+
+## État automatique du chef : questions, promesses, éléments disparus (0.248.0)
+
+Demande de l'utilisateur (2026-12-03) : ne rien perdre quand le chef est compressé ou repart à neuf. Propriétaire : `scripts/chef-state.mjs` (voir aussi « Restoration block of the chef's fresh session » dans [dispatch.md](dispatch.md)).
+
+- **Questions ouvertes** : la sentinelle `NEEDS_USER_INPUT` et les questions posées en prose (classement par le modèle de la case `routage.classifier`, jamais par mot-clé). Une question est fermée quand un message de l'utilisateur lui répond ; le classifieur dit à laquelle, et seule celle-là est fermée (ni une invite machine, ni un message sans rapport, ni le seul `answeredAt`, ni la clôture à 24 h).
+- **Promesses** (« je te préviens quand… ») : tour d'un musicien lancé avec `--callback chef`, entrée de file, vérification (`--wake chef`), exécution de pipeline, tâche détachée. Deux états : « en cours » et « résultat à transmettre » (fini, mais non communiqué dans une réponse du chef : jugé par le classifieur). Une promesse communiquée ou résolue sort du bloc.
+- **Éléments disparus** : chaque question, promesse et puce du fichier manuel vue est mémorisée. Un élément qui quitte sa source sans preuve (résolution explicite, acquittement, entrée de file devenue tour) lève UNE alerte, injectée en tête du tour du chef à chaque tour jusqu'à acquittement ou résolution. Une source illisible retient ses éléments (« collecte incomplète ») ; un texte que le classifieur n'a pas pu analyser est gardé (« analyse à compléter »).
+- **Fichiers** (propriété du module, jamais modifiés à la main) : `logs/<chef>.chef-watch.json` (avec sa copie `.bak` et les copies `.unreadable-<horodatage>` d'un état illisible) et `logs/<chef>.promises-resolved.json`.
+- **Commandes** : `node scripts/chef-state.mjs show` (alertes actives), `ack <id>` (acquitter une alerte), `resolve <id>` (résoudre une promesse).
+- Tests : `_test_chef_state.mjs`, `_test_chef_state_answers.mjs`, `_test_chef_state_promises.mjs`, `_test_chef_state_watch.mjs`.

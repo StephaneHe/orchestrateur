@@ -6,9 +6,12 @@
 // compresse ». The chef restarts from an empty session often; its first turn must
 // receive what the code can see (open questions to the user, pending promises,
 // executions and queues per project) followed by the manual ETAT_COURANT.md of the
-// conductor's folder, byte for byte. No registry of another module is written here; the only file written
-// besides the delivery marker is logs/<conductor>.promises-resolved.json (explicit
-// resolutions of promises, see resolvePromise).
+// conductor's folder, byte for byte. No registry of another module is written here. Files
+// written, all beside the conductor's log: the delivery marker, logs/<conductor>.promises-resolved.json
+// (explicit resolutions of promises, see resolvePromise), logs/<conductor>.chef-watch.json
+// (what was seen, alerts, acknowledgements; plus its last-valid copy .bak and the
+// .unreadable-<timestamp> copies of a state that could not be parsed). Commands:
+// node scripts/chef-state.mjs show | ack <id> | resolve <id>.
 //
 // The block goes to the model only (never into the thread's `user_prompt` text).
 // Tests: scripts/_test_chef_state.mjs, _test_chef_state_answers.mjs,
@@ -94,7 +97,7 @@ export const TO_TRANSMIT = 'résultat à transmettre';
 export function collectPromises({ root, logsDir, conductor, config }) {
   const names = (config.projects || []).map(p => p.name).filter(Boolean);
   const item = (id, project, label, ended, endedAt = null) => ({ id, project, label: oneLine(label), state: ended ? TO_TRANSMIT : IN_PROGRESS, endedAt: ended ? endedAt : null });
-  const out = [];
+  const out = []; // local accumulator, confined to this function (one source after the other)
   for (const name of names.filter(n => n !== conductor)) {
     const evs = parse(tailLines(path.join(logsDir, `${name}.jsonl`)).lines);
     evs.forEach((e, i) => {
@@ -290,9 +293,10 @@ function unreadableSources(logsDir, extra) {
 }
 
 function observe({ root, logsDir, conductor, config }) {
-  const items = {};
+  const items = {}; // local accumulator, filled by add() before being returned; never shared
   const add = (id, kind, project, text) => { items[id] = { id, kind, project, text }; };
   for (const p of collectPromises({ root, logsDir, conductor, config })) add(p.id, 'promise', p.project, `${p.project} : ${p.label}`);
+  // local list of this call (unreadableSources returns a fresh array), completed below
   const unreadable = unreadableSources(logsDir, [{ file: resolvedPath(logsDir, conductor), label: `logs/${conductor}.promises-resolved.json` }]);
   const logFile = path.join(logsDir, `${conductor}.jsonl`);
   let log = { exists: false, size: 0, readable: true };
@@ -331,9 +335,12 @@ export function checkDisappearances({ root, logsDir, conductor, config, analyses
   const raise = (a) => { if (!alerts[a.id] && !done(a.id)) alerts = { ...alerts, [a.id]: { ...a, at: now } }; };
 
   // New turns opened for a project: the proof a queue entry of that project was launched.
+  // launched: local counter, consumed below (one launch proves one queue entry); never shared
   const launched = {};
   for (const id of Object.keys(cur.items)) { const m = /^turn:([^:]+):/.exec(id); if (m && !seen[id]) launched[m[1]] = (launched[m[1]] || 0) + 1; }
 
+  // nextSeen and alerts are local copies (never the objects read from disk): the deletes below
+  // only edit these copies before they are persisted.
   let nextSeen = { ...seen };
   for (const [id, it] of Object.entries(seen)) {
     if (cur.items[id]) { delete alerts[id]; continue; } // present (again)
