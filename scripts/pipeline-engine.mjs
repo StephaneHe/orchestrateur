@@ -2307,7 +2307,14 @@ const CODE_STEPS = {
     const files = [...new Set([...listed, ...scope.direct, ...(state.staleFailing || [])])].filter(f => tests.includes(f)).sort();
     const targeted = files.length ? Speed.targetedCommand(cwd, cfg, files).command : null;
     const command = files.length ? targeted || cfg.testCommand : null;
-    const t = command ? runTestCommand(ctx, cwd, command, !targeted) : { ok: true, code: 0, out: '' };
+    // Levers testFileCache / testPool, as the other targeted steps: files green on identical content
+    // (their own text, direct imports and the modified sources reaching them) are not run again, the rest in
+    // parallel batches. A file with no known link is keyed on every modified source (never a stale hit).
+    const pooled = !!targeted && !!(ctx.tuning?.testFileCache || ctx.tuning?.testPool);
+    const via = Object.fromEntries(files.map(f => [f, scope.via?.[f] || scope.sources]));
+    const t = !command ? { ok: true, code: 0, out: '' }
+      : pooled ? runPooledTests(withProofEnv(ctx), { files, via, command })
+        : runTestCommand(ctx, cwd, command, !targeted);
     const failing = t.ok ? [] : Speed.failingTestFiles(tests, Speed.readTexts(cwd, tests), t.out, t.code ?? 1);
     fs.writeFileSync(path.join(artDir, Stale.TRIAL_FILE), `${JSON.stringify({ executes: files, echecs: failing, ok: t.ok, commande: command, ...(t.ok ? {} : { sortie: String(t.out).slice(-4000) }) }, null, 2)}\n`);
     writeEvent({ type: 'system', subtype: 'pipeline_stale_trial', pipeline: { run, step: 'essai-tests' }, files, failing, ok: t.ok,

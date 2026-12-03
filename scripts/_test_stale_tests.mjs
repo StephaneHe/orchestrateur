@@ -38,7 +38,8 @@ import { fileURLToPath } from 'node:url';
 import { PIPELINES, stepsOf } from './model-pipelines.mjs';
 import { killProvenTree } from './proc-tree.mjs';
 import { runTestCommandSync } from './test-process.mjs';
-import { weakenedRequirementTests } from './stale-tests.mjs';
+import { weakenedRequirementTests, staleScope } from './stale-tests.mjs';
+import { runPooledTests } from './pipeline-engine.mjs';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -216,6 +217,47 @@ section('5. Garde-fou des tests d’exigence : seuls les tests changés sont rel
 
   p.g('mv', cited[0], 'test/renamed.test.mjs');
   ok(guard().sort().join() === [cited[0], cited[2]].join(), 'un test d’exigence renommé reste vu comme supprimé', guard().join());
+}
+
+// ---------------------------------------------------------------------------
+section('6. Essai des tests : via de staleScope et chemin mutualisé (cache par fichier)');
+{
+  const p = project('mutualise');
+  const isTest = (f) => f.startsWith('test/');
+  const cfg = { targetedTestCommand: 'node --test {files}', testCommand: 'node --test', testPool: { workers: 1, suiteMaxMin: 30 }, testTimeoutMin: 5,
+    requirements: 'docs/USER_REQUIREMENTS.md', versionFiles: ['package.json'], changelog: 'CHANGELOG.md' };
+  const edit = (s) => fs.writeFileSync(path.join(p.P, 'src', 'sum.mjs'), s);
+  edit('export const sum = (a, b) => a + b; // touched\n');
+  const scope = staleScope({ cwd: p.P, cfg, from: p.H0, isTest });
+  ok(JSON.stringify(scope.via?.['test/sum.test.mjs']) === JSON.stringify(['src/sum.mjs']) && !scope.via?.['test/greet.test.mjs'],
+    'staleScope.via : chaque test relié porte les sources modifiées qui l’atteignent', JSON.stringify(scope.via));
+
+  const lockDir = fs.mkdtempSync(path.join(T, 'locks-'));
+  process.env.ORCH_SUITE_LOCK_DIR = lockDir;
+  const runDir = path.join(T, 'pool-run'); fs.mkdirSync(runDir, { recursive: true });
+  const cached = [];
+  const ctx = { root: T, projectName: 'mutualise', run: 'p-test', cwd: p.P, cfg, runDir, testEnv: { ...process.env }, stepKey: 'essai-tests',
+    tuning: { testFileCache: true, testPool: true }, testFileCacheFile: path.join(T, 'cache', 'mutualise.json'), onTestFilesCached: (c) => cached.push(c) };
+  // Same keying as the essai-tests step: a file with no known link is keyed on every modified source.
+  const files = ['test/greet.test.mjs', 'test/sum.test.mjs'];
+  const sel = (s) => ({ files, via: Object.fromEntries(files.map(f => [f, s.via?.[f] || s.sources])), command: `node --test ${files.join(' ')}` });
+
+  let t = runPooledTests(ctx, sel(scope));
+  ok(t.ok && t.pool.ran === 2, 'premier passage : les deux fichiers sont lancés, résultat vert', t.out);
+  t = runPooledTests(ctx, sel(scope));
+  ok(t.ok && t.pool.ran === 0 && t.pool.cached === 2, 'même contenu : fichiers déjà verts non relancés', JSON.stringify(t.pool));
+
+  edit('export const sum = (a, b) => a + b; // touched again\n');
+  const scope2 = staleScope({ cwd: p.P, cfg, from: p.H0, isTest });
+  t = runPooledTests(ctx, sel(scope2));
+  ok(t.ok && t.pool.ran === 2, 'source modifiée : le fichier relié ET le fichier sans lien connu (clé sur toutes les sources) sont relancés', JSON.stringify(t.pool));
+
+  edit('export const sum = () => 0;\n');
+  const scope3 = staleScope({ cwd: p.P, cfg, from: p.H0, isTest });
+  t = runPooledTests(ctx, sel(scope3));
+  ok(!t.ok && t.pool.ran === 2, 'un échec reste attrapé par le chemin mutualisé', t.out.slice(-300));
+  t = runPooledTests(ctx, sel(scope3));
+  ok(!t.ok && t.pool.ran >= 1, 'un fichier rouge n’entre jamais dans le cache : relancé au passage suivant', JSON.stringify(t.pool));
 }
 
 srv.close();

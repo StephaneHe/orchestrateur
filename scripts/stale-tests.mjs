@@ -50,7 +50,7 @@ const isDoc = (f, cfg) => /\.md$/i.test(f) || f.startsWith('docs/') || (cfg.vers
 export function staleScope({ cwd, cfg, from, isTest }) {
   const changed = changedSince(cwd, from);
   const sources = changed.filter(f => !isTest(f) && !isDoc(f, cfg) && fs.existsSync(path.join(cwd, f)));
-  const none = { changed, sources, dependents: [], direct: [], uncovered: [] };
+  const none = { changed, sources, dependents: [], direct: [], uncovered: [], via: {} };
   if (!sources.length) return none;
   const tests = runnableTests(cwd, isTest);
   const texts = readTexts(cwd, tests);
@@ -63,8 +63,12 @@ export function staleScope({ cwd, cfg, from, isTest }) {
   });
   const touched = new Set(changed);
   const uniq = (list) => [...new Set(list)].sort();
+  // via: the modified sources that link each test (part of the per-file test cache key, test-pool.mjs).
+  const via = {};
+  for (const l of links) for (const t of l.reach) via[t] = [...new Set([...(via[t] || []), l.src])].sort();
   return {
     ...none,
+    via,
     dependents: uniq(links.flatMap(l => l.reach)).filter(t => atFrom.has(t) && !touched.has(t)),
     direct: uniq(links.flatMap(l => l.direct)),
     uncovered: links.filter(l => !l.reach.length && !atFrom.has(l.src) && isCodeFile(l.src)).map(l => l.src),
