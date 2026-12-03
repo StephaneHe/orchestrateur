@@ -723,6 +723,7 @@
       "suites": [
         "_test_orphan_worktree.mjs",
         "_test_chef_state.mjs",
+        "_test_chef_state_answers.mjs",
         "_test_test_catalog.mjs",
         "_test_claude_md_index.mjs",
         "_test_parallel_lanes.mjs",
@@ -859,7 +860,8 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_chef_state.mjs"
+            "_test_chef_state.mjs",
+            "_test_chef_state_answers.mjs"
           ]
         },
         {
@@ -932,7 +934,8 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_chef_state.mjs"
+            "_test_chef_state.mjs",
+            "_test_chef_state_answers.mjs"
           ]
         },
         {
@@ -997,7 +1000,8 @@
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
             "_test_workspace_trust.mjs",
-            "_test_chef_state.mjs"
+            "_test_chef_state.mjs",
+            "_test_chef_state_answers.mjs"
           ]
         },
         {
@@ -1058,7 +1062,8 @@
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
             "_test_workspace_trust.mjs",
-            "_test_chef_state.mjs"
+            "_test_chef_state.mjs",
+            "_test_chef_state_answers.mjs"
           ]
         },
         {

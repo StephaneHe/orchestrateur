@@ -41,6 +41,34 @@ export function openQuestions(logsDir, conductor) {
   return q ? [q] : [];
 }
 
+/**
+ * The chef's questions to the user still open, one per reply that asks one. A question is
+ * closed only by a message the USER typed, and only the questions the classifier model
+ * (routage.classifier, no keyword rule) says that message answers. Machine prompts
+ * (callback, alert, wake-up), unrelated messages, time and the registry's `answeredAt`
+ * close nothing; a classifier failure closes nothing either.
+ */
+export async function openQuestionsAfterAnswers({ root, logsDir, conductor, oneShot = null }) {
+  const evs = parse(tailLines(path.join(logsDir, `${conductor}.jsonl`)).lines);
+  let open = [];
+  for (const [i, e] of evs.entries()) {
+    if (e.type === 'result') {
+      const q = TurnCore.questionOf(e.result);
+      if (q) open = [...open, { id: `q${i}`, text: q }];
+    } else if (e.type === 'user_prompt' && open.length && isUserMessage(e)) {
+      const { answeredQuestions } = await import('./pipeline-classify.mjs');
+      const r = await answeredQuestions({ root, questions: open, message: e.text, oneShot });
+      if (r.ok) open = open.filter(q => !r.ids.includes(q.id));
+    }
+  }
+  return open.map(q => q.text);
+}
+
+/** A `user_prompt` typed by the user: no machine marker, no source of the server or a musician. */
+function isUserMessage(ev) {
+  return !TurnCore.machinePrompt(ev) && !ev.callback && (!ev.source || ev.source === 'user');
+}
+
 /** Turns of other projects opened with a callback to the conductor and not finished. */
 export function pendingPromises(logsDir, conductor, projects) {
   const found = [];
@@ -60,10 +88,10 @@ function readManual(dir) {
 }
 
 /** The whole restoration block (string) for a fresh session of the conductor. */
-export function buildRestoration({ root, config, conductor, reason }) {
+export function buildRestoration({ root, config, conductor, reason, questions: given = null }) {
   const logsDir = path.join(root, 'logs');
   const names = (config.projects || []).map(p => p.name).filter(Boolean);
-  const questions = openQuestions(logsDir, conductor);
+  const questions = given ?? openQuestions(logsDir, conductor);
   const promises = pendingPromises(logsDir, conductor, names);
   let items = [];
   try { items = collectActivity(root, { config }).items.filter(i => i.project !== conductor); } catch { /* collector unavailable: said below */ }

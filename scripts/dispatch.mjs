@@ -2611,7 +2611,9 @@ if (projectName === CONDUCTOR && provider === 'claude' && !PIPE_STEP && !DUAL_BR
     const compressed = !!sessionId && cs.compressedSinceDelivery(LOGS, CONDUCTOR);
     const reason = sessionId ? 'compaction' : NEW_SESSION ? 'new-session' : 'no-session';
     if (!sessionId || compressed) {
-      const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason });
+      let questions = null; // null: the block falls back to the sentinel-only reading
+    try { questions = await cs.openQuestionsAfterAnswers({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR }); } catch { /* classifier unavailable */ }
+    const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason, questions });
       prompt = block + prompt;
       restoreTrace = { reason, size: block.length };
     }
