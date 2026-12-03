@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.3] - 2026-12-03
+
+### Fixed
+- The release non-regression check `http:requests-map` no longer fails intermittently. Its fixture dated the paused run of task 7 from 2026-10-14. That is older than the 7-day limit after which a paused run with no process is closed as an orphan (`close-run.mjs`, `STALE_PAUSE_DAYS`). So whether the check passed depended on whether the sandbox server's orphan sweep had already run. It passed in a short run and failed on the longer release run of v0.249.2, which blocked the automatic rollout. The fixture now dates that pause from the moment of the test (`tests/request-fixture.mjs`), and a new case in `scripts/_test_request_map.mjs` ("the fixture pause never ages") fails whenever the fixture pause becomes a stale orphan, whatever the sweep timing.
+- No production code changed. The 7-day orphan-closing rule was already in place (commit 127b7a8, `scripts/close-run.mjs`) and the v0.249.2 test cache is not involved.
+
 ## [0.249.2] - 2026-12-03
 
 ### Changed
@@ -10726,6 +10732,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.3]: ./
 [0.249.2]: ./
 [0.249.1]: ./
 [0.249.0]: ./

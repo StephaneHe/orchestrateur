@@ -66,7 +66,9 @@ export function writeRequestFixture({ logsDir, chefDir, chef = 'chef', a = MUS_A
   ]);
   fs.mkdirSync(path.join(logsDir, 'runs', PIPE_RUN), { recursive: true });
   fs.writeFileSync(path.join(logsDir, 'runs', PIPE_RUN, 'run.json'), JSON.stringify({ run: PIPE_RUN, project: a, pipeline: 'dev', mode: 'complet', status: 'paused',
-    plan: ['comprendre', 'concevoir', 'liste-tests', '@loop', 'revue', 'livrer'], index: 2, steps: [], pausedLimit: 'criteria', createdAt: iso(6), updatedAt: iso(9) }));
+    plan: ['comprendre', 'concevoir', 'liste-tests', '@loop', 'revue', 'livrer'], index: 2, steps: [], pausedLimit: 'criteria',
+    // Real "now", not the fixed 2026-10 date: the stale-orphan sweep (7 days) would close the pause as orphaned.
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }));
   // 2: waited for 1, released at the end of 1 (detached), its turn now running.
   const off2 = size(fb);
   append(fb, [

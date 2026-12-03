@@ -135,6 +135,17 @@ section('5. La liste des requêtes');
 }
 
 // ---------------------------------------------------------------------------
+section('5. La pause de la fixture ne vieillit jamais (v0.249.3)');
+{
+  // The paused pipeline run of task 7 must stay « recent » for the stale-orphan sweep (7 days),
+  // whatever the date the suite runs on: a fixed 2026-10 date made the sandbox server close it
+  // as orphaned and the HTTP check « requests-map » turned red from v0.249.2.
+  const { staleOrphanRuns } = await import('./close-run.mjs');
+  const { due } = staleOrphanRuns({ logsDir: LOGS, alive: () => false, startOf: () => null });
+  ok(!due.some(d => d.run === 'p-20261014T120500-d4e5f6'), 'la pause de la tâche 7 n’est pas close d’office comme orpheline', JSON.stringify(due));
+}
+
+// ---------------------------------------------------------------------------
 section('6. Routes et onglet du dashboard');
 {
   const S = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
