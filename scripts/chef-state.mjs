@@ -12,10 +12,12 @@
 //
 // The block goes to the model only (never into the thread's `user_prompt` text).
 // Tests: scripts/_test_chef_state.mjs, _test_chef_state_answers.mjs,
-// _test_chef_state_promises.mjs.
+// _test_chef_state_promises.mjs, _test_chef_state_watch.mjs.
 // ============================================================================
 
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { tailLines } from './fleet-status-core.mjs';
 import { queueLengthOf } from './queue-hold.mjs';
@@ -55,7 +57,7 @@ export function openQuestions(logsDir, conductor) {
  * (callback, alert, wake-up), unrelated messages, time and the registry's `answeredAt`
  * close nothing; a classifier failure closes nothing either.
  */
-export async function openQuestionsAfterAnswers({ root, logsDir, conductor, oneShot = null }) {
+export async function openQuestionsAfterAnswers({ root, logsDir, conductor, oneShot = null, onIncomplete = null }) {
   const evs = parse(tailLines(path.join(logsDir, `${conductor}.jsonl`)).lines);
   let open = [];
   for (const [i, e] of evs.entries()) {
@@ -66,6 +68,7 @@ export async function openQuestionsAfterAnswers({ root, logsDir, conductor, oneS
       const { answeredQuestions } = await import('./pipeline-classify.mjs');
       const r = await answeredQuestions({ root, questions: open, message: e.text, oneShot });
       if (r.ok) open = open.filter(q => !r.ids.includes(q.id));
+      else onIncomplete?.({ kind: 'réponse de l’utilisateur', text: String(e.text || '') }); // kept, not lost
     }
   }
   return open.map(q => q.text);
@@ -128,7 +131,8 @@ const readResolved = (logsDir, conductor) => readJson(resolvedPath(logsDir, cond
 
 /** Explicit resolution of a promise by its id (kept with who and when). → { ok } | { ok:false, why } */
 export function resolvePromise({ root, logsDir, conductor, config, id, by = null }) {
-  if (!collectPromises({ root, logsDir, conductor, config }).some(p => p.id === id)) return { ok: false, why: `promesse inconnue : ${id}` };
+  const known = collectPromises({ root, logsDir, conductor, config }).some(p => p.id === id) || watchKnows(logsDir, conductor, id);
+  if (!known) return { ok: false, why: `promesse inconnue : ${id}` };
   const next = { ...readResolved(logsDir, conductor), [id]: { by, at: new Date().toISOString() } };
   writeFileAtomic(resolvedPath(logsDir, conductor), JSON.stringify(next, null, 2));
   return { ok: true };
@@ -139,7 +143,7 @@ export function resolvePromise({ root, logsDir, conductor, config, id, by = null
  * the chef communicated yet (decided by the classifier model, never a keyword rule) and that no
  * explicit resolution closed. A classifier that fails closes nothing.
  */
-export async function openPromises({ root, logsDir, conductor, config, oneShot = null }) {
+export async function openPromises({ root, logsDir, conductor, config, oneShot = null, onIncomplete = null }) {
   const resolved = readResolved(logsDir, conductor);
   const owed = collectPromises({ root, logsDir, conductor, config }).filter(p => !resolved[p.id]);
   const timed = owed.filter(p => p.state === TO_TRANSMIT && Date.parse(p.endedAt));
@@ -153,6 +157,7 @@ export async function openPromises({ root, logsDir, conductor, config, oneShot =
   const latest = Math.max(...replies.map(r => Date.parse(r.at)));
   const items = timed.filter(p => Date.parse(p.endedAt) < latest).map(p => ({ id: p.id, text: `${p.label} — ${p.project}` }));
   const r = await communicatedPromises({ root, items, replies, oneShot });
+  if (!r.ok) onIncomplete?.({ kind: 'réponses du chef', text: replies.map(x => x.text).join('\n---\n') });
   return r.ok ? owed.filter(p => !r.ids.includes(p.id)) : owed;
 }
 
@@ -224,4 +229,170 @@ export function compressedSinceDelivery(logsDir, conductor) {
 /** Record a delivered turn: everything logged up to `offset` is accounted for. */
 export function markDelivered(logsDir, conductor, offset) {
   try { fs.writeFileSync(markerPath(logsDir, conductor), JSON.stringify({ offset, at: new Date().toISOString() })); } catch { /* best effort: worst case the block is repeated */ }
+}
+
+// ---------- vanished items (nothing the chef owes disappears silently) ----------
+// Every open question and promise seen is remembered in logs/<conductor>.chef-watch.json
+// (plus a last-valid copy, .bak). An item that is no longer in its sources without proof of
+// resolution (explicit resolution or acknowledgement by id, a queue entry that became a
+// turn) stays in that state and raises ONE alert, shown at every turn until acknowledged or
+// resolved. An unreadable source holds its items back (« collecte incomplète »); text the
+// classifier could not analyse is kept in an alert (« analyse à compléter »).
+
+const SELF = fileURLToPath(import.meta.url);
+const TAIL_WINDOW = 256 * 1024; // same window as tailLines: a question may age out of it
+const watchPath = (logsDir, conductor) => path.join(logsDir, `${conductor}.chef-watch.json`);
+const shortHash = (t) => createHash('sha1').update(String(t).replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 10);
+
+/** @returns {{ state: object|null, damaged: string|null }} state null: none yet. */
+function readWatch(logsDir, conductor) {
+  const file = watchPath(logsDir, conductor);
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { return e.code === 'ENOENT' ? { state: null, damaged: null } : { state: null, damaged: `${file} illisible (${e.code})` }; }
+  try { return { state: JSON.parse(raw), damaged: null }; } catch { /* below */ }
+  const kept = `${file}.unreadable-${Date.now()}`;
+  try { fs.writeFileSync(kept, raw); } catch { /* best effort */ }
+  const bak = readJson(`${file}.bak`);
+  return { state: bak && typeof bak === 'object' ? bak : null, damaged: `texte conservé dans ${path.basename(kept)}` };
+}
+
+function watchKnows(logsDir, conductor, id) {
+  const { state } = readWatch(logsDir, conductor);
+  return !!(state && (state.seen?.[id] || state.alerts?.[id]));
+}
+
+/** Bullets of the Questions / Promesses sections of the manual file, multi-line kept. */
+function manualItems(text) {
+  const out = [];
+  let kind = null, cur = null;
+  const flush = () => { if (cur) out.push({ kind: cur.kind, text: cur.lines.join('\n').trim() }); cur = null; };
+  for (const line of text.split(/\r?\n/)) {
+    const h = /^#{1,6}\s*(.+)$/.exec(line);
+    if (h) { flush(); kind = /question/i.test(h[1]) ? 'question' : /promesse/i.test(h[1]) ? 'promise' : null; continue; }
+    if (!kind) continue;
+    if (/^\s*[-*]\s+/.test(line)) { flush(); cur = { kind, lines: [line.replace(/^\s*[-*]\s+/, '')] }; }
+    else if (cur && line.trim()) cur.lines.push(line.trim());
+    else flush();
+  }
+  flush();
+  return out.filter(b => b.text);
+}
+
+/** JSON files that exist but cannot be parsed, by source (relative path). */
+function unreadableSources(logsDir, extra) {
+  const bad = [];
+  const test = (f, label) => { try { JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') bad.push(label); } };
+  const each = (dir, fn) => { try { for (const n of fs.readdirSync(dir)) fn(n); } catch { /* no such folder */ } };
+  for (const sub of ['queue', 'verify-jobs', 'bg-processes']) each(path.join(logsDir, sub), n => { if (n.endsWith('.json')) test(path.join(logsDir, sub, n), `logs/${sub}/${n}`); });
+  each(path.join(logsDir, 'runs'), n => test(path.join(logsDir, 'runs', n, 'run.json'), `logs/runs/${n}/run.json`));
+  for (const f of extra) test(f.file, f.label);
+  return bad;
+}
+
+function observe({ root, logsDir, conductor, config }) {
+  const items = {};
+  const add = (id, kind, project, text) => { items[id] = { id, kind, project, text }; };
+  for (const p of collectPromises({ root, logsDir, conductor, config })) add(p.id, 'promise', p.project, `${p.project} : ${p.label}`);
+  const unreadable = unreadableSources(logsDir, [{ file: resolvedPath(logsDir, conductor), label: `logs/${conductor}.promises-resolved.json` }]);
+  const logFile = path.join(logsDir, `${conductor}.jsonl`);
+  let log = { exists: false, size: 0, readable: true };
+  try {
+    log = { exists: fs.existsSync(logFile), size: fs.existsSync(logFile) ? fs.statSync(logFile).size : 0, readable: true };
+    for (const e of parse(tailLines(logFile).lines)) {
+      const q = e.type === 'result' ? TurnCore.questionOf(e.result) : null;
+      if (q) add(`question:${shortHash(q)}`, 'question', null, q);
+    }
+  } catch { log = { ...log, readable: false }; unreadable.push(`logs/${conductor}.jsonl`); }
+  const conductorProject = (config.projects || []).find(p => p.name === conductor);
+  let manualReadable = true;
+  if (conductorProject?.path) {
+    try {
+      for (const b of manualItems(fs.readFileSync(path.join(conductorProject.path, MANUAL_FILE), 'utf8'))) add(`manual:${b.kind}:${shortHash(b.text)}`, 'manual', null, b.text);
+    } catch (e) { if (e.code !== 'ENOENT') { manualReadable = false; unreadable.push(`${MANUAL_FILE} (fichier manuel)`); } }
+  }
+  const promiseHeld = unreadable.some(u => u.startsWith('logs/') && !u.endsWith('.jsonl'));
+  return { items, unreadable, log, held: { promise: promiseHeld, manual: !manualReadable, question: !log.readable } };
+}
+
+/**
+ * Compare what the sources hold now with what was seen. → { alerts } (active, unacknowledged,
+ * oldest first). `analyses`: [{ kind, text }] the classifier could not analyse (kept as alerts).
+ */
+export function checkDisappearances({ root, logsDir, conductor, config, analyses = [] }) {
+  const { state: prev, damaged } = readWatch(logsDir, conductor);
+  const now = new Date().toISOString();
+  const seen = prev?.seen || {};
+  const resolved = readResolved(logsDir, conductor);
+  const acked = prev?.acked || {};
+  const cur = observe({ root, logsDir, conductor, config });
+  const done = (id) => !!(resolved[id] || acked[id]);
+
+  let alerts = Object.fromEntries(Object.entries(prev?.alerts || {}).filter(([id]) => !done(id)));
+  const raise = (a) => { if (!alerts[a.id] && !done(a.id)) alerts = { ...alerts, [a.id]: { ...a, at: now } }; };
+
+  // New turns opened for a project: the proof a queue entry of that project was launched.
+  const launched = {};
+  for (const id of Object.keys(cur.items)) { const m = /^turn:([^:]+):/.exec(id); if (m && !seen[id]) launched[m[1]] = (launched[m[1]] || 0) + 1; }
+
+  let nextSeen = { ...seen };
+  for (const [id, it] of Object.entries(seen)) {
+    if (cur.items[id]) { delete alerts[id]; continue; } // present (again)
+    if (done(id)) { delete nextSeen[id]; continue; }
+    if (cur.held[it.kind]) continue; // source unreadable: keep, say so below
+    if (it.kind === 'question' && cur.log.exists && cur.log.size >= (prev.logSize || 0) && cur.log.size > TAIL_WINDOW) continue; // aged out of the window
+    const queue = /^queue:([^:]+):/.exec(id);
+    if (queue && launched[queue[1]] > 0) { launched[queue[1]] -= 1; delete nextSeen[id]; continue; }
+    const reason = it.kind === 'manual' ? 'retrait manuel à vérifier : puce absente du fichier manuel sans résolution liée'
+      : it.kind === 'question' ? 'question disparue du journal du chef sans réponse prouvée'
+      : 'disparue de sa source (fichier, file ou processus) sans résultat ni résolution';
+    raise({ id, kind: it.kind, project: it.project, text: it.text, reason });
+  }
+  nextSeen = { ...nextSeen, ...cur.items };
+
+  for (const [id, a] of Object.entries(alerts)) if (a.kind === 'incomplete' && !a.sticky && !cur.unreadable.some(u => `incomplete:${u}` === id)) delete alerts[id];
+  for (const u of cur.unreadable) raise({ id: `incomplete:${u}`, kind: 'incomplete', project: null, text: u, reason: `collecte incomplète : ${u} illisible, ses éléments sont conservés` });
+  if (damaged) raise({ id: 'incomplete:état du suivi', kind: 'incomplete', sticky: true, project: null, text: damaged, reason: `collecte incomplète : état du suivi illisible (${damaged}), dernière copie valide reprise` });
+  for (const x of analyses) raise({ id: `analysis:${shortHash(x.text)}`, kind: 'analysis', project: null, text: String(x.text), reason: `analyse à compléter (${x.kind}) : classement indisponible, texte non analysé conservé` });
+
+  const next = { version: 1, seen: nextSeen, alerts, acked, logSize: cur.log.size, checkedAt: now };
+  persistWatch(logsDir, conductor, next);
+  return { alerts: Object.values(alerts).sort((a, b) => String(a.at).localeCompare(String(b.at))) };
+}
+
+function persistWatch(logsDir, conductor, state) {
+  const file = watchPath(logsDir, conductor);
+  const body = JSON.stringify(state, null, 2);
+  try { fs.mkdirSync(logsDir, { recursive: true }); writeFileAtomic(file, body); writeFileAtomic(`${file}.bak`, body); } catch { /* best effort: next turn collects again */ }
+}
+
+/** Acknowledge an alert by id (kept with who and when); the item is no longer followed. */
+export function ackAlert({ logsDir, conductor, id, by = null }) {
+  const { state } = readWatch(logsDir, conductor);
+  if (!state?.alerts?.[id]) return { ok: false, why: `alerte inconnue : ${id}` };
+  const { [id]: _a, ...alerts } = state.alerts;
+  const { [id]: _s, ...seen } = state.seen || {};
+  persistWatch(logsDir, conductor, { ...state, alerts, seen, acked: { ...(state.acked || {}), [id]: { by, at: new Date().toISOString() } } });
+  return { ok: true };
+}
+
+/** The alert block placed at the head of the chef's prompt ('' when none). */
+export function renderAlerts(alerts) {
+  if (!alerts?.length) return '';
+  const lines = alerts.map(a => `- ${a.id} (${a.kind}) : ${a.reason}\n${String(a.text).split('\n').map(l => `    ${l}`).join('\n')}`);
+  return `[ALERTES ÉTAT DU CHEF — ${alerts.length} élément(s) sans preuve de résolution, conservés dans l'état]\n${lines.join('\n')}\n` +
+    `Acquitter : node "${SELF}" ack <id> ; résoudre une promesse : node "${SELF}" resolve <id>\n[FIN DES ALERTES]\n\n`;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+  const [cmd, id] = process.argv.slice(2);
+  const root = path.resolve(path.dirname(SELF), '..');
+  const config = readJson(path.join(root, 'config.json')) || { projects: [] };
+  const conductor = config.conductor || 'chef';
+  const logsDir = path.join(root, 'logs');
+  const res = cmd === 'ack' ? ackAlert({ logsDir, conductor, id, by: 'chef' })
+    : cmd === 'resolve' ? resolvePromise({ root, logsDir, conductor, config, id, by: 'chef' })
+    : cmd === 'show' ? { ok: true, text: renderAlerts(checkDisappearances({ root, logsDir, conductor, config }).alerts) || 'aucune alerte' }
+    : { ok: false, why: 'usage : chef-state.mjs show | ack <id> | resolve <id>' };
+  console.log(res.text || (res.ok ? 'ok' : res.why));
+  process.exit(res.ok ? 0 : 1);
 }

@@ -2602,23 +2602,30 @@ const LANG_GATE = !DUAL_BRANCH && !PIPE_STEP;
 // Restoration of the main chef's fresh session (chef-state.mjs): the block reaches the
 // model only, at the head of the prompt; the thread's `user_prompt` stays the original text.
 let restoreTrace = null;
+let alertTrace = null; // vanished items reported in this prompt (count, size)
 let restoreOffset = null; // chef log size at launch: recorded once a turn ends well
 if (projectName === CONDUCTOR && provider === 'claude' && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
     && !CHEF_HANDOFF && CHEF_SLOT == null) {
   try {
     const cs = await import('./chef-state.mjs');
     restoreOffset = cs.logOffset(LOGS, CONDUCTOR);
+    let restoreBlock = ''; // goes first; the alerts follow it
+    const analyses = []; // texts the classifier could not analyse: kept as alerts
     const compressed = !!sessionId && cs.compressedSinceDelivery(LOGS, CONDUCTOR);
     const reason = sessionId ? 'compaction' : NEW_SESSION ? 'new-session' : 'no-session';
     if (!sessionId || compressed) {
       let questions = null; // null: the block falls back to the sentinel-only reading
-    try { questions = await cs.openQuestionsAfterAnswers({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR }); } catch { /* classifier unavailable */ }
+    try { questions = await cs.openQuestionsAfterAnswers({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, onIncomplete: x => analyses.push(x) }); } catch { /* classifier unavailable */ }
     let promises = null; // null: the block falls back to every owed promise, finished or not
-    try { promises = await cs.openPromises({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config }); } catch { /* classifier unavailable */ }
+    try { promises = await cs.openPromises({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config, onIncomplete: x => analyses.push(x) }); } catch { /* classifier unavailable */ }
     const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason, questions, promises });
-      prompt = block + prompt;
+      restoreBlock = block;
       restoreTrace = { reason, size: block.length };
     }
+    // Items that vanished from their sources without proof of resolution: alerted at every turn until acknowledged (after the restoration block, if any).
+    const alertText = cs.renderAlerts(cs.checkDisappearances({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config, analyses }).alerts);
+    prompt = restoreBlock + alertText + prompt;
+    if (alertText) alertTrace = { count: (alertText.match(/^- /gm) || []).length, size: alertText.length };
   } catch (e) { console.error(`[dispatch] restauration du chef : ${e.message}`); }
 }
 
@@ -2833,6 +2840,7 @@ async function gateFinalText(text) {
 }
 // Trace du --new-session : ce tour ne reprend PAS la session précédente.
 if (restoreTrace) userPromptEvent.restore = restoreTrace;
+if (alertTrace) userPromptEvent.chefAlerts = alertTrace;
 if (NEW_SESSION && provider === 'claude') {
   userPromptEvent.newSession = true;
   if (archivedSession) userPromptEvent.archivedSession = path.basename(archivedSession);
