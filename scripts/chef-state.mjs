@@ -6,17 +6,24 @@
 // compresse ». The chef restarts from an empty session often; its first turn must
 // receive what the code can see (open questions to the user, pending promises,
 // executions and queues per project) followed by the manual ETAT_COURANT.md of the
-// conductor's folder, byte for byte. Read-only: no registry is written here.
+// conductor's folder, byte for byte. No registry of another module is written here; the only file written
+// besides the delivery marker is logs/<conductor>.promises-resolved.json (explicit
+// resolutions of promises, see resolvePromise).
 //
 // The block goes to the model only (never into the thread's `user_prompt` text).
-// Test: scripts/_test_chef_state.mjs.
+// Tests: scripts/_test_chef_state.mjs, _test_chef_state_answers.mjs,
+// _test_chef_state_promises.mjs.
 // ============================================================================
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { tailLines } from './fleet-status-core.mjs';
 import { queueLengthOf } from './queue-hold.mjs';
-import { collectActivity } from './live-activity.mjs';
+import { collectActivity, readDeclaredServices } from './live-activity.mjs';
+import { readJobs } from './verify-job.mjs';
+import { readEntries as readBgEntries } from './bg-processes.mjs';
+import { refreshRunIndex } from './run-index.mjs';
+import { writeFileAtomic } from './atomic-file.mjs';
 
 export const RESTORE_MARK = '[ÉTAT DU CHEF';
 export const MANUAL_FILE = 'ETAT_COURANT.md';
@@ -69,18 +76,84 @@ function isUserMessage(ev) {
   return !TurnCore.machinePrompt(ev) && !ev.callback && (!ev.source || ev.source === 'user');
 }
 
-/** Turns of other projects opened with a callback to the conductor and not finished. */
-export function pendingPromises(logsDir, conductor, projects) {
-  const found = [];
-  for (const name of projects) {
-    if (name === conductor) continue;
+const oneLine = (t, n = 200) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+export const IN_PROGRESS = 'en cours';
+export const TO_TRANSMIT = 'résultat à transmettre';
+
+/**
+ * Every execution that must wake the conductor, read from the owners' files (nothing written):
+ * turns opened with a callback to the conductor (log of each project), verifications
+ * (--wake / --callback), pipeline runs, queued tasks, detached tasks. A permanent service
+ * a task launches is not one. → [{ id, project, label, state, endedAt }] (state: en cours |
+ * résultat à transmettre; endedAt: ISO or null).
+ */
+export function collectPromises({ root, logsDir, conductor, config }) {
+  const names = (config.projects || []).map(p => p.name).filter(Boolean);
+  const item = (id, project, label, ended, endedAt = null) => ({ id, project, label: oneLine(label), state: ended ? TO_TRANSMIT : IN_PROGRESS, endedAt: ended ? endedAt : null });
+  const out = [];
+  for (const name of names.filter(n => n !== conductor)) {
     const evs = parse(tailLines(path.join(logsDir, `${name}.jsonl`)).lines);
-    const opened = lastIndexOfType(evs, 'user_prompt');
-    if (opened < 0 || evs[opened].callback !== conductor) continue;
-    if (evs.slice(opened + 1).some(e => e.type === 'result')) continue;
-    found.push({ project: name, label: String(evs[opened].text || '').replace(/\s+/g, ' ').trim() });
+    evs.forEach((e, i) => {
+      if (e.type !== 'user_prompt' || e.callback !== conductor) return;
+      const end = evs.slice(i + 1).findIndex(x => x.type === 'user_prompt' || x.type === 'result');
+      const res = end >= 0 && evs[i + 1 + end].type === 'result' ? evs[i + 1 + end] : null;
+      out.push(item(`turn:${name}:${e.timestamp || i}`, name, e.text, !!res, res?.timestamp || null));
+    });
+    const queue = readJson(path.join(logsDir, 'queue', `${name}.json`));
+    for (const q of Array.isArray(queue) ? queue : []) if (q?.callback === conductor) out.push(item(`queue:${name}:${q.id}`, name, q.prompt || q.head || '', false));
   }
-  return found;
+  for (const j of readJobs(root)) {
+    if (!(j.wake === 'chef' || j.callback === conductor)) continue;
+    out.push(item(`verify:${j.id}`, j.project, `vérification « ${j.label || j.command} »`, j.state === 'done', j.endedAt || null));
+  }
+  const runsDir = path.join(logsDir, 'runs');
+  for (const run of refreshRunIndex(runsDir).entries.keys()) {
+    const r = readJson(path.join(runsDir, run, 'run.json'));
+    if (!r || r.callback !== conductor || !r.project) continue;
+    const ended = !['running', 'paused'].includes(r.status);
+    out.push(item(`run:${run}`, r.project, `pipeline ${r.pipeline || ''}`, ended, r.endedAt || r.updatedAt || null));
+  }
+  const services = readDeclaredServices(config.projects);
+  for (const e of readBgEntries(root)) {
+    if (e.callback !== conductor || ['verify-job', 'pipeline-run'].includes(e.kind)) continue; // those have their own source above
+    if ((services[e.project] || []).some(d => d.process && String(e.command || '').includes(d.process))) continue; // a service, never a promise
+    out.push(item(`bg:${e.id}`, e.project, e.label || e.kind, e.state !== 'running', e.closure?.at || e.endedAt || e.closedAt || null));
+  }
+  return out;
+}
+
+const resolvedPath = (logsDir, conductor) => path.join(logsDir, `${conductor}.promises-resolved.json`);
+const readResolved = (logsDir, conductor) => readJson(resolvedPath(logsDir, conductor)) || {};
+
+/** Explicit resolution of a promise by its id (kept with who and when). → { ok } | { ok:false, why } */
+export function resolvePromise({ root, logsDir, conductor, config, id, by = null }) {
+  if (!collectPromises({ root, logsDir, conductor, config }).some(p => p.id === id)) return { ok: false, why: `promesse inconnue : ${id}` };
+  const next = { ...readResolved(logsDir, conductor), [id]: { by, at: new Date().toISOString() } };
+  writeFileAtomic(resolvedPath(logsDir, conductor), JSON.stringify(next, null, 2));
+  return { ok: true };
+}
+
+/**
+ * The chef's promises still owed: running executions, and finished ones whose result no reply of
+ * the chef communicated yet (decided by the classifier model, never a keyword rule) and that no
+ * explicit resolution closed. A classifier that fails closes nothing.
+ */
+export async function openPromises({ root, logsDir, conductor, config, oneShot = null }) {
+  const resolved = readResolved(logsDir, conductor);
+  const owed = collectPromises({ root, logsDir, conductor, config }).filter(p => !resolved[p.id]);
+  const timed = owed.filter(p => p.state === TO_TRANSMIT && Date.parse(p.endedAt));
+  if (!timed.length) return owed;
+  const first = Math.min(...timed.map(p => Date.parse(p.endedAt)));
+  const replies = parse(tailLines(path.join(logsDir, `${conductor}.jsonl`)).lines)
+    .filter(e => e.type === 'result' && Date.parse(e.timestamp) > first)
+    .map(e => ({ at: e.timestamp, text: String(e.result || '') }));
+  if (!replies.length) return owed;
+  const { communicatedPromises } = await import('./pipeline-classify.mjs');
+  const latest = Math.max(...replies.map(r => Date.parse(r.at)));
+  const items = timed.filter(p => Date.parse(p.endedAt) < latest).map(p => ({ id: p.id, text: `${p.label} — ${p.project}` }));
+  const r = await communicatedPromises({ root, items, replies, oneShot });
+  return r.ok ? owed.filter(p => !r.ids.includes(p.id)) : owed;
 }
 
 function readManual(dir) {
@@ -88,11 +161,11 @@ function readManual(dir) {
 }
 
 /** The whole restoration block (string) for a fresh session of the conductor. */
-export function buildRestoration({ root, config, conductor, reason, questions: given = null }) {
+export function buildRestoration({ root, config, conductor, reason, questions: given = null, promises: givenPromises = null }) {
   const logsDir = path.join(root, 'logs');
   const names = (config.projects || []).map(p => p.name).filter(Boolean);
   const questions = given ?? openQuestions(logsDir, conductor);
-  const promises = pendingPromises(logsDir, conductor, names);
+  const promises = givenPromises ?? collectPromises({ root, logsDir, conductor, config });
   let items = [];
   try { items = collectActivity(root, { config }).items.filter(i => i.project !== conductor); } catch { /* collector unavailable: said below */ }
   const queues = names.map(n => [n, queueLengthOf(n, logsDir)]).filter(([, n]) => n > 0);
@@ -103,7 +176,7 @@ export function buildRestoration({ root, config, conductor, reason, questions: g
   parts.push('## Questions ouvertes à l\'utilisateur (état automatique)');
   parts.push(...(questions.length ? questions.map(q => `- ${q}`) : ['- aucune']), '');
   parts.push('## Promesses en attente (état automatique)');
-  parts.push(...(promises.length ? promises.map(p => `- ${p.project} : ${p.label}`) : ['- aucune']), '');
+  parts.push(...(promises.length ? promises.map(p => `- ${p.project} : ${p.label} [${p.state}]`) : ['- aucune']), '');
   parts.push('## Exécutions en cours par projet (état automatique)');
   parts.push(...(items.length ? items.map(i => `- ${i.project} : ${i.label}`) : ['- aucune']), '');
   parts.push('## Files par projet (état automatique)');

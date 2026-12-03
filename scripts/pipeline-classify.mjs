@@ -440,6 +440,27 @@ export async function answeredQuestions({ root, questions, message, oneShot = nu
 }
 
 /**
+ * Which finished executions the chef's replies COMMUNICATED to the user, by meaning (no keyword
+ * rule). items: [{ id, text }], replies: [{ at, text }]. Only identifiers of the list are kept.
+ * → { ok:true, ids:[string] } | { ok:false, why }
+ */
+export async function communicatedPromises({ root, items, replies, oneShot = null, keys, fetchImpl, timeoutMs = 60_000, env = process.env } = {}) {
+  const known = new Set(items.map(i => i.id));
+  const prompt = '[CLASSIFY] Finished executions whose result the assistant promised to pass on to the user, then the later replies of the assistant. ' +
+    'Which of these results did a reply really COMMUNICATE to the user (the outcome itself, not a mere mention that something runs)? ' +
+    'Name only the ones really communicated; when unsure, name none. ' +
+    'Answer with ONE JSON object and nothing else: {"communicated":["<id>", ...]} (empty list when none).\n\n' +
+    `Executions:\n${items.map(i => `- ${i.id}: ${i.text}`).join('\n')}\n\nReplies:\n<<<\n${replies.map(r => `[${r.at}] ${r.text}`).join('\n---\n').slice(0, 8000)}\n>>>`;
+  const parse = (t) => {
+    const m = /\{[\s\S]*\}/.exec(String(t || ''));
+    let j = null; try { j = m ? JSON.parse(m[0]) : null; } catch { return null; }
+    return Array.isArray(j?.communicated) && j.communicated.every(x => typeof x === 'string') ? { ids: j.communicated.filter(x => known.has(x)) } : null;
+  };
+  const r = await askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, timeoutMs, env });
+  return r.ok ? { ok: true, ids: r.value.ids } : { ok: false, why: r.why };
+}
+
+/**
  * One choice among named options, by the classifier model (e.g. the variant
  * of a media step). options: [{ id, what }]. → { ok, id } | { ok:false, why }
  */

@@ -2613,7 +2613,9 @@ if (projectName === CONDUCTOR && provider === 'claude' && !PIPE_STEP && !DUAL_BR
     if (!sessionId || compressed) {
       let questions = null; // null: the block falls back to the sentinel-only reading
     try { questions = await cs.openQuestionsAfterAnswers({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR }); } catch { /* classifier unavailable */ }
-    const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason, questions });
+    let promises = null; // null: the block falls back to every owed promise, finished or not
+    try { promises = await cs.openPromises({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config }); } catch { /* classifier unavailable */ }
+    const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason, questions, promises });
       prompt = block + prompt;
       restoreTrace = { reason, size: block.length };
     }
