@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.248.0] - 2026-12-03
+
+### Added
+- (server) Automatic "current state" of the main chef (`scripts/chef-state.mjs`), so that nothing is lost when the chef's session is compressed or restarted. The first turn of a fresh chef session (`--new-session` or no session sidecar), and the first turn after a `compact_boundary`, receive a restoration block: open questions to the user (sentinel and prose questions, whole text), pending promises (callback turns, verifications with `--wake`/`--callback chef`, pipeline runs, queued and detached tasks, "in progress" or "result to transmit"), executions and queues per project, then the manual `ETAT_COURANT.md` byte for byte. The block goes to the model only, never into the thread's text; a failed launch does not count as delivered. A user message closes only the questions it answers (classifier model, never a keyword rule); a promise ends when a reply of the chef communicated it or by `chef-state.mjs resolve <id>`. A question or promise that leaves its sources without proof of resolution stays in the state and raises one alert per item at the head of the chef's turns until `ack` or `resolve`; an unreadable source, an unavailable classifier or an unreadable state file loses nothing ("collecte incomplète" / "analyse à compléter"). Suites `_test_chef_state.mjs`, `_test_chef_state_answers.mjs`, `_test_chef_state_promises.mjs`, `_test_chef_state_watch.mjs`.
+
+### Fixed
+- (server) Review findings of the chef state, before its first release: a promise last seen finished with its result is no longer reported "gone without a result" when its owner purges the record (verify-job `KEEP_DONE`, bg-processes `KEEP_CLOSED`); a `--callback chef` turn that leaves the 256 KB window of the musician's log is no longer reported gone (ended when a result follows it, still followed while running); the chef's replies are read newest first, in at most 3 classifier calls of 8 000 characters, instead of the first 8 000 characters only (a long older reply hid the one that communicated the result); the open questions are decided in ONE classifier call for all the user's messages instead of one call per message in series; the watch state forgets questions that left the chef's log window instead of growing forever.
+
 ## [0.247.6] - 2026-12-02
 
 ### Fixed
@@ -10688,6 +10696,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.248.0]: ./
 [0.247.6]: ./
 [0.247.5]: ./
 [0.247.4]: ./

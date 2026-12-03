@@ -419,45 +419,83 @@ export async function classifyTask({ root, logsDir, task, fixed = {}, oneShot = 
 }
 
 /**
- * Which of the open questions a user message answers, by meaning (no keyword rule).
- * questions: [{ id, text }]. Only identifiers of that list are kept; a partial or
+ * Which of the assistant's questions the user's later messages answer, by meaning (no keyword
+ * rule), in ONE classifier call for the whole thread (a restoration must not wait one call per
+ * message). thread: chronological [{ kind:'question'|'message', id, text }]. A pair is kept only
+ * when both ids are of the list and the message comes after the question; a partial or
  * ambiguous answer names only the questions it really answers.
- * → { ok:true, ids:[string] } | { ok:false, why }
+ * → { ok:true, pairs:[{ question, message }] } | { ok:false, why }
  */
-export async function answeredQuestions({ root, questions, message, oneShot = null, keys, fetchImpl, timeoutMs = 60_000, env = process.env } = {}) {
-  const known = new Set(questions.map(q => q.id));
-  const prompt = '[CLASSIFY] Open questions the assistant asked the user, then the user\'s message. Which of these questions does the message ANSWER? ' +
-    'Name only the questions it really answers (a partial answer closes only the question it covers); an unrelated or ambiguous message answers none. ' +
-    'Answer with ONE JSON object and nothing else: {"answered":["<id>", ...]} (empty list when none).\n\n' +
-    `Questions:\n${questions.map(q => `- ${q.id}: ${q.text}`).join('\n')}\n\nMessage:\n<<<\n${String(message || '').slice(0, 6000)}\n>>>`;
+export async function answeredQuestionsInThread({ root, thread, oneShot = null, keys, fetchImpl, timeoutMs = 60_000, env = process.env } = {}) {
+  const pos = new Map(thread.map((x, i) => [x.id, { kind: x.kind, i }]));
+  const is = (id, kind) => pos.get(id)?.kind === kind;
+  const lines = thread.map(x => x.kind === 'question' ? `- ${x.id}: ${x.text}` : `MESSAGE ${x.id}:\n<<<\n${String(x.text || '').slice(0, 3000)}\n>>>`);
+  const prompt = '[CLASSIFY] A conversation, oldest first: questions the assistant asked the user (- <id>: text) and the user\'s later messages (MESSAGE <id>). ' +
+    'For each message, which of the questions asked BEFORE it does it really ANSWER? A partial answer closes only the question it covers; ' +
+    'an unrelated or ambiguous message answers none. ' +
+    'Answer with ONE JSON object and nothing else: {"answered":[{"question":"<id>","message":"<id>"}, ...]} (empty list when none).\n\n' +
+    `Conversation:\n${lines.join('\n')}`;
   const parse = (t) => {
     const m = /\{[\s\S]*\}/.exec(String(t || ''));
     let j = null; try { j = m ? JSON.parse(m[0]) : null; } catch { return null; }
-    return Array.isArray(j?.answered) && j.answered.every(x => typeof x === 'string') ? { ids: j.answered.filter(x => known.has(x)) } : null;
+    if (!Array.isArray(j?.answered) || !j.answered.every(x => x && typeof x.question === 'string' && typeof x.message === 'string')) return null;
+    return { pairs: j.answered.filter(x => is(x.question, 'question') && is(x.message, 'message') && pos.get(x.message).i > pos.get(x.question).i)
+      .map(x => ({ question: x.question, message: x.message })) };
   };
   const r = await askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, timeoutMs, env });
-  return r.ok ? { ok: true, ids: r.value.ids } : { ok: false, why: r.why };
+  return r.ok ? { ok: true, pairs: r.value.pairs } : { ok: false, why: r.why };
+}
+
+export const REPLIES_CHUNK = 8000;
+export const REPLIES_MAX_CHUNKS = 3;
+
+/**
+ * The replies as text chunks of at most `limit` characters, NEWEST first (the reply that
+ * communicated a result is usually the latest; a long older reply must never push it out).
+ * A reply longer than the limit is cut in several chunks. Pure.
+ */
+export function replyChunksNewestFirst(replies, limit = REPLIES_CHUNK, max = REPLIES_MAX_CHUNKS) {
+  const pieces = [...replies].reverse().flatMap(r => {
+    const t = `[${r.at}] ${r.text}`;
+    return Array.from({ length: Math.max(1, Math.ceil(t.length / limit)) }, (_, k) => t.slice(k * limit, (k + 1) * limit)).reverse();
+  });
+  const chunks = pieces.reduce((acc, p) => {
+    const last = acc[acc.length - 1];
+    return last !== undefined && last.length + 5 + p.length <= limit ? [...acc.slice(0, -1), `${p}\n---\n${last}`] : [...acc, p];
+  }, []);
+  return chunks.slice(0, max);
 }
 
 /**
  * Which finished executions the chef's replies COMMUNICATED to the user, by meaning (no keyword
- * rule). items: [{ id, text }], replies: [{ at, text }]. Only identifiers of the list are kept.
- * → { ok:true, ids:[string] } | { ok:false, why }
+ * rule). items: [{ id, text }], replies: [{ at, text }] (chronological). The replies are read
+ * newest first, in at most REPLIES_MAX_CHUNKS calls of REPLIES_CHUNK characters, stopping when
+ * every item is communicated. Only identifiers of the list are kept.
+ * → { ok, ids:[string], why? } (ok false: a call failed; ids still holds what the others said)
  */
 export async function communicatedPromises({ root, items, replies, oneShot = null, keys, fetchImpl, timeoutMs = 60_000, env = process.env } = {}) {
   const known = new Set(items.map(i => i.id));
-  const prompt = '[CLASSIFY] Finished executions whose result the assistant promised to pass on to the user, then the later replies of the assistant. ' +
-    'Which of these results did a reply really COMMUNICATE to the user (the outcome itself, not a mere mention that something runs)? ' +
-    'Name only the ones really communicated; when unsure, name none. ' +
-    'Answer with ONE JSON object and nothing else: {"communicated":["<id>", ...]} (empty list when none).\n\n' +
-    `Executions:\n${items.map(i => `- ${i.id}: ${i.text}`).join('\n')}\n\nReplies:\n<<<\n${replies.map(r => `[${r.at}] ${r.text}`).join('\n---\n').slice(0, 8000)}\n>>>`;
-  const parse = (t) => {
-    const m = /\{[\s\S]*\}/.exec(String(t || ''));
-    let j = null; try { j = m ? JSON.parse(m[0]) : null; } catch { return null; }
-    return Array.isArray(j?.communicated) && j.communicated.every(x => typeof x === 'string') ? { ids: j.communicated.filter(x => known.has(x)) } : null;
+  const ask = async (left, chunk) => {
+    const prompt = '[CLASSIFY] Finished executions whose result the assistant promised to pass on to the user, then later replies of the assistant (newest first). ' +
+      'Which of these results did a reply really COMMUNICATE to the user (the outcome itself, not a mere mention that something runs)? ' +
+      'Name only the ones really communicated; when unsure, name none. ' +
+      'Answer with ONE JSON object and nothing else: {"communicated":["<id>", ...]} (empty list when none).\n\n' +
+      `Executions:\n${left.map(i => `- ${i.id}: ${i.text}`).join('\n')}\n\nReplies:\n<<<\n${chunk}\n>>>`;
+    const parse = (t) => {
+      const m = /\{[\s\S]*\}/.exec(String(t || ''));
+      let j = null; try { j = m ? JSON.parse(m[0]) : null; } catch { return null; }
+      return Array.isArray(j?.communicated) && j.communicated.every(x => typeof x === 'string') ? { ids: j.communicated.filter(x => known.has(x)) } : null;
+    };
+    return askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, timeoutMs, env });
   };
-  const r = await askClassifier({ root, prompt, parse, oneShot, keys, fetchImpl, timeoutMs, env });
-  return r.ok ? { ok: true, ids: r.value.ids } : { ok: false, why: r.why };
+  let acc = { ok: true, ids: [], why: null };
+  for (const chunk of replyChunksNewestFirst(replies)) {
+    const left = items.filter(i => !acc.ids.includes(i.id));
+    if (!left.length) break;
+    const r = await ask(left, chunk);
+    acc = r.ok ? { ...acc, ids: [...acc.ids, ...r.value.ids] } : { ...acc, ok: false, why: r.why };
+  }
+  return acc.ok ? { ok: true, ids: acc.ids } : { ok: false, ids: acc.ids, why: acc.why };
 }
 
 /**

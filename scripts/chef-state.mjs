@@ -58,23 +58,29 @@ export function openQuestions(logsDir, conductor) {
  * closed only by a message the USER typed, and only the questions the classifier model
  * (routage.classifier, no keyword rule) says that message answers. Machine prompts
  * (callback, alert, wake-up), unrelated messages, time and the registry's `answeredAt`
- * close nothing; a classifier failure closes nothing either.
+ * close nothing; a classifier failure closes nothing either. ONE classifier call for all the
+ * messages that follow the first question (never one call per message: a restoration must not
+ * wait minutes behind an old unanswered question).
  */
 export async function openQuestionsAfterAnswers({ root, logsDir, conductor, oneShot = null, onIncomplete = null }) {
   const evs = parse(tailLines(path.join(logsDir, `${conductor}.jsonl`)).lines);
-  let open = [];
-  for (const [i, e] of evs.entries()) {
-    if (e.type === 'result') {
-      const q = TurnCore.questionOf(e.result);
-      if (q) open = [...open, { id: `q${i}`, text: q }];
-    } else if (e.type === 'user_prompt' && open.length && isUserMessage(e)) {
-      const { answeredQuestions } = await import('./pipeline-classify.mjs');
-      const r = await answeredQuestions({ root, questions: open, message: e.text, oneShot });
-      if (r.ok) open = open.filter(q => !r.ids.includes(q.id));
-      else onIncomplete?.({ kind: 'réponse de l’utilisateur', text: String(e.text || '') }); // kept, not lost
-    }
+  const thread = evs.flatMap((e, i) => {
+    if (e.type === 'result') { const q = TurnCore.questionOf(e.result); return q ? [{ kind: 'question', id: `q${i}`, text: q }] : []; }
+    return e.type === 'user_prompt' && isUserMessage(e) ? [{ kind: 'message', id: `m${i}`, text: String(e.text || '') }] : [];
+  });
+  const relevant = thread.slice(Math.max(0, thread.findIndex(x => x.kind === 'question')));
+  const questions = relevant.filter(x => x.kind === 'question');
+  const messages = relevant.filter(x => x.kind === 'message');
+  if (!questions.length) return [];
+  if (!messages.length) return questions.map(q => q.text);
+  const { answeredQuestionsInThread } = await import('./pipeline-classify.mjs');
+  const r = await answeredQuestionsInThread({ root, thread: relevant, oneShot });
+  if (!r.ok) {
+    for (const m of messages) onIncomplete?.({ kind: 'réponse de l’utilisateur', text: m.text }); // kept, not lost
+    return questions.map(q => q.text);
   }
-  return open.map(q => q.text);
+  const closed = new Set(r.pairs.map(p => p.question));
+  return questions.filter(q => !closed.has(q.id)).map(q => q.text);
 }
 
 /** A `user_prompt` typed by the user: no machine marker, no source of the server or a musician. */
@@ -161,7 +167,8 @@ export async function openPromises({ root, logsDir, conductor, config, oneShot =
   const items = timed.filter(p => Date.parse(p.endedAt) < latest).map(p => ({ id: p.id, text: `${p.label} — ${p.project}` }));
   const r = await communicatedPromises({ root, items, replies, oneShot });
   if (!r.ok) onIncomplete?.({ kind: 'réponses du chef', text: replies.map(x => x.text).join('\n---\n') });
-  return r.ok ? owed.filter(p => !r.ids.includes(p.id)) : owed;
+  const communicated = r.ids || []; // what the calls that did answer said; a failed call closes nothing
+  return owed.filter(p => !communicated.includes(p.id));
 }
 
 function readManual(dir) {
@@ -294,8 +301,9 @@ function unreadableSources(logsDir, extra) {
 
 function observe({ root, logsDir, conductor, config }) {
   const items = {}; // local accumulator, filled by add() before being returned; never shared
-  const add = (id, kind, project, text) => { items[id] = { id, kind, project, text }; };
-  for (const p of collectPromises({ root, logsDir, conductor, config })) add(p.id, 'promise', p.project, `${p.project} : ${p.label}`);
+  const add = (id, kind, project, text, extra = {}) => { items[id] = { id, kind, project, text, ...extra }; };
+  // The state is remembered: a promise last seen finished WITH its result is not « gone without a result » when its owner purges it.
+  for (const p of collectPromises({ root, logsDir, conductor, config })) add(p.id, 'promise', p.project, `${p.project} : ${p.label}`, { state: p.state });
   // local list of this call (unreadableSources returns a fresh array), completed below
   const unreadable = unreadableSources(logsDir, [{ file: resolvedPath(logsDir, conductor), label: `logs/${conductor}.promises-resolved.json` }]);
   const logFile = path.join(logsDir, `${conductor}.jsonl`);
@@ -316,6 +324,28 @@ function observe({ root, logsDir, conductor, config }) {
   }
   const promiseHeld = unreadable.some(u => u.startsWith('logs/') && !u.endsWith('.jsonl'));
   return { items, unreadable, log, held: { promise: promiseHeld, manual: !manualReadable, question: !log.readable } };
+}
+
+/** Oldest timestamp and result timestamps of the tail window of a musician's log (null: no log). */
+function turnWindow(logsDir, project) {
+  try {
+    const file = path.join(logsDir, `${project}.jsonl`);
+    if (!fs.existsSync(file)) return null;
+    const evs = parse(tailLines(file).lines);
+    const times = evs.map(e => Date.parse(e.timestamp)).filter(Number.isFinite);
+    return { start: times.length ? Math.min(...times) : null, results: evs.filter(e => e.type === 'result').map(e => Date.parse(e.timestamp)).filter(Number.isFinite) };
+  } catch { return null; }
+}
+
+/**
+ * A callback turn absent from the musician's log tail because it is OLDER than the window (a
+ * single turn can exceed the 256 KB read): 'ended' when a result came after it, 'running' when
+ * none did; null when it is not older (then it really vanished) or cannot be dated.
+ */
+function turnAgedOut(win, stamp) {
+  const at = Date.parse(stamp);
+  if (!win || win.start === null || !Number.isFinite(at) || at >= win.start) return null;
+  return win.results.some(t => t > at) ? 'ended' : 'running';
 }
 
 /**
@@ -342,11 +372,20 @@ export function checkDisappearances({ root, logsDir, conductor, config, analyses
   // nextSeen and alerts are local copies (never the objects read from disk): the deletes below
   // only edit these copies before they are persisted.
   let nextSeen = { ...seen };
+  const windows = {}; // local cache of this call: one read of a musician's log tail per project
+  const windowOf = (project) => (windows[project] ??= turnWindow(logsDir, project));
   for (const [id, it] of Object.entries(seen)) {
     if (cur.items[id]) { delete alerts[id]; continue; } // present (again)
     if (done(id)) { delete nextSeen[id]; continue; }
     if (cur.held[it.kind]) continue; // source unreadable: keep, say so below
-    if (it.kind === 'question' && cur.log.exists && cur.log.size >= (prev.logSize || 0) && cur.log.size > TAIL_WINDOW) continue; // aged out of the window
+    // Aged out of the chef's log window: no longer followed (the watch state must not grow forever).
+    if (it.kind === 'question' && cur.log.exists && cur.log.size >= (prev.logSize || 0) && cur.log.size > TAIL_WINDOW) { delete nextSeen[id]; continue; }
+    // Last seen finished with its result: its owner purged the record (verify-job KEEP_DONE, bg KEEP_CLOSED).
+    if (it.kind === 'promise' && it.state === TO_TRANSMIT) { delete nextSeen[id]; continue; }
+    const turn = /^turn:([^:]+):(.+)$/.exec(id);
+    const aged = turn && turnAgedOut(windowOf(turn[1]), turn[2]);
+    if (aged === 'ended') { delete nextSeen[id]; continue; } // left the musician's log window, a result came after it
+    if (aged === 'running') continue; // left the window, no result yet: still followed, nothing vanished
     const queue = /^queue:([^:]+):/.exec(id);
     if (queue && launched[queue[1]] > 0) { launched[queue[1]] -= 1; delete nextSeen[id]; continue; }
     const reason = it.kind === 'manual' ? 'retrait manuel à vérifier : puce absente du fichier manuel sans résolution liée'

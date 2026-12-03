@@ -40,17 +40,18 @@ const jl = (evs) => evs.map(e => JSON.stringify(e)).join('\n') + '\n';
 const human = (text, at = iso(1000)) => ({ type: 'user_prompt', text, timestamp: at });
 const reply = (q, at = iso(2000), extra = {}) => ({ type: 'result', subtype: 'success', is_error: false, result: `Voilà.\nNEEDS_USER_INPUT: ${q}`, timestamp: at, ...extra });
 
-// Classifier stand-in: the message says which question it answers. It reads the `- <id>: <first
-// line of the question>` lines of the prompt and the message, and answers with the ids concerned.
+// Classifier stand-in: a message says which question it answers. It reads, in the order of the
+// prompt, the `- <id>: <first line of the question>` lines and the `MESSAGE <id>: <<< … >>>`
+// blocks, and pairs each message with the questions asked before it that its rules name.
 function stand(rules) {
   const calls = [];
   const fn = async (prompt) => {
     calls.push(prompt);
     if (rules === 'fail') return { ok: false, why: 'indisponible' };
-    const ids = [...prompt.matchAll(/^- (\S+): (.*)$/gm)].map(m => ({ id: m[1], first: m[2] }));
-    const msg = prompt.slice(prompt.lastIndexOf('<<<'));
-    const answered = [];
-    for (const [needle, firstLine] of rules) if (msg.includes(needle)) answered.push(...ids.filter(x => x.first.startsWith(firstLine)).map(x => x.id));
+    const questions = [...prompt.matchAll(/^- (\S+): (.*)$/gm)].map(m => ({ id: m[1], first: m[2], at: m.index }));
+    const messages = [...prompt.matchAll(/^MESSAGE (\S+):\n<<<\n([\s\S]*?)\n>>>/gm)].map(m => ({ id: m[1], text: m[2], at: m.index }));
+    const answered = messages.flatMap(m => rules.filter(([needle]) => m.text.includes(needle))
+      .flatMap(([, firstLine]) => questions.filter(q => q.at < m.at && q.first.startsWith(firstLine)).map(q => ({ question: q.id, message: m.id }))));
     return { ok: true, text: JSON.stringify({ answered }) };
   };
   return { fn, calls };
@@ -100,9 +101,24 @@ console.log('\n3. a classifier that fails or invents an identifier closes nothin
 c = stand('fail');
 r = await open([human('bonjour'), reply(Q1), reply(Q2), human('alpha pour le module')], c);
 ok(r.length === 2, 'classifier unavailable: both stay open', JSON.stringify(r));
-const bad = { calls: [], fn: async () => ({ ok: true, text: JSON.stringify({ answered: ['q99', 'inconnu'] }) }) };
+const bad = { calls: [], fn: async () => ({ ok: true, text: JSON.stringify({ answered: [{ question: 'q99', message: 'm3' }, { question: 'inconnu', message: 'm3' }] }) }) };
 r = await open([human('bonjour'), reply(Q1), reply(Q2), human('alpha pour le module')], bad);
 ok(r.length === 2, 'unknown identifiers: both stay open', JSON.stringify(r));
+const backwards = { calls: [], fn: async () => ({ ok: true, text: JSON.stringify({ answered: [{ question: 'q2', message: 'm1' }] }) }) };
+r = await open([reply(Q2), human('vendredi ?'), reply(Q1)], backwards);
+ok(r.length === 2, 'a message older than the question never closes it', JSON.stringify(r));
+
+console.log('\n4. one classifier call for the whole thread, whatever the number of messages');
+// Review of 2026-12-03: one call per user message, in series (up to 60 s each), made the chef's
+// first turn wait minutes behind an old unanswered question.
+c = stand(RULES);
+r = await open([human('bonjour'), reply(Q1), human('il pleut'), human('rien à voir'), reply(Q2),
+  human('encore autre chose'), human('oui pour vendredi'), human('merci'), human('à demain')], c);
+ok(r.length === 1 && r[0] === Q1, 'only the answered question is closed, the old one stays whole', JSON.stringify(r));
+ok(c.calls.length === 1, `one call for six messages (${c.calls.length})`);
+c = stand(RULES);
+r = await open([human('bonjour'), reply(Q1), human('alpha'), reply(Q1.replace('module', 'service')), human('il pleut')], c);
+ok(r.length === 1 && r[0].includes('service') && c.calls.length === 1, 'a question asked after the answer stays open (one call)', JSON.stringify(r));
 
 console.log(`\n${pass} ok, ${fail} échec(s)`);
 process.exit(fail ? 1 : 0);

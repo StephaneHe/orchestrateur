@@ -131,6 +131,23 @@ ps = await list(stand('fail'));
 ok(where(ps, 'M', 'tests du module alpha').length === 0 && where(ps, 'M', 'migre la base de données').length === 1, 'resolved one gone, the other stays');
 ok(resolvePromise({ root: T, logsDir: LOGS, conductor: 'chef', config, id: 'inconnu', by: 'chef' })?.ok === false, 'an unknown id resolves nothing');
 
+console.log('\n3b. a long older reply never hides the newer one that communicated the result');
+// Review of 2026-12-03: the replies were cut to their first 8 000 characters, oldest kept.
+put('logs/chef.jsonl', jl([
+  { type: 'result', subtype: 'success', is_error: false, result: 'Long compte rendu. '.repeat(600), timestamp: iso(300) },
+  { type: 'result', subtype: 'success', is_error: false, result: 'COMMUNIQUÉ migre la base : migration faite.', timestamp: iso(100) }]));
+c = stand();
+ps = await list(c);
+ok(where(ps, 'M', 'migre la base de données').length === 0, 'first reply over 8 000 characters, then the communicating one: closed', JSON.stringify(ps));
+ok(c.calls.length >= 1 && c.calls.length <= 3, `bounded number of calls (${c.calls.length})`);
+put('logs/chef.jsonl', jl([
+  { type: 'result', subtype: 'success', is_error: false, result: 'COMMUNIQUÉ migre la base : migration faite.', timestamp: iso(300) },
+  { type: 'result', subtype: 'success', is_error: false, result: 'Long compte rendu. '.repeat(600), timestamp: iso(100) }]));
+c = stand();
+ps = await list(c);
+ok(where(ps, 'M', 'migre la base de données').length === 0, 'the communicating reply followed by a long one: still found', JSON.stringify(ps));
+ps = await list(stand('fail')); // back to the list of section 3 for the block below
+
 console.log('\n4. the restoration block shows them');
 const block = buildRestoration({ root: T, config, conductor: 'chef', reason: 'test', questions: [], promises: ps });
 const section = block.slice(block.indexOf('## Promesses'), block.indexOf('## Exécutions'));

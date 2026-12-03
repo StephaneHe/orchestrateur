@@ -207,5 +207,57 @@ const text = renderAlerts(r.alerts);
 ok(typeof text === 'string' && text.includes('run:p-20261203T010101-abcd') && text.includes('Développement complet'), 'rendered with the id and the old label', text);
 ok(renderAlerts([]) === '', 'no alert: nothing to inject');
 
+// Review of 2026-12-03 (run p-20261202T222758-bf1efa): normal purges and log growth are not
+// disappearances, and the watch state does not grow forever.
+const FILLER = 'x'.repeat(10 * 1024);
+const grow = (rel, from) => fs.appendFileSync(path.join(T, rel), jl(Array.from({ length: 30 }, (_, k) =>
+  ({ type: 'assistant', message: { content: [{ type: 'text', text: FILLER }] }, timestamp: iso(from - k) }))));
+const watchState = () => JSON.parse(fs.readFileSync(path.join(LOGS, 'chef.chef-watch.json'), 'utf8'));
+
+console.log('\n12. a promise seen FINISHED with its result, then purged by its owner: no alert');
+baseline();
+put('logs/verify-jobs/v-aaa.json', { id: 'v-aaa', project: 'M', label: 'tests du module alpha', command: 'node x', wake: 'chef', callback: null, state: 'done', outcome: 'ok', createdAt: iso(5000), startedAt: iso(4000), endedAt: iso(300) });
+put('logs/bg-processes/b-2.json', { id: 'b-2', kind: 'musician-task', project: 'M', label: 'export des données', callback: 'chef', command: 'python export.py', pid: 4243, state: 'done', endedAt: iso(100), closure: { at: iso(100), result: 'ok' }, createdAt: iso(6000) });
+r = check();
+ok(r.alerts.length === 0, 'seen finished: no alert', JSON.stringify(r.alerts));
+drop('logs/verify-jobs/v-aaa.json');
+drop('logs/bg-processes/b-2.json');
+r = check();
+ok(mention(r, 'tests du module alpha').length === 0 && mention(r, 'export des données').length === 0, 'records purged (KEEP_DONE / KEEP_CLOSED): no « sans résultat » alert', JSON.stringify(r.alerts));
+ok(!watchState().seen['verify:v-aaa'] && !watchState().seen['bg:b-2'], 'and they are no longer followed');
+drop('logs/bg-processes/b-1.json');
+r = check();
+ok(mention(r, 'entraînement du modèle').length === 1, 'a RUNNING one whose record vanishes is still reported', JSON.stringify(r.alerts));
+
+console.log('\n13. a callback turn that leaves the 256 KB window of the musician\'s log: no alert');
+seed();
+put('logs/M.jsonl', jl([
+  { type: 'user_prompt', text: 'migre la base de données', callback: 'chef', source: 'chef', timestamp: iso(90000) },
+  { type: 'result', subtype: 'success', is_error: false, result: 'migration faite', timestamp: iso(80000) }]));
+r = check();
+ok(r.alerts.length === 0, 'turn finished, seen: no alert', JSON.stringify(r.alerts));
+grow('logs/M.jsonl', 70000);
+r = check();
+ok(mention(r, 'migre la base de données').length === 0, 'finished turn out of the window: no alert', JSON.stringify(r.alerts));
+baseline(); // seen while still running (seed: no result yet); its own output then exceeds the window
+grow('logs/M.jsonl', 8500);
+fs.appendFileSync(path.join(LOGS, 'M.jsonl'), jl([{ type: 'result', subtype: 'success', is_error: false, result: 'migration faite', timestamp: iso(7500) }]));
+r = check();
+ok(mention(r, 'migre la base de données').length === 0, 'seen running, then a result and more than 256 KB: no alert', JSON.stringify(r.alerts));
+ok(!Object.keys(watchState().seen).some(k => k.startsWith('turn:M:')), 'and the ended turn is no longer followed');
+baseline();
+grow('logs/M.jsonl', 7000);
+r = check();
+ok(mention(r, 'migre la base de données').length === 0, 'a turn still running whose own output exceeds the window: no alert', JSON.stringify(r.alerts));
+ok(Object.keys(watchState().seen).some(k => k.startsWith('turn:M:')), 'it is still followed');
+
+console.log('\n14. the watch state does not grow forever');
+baseline();
+ok(Object.keys(watchState().seen).some(k => k.startsWith('question:')), 'the chef\'s question is followed');
+grow('logs/chef.jsonl', 5000);
+r = check();
+ok(mention(r, 'Option B : bêta').length === 0, 'out of the chef\'s log window: no alert', JSON.stringify(r.alerts));
+ok(!Object.keys(watchState().seen).some(k => k.startsWith('question:')), 'and no longer in `seen` of the written state', JSON.stringify(Object.keys(watchState().seen)));
+
 console.log(`\n${pass} ok, ${fail} échec(s)`);
 process.exit(fail ? 1 : 0);
