@@ -176,10 +176,13 @@ function readManual(dir) {
 }
 
 /** The whole restoration block (string) for a fresh session of the conductor. */
-export function buildRestoration({ root, config, conductor, reason, questions: given = null, promises: givenPromises = null }) {
+export function buildRestoration({ root, config, conductor, reason, questions: given = null, promises: givenPromises = null, exchanges = '' }) {
   const logsDir = path.join(root, 'logs');
   const names = (config.projects || []).map(p => p.name).filter(Boolean);
-  const questions = given ?? openQuestions(logsDir, conductor);
+  const inWindow = given ?? openQuestions(logsDir, conductor);
+  let outOfWindow = [];
+  try { outOfWindow = questionsOutOfWindow(logsDir, conductor).filter(q => !inWindow.includes(q)); } catch { /* watch unreadable: alerts say so */ }
+  const questions = [...outOfWindow, ...inWindow];
   const promises = givenPromises ?? collectPromises({ root, logsDir, conductor, config });
   let items = [];
   try { items = collectActivity(root, { config }).items.filter(i => i.project !== conductor); } catch { /* collector unavailable: said below */ }
@@ -196,6 +199,7 @@ export function buildRestoration({ root, config, conductor, reason, questions: g
   parts.push(...(items.length ? items.map(i => `- ${i.project} : ${i.label}`) : ['- aucune']), '');
   parts.push('## Files par projet (état automatique)');
   parts.push(...(queues.length ? queues.map(([n, c]) => `- ${n} : ${c} en file`) : ['- aucune']), '');
+  if (exchanges) parts.push('## Derniers échanges (session précédente)', exchanges, '');
   parts.push(`## Fichier manuel ${MANUAL_FILE}`);
   const head = parts.join('\n') + '\n';
   const tail = manual === null ? `(${MANUAL_FILE} introuvable dans le dossier du conducteur)\n` : manual;
@@ -251,6 +255,7 @@ export function markDelivered(logsDir, conductor, offset) {
 
 const SELF = fileURLToPath(import.meta.url);
 const TAIL_WINDOW = 256 * 1024; // same window as tailLines: a question may age out of it
+export const AGED_MAX = 30; // questions that left the chef's log window still followed (most recent first)
 const watchPath = (logsDir, conductor) => path.join(logsDir, `${conductor}.chef-watch.json`);
 const shortHash = (t) => createHash('sha1').update(String(t).replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 10);
 
@@ -352,7 +357,7 @@ function turnAgedOut(win, stamp) {
  * Compare what the sources hold now with what was seen. → { alerts } (active, unacknowledged,
  * oldest first). `analyses`: [{ kind, text }] the classifier could not analyse (kept as alerts).
  */
-export function checkDisappearances({ root, logsDir, conductor, config, analyses = [] }) {
+export function checkDisappearances({ root, logsDir, conductor, config, analyses = [], openNow = null }) {
   const { state: prev, damaged } = readWatch(logsDir, conductor);
   const now = new Date().toISOString();
   const seen = prev?.seen || {};
@@ -372,6 +377,7 @@ export function checkDisappearances({ root, logsDir, conductor, config, analyses
   // nextSeen and alerts are local copies (never the objects read from disk): the deletes below
   // only edit these copies before they are persisted.
   let nextSeen = { ...seen };
+  let nextAged = Object.fromEntries(Object.entries(prev?.aged || {}).filter(([id]) => !done(id)));
   const windows = {}; // local cache of this call: one read of a musician's log tail per project
   const windowOf = (project) => (windows[project] ??= turnWindow(logsDir, project));
   for (const [id, it] of Object.entries(seen)) {
@@ -379,7 +385,12 @@ export function checkDisappearances({ root, logsDir, conductor, config, analyses
     if (done(id)) { delete nextSeen[id]; continue; }
     if (cur.held[it.kind]) continue; // source unreadable: keep, say so below
     // Aged out of the chef's log window: no longer followed (the watch state must not grow forever).
-    if (it.kind === 'question' && cur.log.exists && cur.log.size >= (prev.logSize || 0) && cur.log.size > TAIL_WINDOW) { delete nextSeen[id]; continue; }
+    // Leaving the window is no proof of resolution: the question moves to `aged`, still restored to a fresh session.
+    // A question last classified as answered (open === false) is simply dropped.
+    if (it.kind === 'question' && cur.log.exists && cur.log.size >= (prev.logSize || 0) && cur.log.size > TAIL_WINDOW) {
+      if (it.open !== false) nextAged = { ...nextAged, [id]: { ...it, agedAt: now } };
+      delete nextSeen[id]; continue;
+    }
     // Last seen finished with its result: its owner purged the record (verify-job KEEP_DONE, bg KEEP_CLOSED).
     if (it.kind === 'promise' && it.state === TO_TRANSMIT) { delete nextSeen[id]; continue; }
     const turn = /^turn:([^:]+):(.+)$/.exec(id);
@@ -393,16 +404,42 @@ export function checkDisappearances({ root, logsDir, conductor, config, analyses
       : 'disparue de sa source (fichier, file ou processus) sans résultat ni résolution';
     raise({ id, kind: it.kind, project: it.project, text: it.text, reason });
   }
-  nextSeen = { ...nextSeen, ...cur.items };
+  // A question's `open` flag comes from the last classified reading (openNow); kept when none is given.
+  const flagged = Object.fromEntries(Object.entries(cur.items).map(([id, it]) => [id, it.kind !== 'question' ? it
+    : Array.isArray(openNow) ? { ...it, open: openNow.includes(it.text) }
+    : seen[id]?.open !== undefined ? { ...it, open: seen[id].open } : it]));
+  nextSeen = { ...nextSeen, ...flagged };
+  // Bounded: only the AGED_MAX most recently aged questions are kept (the oldest are the least likely still open).
+  nextAged = Object.fromEntries(Object.entries(nextAged).sort(([, a], [, b]) => String(b.agedAt || '').localeCompare(String(a.agedAt || ''))).slice(0, AGED_MAX));
 
   for (const [id, a] of Object.entries(alerts)) if (a.kind === 'incomplete' && !a.sticky && !cur.unreadable.some(u => `incomplete:${u}` === id)) delete alerts[id];
   for (const u of cur.unreadable) raise({ id: `incomplete:${u}`, kind: 'incomplete', project: null, text: u, reason: `collecte incomplète : ${u} illisible, ses éléments sont conservés` });
   if (damaged) raise({ id: 'incomplete:état du suivi', kind: 'incomplete', sticky: true, project: null, text: damaged, reason: `collecte incomplète : état du suivi illisible (${damaged}), dernière copie valide reprise` });
   for (const x of analyses) raise({ id: `analysis:${shortHash(x.text)}`, kind: 'analysis', project: null, text: String(x.text), reason: `analyse à compléter (${x.kind}) : classement indisponible, texte non analysé conservé` });
 
-  const next = { version: 1, seen: nextSeen, alerts, acked, logSize: cur.log.size, checkedAt: now };
+  const next = { version: 1, seen: nextSeen, aged: nextAged, alerts, acked, logSize: cur.log.size, checkedAt: now };
   persistWatch(logsDir, conductor, next);
   return { alerts: Object.values(alerts).sort((a, b) => String(a.at).localeCompare(String(b.at))) };
+}
+
+/**
+ * Questions the chef asked that the log window no longer shows, with no proof of resolution
+ * (no acknowledgement, no explicit resolution): followed in the watch state (`seen` before
+ * the first check that saw them leave, `aged` after). A fresh session must still receive them.
+ */
+export function questionsOutOfWindow(logsDir, conductor) {
+  const { state } = readWatch(logsDir, conductor);
+  if (!state) return [];
+  const resolved = readResolved(logsDir, conductor);
+  const inWindow = new Set();
+  for (const e of parse(tailLines(path.join(logsDir, `${conductor}.jsonl`)).lines)) {
+    const q = e.type === 'result' ? TurnCore.questionOf(e.result) : null;
+    if (q) inWindow.add(`question:${shortHash(q)}`);
+  }
+  const done = (id) => !!(resolved[id] || state.acked?.[id]);
+  return Object.entries({ ...state.seen, ...state.aged })
+    .filter(([id, it]) => it?.kind === 'question' && !inWindow.has(id) && !done(id))
+    .map(([, it]) => String(it.text));
 }
 
 function persistWatch(logsDir, conductor, state) {
@@ -414,10 +451,11 @@ function persistWatch(logsDir, conductor, state) {
 /** Acknowledge an alert by id (kept with who and when); the item is no longer followed. */
 export function ackAlert({ logsDir, conductor, id, by = null }) {
   const { state } = readWatch(logsDir, conductor);
-  if (!state?.alerts?.[id]) return { ok: false, why: `alerte inconnue : ${id}` };
-  const { [id]: _a, ...alerts } = state.alerts;
+  if (!state?.alerts?.[id] && !state?.aged?.[id]) return { ok: false, why: `alerte inconnue : ${id}` };
+  const { [id]: _a, ...alerts } = state.alerts || {};
   const { [id]: _s, ...seen } = state.seen || {};
-  persistWatch(logsDir, conductor, { ...state, alerts, seen, acked: { ...(state.acked || {}), [id]: { by, at: new Date().toISOString() } } });
+  const { [id]: _g, ...aged } = state.aged || {};
+  persistWatch(logsDir, conductor, { ...state, alerts, seen, aged, acked: { ...(state.acked || {}), [id]: { by, at: new Date().toISOString() } } });
   return { ok: true };
 }
 

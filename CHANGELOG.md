@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.0] - 2026-12-03
+
+### Added
+- (server) Fresh sessions instead of endless ones, for the whole fleet and for the chef (`scripts/context-policy.mjs`). A continuation starts fresh when its session exceeds 150 000 tokens, or when it holds at least 80 000 tokens and its last model call is more than one hour old (expired cache); `--new-session` always wins, `--resume-session` waives the idle rule (traced) but not the ceiling. Real continuations (answer to a question) and pipeline steps resumed after a pause start fresh with a summary of their last exchanges and the full pending question; the old session is archived, never deleted. The main chef (no slot or slot 1) starts fresh with the restoration block of its current state (open questions, including those that left its log window with no proof of answer, promises, executions, queues, `ETAT_COURANT.md` byte for byte) plus a separate section of its last exchanges; a secondary chef slot gets only its own conversation. Trace in `user_prompt.context` (cause, size, age, thresholds and their origin).
+- (server) Resume packet of an automatic renewal (`scripts/session-handoff.mjs`, `<session>.handoff.json`): saved before the session is archived, injected again at every turn until a successful turn acknowledges it, never overwritten; a packet that cannot be saved postpones the renewal, an archive that cannot be done cancels the turn (code 66) without launching the CLI.
+- (server) Thresholds adjustable without a restart: `session-policy.json` (local, gitignored), read at every launch; `node scripts/context-policy.mjs settings [set <key> <value>]` shows the effective values and their origin, refuses an invalid value without writing anything, writes a valid one atomically. `ORCH_CONTEXT_MAX_TOKENS` stays first for the ceiling; an absent or damaged file gives the defaults with a trace; `enabled: false` brings back the earlier rules.
+- (server) Before / after report over one week: `node scripts/session-usage-report.mjs --activation <ISO>` (read-only on the logs), two disjoint seven-day UTC windows, per project, chef apart and fleet; resumed / fresh / unknown turns, renewal causes, tokens, first-call context, estimated cost from a dated price grid (never the cumulative `total_cost_usd`), turns present in two logs counted once, unknown models not priced, an incomplete window marked provisional.
+
+### Changed
+- (server) The chef state's watch keeps the questions that left the chef's log window (`aged`, at most 30, never one classified as answered) so that a fresh chef session still receives them.
+
 ## [0.248.1] - 2026-12-03
 
 ### Fixed
@@ -10701,6 +10712,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.0]: ./
 [0.248.1]: ./
 [0.248.0]: ./
 [0.247.6]: ./

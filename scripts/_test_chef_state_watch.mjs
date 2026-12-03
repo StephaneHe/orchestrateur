@@ -259,5 +259,23 @@ r = check();
 ok(mention(r, 'Option B : bêta').length === 0, 'out of the chef\'s log window: no alert', JSON.stringify(r.alerts));
 ok(!Object.keys(watchState().seen).some(k => k.startsWith('question:')), 'and no longer in `seen` of the written state', JSON.stringify(Object.keys(watchState().seen)));
 
+console.log('\n15. questions that left the window: kept for a fresh session, but bounded and never once answered');
+baseline();
+check({ openNow: [] }); // the classified reading says the chef's question is answered
+grow('logs/chef.jsonl', 5000);
+check();
+ok(!Object.keys(watchState().aged || {}).length, 'an answered question that leaves the window is not kept', JSON.stringify(watchState().aged));
+baseline();
+check({ openNow: [QUESTION] });
+grow('logs/chef.jsonl', 5000);
+check();
+ok(Object.values(watchState().aged || {}).some(x => x.text === QUESTION), 'an open one is kept in `aged`', JSON.stringify(watchState().aged));
+const st = watchState();
+const many = Object.fromEntries(Array.from({ length: 50 }, (_, k) => [`question:old${k}`, { id: `question:old${k}`, kind: 'question', text: `q${k}`, agedAt: iso(100000 - k) }]));
+fs.writeFileSync(path.join(LOGS, 'chef.chef-watch.json'), JSON.stringify({ ...st, aged: { ...st.aged, ...many } }));
+check();
+const kept = Object.keys(watchState().aged || {});
+ok(kept.length === 30 && kept.includes('question:old49') && !kept.includes('question:old0'), `bounded to the 30 most recently aged (${kept.length})`);
+
 console.log(`\n${pass} ok, ${fail} échec(s)`);
 process.exit(fail ? 1 : 0);

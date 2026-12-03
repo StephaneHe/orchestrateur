@@ -134,7 +134,8 @@ Module `scripts/context-policy.mjs`.
 
   Toute autre demande (nouvelle tâche du chef, file…) part en **session
   neuve** : l'ancienne est archivée en `.session.bak-<horodatage>`, jamais
-  effacée. Hors champ : le chef, les slots, les étapes, le mode double, codex.
+  effacée. Hors champ : le chef, les slots, les étapes, le mode double, codex
+  (pour la taille et l'inactivité, voir « Sessions neuves » ci-dessous, 0.249.0).
 - **Session trop longue** : si la dernière requête dépassait
   `ORCH_CONTEXT_MAX_TOKENS` (150 000, `usage` du dernier `assistant`), même
   pour la même tâche, le tour part en session neuve avec le contexte de la
@@ -148,6 +149,53 @@ Module `scripts/context-policy.mjs`.
 - La file transporte `sameTask` / `resumeSession`. Le Routage du chef était
   déjà calibré (0.93.0) et n'est pas touché.
 - Recette : `_test_context_calibration.mjs`.
+
+## Sessions neuves au lieu de sessions interminables (0.249.0)
+
+Demande utilisateur (2026-12-03) : « Oui » à « des sessions neuves au lieu de sessions
+interminables, pour toute la flotte et pour la session du chef », sans rien perdre.
+Module `scripts/context-policy.mjs` (décision), `scripts/session-handoff.mjs` (paquet de
+reprise), `scripts/chef-state.mjs` (restauration du chef).
+
+- **Seuils** (défauts) : une continuation repart à neuf si sa taille dépasse 150 000 tokens
+  (`maxTokens`), ou si elle fait au moins 80 000 tokens (`idleMinTokens`) et que son dernier
+  appel modèle principal date de plus de 3 600 s (`maxIdleSeconds` : cache expiré). Horodatage
+  absent, invalide ou futur : âge inconnu, pas de rotation par l'âge. `--new-session` l'emporte
+  toujours ; `--resume-session` dispense de la règle d'inactivité (exception tracée), pas du
+  plafond. Si les deux sont dépassés, la taille est le motif.
+- **Périmètre** : musiciens et couloirs, étapes de pipeline (session du groupe), chef et ses
+  slots (le chef est une conversation continue : seuls taille et âge le renouvellent). Hors
+  champ : renvois au chef (leur session), branches doubles, codex.
+- **Chef principal** (sans slot ou slot 1) renouvelé : bloc de restauration de l'état courant
+  (questions ouvertes, dont celles sorties de la fenêtre du journal sans preuve de réponse —
+  gardées dans `aged` du suivi, au plus 30, jamais une question classée répondue —, promesses,
+  exécutions, files, `ETAT_COURANT.md` octet pour octet) plus une section « Derniers échanges ».
+  Un slot secondaire reçoit seulement le résumé de sa propre conversation.
+- **Paquet de reprise** : avant d'archiver la session (`.session.bak-<horodatage>`), le résumé
+  est écrit atomiquement dans `<session>.handoff.json`. Tant qu'aucun tour n'a réussi avec lui,
+  chaque tour le réinjecte (même s'il existe déjà un nouvel identifiant de session), sans
+  l'écraser ; seul un tour réussi l'acquitte (`delivered: true`). Paquet impossible à écrire :
+  renouvellement différé (session reprise, `deferred` dans la trace). Archivage impossible :
+  tour annulé, code 66, CLI non lancé.
+- **Réglages sans redémarrage** : `session-policy.json` à la racine (local, ignoré par git),
+  relu à chaque lancement. `node scripts/context-policy.mjs settings` (valeurs effectives et
+  origine : défaut, fichier, `ORCH_CONTEXT_MAX_TOKENS`) ; `… settings set <clé> <valeur>`
+  (`enabled`, `maxIdleSeconds` ≥ 60, `idleMinTokens` ≥ 1000, `maxTokens` ≥ 1000 ; une valeur
+  invalide est refusée, code 65, rien n'est écrit). `ORCH_CONTEXT_MAX_TOKENS` reste prioritaire
+  sur le plafond. Fichier absent ou endommagé : défauts, avec la trace. `enabled: false` : les
+  règles antérieures (pas de règle d'inactivité, chef hors seuils, plafond des musiciens gardé).
+- **Trace** `user_prompt.context` : `resume`, `reason`, `cause` (`size` | `idle`), `exception`,
+  `contextTokens`, `lastCallAt`, `idleSeconds`, `thresholds`, `thresholdsOrigin`,
+  `settingsFile`, `settingsProblem`, `handoff` ; `restore` pour le chef.
+- **Bilan à une semaine** : `node scripts/session-usage-report.mjs --activation <ISO de la mise
+  en prod> [--logs <dir>] [--now <ISO>] [--out rapport.json]` — lecture seule des journaux, deux
+  fenêtres UTC de 7 jours disjointes (avant / après), par projet, chef à part (avec ses slots),
+  flotte ; reprises / neuves / inconnues, motifs, tokens, contexte du premier appel, coût estimé
+  (grille datée, jamais `total_cost_usd`), tours en double comptés une fois, modèle inconnu non
+  chiffré, fenêtre incomplète « provisoire ». À relancer à J+7 de la mise en prod.
+- Recettes : `_test_session_thresholds.mjs`, `_test_session_restart_paths.mjs`,
+  `_test_chef_session_restart.mjs`, `_test_session_handoff.mjs`, `_test_session_settings.mjs`,
+  `_test_session_usage_report.mjs`.
 
 ## Projet prêt à tourner dès sa création (0.30.0)
 

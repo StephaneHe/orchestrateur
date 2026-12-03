@@ -39,7 +39,11 @@
 // Rules appended to a step's prompt (stepRules): only those the step can use.
 // ============================================================================
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import '../public/turn-core.js';   // sets globalThis.TurnCore (questionOf)
+import { writeFileAtomic } from './atomic-file.mjs';
 const TurnCore = globalThis.TurnCore;
 
 export const CONTEXT_MAX_TOKENS_DEFAULT = 150_000;
@@ -78,28 +82,104 @@ export function lastCallAt(lines) {
   return null;
 }
 
-/** The thresholds a decision is taken with (the ceiling honours ORCH_CONTEXT_MAX_TOKENS). */
-export function effectiveThresholds(env = process.env) {
-  return { maxIdleSeconds: SESSION_MAX_IDLE_SECONDS_DEFAULT, idleMinTokens: SESSION_IDLE_MIN_TOKENS_DEFAULT, maxTokens: contextMaxTokens(env) };
+// ---------- settings, read at every launch (no restart) ----------------------
+// <root>/session-policy.json (local, gitignored): { version, enabled, maxIdleSeconds,
+// idleMinTokens, maxTokens }. Absent or damaged: the defaults, with a trace. `enabled: false`
+// brings back the earlier rules (no idle rule, the chef out of the thresholds).
+// ORCH_CONTEXT_MAX_TOKENS stays the first source of the ceiling. Command:
+// node scripts/context-policy.mjs settings [set <key> <value>] [--root <dir>]
+export const SETTINGS_FILE = 'session-policy.json';
+export const SETTINGS_DEFAULTS = Object.freeze({ enabled: true, maxIdleSeconds: SESSION_MAX_IDLE_SECONDS_DEFAULT,
+  idleMinTokens: SESSION_IDLE_MIN_TOKENS_DEFAULT, maxTokens: CONTEXT_MAX_TOKENS_DEFAULT });
+const SETTING_RULES = Object.freeze({
+  enabled: { parse: (v) => v === true || v === 'true' || v === 'on' ? true : v === false || v === 'false' || v === 'off' ? false : undefined, says: 'true ou false' },
+  maxIdleSeconds: { parse: (v) => int(v, 60), says: 'un entier de secondes ≥ 60' },
+  idleMinTokens: { parse: (v) => int(v, 1000), says: 'un entier de tokens ≥ 1000' },
+  maxTokens: { parse: (v) => int(v, 1000), says: 'un entier de tokens ≥ 1000' },
+});
+function int(v, min) {
+  const n = typeof v === 'number' ? v : /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
+  return Number.isInteger(n) && n >= min ? n : undefined;
+}
+
+/** Validate one setting: → { ok:true, value } | { ok:false, why } */
+export function validateSetting(key, value) {
+  const rule = SETTING_RULES[key];
+  if (!rule) return { ok: false, why: `réglage inconnu : ${key} (connus : ${Object.keys(SETTING_RULES).join(', ')})` };
+  const v = rule.parse(value);
+  return v === undefined ? { ok: false, why: `${key} : valeur invalide « ${value} » (attendu : ${rule.says})` } : { ok: true, value: v };
+}
+
+/**
+ * The effective settings and where each comes from. → { settings, origin: { key: 'défaut' |
+ * 'fichier' | 'ORCH_CONTEXT_MAX_TOKENS' }, problem: null | string, file: 'absent' | 'lu' | 'endommagé' }
+ * (problem: file damaged or holding an invalid value, ignored for the defaults).
+ */
+export function readSessionSettings(root = null, env = process.env) {
+  let file = {}, problem = null, state = root ? 'absent' : 'non lu';
+  if (root) {
+    let raw = null;
+    try { raw = fs.readFileSync(path.join(root, SETTINGS_FILE), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') problem = `${SETTINGS_FILE} illisible (${e.code}) : valeurs par défaut`; }
+    if (raw !== null) {
+      state = 'lu';
+      try { const j = JSON.parse(raw); file = j && typeof j === 'object' && !Array.isArray(j) ? j : (problem = `${SETTINGS_FILE} endommagé : valeurs par défaut`, {}); }
+      catch { problem = `${SETTINGS_FILE} endommagé (JSON illisible) : valeurs par défaut`; }
+    }
+  }
+  const pairs = Object.entries(SETTINGS_DEFAULTS).map(([k, d]) => {
+    if (!(k in file)) return [k, d, 'défaut'];
+    const v = validateSetting(k, file[k]);
+    if (!v.ok) { problem = [problem, `${v.why} : valeur par défaut`].filter(Boolean).join(' ; '); return [k, d, 'défaut']; }
+    return [k, v.value, 'fichier'];
+  });
+  const envMax = Number(env.ORCH_CONTEXT_MAX_TOKENS);
+  const withEnv = pairs.map(([k, v, o]) => k === 'maxTokens' && Number.isFinite(envMax) && envMax >= 1000 ? [k, envMax, 'ORCH_CONTEXT_MAX_TOKENS'] : [k, v, o]);
+  return { settings: Object.fromEntries(withEnv.map(([k, v]) => [k, v])), origin: Object.fromEntries(withEnv.map(([k, , o]) => [k, o])), problem,
+    file: problem && state === 'lu' ? 'endommagé' : state };
+}
+
+/** Write one valid setting (atomic); an invalid one is refused and nothing is written. */
+export function setSessionSetting(root, key, value) {
+  const v = validateSetting(key, value);
+  if (!v.ok) return v;
+  let file = {};
+  try { const j = JSON.parse(fs.readFileSync(path.join(root, SETTINGS_FILE), 'utf8')); if (j && typeof j === 'object' && !Array.isArray(j)) file = j; } catch { /* absent or damaged: rewritten whole */ }
+  const kept = Object.fromEntries(Object.entries(file).filter(([k, x]) => k in SETTINGS_DEFAULTS && validateSetting(k, x).ok));
+  writeFileAtomic(path.join(root, SETTINGS_FILE), JSON.stringify({ version: 1, ...kept, [key]: v.value }, null, 2) + '\n');
+  return { ok: true, value: v.value };
+}
+
+/**
+ * The thresholds a decision is taken with (the ceiling honours ORCH_CONTEXT_MAX_TOKENS). With a
+ * root, the settings file applies; switched off, the idle rule is off (the earlier rules).
+ */
+export function effectiveThresholds(env = process.env, root = null) {
+  if (!root) return { maxIdleSeconds: SESSION_MAX_IDLE_SECONDS_DEFAULT, idleMinTokens: SESSION_IDLE_MIN_TOKENS_DEFAULT, maxTokens: contextMaxTokens(env) };
+  const { settings: s } = readSessionSettings(root, env);
+  return { maxIdleSeconds: s.enabled ? s.maxIdleSeconds : Infinity, idleMinTokens: s.idleMinTokens, maxTokens: s.maxTokens, ...(s.enabled ? {} : { enabled: false }) };
 }
 
 /** What user_prompt.context records: cause, observed size, age and effective thresholds. */
-export function decisionTrace(decision, { contextTokens = null, lastCallAt: at = null, now = Date.now(), thresholds = effectiveThresholds() } = {}) {
+export function decisionTrace(decision, { contextTokens = null, lastCallAt: at = null, now = Date.now(), thresholds = effectiveThresholds(), settings = null } = {}) {
   const ms = at == null ? NaN : Date.parse(at);
   const idleSeconds = Number.isFinite(ms) && ms <= now ? Math.round((now - ms) / 1000) : null;
+  const shown = Number.isFinite(thresholds.maxIdleSeconds) ? thresholds : { ...thresholds, maxIdleSeconds: null };
   return { resume: decision.resume, reason: decision.reason, ...(decision.cause ? { cause: decision.cause } : {}),
-    ...(decision.exception ? { exception: decision.exception } : {}), contextTokens, lastCallAt: at, idleSeconds, thresholds };
+    ...(decision.exception ? { exception: decision.exception } : {}), contextTokens, lastCallAt: at, idleSeconds, thresholds: shown,
+    ...(settings ? { thresholdsOrigin: settings.origin, settingsFile: settings.file, ...(settings.problem ? { settingsProblem: settings.problem } : {}) } : {}) };
 }
 
 /**
  * Observe a session's log lines and decide: → { decision, trace } (trace = user_prompt.context fields).
  * `options` are the sessionDecision inputs that do not come from the log (forceResume, sameTask, source, prompt, state…).
+ * With `root`, the thresholds come from the settings file, read now (a change applies to the next launch).
  */
-export function decideFromLines(lines, options = {}, { env = process.env, now = Date.now() } = {}) {
-  const contextTokens = lastContextTokens(lines), at = lastCallAt(lines), thresholds = effectiveThresholds(env);
+export function decideFromLines(lines, options = {}, { env = process.env, now = Date.now(), root = null } = {}) {
+  const contextTokens = lastContextTokens(lines), at = lastCallAt(lines), thresholds = effectiveThresholds(env, root);
+  const settings = root ? readSessionSettings(root, env) : null;
   const decision = sessionDecision({ hasSession: true, ...options, contextTokens, lastCallAt: at, now,
     maxTokens: thresholds.maxTokens, maxIdleSeconds: thresholds.maxIdleSeconds, idleMinTokens: thresholds.idleMinTokens });
-  return { decision, trace: decisionTrace(decision, { contextTokens, lastCallAt: at, now, thresholds }) };
+  return { decision, trace: decisionTrace(decision, { contextTokens, lastCallAt: at, now, thresholds, settings }) };
 }
 
 /**
@@ -201,4 +281,28 @@ export function stepRules(stepId) {
   if (['liste-tests', 'rouge', 'vert', 'refactor', 'rouge-vert', 'livrer'].includes(stepId)) rules.push('stale');
   if (['liste-tests', 'rouge', 'rouge-vert', 'livrer'].includes(stepId)) rules.push('requirements');
   return rules;
+}
+
+// ---------- command: node scripts/context-policy.mjs settings [set <key> <value>] [--root <dir>] ----------
+const SELF = fileURLToPath(import.meta.url);
+if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+  const args = process.argv.slice(2);
+  const at = args.indexOf('--root');
+  const root = at >= 0 ? path.resolve(args[at + 1] || '.') : path.resolve(path.dirname(SELF), '..');
+  const [cmd, sub, key, value] = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
+  const show = () => {
+    const { settings, origin, problem, file } = readSessionSettings(root);
+    console.log(`fichier ${path.join(root, SETTINGS_FILE)} : ${file}`);
+    for (const k of Object.keys(SETTINGS_DEFAULTS)) console.log(`${k} = ${settings[k]} (${origin[k]})`);
+    if (problem) console.log(`attention : ${problem}`);
+  };
+  if (cmd !== 'settings' || (sub && sub !== 'set')) {
+    console.error('usage : context-policy.mjs settings [set <clé> <valeur>] [--root <dossier>]');
+    process.exit(64);
+  }
+  if (!sub) { show(); process.exit(0); }
+  const r = setSessionSetting(root, key, value);
+  if (!r.ok) { console.error(r.why); process.exit(65); }
+  console.log(`${key} = ${r.value} écrit dans ${path.join(root, SETTINGS_FILE)} (appliqué au prochain lancement)`);
+  show();
 }

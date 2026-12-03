@@ -83,6 +83,9 @@ model-routing.json
 model-routing.json.*.tmp
 model-routing.json.v1-bak
 model-routing.json.bak-cleanup-*
+# Seuils de renouvellement des sessions (context-policy.mjs settings) — local
+session-policy.json
+session-policy.json.*.tmp
 # Secret local (0.47.0) : jeton de la passerelle, jetons d'étape — jamais versionné
 .orchestrateur-secret
 # Règles « toujours autoriser » par projet (0.45.0) — locales, noms de projets privés

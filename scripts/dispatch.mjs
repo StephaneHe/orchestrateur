@@ -2311,11 +2311,54 @@ if (NEW_SESSION && provider === 'claude') {
 // continues the session's task; otherwise it starts fresh, without the history
 // of the other developments. A continuation whose session grew too long starts
 // fresh too, with the current task's context regenerated from the log. Not for
-// the chef (Routage: its own calibrated context), steps, dual branches, codex.
+// a chef hand-off, steps (own block below), dual branches, codex. The main chef's
+// renewal brings the restoration block (below); a chef slot gets only its own summary.
 let contextDecision = null;
 let contextTrace = null;   // what user_prompt.context records (cause, size, age, thresholds)
 let regeneratedBrief = '';
-if (provider === 'claude' && !NEW_SESSION && projectName !== CONDUCTOR && !CHEF_TARGET
+// Resume packet of an automatic renewal (scripts/session-handoff.mjs): saved before the sidecar
+// is archived; while no turn succeeded with it, every turn injects the same packet again.
+const handoff = await import('./session-handoff.mjs');
+let handoffPending = null;  // the packet this turn carries (acknowledged when the turn succeeds)
+if (provider === 'claude' && !NEW_SESSION && !DUAL_BRANCH) {
+  handoffPending = handoff.readPending(sessionPath);
+  if (handoffPending) {
+    regeneratedBrief = handoffPending.brief;
+    contextDecision = { resume: !!sessionId, regenerate: true, cause: handoffPending.cause,
+      reason: `paquet de reprise du ${handoffPending.createdAt} pas encore remis par un tour réussi : réinjecté` };
+    contextTrace = { resume: !!sessionId, reason: contextDecision.reason, ...(handoffPending.cause ? { cause: handoffPending.cause } : {}),
+      handoff: { pending: true, createdAt: handoffPending.createdAt, sourceSession: handoffPending.sourceSession } };
+    console.log(`[dispatch] contexte : ${contextDecision.reason}`);
+  }
+}
+/**
+ * Automatic renewal: save the packet, then archive the sidecar. A packet that cannot be saved
+ * postpones the renewal (old session resumed, said in the trace); an archive that fails cancels the turn (66).
+ */
+function renewSession(label) {
+  try {
+    handoffPending = handoff.savePending(sessionPath, { sourceSession: sessionId, cause: contextDecision.cause || null, brief: regeneratedBrief }).packet;
+    contextTrace = contextTrace && { ...contextTrace, handoff: { pending: true, createdAt: handoffPending.createdAt, sourceSession: handoffPending.sourceSession } };
+  } catch (e) {
+    console.error(`[dispatch] ${label} : paquet de reprise impossible à enregistrer (${e.message}) — renouvellement différé, session reprise`);
+    contextDecision = { ...contextDecision, resume: true, regenerate: false, reason: `${contextDecision.reason} — renouvellement différé (paquet de reprise impossible à enregistrer)` };
+    contextTrace = contextTrace && { ...contextTrace, resume: true, deferred: true };
+    regeneratedBrief = '';
+    return;
+  }
+  archivedSession = `${sessionPath}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  try { fs.renameSync(sessionPath, archivedSession); } catch (e) {
+    die(`${label} : archivage de ${sessionPath} impossible (${e.message}) — tour annulé plutôt que de reprendre l'ancienne session`, 66);
+  }
+  sessionId = null;
+}
+// The chef and its slots follow the size / idle thresholds too: their conversation is
+// continuous, so a chef turn always continues its task (sameTask). A hand-off turn has its own session.
+// Settings switched off (session-policy.json, enabled: false): the earlier rules, the chef out of them.
+let sessionRulesOn = true;
+try { sessionRulesOn = (await import('./context-policy.mjs')).readSessionSettings(ROOT).settings.enabled; } catch { /* defaults: on */ }
+if (provider === 'claude' && !NEW_SESSION && !CHEF_HANDOFF && !handoffPending
+    && (sessionRulesOn || (projectName !== CONDUCTOR && !CHEF_TARGET))
     && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && sessionId) {
   try {
     const cp = await import('./context-policy.mjs');
@@ -2323,13 +2366,14 @@ if (provider === 'claude' && !NEW_SESSION && projectName !== CONDUCTOR && !CHEF_
     const { lines } = fsc.tailLines(logPath);   // the lane's log (lane 0: logs/<p>.jsonl)
     const st = fsc.deriveState(lines);
     ({ decision: contextDecision, trace: contextTrace } = cp.decideFromLines(lines, {
-      forceResume: FORCE_RESUME, sameTask: SAME_TASK, source: sourceProject || null,
+      forceResume: FORCE_RESUME, sameTask: SAME_TASK || CHEF_TARGET, source: sourceProject || null,
       prompt, state: st.state, awaitingChef: !!st.awaitingChef,
-    }));
+    }, { root: ROOT }));
     if (contextDecision.regenerate) regeneratedBrief = cp.taskBrief(lines, { cause: contextDecision.cause });
-    if (!contextDecision.resume) {
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      archivedSession = `${sessionPath}.bak-${stamp}`;
+    if (!contextDecision.resume && contextDecision.regenerate) renewSession('contexte calibré');
+    else if (!contextDecision.resume) {
+      // A new task: no packet to carry (the task text is autonomous).
+      archivedSession = `${sessionPath}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       try { fs.renameSync(sessionPath, archivedSession); } catch (e) {
         die(`contexte calibré : archivage de ${sessionPath} impossible (${e.message}) — tour annulé plutôt que de reprendre l'ancienne session`, 66);
       }
@@ -2347,7 +2391,7 @@ if (provider === 'claude' && !NEW_SESSION && projectName !== CONDUCTOR && !CHEF_
 // Steps sharing a session group resume it (user decision 2026-11-25). A session
 // past the existing length threshold is archived: the step starts fresh (its
 // prompt and artefacts carry what it needs).
-if (provider === 'claude' && PIPE_STEP && !DUAL_BRANCH && sessionId) {
+if (provider === 'claude' && PIPE_STEP && !DUAL_BRANCH && sessionId && !handoffPending) {
   try {
     const cp = await import('./context-policy.mjs');
     const logs = fs.readdirSync(STEP_DIR).filter(f => f.endsWith('.jsonl')).map(f => {
@@ -2356,13 +2400,11 @@ if (provider === 'claude' && PIPE_STEP && !DUAL_BRANCH && sessionId) {
     });
     const lines = cp.sessionLines(logs, sessionId);
     // A step of the same session group always continues its task: only size and idle age can end it.
-    ({ decision: contextDecision, trace: contextTrace } = cp.decideFromLines(lines, { sameTask: true }));
+    ({ decision: contextDecision, trace: contextTrace } = cp.decideFromLines(lines, { sameTask: true }, { root: ROOT }));
     if (!contextDecision.resume) {
       if (contextDecision.regenerate) regeneratedBrief = cp.taskBrief(lines, { cause: contextDecision.cause });
-      archivedSession = `${sessionPath}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      fs.renameSync(sessionPath, archivedSession);
+      renewSession('session d’étape'); // never returns on an archive failure (66)
       console.log(`[dispatch] session d'étape : ${contextDecision.reason}`);
-      sessionId = null;
     }
   } catch (e) {
     console.error(`[dispatch] longueur de la session d'étape illisible (${e.message}) — session reprise`);
@@ -2539,7 +2581,10 @@ if (!PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && projectName !== CONDUCTOR &&
 const promptForLog = prompt;
 // Calibrated context (0.99.0): a session too long to resume is replaced by the
 // current task's context, regenerated from the log — sent to the model only.
-if (regeneratedBrief) prompt = `${regeneratedBrief}\n\n${prompt}`;
+// The MAIN chef (no slot, or slot 1) gets its last exchanges as a section of the restoration block instead.
+const MAIN_CHEF = projectName === CONDUCTOR && provider === 'claude' && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
+  && !CHEF_HANDOFF && (CHEF_SLOT == null || CHEF_SLOT === 1);
+if (regeneratedBrief && !MAIN_CHEF) prompt = `${regeneratedBrief}\n\n${prompt}`;
 if (callbackProject) {
   // 0.37.2 — le résumé passe par un FICHIER. L'ancienne consigne (variable
   // shell multi-ligne RESUME="…" puis printf | node notify.mjs --stdin) était
@@ -2608,29 +2653,35 @@ const LANG_GATE = !DUAL_BRANCH && !PIPE_STEP;
 let restoreTrace = null;
 let alertTrace = null; // vanished items reported in this prompt (count, size)
 let restoreOffset = null; // chef log size at launch: recorded once a turn ends well
-if (projectName === CONDUCTOR && provider === 'claude' && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
-    && !CHEF_HANDOFF && CHEF_SLOT == null) {
+if (MAIN_CHEF) {
   try {
     const cs = await import('./chef-state.mjs');
     restoreOffset = cs.logOffset(LOGS, CONDUCTOR);
     let restoreBlock = ''; // goes first; the alerts follow it
     const analyses = []; // texts the classifier could not analyse: kept as alerts
     const compressed = !!sessionId && cs.compressedSinceDelivery(LOGS, CONDUCTOR);
-    const reason = sessionId ? 'compaction' : NEW_SESSION ? 'new-session' : 'no-session';
-    if (!sessionId || compressed) {
-      let questions = null; // null: the block falls back to the sentinel-only reading
+    // A pending resume packet: the renewal's turn failed (maybe after a new session id was written): restore again.
+    const reason = handoffPending && sessionId ? `session-${handoffPending.cause || 'renewal'}-retry`
+      : sessionId ? 'compaction' : NEW_SESSION ? 'new-session'
+      : contextDecision && !contextDecision.resume && contextDecision.cause ? `session-${contextDecision.cause}` : 'no-session';
+    let questions = null; // null: the block falls back to the sentinel-only reading; also marks answered ones for the watch
+    if (!sessionId || compressed || handoffPending) {
       try { questions = await cs.openQuestionsAfterAnswers({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, onIncomplete: x => analyses.push(x) }); } catch { /* classifier unavailable */ }
       let promises = null; // null: the block falls back to every owed promise, finished or not
       try { promises = await cs.openPromises({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config, onIncomplete: x => analyses.push(x) }); } catch { /* classifier unavailable */ }
-      const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason, questions, promises });
+      const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason, questions, promises, exchanges: regeneratedBrief });
       restoreBlock = block;
       restoreTrace = { reason, size: block.length };
     }
+    if (regeneratedBrief && !restoreBlock) prompt = `${regeneratedBrief}\n\n${prompt}`; // never lost: no block carried it
     // Items that vanished from their sources without proof of resolution: alerted at every turn until acknowledged (after the restoration block, if any).
-    const alertText = cs.renderAlerts(cs.checkDisappearances({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config, analyses }).alerts);
+    const alertText = cs.renderAlerts(cs.checkDisappearances({ root: ROOT, logsDir: LOGS, conductor: CONDUCTOR, config, analyses, openNow: questions }).alerts);
     prompt = restoreBlock + alertText + prompt;
     if (alertText) alertTrace = { count: (alertText.match(/^- /gm) || []).length, size: alertText.length };
-  } catch (e) { console.error(`[dispatch] restauration du chef : ${e.message}`); }
+  } catch (e) {
+    console.error(`[dispatch] restauration du chef : ${e.message}`);
+    if (regeneratedBrief && !prompt.includes(regeneratedBrief)) prompt = `${regeneratedBrief}\n\n${prompt}`;
+  }
 }
 
 // ---------- env scrub -------------------------------------------------------
@@ -3985,6 +4036,10 @@ function runClaude() {
 
     if (!turnFailed && restoreOffset !== null && resultAtMs != null) {
       try { (await import('./chef-state.mjs')).markDelivered(LOGS, CONDUCTOR, restoreOffset); } catch {}
+    }
+    // Only a successful turn acknowledges the resume packet it carried.
+    if (!turnFailed && handoffPending && resultAtMs != null) {
+      try { handoff.acknowledge(sessionPath); } catch (e) { console.error(`[dispatch] paquet de reprise non acquitté (${e.message}) : réinjecté au tour suivant`); }
     }
     // 0.177.0: Claude has just answered, so a recorded limit is stale.
     if (!turnFailed && !limitDetected && resultAtMs != null) {
