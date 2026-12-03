@@ -39,6 +39,9 @@
 // Rules appended to a step's prompt (stepRules): only those the step can use.
 // ============================================================================
 
+import '../public/turn-core.js';   // sets globalThis.TurnCore (questionOf)
+const TurnCore = globalThis.TurnCore;
+
 export const CONTEXT_MAX_TOKENS_DEFAULT = 150_000;
 // A big continuation idle for longer than this has lost its prompt cache: resuming it
 // rewrites the whole context, so it starts fresh instead.
@@ -61,6 +64,42 @@ export function lastContextTokens(lines) {
     if (n > 0) return n;
   }
   return null;
+}
+
+/** Timestamp of the last MAIN model call (assistant event) in the log lines, or null. Sub-agent events are ignored. */
+export function lastCallAt(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (typeof l !== 'string' || !l.includes('"assistant"')) continue;
+    let e; try { e = JSON.parse(l); } catch { continue; }
+    if (e?.type !== 'assistant' || e.parent_tool_use_id || typeof e.timestamp !== 'string') continue;
+    return e.timestamp;
+  }
+  return null;
+}
+
+/** The thresholds a decision is taken with (the ceiling honours ORCH_CONTEXT_MAX_TOKENS). */
+export function effectiveThresholds(env = process.env) {
+  return { maxIdleSeconds: SESSION_MAX_IDLE_SECONDS_DEFAULT, idleMinTokens: SESSION_IDLE_MIN_TOKENS_DEFAULT, maxTokens: contextMaxTokens(env) };
+}
+
+/** What user_prompt.context records: cause, observed size, age and effective thresholds. */
+export function decisionTrace(decision, { contextTokens = null, lastCallAt: at = null, now = Date.now(), thresholds = effectiveThresholds() } = {}) {
+  const ms = at == null ? NaN : Date.parse(at);
+  const idleSeconds = Number.isFinite(ms) && ms <= now ? Math.round((now - ms) / 1000) : null;
+  return { resume: decision.resume, reason: decision.reason, ...(decision.cause ? { cause: decision.cause } : {}),
+    ...(decision.exception ? { exception: decision.exception } : {}), contextTokens, lastCallAt: at, idleSeconds, thresholds };
+}
+
+/**
+ * Observe a session's log lines and decide: → { decision, trace } (trace = user_prompt.context fields).
+ * `options` are the sessionDecision inputs that do not come from the log (forceResume, sameTask, source, prompt, state…).
+ */
+export function decideFromLines(lines, options = {}, { env = process.env, now = Date.now() } = {}) {
+  const contextTokens = lastContextTokens(lines), at = lastCallAt(lines), thresholds = effectiveThresholds(env);
+  const decision = sessionDecision({ hasSession: true, ...options, contextTokens, lastCallAt: at, now,
+    maxTokens: thresholds.maxTokens, maxIdleSeconds: thresholds.maxIdleSeconds, idleMinTokens: thresholds.idleMinTokens });
+  return { decision, trace: decisionTrace(decision, { contextTokens, lastCallAt: at, now, thresholds }) };
 }
 
 /**
@@ -102,7 +141,7 @@ const clip = (s, max) => { const t = String(s || '').trim(); return t.length <= 
  * session is too long to resume: its last turns (request and answer), never
  * the rest of the session. Deterministic, no model.
  */
-export function taskBrief(lines, { turns = 3, perText = 4000 } = {}) {
+export function taskBrief(lines, { turns = 3, perText = 4000, cause = 'size' } = {}) {
   const evs = [];
   for (const l of lines) { if (typeof l !== 'string' || !l.startsWith('{')) continue; try { evs.push(JSON.parse(l)); } catch { /* skip */ } }
   const out = [];
@@ -113,8 +152,12 @@ export function taskBrief(lines, { turns = 3, perText = 4000 } = {}) {
   }
   const last = out.slice(-turns);
   if (!last.length) return '';
-  return ['[CONTEXTE RÉGÉNÉRÉ PAR L’ORCHESTRATEUR — la session précédente était trop longue ; voici seulement la tâche en cours]',
+  const why = cause === 'idle' ? 'la session précédente était inactive depuis plus d’une heure (cache expiré)' : 'la session précédente était trop longue';
+  // The pending question is never cut: the clip above would drop its end.
+  const q = TurnCore.questionOf(last[last.length - 1].answer);
+  return [`[CONTEXTE RÉGÉNÉRÉ PAR L’ORCHESTRATEUR — ${why} ; voici seulement la tâche en cours]`,
     ...last.map((t, i) => `### Échange ${i + 1}/${last.length}\n**Demande :**\n${clip(t.request, perText)}\n\n**Réponse :**\n${clip(t.answer || '(pas de réponse)', perText)}`),
+    ...(q ? [`### Question en attente (texte complet)\n${q}`] : []),
     '[FIN DU CONTEXTE RÉGÉNÉRÉ — la demande actuelle suit]'].join('\n\n');
 }
 

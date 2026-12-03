@@ -2313,6 +2313,7 @@ if (NEW_SESSION && provider === 'claude') {
 // fresh too, with the current task's context regenerated from the log. Not for
 // the chef (Routage: its own calibrated context), steps, dual branches, codex.
 let contextDecision = null;
+let contextTrace = null;   // what user_prompt.context records (cause, size, age, thresholds)
 let regeneratedBrief = '';
 if (provider === 'claude' && !NEW_SESSION && projectName !== CONDUCTOR && !CHEF_TARGET
     && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && sessionId) {
@@ -2321,12 +2322,11 @@ if (provider === 'claude' && !NEW_SESSION && projectName !== CONDUCTOR && !CHEF_
     const fsc = await import('./fleet-status-core.mjs');
     const { lines } = fsc.tailLines(logPath);   // the lane's log (lane 0: logs/<p>.jsonl)
     const st = fsc.deriveState(lines);
-    contextDecision = cp.sessionDecision({
-      hasSession: true, forceResume: FORCE_RESUME, sameTask: SAME_TASK, source: sourceProject || null,
+    ({ decision: contextDecision, trace: contextTrace } = cp.decideFromLines(lines, {
+      forceResume: FORCE_RESUME, sameTask: SAME_TASK, source: sourceProject || null,
       prompt, state: st.state, awaitingChef: !!st.awaitingChef,
-      contextTokens: cp.lastContextTokens(lines), maxTokens: cp.contextMaxTokens(),
-    });
-    if (contextDecision.regenerate) regeneratedBrief = cp.taskBrief(lines);
+    }));
+    if (contextDecision.regenerate) regeneratedBrief = cp.taskBrief(lines, { cause: contextDecision.cause });
     if (!contextDecision.resume) {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       archivedSession = `${sessionPath}.bak-${stamp}`;
@@ -2354,15 +2354,19 @@ if (provider === 'claude' && PIPE_STEP && !DUAL_BRANCH && sessionId) {
       const file = path.join(STEP_DIR, f);
       return { mtimeMs: fs.statSync(file).mtimeMs, text: fs.readFileSync(file, 'utf8') };
     });
-    const used = cp.lastContextTokens(cp.sessionLines(logs, sessionId));
-    const max = cp.contextMaxTokens();
-    if (used != null && used > max) {
-      fs.renameSync(sessionPath, `${sessionPath}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`);
-      console.log(`[dispatch] session d'étape trop longue (${used} tokens > ${max}) : session neuve`);
+    const lines = cp.sessionLines(logs, sessionId);
+    // A step of the same session group always continues its task: only size and idle age can end it.
+    ({ decision: contextDecision, trace: contextTrace } = cp.decideFromLines(lines, { sameTask: true }));
+    if (!contextDecision.resume) {
+      if (contextDecision.regenerate) regeneratedBrief = cp.taskBrief(lines, { cause: contextDecision.cause });
+      archivedSession = `${sessionPath}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      fs.renameSync(sessionPath, archivedSession);
+      console.log(`[dispatch] session d'étape : ${contextDecision.reason}`);
       sessionId = null;
     }
   } catch (e) {
     console.error(`[dispatch] longueur de la session d'étape illisible (${e.message}) — session reprise`);
+    contextDecision = null; regeneratedBrief = '';
   }
 }
 
@@ -2849,7 +2853,7 @@ if (NEW_SESSION && provider === 'claude') {
 if (CHEF_CASE && EXPLICIT_MODEL === CHEF_CASE.model && !modelOverride) userPromptEvent.chefModel = { model: CHEF_CASE.model, source: 'chef-case' };
 // Trace of the calibrated context (0.99.0): resumed or fresh, and why.
 if (contextDecision) {
-  userPromptEvent.context = { resume: contextDecision.resume, reason: contextDecision.reason,
+  userPromptEvent.context = { ...(contextTrace || { resume: contextDecision.resume, reason: contextDecision.reason }),
     ...(regeneratedBrief ? { regenerated: true } : {}) };
   if (!contextDecision.resume && archivedSession) userPromptEvent.archivedSession = path.basename(archivedSession);
 }
