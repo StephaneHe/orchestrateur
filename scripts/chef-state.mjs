@@ -85,3 +85,42 @@ export function buildRestoration({ root, config, conductor, reason }) {
   const tail = manual === null ? `(${MANUAL_FILE} introuvable dans le dossier du conducteur)\n` : manual;
   return `${head}${tail}\n[FIN DE LA RESTAURATION]\n\n`;
 }
+
+// ---------- compression (compact_boundary) tracking --------------------------
+// The marker records how far the chef's log had been read when a turn that carried
+// (or did not need) the restoration ended well. A compact_boundary event after that
+// offset means the model lost its context since: the next turn gets the block again.
+// A failed launch never writes the marker, so the block comes back by itself.
+
+const markerPath = (logsDir, conductor) => path.join(logsDir, `${conductor}.restored.json`);
+
+/** Current size of the conductor's log (the offset a successful turn will record). */
+export function logOffset(logsDir, conductor) {
+  try { return fs.statSync(path.join(logsDir, `${conductor}.jsonl`)).size; } catch { return 0; }
+}
+
+function isCompactBoundary(line) {
+  if (!line.includes('compact_boundary')) return false; // cheap filter before parsing
+  try { const e = JSON.parse(line); return e.type === 'system' && e.subtype === 'compact_boundary'; } catch { return false; }
+}
+
+/** True when a compact_boundary event was logged after the last delivered offset. */
+export function compressedSinceDelivery(logsDir, conductor) {
+  let from = 0;
+  try { from = Number(JSON.parse(fs.readFileSync(markerPath(logsDir, conductor), 'utf8')).offset) || 0; } catch { /* no marker: read it all */ }
+  const file = path.join(logsDir, `${conductor}.jsonl`);
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (size <= from) return false;
+    const buf = Buffer.alloc(size - from);
+    fs.readSync(fd, buf, 0, buf.length, from);
+    return buf.toString('utf8').split('\n').some(isCompactBoundary);
+  } catch { return false; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+
+/** Record a delivered turn: everything logged up to `offset` is accounted for. */
+export function markDelivered(logsDir, conductor, offset) {
+  try { fs.writeFileSync(markerPath(logsDir, conductor), JSON.stringify({ offset, at: new Date().toISOString() })); } catch { /* best effort: worst case the block is repeated */ }
+}

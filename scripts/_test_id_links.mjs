@@ -185,7 +185,7 @@ const run = (project, prompt) => {
   let raw = '';
   try { raw = fs.readFileSync(path.join(D, 'logs', `${project}.jsonl`), 'utf8'); } catch { /* no log */ }
   const log = raw.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-  return { res, prompt: argv.find(a => a.startsWith(prompt)) || '', log };
+  return { res, prompt: argv.find(a => a.includes(prompt)) || '', log };
 };
 for (const [who, text] of [['M', 'Ajoute le mode sombre'], ['chef', 'Point sur la flotte']]) {
   const x = run(who, text);

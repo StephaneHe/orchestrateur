@@ -58,6 +58,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 out({ type: 'system', subtype: 'init', session_id: 'sid-new', model: a[a.indexOf('--model') + 1] });
 setTimeout(() => {
   out({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'ok' }] }, session_id: 'sid-new' });
+  if (process.env.STUB_FAIL) { out({ type: 'result', subtype: 'error', is_error: true, num_turns: 1, duration_api_ms: 10, result: 'boom', session_id: 'sid-new' }); process.exit(1); }
   out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_api_ms: 10, result: 'ok', session_id: 'sid-new' });
 }, 300);
 `);
@@ -78,10 +79,10 @@ function seed() {
     { type: 'assistant', message: { content: [{ type: 'text', text: 'je commence' }] }, timestamp: now() }));
 }
 
-function run(project, { sidecar, args = [], env = {} } = {}) {
-  seed();
+function run(project, { sidecar, args = [], env = {}, keep = false } = {}) {
+  if (!keep) seed(); // keep: the previous turn's files stay (restoration state across turns)
   try { fs.rmSync(ARGS_OUT); } catch {}
-  if (sidecar) fs.writeFileSync(path.join(LOGS, `${project}.session`), sidecar);
+  if (sidecar && !keep) fs.writeFileSync(path.join(LOGS, `${project}.session`), sidecar);
   const p = spawnSync(process.execPath, [DISPATCH, project, ...args, 'reprends'], {
     cwd: ROOT, encoding: 'utf8', timeout: 60_000,
     env: { ...process.env, ANTHROPIC_API_KEY: '', NVIDIA_API_KEY: '', DISPATCH_SLOT: '', DISPATCH_TICKET: '', ORCH_TURN_PROJECT: '',
@@ -127,6 +128,27 @@ t = run('M');
 noBlock(t, 'musician turn without sidecar');
 t = run('chef', { args: ['--pool-assign'], env: { DISPATCH_SLOT: '2' } });
 noBlock(t, 'slot chef-2');
+
+console.log('\n4. after a compression (compact_boundary in the chef log, same session)');
+// The session is resumed (sidecar present) and the log holds a compact_boundary event.
+const compactLine = () => JSON.stringify({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 150000 }, session_id: 'sid-old', timestamp: now() }) + '\n';
+t = run('chef', { sidecar: 'sid-old' });
+noBlock(t, 'before any compression: no block');
+fs.appendFileSync(path.join(LOGS, 'chef.jsonl'), compactLine());
+t = run('chef', { keep: true, env: { STUB_FAIL: '1' } });
+ok(t.prompt.startsWith(MARK) && t.prompt.includes(MANUAL), 'the turn after the compression receives the full restoration');
+ok(/compact/i.test(t.opened?.restore?.reason || '') && t.opened.restore.size > MANUAL.length, `injection trace names the compression (${JSON.stringify(t.opened?.restore)})`);
+t = run('chef', { keep: true });
+ok(t.prompt.startsWith(MARK), 'the launch failed: the restoration comes back at the next turn');
+t = run('chef', { keep: true });
+noBlock(t, 'delivered by a successful turn: the next ordinary turn does not repeat it');
+t = run('chef', { keep: true });
+noBlock(t, 'and the one after neither');
+fs.appendFileSync(path.join(LOGS, 'chef.jsonl'), compactLine());
+t = run('chef', { keep: true });
+ok(t.prompt.startsWith(MARK), 'a new compression brings the restoration back');
+t = run('chef', { keep: true });
+noBlock(t, 'then it stops again');
 
 console.log(`\n${pass} ok, ${fail} échec(s)`);
 process.exit(fail ? 1 : 0);

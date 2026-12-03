@@ -2602,14 +2602,19 @@ const LANG_GATE = !DUAL_BRANCH && !PIPE_STEP;
 // Restoration of the main chef's fresh session (chef-state.mjs): the block reaches the
 // model only, at the head of the prompt; the thread's `user_prompt` stays the original text.
 let restoreTrace = null;
-if (projectName === CONDUCTOR && provider === 'claude' && !sessionId && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
+let restoreOffset = null; // chef log size at launch: recorded once a turn ends well
+if (projectName === CONDUCTOR && provider === 'claude' && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis
     && !CHEF_HANDOFF && CHEF_SLOT == null) {
   try {
     const cs = await import('./chef-state.mjs');
-    const reason = NEW_SESSION ? 'new-session' : 'no-session';
-    const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason });
-    prompt = block + prompt;
-    restoreTrace = { reason, size: block.length };
+    restoreOffset = cs.logOffset(LOGS, CONDUCTOR);
+    const compressed = !!sessionId && cs.compressedSinceDelivery(LOGS, CONDUCTOR);
+    const reason = sessionId ? 'compaction' : NEW_SESSION ? 'new-session' : 'no-session';
+    if (!sessionId || compressed) {
+      const block = cs.buildRestoration({ root: ROOT, config, conductor: CONDUCTOR, reason });
+      prompt = block + prompt;
+      restoreTrace = { reason, size: block.length };
+    }
   } catch (e) { console.error(`[dispatch] restauration du chef : ${e.message}`); }
 }
 
@@ -3962,6 +3967,9 @@ function runClaude() {
       return;
     }
 
+    if (!turnFailed && restoreOffset !== null && resultAtMs != null) {
+      try { (await import('./chef-state.mjs')).markDelivered(LOGS, CONDUCTOR, restoreOffset); } catch {}
+    }
     // 0.177.0: Claude has just answered, so a recorded limit is stale.
     if (!turnFailed && !limitDetected && resultAtMs != null) {
       const lifted = liftClaudeLimit(LOGS, { by: `dispatch:${projectName}`, reason: 'tour Claude réussi' });
