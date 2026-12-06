@@ -47,6 +47,15 @@
 .topbar { flex-wrap: wrap; }
 .chef-status { flex: 1 1 14rem; max-width: 100%; overflow: hidden; }
 .topbar-actions { flex-wrap: wrap; row-gap: 6px; justify-content: flex-end; max-width: 100%; }
+/* Wide screen, text not enlarged: one line (auto-answer switch and activity counter stay in
+   the bar); button labels fold inside their pill. 8rem keeps the chef pill readable. */
+@media (min-width: 1600px) {
+  html:is(:not([data-text-scale]), [data-text-scale="1"], [data-text-scale="0.9"], [data-text-scale="0.85"]) {
+    .topbar { flex-wrap: nowrap; }
+    .topbar-actions { flex-wrap: nowrap; }
+    .chef-status { flex: 1 1 0; min-width: 8rem; }
+  }
+}
 .chef-status.is-answering .cs-crown { animation: cs-pulse 1.6s ease-in-out infinite; }
 @keyframes cs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .chef-status.is-unconfigured { opacity: .55; cursor: default; }

@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.6] - 2026-12-07
+
+### Fixed
+- Web client header: on a wide screen (1600 px and more, text not enlarged) it holds on one line again, even with every button shown. Since v0.249.4 the action buttons wrapped onto a second line (114 px), which turned the release journeys `navigateur:auto-answer` and `navigateur:activity-glance` red and got the rollout of v0.249.4 and v0.249.5 refused. Button labels now fold inside their pill and the chef status pill keeps at least 8rem. Narrower screens and enlarged text keep the v0.249.4 wrapping. Covered by the new suite `scripts/_test_topbar_one_line.mjs`.
+
 ## [0.249.5] - 2026-12-06
 
 ### Fixed
@@ -10747,6 +10752,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.6]: ./
 [0.249.5]: ./
 [0.249.4]: ./
 [0.249.3]: ./

@@ -592,7 +592,8 @@
         "_test_usage_meter.mjs",
         "_test_atelier.mjs",
         "_test_todo_groups.mjs",
-        "_test_topbar_layout.mjs"
+        "_test_topbar_layout.mjs",
+        "_test_topbar_one_line.mjs"
       ],
       "uses": [
         {
@@ -603,6 +604,7 @@
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
             "_test_topbar_layout.mjs",
+            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -615,6 +617,7 @@
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
             "_test_topbar_layout.mjs",
+            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -631,6 +634,7 @@
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
             "_test_topbar_layout.mjs",
+            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -643,6 +647,7 @@
             "_test_projects_view.mjs",
             "_test_tts_text.mjs",
             "_test_topbar_layout.mjs",
+            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -653,6 +658,7 @@
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
             "_test_topbar_layout.mjs",
+            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -662,6 +668,7 @@
             "_test_atelier.mjs",
             "_test_projects_view.mjs",
             "_test_topbar_layout.mjs",
+            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         }
