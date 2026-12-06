@@ -39,8 +39,14 @@
 .chef-status .cs-crown { color: var(--state-color); font-size: 0.8125rem; }
 .chef-status .cs-name  { font-weight: 700; letter-spacing: 0.16em; color: var(--fg-0); }
 .chef-status .cs-sep   { color: var(--fg-3); }
-.chef-status .cs-label { color: var(--state-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chef-status .cs-sync  { color: var(--fg-3); font-size: 0.625rem; white-space: nowrap; }
+.chef-status .cs-label { color: var(--state-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.chef-status .cs-sync  { color: var(--fg-3); font-size: 0.625rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.chef-status .cs-crown, .chef-status .cs-name, .chef-status .cs-sep { flex: 0 0 auto; }
+/* Header never draws text under a button: the chef pill takes the room left on its line and
+   the actions wrap onto the next line instead of squeezing it (2026-12-06). */
+.topbar { flex-wrap: wrap; }
+.chef-status { flex: 1 1 14rem; max-width: 100%; overflow: hidden; }
+.topbar-actions { flex-wrap: wrap; row-gap: 6px; justify-content: flex-end; max-width: 100%; }
 .chef-status.is-answering .cs-crown { animation: cs-pulse 1.6s ease-in-out infinite; }
 @keyframes cs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .chef-status.is-unconfigured { opacity: .55; cursor: default; }

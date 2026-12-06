@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.4] - 2026-12-06
+
+### Fixed
+- Web client header: no text or counter is drawn under a button any more, and no button is clipped at narrow widths (320 to 900 px). The chef status pill takes the room left on its line, its sync text gets an ellipsis, and the action buttons wrap onto the next line instead of squeezing it. Covered by the new suite `scripts/_test_topbar_layout.mjs`.
+
 ## [0.249.3] - 2026-12-03
 
 ### Fixed
@@ -10732,6 +10737,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.4]: ./
 [0.249.3]: ./
 [0.249.2]: ./
 [0.249.1]: ./
