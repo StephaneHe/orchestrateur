@@ -3261,19 +3261,55 @@ export function pidAlive(pid) {
   try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
+// A deliberate stop (kill-stalled.mjs), recorded in the run folder BEFORE the kill:
+// whoever then finds the dead process (kill-stalled itself, the server sweep, the
+// next turn) closes the run instead of taking it for an orphan.
+const STOP_FILE = 'stop.json';
+
+/** `stop`: { pid, by, reason, cause } of the process about to be killed. */
+export function markRunStop(logsDir, run, stop) {
+  writeFileAtomic(path.join(logsDir, 'runs', run, STOP_FILE), JSON.stringify({ ...stop, at: new Date().toISOString() }));
+}
+
 /**
- * A run left « running » whose recorded process is dead (turn killed by
- * kill-stalled.mjs, crash) is orphaned (0.114.0): it becomes a pause with a
- * clear question, so « continuer » / --pipeline-resume restarts it at the step
- * where it stopped — before, it stayed « running » forever and every resume was
- * refused. Nothing is launched and nothing in the project is touched. Returns
- * the paused state, or null when the run is not orphaned.
+ * Closes a run whose process was stopped on purpose: abandoned, no pause, no
+ * question. `cwd` (main checkout only): unreviewed provisional commits of a
+ * grouped Review go back to the work tree, as « abandonner » does. Returns the
+ * closed state, or null when there is nothing to close.
+ */
+export function closeStoppedRun(logsDir, run, { alive = pidAlive, cwd = null } = {}) {
+  const f = path.join(logsDir, 'runs', run, 'run.json');
+  const state = readJson(f);
+  const stop = readJson(path.join(logsDir, 'runs', run, STOP_FILE));
+  if (!state || state.status !== 'running' || !stop || stop.pid !== state.pid || alive(state.pid)) return null;
+  const at = new Date().toISOString();
+  const next = { ...state, status: 'abandoned', abandonedBy: 'arrêt', closed: { by: stop.by, reason: stop.reason || null, cause: stop.cause, at }, endedAt: at, updatedAt: at };
+  const fold = cwd ? unfoldBatch(cwd, next, { checkHead: true }) : false;
+  const closed = fold ? { ...next, fold } : next;
+  writeFileAtomic(f, JSON.stringify(closed, null, 2));
+  try {
+    fs.appendFileSync(path.join(logsDir, `${state.project}.jsonl`), JSON.stringify({ type: 'system', subtype: 'pipeline_summary',
+      pipeline: { run, pipeline: state.pipeline, mode: state.mode, status: 'abandoned' }, closed: closed.closed,
+      text: `exécution ${run} abandonnée, ${stop.cause} — ce qui est déjà livré reste livré${fold ? ` — ${foldText(fold)}` : ''}`, timestamp: at }) + '\n');
+  } catch { /* the run.json is the source of truth */ }
+  return closed;
+}
+
+/**
+ * A run left « running » whose recorded process is dead (crash, server restart)
+ * is orphaned (0.114.0): it becomes a pause with a clear question, so
+ * « continuer » / --pipeline-resume restarts it at the step where it stopped —
+ * before, it stayed « running » forever and every resume was refused. Nothing is
+ * launched and nothing in the project is touched. A run stopped on purpose is
+ * closed instead (closeStoppedRun). Returns the paused state, or null when the
+ * run is not paused here.
  */
 export function reclaimOrphanedRun(logsDir, run, { alive = pidAlive, why = null } = {}) {
   if (!RUN_RE.test(String(run || ''))) return null;
   const f = path.join(logsDir, 'runs', run, 'run.json');
   const state = readJson(f);
   if (!state || state.status !== 'running' || alive(state.pid)) return null;
+  if (closeStoppedRun(logsDir, run, { alive })) return null;
   const at = new Date().toISOString();
   const stepId = (state.plan || [])[state.index] || null;
   const lastDone = [...(state.steps || [])].reverse()[0] || null;

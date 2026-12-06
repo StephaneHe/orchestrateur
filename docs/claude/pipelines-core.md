@@ -165,8 +165,19 @@ Suite de la demande du 2026-10-09. Plan : `docs/PLAN-pipeline-enforcement.md`.
     models), `system/pipeline_*` (frise, `pipeline_progress` toutes les
     30 s), puis UN result, ou une pause (texte synthétique + result
     `NEEDS_USER_INPUT`).
-  - **Exécution orpheline** (0.114.0) : `running` avec un `pid` mort (tour
-    tué par kill-stalled, plantage) ⇒ `reclaimOrphanedRun` la met en pause
+  - **Arrêt volontaire** (`kill-stalled.mjs`, avec ou sans `--lane`) :
+    l'arrêt est inscrit dans le dossier de l'exécution (`stop.json`,
+    `markRunStop`) AVANT de tuer ; `closeStoppedRun` la clôt « abandoned »
+    (`abandonedBy: 'arrêt'`, `closed.cause` « arrêtée par le chef — motif »),
+    sans pause ni question. Le balayage des orphelines respecte la même marque.
+    Si le processus survit à l'attente de 10 s de `kill-stalled`, c'est ce
+    balayage (ou le tour suivant) qui clôt l'exécution grâce à `stop.json` ;
+    ce chemin n'a pas de `cwd` : les commits provisoires d'une Revue groupée ne
+    sont PAS remis dans l'arbre de travail, contrairement à la clôture directe
+    par `kill-stalled` (sans `--lane` ; l'arrêt d'un couloir ne passe pas de
+    `cwd` non plus).
+  - **Exécution orpheline** (0.114.0) : `running` avec un `pid` mort
+    (plantage, redémarrage) ⇒ `reclaimOrphanedRun` la met en pause
     `orphaned` (question claire, `system/pipeline_orphaned`, **sans** result :
     ni drain ni réveil), reprise à l'étape interrompue. Appliqué par
     `--pipeline-resume`, « continuer » et le départ d'une nouvelle exécution

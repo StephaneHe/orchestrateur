@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.5] - 2026-12-06
+
+### Fixed
+- A pipeline run stopped on purpose with `kill-stalled.mjs` is no longer taken for an orphan, paused and shown to the user as « Ta décision ». It is closed as abandoned (« arrêtée par le chef », with the reason), with no pause and no question; what is already delivered stays delivered. The stop is recorded in the run folder (`stop.json`) before the kill, so the orphan sweep or the next turn also closes the run if its process outlives the 10 s wait of `kill-stalled`. Real orphans (crash, server restart) are still paused as before. Covered by section 6 of `scripts/_test_orphaned_run.mjs`.
+
+### Known limits
+- The `--lane` variant goes through the same marking and closing code but has no regression test of its own.
+- When a lane is stopped, or when the run is closed later by the orphan sweep, the unreviewed provisional commits of a grouped Review are not returned to the work tree.
+- The wider request that no pause the chef can decide alone be shown as « Ta décision » is not covered by this release.
+
 ## [0.249.4] - 2026-12-06
 
 ### Fixed
@@ -10737,6 +10747,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.5]: ./
 [0.249.4]: ./
 [0.249.3]: ./
 [0.249.2]: ./

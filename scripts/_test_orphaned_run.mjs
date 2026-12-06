@@ -18,7 +18,9 @@
 //   - a new run on the project pauses the orphan (no longer « interrupted »);
 //   - cause of the 2026-10-18 freeze: an item set aside during its review's doc
 //     correction no longer leaves that correction to the next item (whose 4b
-//     re-reviewed the set-aside group mid-item and crashed « @check »).
+//     re-reviewed the set-aside group mid-item and crashed « @check »);
+//   - a run stopped on purpose by the chef (kill-stalled.mjs) is closed as
+//     abandoned, never an orphan pause nor « Ta décision » (2026-12-06).
 //
 // Real dispatch.mjs, real engine, fake claude, throwaway root (never 7777).
 //
@@ -33,6 +35,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { reclaimOrphanedRun, reclaimOrphanedRuns, pidAlive } from './pipeline-engine.mjs';
+import { collectActivity } from './live-activity.mjs';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -182,6 +185,52 @@ const s5b = runState(run5);
 ok(r.code === 0 && s5b.status === 'done' && s5b.delivered.some(d => d.group === 1) && r.evs.some(e => e.subtype === 'pipeline_item_resumed' && e.pipeline.item === 1),
   `« continuer » : l’item 1 reprend avec sa correction, il est relu puis livré (${s5b.status}, code ${r.code})`, r.out.slice(-900));
 reset();
+
+// ---------------------------------------------------------------------------
+// User report (2026-12-06): « Il n'y avait pas de décision à prendre de ma part alors.
+// C'est une erreur qu'il faut corriger ». The chef stopped a running run on purpose with
+// kill-stalled.mjs; the run was then taken for an orphan, paused, and shown « Ta décision ».
+section('6. kill-stalled sur une exécution en cours : close « arrêtée par le chef », jamais en pause ni « Ta décision »');
+{
+  const REASON = 'mauvaise cible : essai du test';
+  const n0 = logOf().length;
+  // The fake claude sleeps in its first step: the run is really running when it is stopped.
+  const c = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), 'P', 'Demande envoyée au mauvais musicien', '--pipeline', 'dev', '--mode', 'leger', '--kind', 'simple'],
+    { env: { ...baseEnv, FAKE_CLAUDE_LATENCY_MS: '60000' }, windowsHide: true });
+  let out = ''; c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; });
+  let exited = false;
+  const gone = new Promise(res => c.on('exit', () => { exited = true; res(); }));
+  const within = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise(res => setTimeout(res, 100)); } return false; };
+  let run6 = null;
+  const started = await within(() => {
+    const evs = logOf().slice(n0);
+    run6 = evs.find(e => e.type === 'user_prompt' && e.pipeline)?.pipeline.run || null;
+    return !!run6 && evs.some(e => e.subtype === 'pipeline_step_start') && fs.existsSync(path.join(T, 'logs', 'P.pid'))
+      && fs.existsSync(runFile(run6)) && runState(run6).status === 'running';
+  }, 60_000);
+  ok(started, 'exécution de pipeline en cours (étape démarrée, pid inscrit)', out.slice(-600));
+  if (started) {
+    const k = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'kill-stalled.mjs'), 'P', '--reason', REASON], { env: baseEnv, encoding: 'utf8', windowsHide: true });
+    ok(k.status === 0, `kill-stalled : ${String(k.stdout).trim()}`, k.stderr);
+    await within(() => exited, 20_000);
+    ok(exited, 'le processus de l’exécution est arrêté');
+    const direct = runState(run6);
+    ok(direct.status === 'abandoned', `close directement par l’arrêt du chef : « abandoned » (lu : « ${direct.status} »)`);
+    // What the server's sweep and the next turn do with a run whose process is gone.
+    reclaimOrphanedRuns(path.join(T, 'logs'), 'P');
+    const s6 = runState(run6);
+    const evs = logOf().slice(n0);
+    ok(s6.status === 'abandoned' && s6.pausedLimit !== 'orphaned', `après le balayage des orphelines : toujours « abandoned », jamais une pause (${s6.status}, ${s6.pausedLimit || '—'})`);
+    ok(!evs.some(e => e.subtype === 'pipeline_orphaned'), 'aucun événement « pipeline_orphaned »');
+    const told = JSON.stringify(s6) + evs.map(e => JSON.stringify(e)).join('\n');
+    ok(/arrêtée par le chef/.test(told) && JSON.stringify(s6).includes(REASON), '« arrêtée par le chef », motif gardé dans l’exécution', JSON.stringify(s6).slice(0, 600));
+    // Earlier sections leave their own pauses on P: only this run is judged.
+    const asked = (collectActivity(T).byProject.P?.waiting || []).filter(w => w.ref === run6);
+    ok(!asked.length, 'aucun « Ta décision » pour cette exécution sur la carte du musicien', JSON.stringify(asked));
+  }
+  if (!exited) { c.kill(); await gone; }
+  reset();
+}
 
 srv.close();
 try { fs.rmSync(T, { recursive: true, force: true }); } catch {}

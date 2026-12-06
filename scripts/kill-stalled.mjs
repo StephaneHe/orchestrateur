@@ -13,6 +13,10 @@
 // 0.45.0 — refuse (exit 3) un musicien qui attend une autorisation de
 // l'utilisateur : il n'est pas bloqué. `--force` l'arrête quand même.
 //
+// A pipeline run stopped here is closed as abandoned (« arrêtée par le chef »,
+// with the reason), never left to be paused as an orphan: the stop is recorded in
+// the run folder before the kill (pipeline-engine.mjs markRunStop).
+//
 // 0.31.0 — the stop is shown as « Arrêté par le chef » (with the reason, when
 // given), not as a failure. A `logs/<project>.killed` marker is written BEFORE
 // the kill: dispatch.mjs sees it when its claude child dies and closes the turn
@@ -55,6 +59,41 @@ reason = reason.replace(/\s+/g, ' ').trim().slice(0, 300);
 
 const BY_WORD = { chef: 'par le chef', supervision: 'par la supervision', test: '(essai)', utilisateur: "par l'utilisateur" };
 
+// The running pipeline runs held by one of `pids` in lane `k` (0: main checkout)
+// are marked as stopped on purpose. Returns their ids.
+async function markStoppedRuns(k, pids) {
+  const { refreshRunIndex } = await import('./run-index.mjs');
+  const { markRunStop } = await import('./pipeline-engine.mjs');
+  const runsDir = path.join(LOGS, 'runs');
+  const cause = `arrêtée ${BY_WORD[by]}${reason ? ` — ${reason}` : ''}`;
+  const marked = [];
+  for (const e of refreshRunIndex(runsDir).entries.values()) {
+    if (e.project !== project || e.status !== 'running' || e.lane !== k) continue;
+    let pid = null;
+    try { pid = JSON.parse(fs.readFileSync(path.join(runsDir, e.run, 'run.json'), 'utf8')).pid; } catch {}
+    if (!pids.includes(pid)) continue;
+    markRunStop(LOGS, e.run, { pid, by, reason, cause });
+    marked.push(e.run);
+  }
+  return marked;
+}
+
+// Closes the marked runs once their process is gone. A process that outlives the
+// wait keeps its mark: the orphan sweep closes the run when it dies.
+async function closeStoppedRuns(runs, cwd = null) {
+  if (!runs.length) return;
+  const { closeStoppedRun } = await import('./pipeline-engine.mjs');
+  for (const run of runs) {
+    const t0 = Date.now();
+    let closed = closeStoppedRun(LOGS, run, { cwd });
+    while (!closed && Date.now() - t0 < 10_000) {
+      await new Promise(r => setTimeout(r, 200));
+      closed = closeStoppedRun(LOGS, run, { cwd });
+    }
+    console.log(closed ? `[kill-stalled] exécution ${run} close « abandonnée » (aucune pause)` : `[kill-stalled] exécution ${run} : processus encore vivant, elle sera close à son arrêt`);
+  }
+}
+
 // 0.200.0 — stop ONE lane task (« le chef dispose d'un moyen propre d'arrêter
 // UNE tâche de couloir ») : its dispatch tree is killed, then the lane is closed
 // like a dead one (lanes.mjs reapDeadLanes: work kept on its branch, turn closed
@@ -73,6 +112,7 @@ if (lane != null) {
   const pids = new Set([t.pid, lanes.lockHolder(f.lock, -1)?.pid]);
   try { pids.add(Number(fs.readFileSync(f.pid, 'utf8').trim())); } catch {}
   const victims = [...pids].filter(p => Number.isInteger(p) && p > 0 && p !== process.pid && lanes.pidIsAlive(p));
+  const stoppedRuns = await markStoppedRuns(lane, victims);
   for (const p of victims) {
     if (process.platform === 'win32') {
       const r = spawnSync('taskkill', ['/PID', String(p), '/T', '/F'], { stdio: 'inherit' });
@@ -81,6 +121,7 @@ if (lane != null) {
   }
   const t0 = Date.now();
   while (victims.some(p => lanes.pidIsAlive(p)) && Date.now() - t0 < 10_000) await new Promise(r => setTimeout(r, 200));
+  await closeStoppedRuns(stoppedRuns);
   const cause = `arrêtée ${BY_WORD[by]}${reason ? ` — ${reason}` : ''}`;
   const done = lanes.reapDeadLanes({ root: ROOT, logsDir: LOGS, project: proj, lanes: [lane], cause, stoppedBy: by });
   if (!done.length) { console.error(`[kill-stalled] ${project} couloir ${lane} : la tâche n'a pas pu être clôturée (processus encore vivant ou couloir tenu par un autre tour)`); process.exit(1); }
@@ -109,6 +150,7 @@ let pid = null;
 try { pid = Number(fs.readFileSync(pidPath, 'utf8').trim()); } catch {}
 if (!pid) { console.error(`[kill-stalled] no pid file for ${project} — nothing to kill`); }
 
+const stoppedRuns = pid ? await markStoppedRuns(0, [pid]) : [];
 if (pid) {
   try { fs.writeFileSync(killedPath, JSON.stringify({ pid, reason, ts: new Date().toISOString() })); } catch {}
   // Kill the whole tree: /T = tree, /F = force. Works on Windows; on POSIX
@@ -137,6 +179,12 @@ try {
   }) + '\n');
 } catch (e) {
   console.error(`[kill-stalled] could not append terminal event: ${e.message}`);
+}
+
+if (stoppedRuns.length) {
+  let cwd = null;
+  try { cwd = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).projects.find(p => p.name === project)?.path || null; } catch {}
+  await closeStoppedRuns(stoppedRuns, cwd);
 }
 
 console.log(`killed ${project} (pid ${pid ?? '—'}), log marked « arrêté ${BY_WORD[by]} »${reason ? ` — ${reason}` : ''}`);
