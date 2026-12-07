@@ -40,8 +40,12 @@ function git(cwd, args) {
 }
 
 // Version formats the code rewrites — the ones readVersion() of the engine reads:
-// JSON "version", versionName, `version = "…"` and Python `__version__ = "…"`.
+// JSON "version", versionName, `version = "…"`, Python `__version__ = "…"` and a bare VERSION file.
+// A root VERSION file holding nothing but the number (optional « v », newline).
+export const BARE_VERSION_RE = /^(\uFEFF?\s*v?)(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)(\s*)$/;
+export const isBareVersionFile = (f) => /^version$/i.test(f);
 const FORMATS = [
+  { test: isBareVersionFile, re: BARE_VERSION_RE },
   { test: (f) => /\.json$/i.test(f), re: /("version"\s*:\s*")([^"]+)(")/ },
   { test: () => true, re: /(versionName\s*=?\s*["'])([^"']+)(["'])/ },
   { test: () => true, re: /^(version\s*=\s*["'])([0-9][^"'\s]*)(["'])/m },

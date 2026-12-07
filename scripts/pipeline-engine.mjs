@@ -79,7 +79,7 @@ import { routePause, pauseSignature, decisionText, codeDecision, codeDecisionTex
 import { editableTests, editableTestsLine } from './test-scope.mjs';
 import { launchPauseAnswer, decidedByWord } from './pause-timeout.mjs';
 import { refreshTestList } from './test-catalog.mjs';
-import { releasePlan, parseDeliveryText, deliverRelease, deliverCommit, staleVersionHints, staleText, versionMentions, realVersionFiles, isVersionDocument } from './code-delivery.mjs';
+import { releasePlan, parseDeliveryText, deliverRelease, deliverCommit, staleVersionHints, staleText, versionMentions, realVersionFiles, isVersionDocument, BARE_VERSION_RE, isBareVersionFile } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { hasVersionLinks, missingVersionLink } from './changelog-links.mjs';
 import { cachedSuite } from './suite-cache.mjs';
@@ -990,9 +990,11 @@ export function runScanners(cwd, cfg, env) {
 
 function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } }
 
-/** Version courante lue dans un fichier de version (package.json, gradle, `version = "…"` ou Python `__version__`). */
+/** Version courante lue dans un fichier de version (package.json, gradle, `version = "…"`, Python `__version__` ou fichier VERSION nu). */
 export function readVersion(file, text) {
   if (/\.json$/i.test(file)) { try { return JSON.parse(text).version || null; } catch { return null; } }
+  const bare = isBareVersionFile(file) ? BARE_VERSION_RE.exec(text) : null;
+  if (bare) return bare[2];
   const m = /versionName\s*=?\s*["']([^"']+)["']/.exec(text) || /^version\s*=\s*["']?([0-9][^"'\s]*)/m.exec(text)
     || (/\.pyi?$/i.test(file) ? /^__version__\s*(?::\s*\w+\s*)?=\s*["']([^"'\s]+)["']/m.exec(text) : null);
   return m ? m[1] : null;

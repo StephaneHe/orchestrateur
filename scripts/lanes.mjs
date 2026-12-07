@@ -36,7 +36,7 @@ import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { renameRetry } from './atomic-file.mjs';
 import { withVersionLink } from './changelog-links.mjs';
-import { syncVersionMentions } from './code-delivery.mjs';
+import { syncVersionMentions, BARE_VERSION_RE, isBareVersionFile } from './code-delivery.mjs';
 import { runReleaseTreeCheck } from './release-tree-check.mjs';
 import { refreshTestList, guardTestList, TEST_LIST_FILE } from './test-catalog.mjs';
 import { gitSync } from './git-run.mjs';
@@ -677,6 +677,8 @@ function laneConfig(dir) {
 }
 function versionFilesOf(cfg) { return Array.isArray(cfg.versionFiles) && cfg.versionFiles.length ? cfg.versionFiles : ['package.json']; }
 function versionIn(rel, s) {
+  const bare = isBareVersionFile(rel) ? BARE_VERSION_RE.exec(s) : null;
+  if (bare) return bare[2];
   const m = /\.json$/.test(rel) ? /"version"\s*:\s*"([^"]+)"/.exec(s) : /versionName\s*=?\s*"([^"]+)"/.exec(s);
   return m ? m[1] : null;
 }
@@ -739,8 +741,9 @@ export function enforceChangelogRule(dir, { intTip, task, title }) {
     const codeA = /versionCode\s*=?\s*(\d+)/.exec(was)?.[1], codeB = /versionCode\s*=?\s*(\d+)/.exec(now)?.[1];
     if (a === b && codeA === codeB) continue;                              // other edits of the file are the task's own
     baseVersion = baseVersion || a; taskVersion = taskVersion || b;
-    let fixed = /\.json$/.test(rel) ? now.replace(/("version"\s*:\s*")[^"]+(")/, `$1${a}$2`)
-      : now.replace(/(versionName\s*=?\s*")[^"]+(")/, `$1${a}$2`);
+    let fixed = isBareVersionFile(rel) ? now.replace(BARE_VERSION_RE, (x, head, v, tail) => `${head}${a}${tail}`)
+      : /\.json$/.test(rel) ? now.replace(/("version"\s*:\s*")[^"]+(")/, `$1${a}$2`)
+      :now.replace(/(versionName\s*=?\s*")[^"]+(")/, `$1${a}$2`);
     if (codeA && codeB) fixed = fixed.replace(/(versionCode\s*=?\s*)\d+/, `$1${codeA}`);
     fixes.push([rel, fixed]); out.edited.push(rel);
   }
@@ -795,7 +798,11 @@ export function applyFragments(dir, { date = new Date().toISOString().slice(0, 1
     const f = path.join(dir, rel);
     if (!fs.existsSync(f)) continue;
     let s = fs.readFileSync(f, 'utf8');
-    if (/\.json$/.test(rel)) {
+    const bare = isBareVersionFile(rel) ? BARE_VERSION_RE.exec(s) : null;
+    if (bare) {
+      current = current || bare[2]; next = next || bumpVersion(current, bump);
+      s = s.replace(BARE_VERSION_RE, (x, a, v, b) => `${a}${next}${b}`);
+    } else if (/\.json$/.test(rel)) {
       const m = /"version"\s*:\s*"([^"]+)"/.exec(s); if (!m) continue;
       current = current || m[1]; next = next || bumpVersion(current, bump);
       s = s.replace(/("version"\s*:\s*")[^"]+(")/, `$1${next}$2`);
