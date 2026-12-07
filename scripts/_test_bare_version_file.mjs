@@ -75,6 +75,24 @@ try {
   const once = applyFragments(edit, { date: '2026-12-07' });
   ok(once?.version === '1.2.3' && read(edit, 'VERSION') === 'v1.2.3\r\n', 'the integration bumps only once', JSON.stringify(once));
 
+  // The main branch released while the lane task edited VERSION: its number wins.
+  // Same order as the integration: rule on the merge base, merge, then fragments.
+  const moved = project('lane-moved', '1.2.2\n');
+  fs.mkdirSync(path.join(moved, '.orchestrateur'));
+  fs.writeFileSync(path.join(moved, '.orchestrateur', 'pipeline.json'), JSON.stringify(cfg));
+  const git = (...args) => gitSync(['-C', moved, ...args], { encoding: 'utf8' });
+  for (const args of [['init', '-q'], ['config', 'user.email', 't@example.invalid'], ['config', 'user.name', 't'], ['config', 'core.autocrlf', 'false'], ['add', '-A'], ['commit', '-q', '-m', 'init'], ['branch', '-M', 'main'], ['checkout', '-q', '-b', 'task']]) git(...args);
+  fs.writeFileSync(path.join(moved, 'VERSION'), '1.2.3\n');
+  git('commit', '-q', '-a', '-m', 'task bumps VERSION');
+  git('checkout', '-q', 'main');
+  fs.writeFileSync(path.join(moved, 'VERSION'), '1.3.0\n');
+  git('commit', '-q', '-a', '-m', 'main releases 1.3.0');
+  git('checkout', '-q', 'task');
+  const back = enforceChangelogRule(moved, { intTip: git('merge-base', 'HEAD', 'main').stdout.trim(), task: 't2', title: 'task' });
+  const merge = git('merge', '--no-edit', '-q', 'main');
+  ok(back.edited.includes('VERSION') && merge.status === 0 && read(moved, 'VERSION') === '1.3.0\n', 'the main branch number is not overwritten by the lane one', JSON.stringify({ back, merge: merge.stdout + merge.stderr, version: read(moved, 'VERSION') }));
+  const next = applyFragments(moved, { date: '2026-12-07' });
+  ok(next?.version === '1.3.1' && read(moved, 'VERSION') === '1.3.1\n', 'the release is made above the main branch number', JSON.stringify(next));
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
