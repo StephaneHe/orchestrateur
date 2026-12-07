@@ -188,6 +188,12 @@ const accentRows = rows.filter((l) => /lettres accentuées/i.test(l) && l.includ
 ok(accentRows.length === 1 && accentRows[0].includes('« [projet] »') && leaks(accentRows[0])?.length === 0,
   'registre des exigences : la ligne des lettres accentuées figure avec « [projet] » à la place du nom privé');
 
+// 2026-12-07 bare VERSION file requirement: one row, private name replaced, tied to the suite that delivers
+// such a project. Section 3 above checks that the referenced suite exists and that the version is filled in.
+const bareRows = rows.filter((l) => l.startsWith('| 2026-12-07 |') && l.split('|')[3]?.includes('`suite:_test_bare_version_file.mjs`'));
+ok(bareRows.length === 1 && bareRows[0].includes('« [projet] »') && /`VERSION`/.test(bareRows[0]) && !/\bdivers\b/i.test(bareRows[0]),
+  'registre des exigences : la livraison avec un fichier VERSION nu (2026-12-07) renvoie à _test_bare_version_file.mjs');
+
 // 2026-10-26 anti-loop requirement (idle-regression.mjs): the row must exist and point at the suite that
 // replays the Ayor sequence. Asserted here because this suite always runs, even in a capped targeted pass.
 ok(reg.split('\n').some(l => /anti-boucle/i.test(l) && l.includes('`suite:_test_idle_regression.mjs`')),
