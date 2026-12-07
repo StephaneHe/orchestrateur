@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.249.7] - 2026-12-07
+
+### Fixed
+- Delivery of a project whose version lives in a root `VERSION` file holding only the number (trailing newline, CRLF or leading `v` allowed) is no longer refused with « version introuvable dans VERSION ». The number is now read and bumped, and the shape of the file is kept, by the program delivery, by the engine's delivery check and by the lane integration. A `VERSION` file holding any other text is still not guessed, and a bare number in another file is still not a version.
+- Lane integration: a lane task that edits a bare `VERSION` file directly has the base number put back and the edit turned into a patch fragment, so the version is bumped only once and the number released by the main branch is not overwritten. This was already ensured by the fix above; the cases added to the suite document it.
+
+Covered by the new suite `scripts/_test_bare_version_file.mjs`.
+
 ## [0.249.6] - 2026-12-07
 
 ### Fixed
@@ -10752,6 +10760,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.249.7]: ./
 [0.249.6]: ./
 [0.249.5]: ./
 [0.249.4]: ./
