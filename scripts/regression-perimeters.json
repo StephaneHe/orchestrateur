@@ -724,6 +724,7 @@
         "scripts/queue-spool.mjs",
         "scripts/usage-budget.mjs",
         "scripts/fleet-maintenance.mjs",
+        "scripts/chef-memory-backup.mjs",
         "scripts/restart-survival-check.mjs",
         "scripts/lane-end-wake.mjs",
         "scripts/report-wake.mjs",
@@ -734,6 +735,7 @@
         "scripts/task-reconcile.mjs"
       ],
       "suites": [
+        "_test_chef_memory_backup.mjs",
         "_test_orphan_worktree.mjs",
         "_test_chef_state.mjs",
         "_test_chef_state_answers.mjs",
