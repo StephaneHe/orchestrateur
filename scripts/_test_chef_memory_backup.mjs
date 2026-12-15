@@ -11,6 +11,9 @@ import { execFileSync } from 'node:child_process';
 import './no-window.cjs';
 import { backupChefMemory } from './chef-memory-backup.mjs';
 
+// Local remotes only: git refuses https and ssh here, so case 10 never contacts GitHub.
+process.env.GIT_ALLOW_PROTOCOL = 'file';
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chef-mem-bak-'));
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim();
 const write = (p, t) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t); };

@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.250.0] - 2026-12-16
+
+### Added
+- `scripts/chef-memory-backup.mjs`: versions the chef's memory files in a dedicated private repository on `I:` (whitelist only: the memory notes, `CLAUDE.md`, `ETAT_COURANT.md`, `TODO_LIST.md` and `docs/chef/` of the chef folder). Before any push the repository visibility is checked private and the files are scanned for secrets; otherwise nothing is pushed and the caller reports a `blocked` status. Never a forced push, no model call. A commit on demand is a call with a message. The original files are only read.
+- Test suite `scripts/_test_chef_memory_backup.mjs` and its perimeter in `regression-perimeters.json`.
+
 ## [0.249.7] - 2026-12-07
 
 ### Fixed
@@ -10760,6 +10766,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.250.0]: ./
 [0.249.7]: ./
 [0.249.6]: ./
 [0.249.5]: ./
