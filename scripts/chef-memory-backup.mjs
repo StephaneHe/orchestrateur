@@ -27,6 +27,9 @@ const CHEF_FILES = ['CLAUDE.md', 'ETAT_COURANT.md', 'TODO_LIST.md'];
 const SECRET_PATTERNS = [
   /gh[pousr]_[A-Za-z0-9]{30,}/, /github_pat_[A-Za-z0-9_]{30,}/, /sk-ant-[A-Za-z0-9_-]{20,}/,
   /AKIA[0-9A-Z]{16}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /xox[baprs]-[A-Za-z0-9-]{10,}/,
+  // Generic formats: a named credential assigned a value of 8+ characters, and bearer tokens.
+  /\b[\w.-]*(?:api[_-]?key|secret|passwd|password|pwd|token)[\w.-]*["']?\s*[:=]\s*["']?[^\s"'<>,;]{8,}/i,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/, /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/, /\bAIza[0-9A-Za-z_-]{35}/,
 ];
 
 const listFiles = (dir) => {
@@ -51,6 +54,23 @@ export function whitelist({ memoryDir, chefDir, docsDir = path.join(chefDir, 'do
 export function findSecrets(pairs) {
   return pairs.filter(([src]) => { const t = fs.readFileSync(src, 'utf8'); return SECRET_PATTERNS.some(re => re.test(t)); })
     .map(([, rel]) => rel);
+}
+
+/**
+ * Files whose lines ADDED by commits not yet on the remote hold a secret (a secret removed from the
+ * files since is still in the history that would be pushed). Names only, never values.
+ */
+export function findSecretsInUnpushed(repoDir) {
+  const o = gitSync(['-C', repoDir, 'log', '-p', '--format=', '--no-color', 'HEAD', '--not', '--remotes=origin'], { encoding: 'utf8' });
+  if (o.status !== 0) return { error: o.stderr || String(o.error || '') };
+  const files = new Set();
+  let current = '';
+  for (const line of o.stdout.split('\n')) {
+    const h = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (h) { current = h[1]; continue; }
+    if (line.startsWith('+') && SECRET_PATTERNS.some(re => re.test(line.slice(1)))) files.add(current);
+  }
+  return { files: [...files] };
 }
 
 /** True only when GitHub says the repository is private (needs `gh`). */
@@ -120,6 +140,10 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   const ls = git('ls-remote', 'origin', 'refs/heads/main');
   const remoteHead = ls.status === 0 ? (ls.stdout || '').split(/\s+/)[0] : '';
   if (!dirty && head === remoteHead) return { status: 'unchanged', commit: head };
+
+  const leaked = findSecretsInUnpushed(repoDir);
+  if (leaked.error !== undefined) return failed('scan-history', { stderr: leaked.error });
+  if (leaked.files.length) return { status: 'blocked', reason: 'secret', files: leaked.files, commit: head };
 
   let isPrivate = false;
   try { isPrivate = (await checkPrivate(slugFromRemote(remote))) === true; } catch { isPrivate = false; }
