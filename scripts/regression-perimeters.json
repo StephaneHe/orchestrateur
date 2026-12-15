@@ -739,6 +739,7 @@
         "_test_chef_memory_init.mjs",
         "_test_chef_memory_secrets.mjs",
         "_test_chef_memory_scan_failed.mjs",
+        "_test_chef_memory_gitleaks.mjs",
         "_test_orphan_worktree.mjs",
         "_test_chef_state.mjs",
         "_test_chef_state_answers.mjs",

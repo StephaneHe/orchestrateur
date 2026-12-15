@@ -61,7 +61,7 @@ export function findSecrets(pairs) {
  * files since is still in the history that would be pushed). Names only, never values.
  */
 export function findSecretsInUnpushed(repoDir) {
-  const o = gitSync(['-C', repoDir, 'log', '-p', '--format=', '--no-color', 'HEAD', '--not', '--remotes=origin'], { encoding: 'utf8' });
+  const o = gitSync(['-C', repoDir, 'log', '-p', '--format=', '--no-color', 'HEAD', '--not', '--remotes=origin'], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }); // diffs of notes can exceed the 1 MiB default
   if (o.status !== 0) return { error: o.stderr || String(o.error || '') };
   const files = new Set(); // local accumulator, confined to this parse
   let current = ''; // cursor on the file of the diff being read, confined to this loop
@@ -71,6 +71,51 @@ export function findSecretsInUnpushed(repoDir) {
     if (line.startsWith('+') && SECRET_PATTERNS.some(re => re.test(line.slice(1)))) files.add(current);
   }
   return { files: [...files] };
+}
+
+const GITLEAKS_FIXED_PATH = 'I:\\tools\\gitleaks\\gitleaks.exe';
+const SCAN_TIMEOUT_MS = 120_000;
+const GITLEAKS_SECRETS_EXIT = 2; // reserved: "leaks found"; any other non-zero code is a tool failure
+
+/**
+ * The real search: gitleaks (GITLEAKS_BIN, then the fixed location) on a staging copy of the whitelist,
+ * with the default rules only (no inherited config or ignore file, `gitleaks:allow` ignored), plus the
+ * regular expressions. Any failure (tool absent, exit code, unreadable report, timeout) is { error }.
+ */
+export async function scanWithGitleaks(pairs, { fixedPath = GITLEAKS_FIXED_PATH, timeoutMs = SCAN_TIMEOUT_MS } = {}) {
+  const bin = [process.env.GITLEAKS_BIN, fixedPath].find(f => f && fs.existsSync(f));
+  if (!bin) return { error: 'tool-absent' };
+  const { spawnSync } = await import('node:child_process');
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'chef-mem-scan-'));
+  try {
+    const root = path.join(stage, 'files');
+    for (const [src, rel] of pairs) {
+      const dst = path.join(root, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(dst, fs.readFileSync(src));
+    }
+    const cfg = path.join(stage, 'config.toml');
+    const ignoreDir = path.join(stage, 'ignore');
+    const report = path.join(stage, 'report.json');
+    fs.mkdirSync(ignoreDir);
+    fs.writeFileSync(cfg, '[extend]\nuseDefault = true\n');
+    const args = ['dir', root, '--config', cfg, '--gitleaks-ignore-path', ignoreDir, '--ignore-gitleaks-allow', '--no-banner', '--redact',
+      '--exit-code', String(GITLEAKS_SECRETS_EXIT), '--report-format', 'json', '--report-path', report];
+    // A .cmd/.bat needs cmd.exe; stdio ignored so a killed wrapper cannot hold a pipe open.
+    const batch = /\.(cmd|bat)$/i.test(bin);
+    const o = spawnSync(batch ? 'cmd.exe' : bin, batch ? ['/c', bin, ...args] : args, { stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
+    if (o.error || o.status === null || (o.status !== 0 && o.status !== GITLEAKS_SECRETS_EXIT)) return { error: 'tool-failed' };
+    let leaks = [];
+    if (o.status === GITLEAKS_SECRETS_EXIT || fs.existsSync(report)) {
+      try { leaks = JSON.parse(fs.readFileSync(report, 'utf8')); } catch { return { error: 'report-unreadable' }; }
+      if (!Array.isArray(leaks)) return { error: 'report-unreadable' };
+    }
+    if (o.status === GITLEAKS_SECRETS_EXIT && !leaks.length) return { error: 'report-unreadable' };
+    const flagged = new Set(leaks.map(l => path.relative(root, String(l?.File || '')).split(path.sep).join('/')));
+    return { files: [...new Set([...flagged, ...findSecrets(pairs)])] };
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 /** True only when GitHub says the repository is private (needs `gh`). */
@@ -88,8 +133,9 @@ export function slugFromRemote(remote) {
 
 export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, chefDir, docsDir, remote = DEFAULT_REMOTE,
   checkPrivate = (slug) => (slug ? ghIsPrivate(slug) : false), message = `chef memory backup ${new Date().toISOString().slice(0, 10)}`,
+  gitleaksFixedPath, scanTimeoutMs,
   // Injectable scanner: returns { files } or { error }; a throw or an error means the search is impossible.
-  scanSecrets = async (p) => ({ files: findSecrets(p) }) }) {
+  scanSecrets = (p) => scanWithGitleaks(p, { ...(gitleaksFixedPath ? { fixedPath: gitleaksFixedPath } : {}), ...(scanTimeoutMs ? { timeoutMs: scanTimeoutMs } : {}) }) }) {
   const git = (...args) => gitSync(['-C', repoDir, ...args], { encoding: 'utf8' });
   // An absent source is a mistake (wrong path, moved folder, missing disk), never a deliberate deletion.
   // A memory folder without any .md note counts as missing too: an emptied folder would otherwise wipe the repository.

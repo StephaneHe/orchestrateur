@@ -9,7 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import './no-window.cjs';
-import { backupChefMemory } from './chef-memory-backup.mjs';
+import { backupChefMemory, findSecrets } from './chef-memory-backup.mjs';
+// Hermetic scanner: the regular expressions only (the real gitleaks run is covered by _test_chef_memory_gitleaks.mjs).
+const scanSecrets = async (p) => ({ files: findSecrets(p) });
 
 // Local remotes only: git refuses https and ssh here, so case 10 never contacts GitHub.
 process.env.GIT_ALLOW_PROTOCOL = 'file';
@@ -40,7 +42,7 @@ try {
   write(path.join(chefDir, 'backups', 'old', 'CLAUDE.md'), 'old\n');
   const originalsBefore = fs.readFileSync(path.join(chefDir, 'CLAUDE.md'), 'utf8');
 
-  const common = { repoDir, memoryDir, chefDir, remote, checkPrivate: async () => true };
+  const common = { repoDir, memoryDir, chefDir, remote, checkPrivate: async () => true, scanSecrets };
 
   // 1. First commit, pushed; whitelist only.
   const r1 = await backupChefMemory({ ...common, message: 'before cleanup' });

@@ -10,7 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import './no-window.cjs';
-import { initChefMemory } from './chef-memory-backup.mjs';
+import { initChefMemory, findSecrets } from './chef-memory-backup.mjs';
+// Hermetic scanner: the regular expressions only (the real gitleaks run is covered by _test_chef_memory_gitleaks.mjs).
+const scanSecrets = async (p) => ({ files: findSecrets(p) });
 
 process.env.GIT_ALLOW_PROTOCOL = 'file';
 
@@ -37,6 +39,7 @@ try {
   const snaps = () => [snapshot(tmp + '/b-mem'), snapshot(tmp + '/b-chef'), snapshot(tmp + '/n-mem'), snapshot(tmp + '/n-chef')];
   const snapBefore = snaps();
 
+  before.scanSecrets = scanSecrets; now.scanSecrets = scanSecrets; // injected into each backup step
   const remote = path.join(tmp, 'remote.git');
   git(tmp, 'init', '--bare', '-b', 'main', remote);
   const repoDir = path.join(tmp, 'repo');

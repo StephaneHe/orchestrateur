@@ -10,7 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import './no-window.cjs';
-import { backupChefMemory } from './chef-memory-backup.mjs';
+import { backupChefMemory, findSecrets } from './chef-memory-backup.mjs';
+// Hermetic scanner: the regular expressions only (the real gitleaks run is covered by _test_chef_memory_gitleaks.mjs).
+const scanSecrets = async (p) => ({ files: findSecrets(p) });
 
 process.env.GIT_ALLOW_PROTOCOL = 'file';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chef-mem-secret-'));
@@ -29,7 +31,7 @@ try {
   const remote = path.join(tmp, 'remote.git');
   git(tmp, 'init', '--bare', '-b', 'main', remote);
   const repoDir = path.join(tmp, 'repo');
-  const common = { repoDir, remote, memoryDir, chefDir, checkPrivate: async () => true };
+  const common = { repoDir, remote, memoryDir, chefDir, checkPrivate: async () => true, scanSecrets };
 
   // Test 1: generic API key + password block; names only, nothing committed or pushed.
   const r = await backupChefMemory(common);
