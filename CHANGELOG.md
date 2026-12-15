@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.251.0] - 2026-12-16
+
+### Added
+- Daily fleet maintenance: backup step of the chef's memory into its private repository (`scripts/chef-memory-backup.mjs`). Setting `fleetMaintenance.chefMemoryBackup` of `model-routing.json`, off by default; commands `node scripts/fleet-maintenance.mjs chef-backup on` and `node scripts/fleet-maintenance.mjs chef-backup off`.
+- Silent when the backup succeeds; on failure the report to the chef gets one line with the cause code and the file names, never a secret value or the raw error, and the rest of the pass is still done.
+- Never run in a dry run (`run --dry-run`) nor when the backup is off: the memory repository is then not touched.
+
+Covered by the new suite `scripts/_test_fleet_maintenance_chef_backup.mjs`.
+
 ## [0.250.1] - 2026-12-16
 
 ### Security
@@ -10776,6 +10785,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.251.0]: ./
 [0.250.1]: ./
 [0.250.0]: ./
 [0.249.7]: ./
