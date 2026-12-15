@@ -36,8 +36,16 @@
 // `pipeline-enforce.mjs fleet-maintenance on|off [--loose-max N]`. Off = nothing
 // runs. The server checks once an hour and starts `run --if-due` detached.
 //
+// Chef memory backup (user request 2026-12-16): a real (non dry-run) pass also backs up the
+// chef's memory into its private repository (chef-memory-backup.mjs), only when the setting
+// `fleetMaintenance.chefMemoryBackup` is true (absent = off) AND `fleetMaintenance.enabled` is
+// on (the pass itself does not run otherwise). Silent when it succeeds; a failure is reported
+// to the chef with its cause code and file names (never a secret value or a raw error) and
+// never stops the rest of the pass.
+//
 //   node scripts/fleet-maintenance.mjs run [--if-due] [--dry-run] [--json]
 //   node scripts/fleet-maintenance.mjs status
+//   node scripts/fleet-maintenance.mjs chef-backup on|off
 // ============================================================================
 
 import fs from 'node:fs';
@@ -72,7 +80,7 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 // ---------------------------------------------------------------------------
 export function cleanSettings(s) {
   const n = Number(s?.looseMax);
-  return { enabled: s?.enabled === true, looseMax: Number.isInteger(n) && n >= LOOSE_BOUNDS[0] && n <= LOOSE_BOUNDS[1] ? n : DEFAULT_LOOSE_MAX,
+  return { enabled: s?.enabled === true, chefMemoryBackup: s?.chefMemoryBackup === true, looseMax: Number.isInteger(n) && n >= LOOSE_BOUNDS[0] && n <= LOOSE_BOUNDS[1] ? n : DEFAULT_LOOSE_MAX,
     ...(s?.since ? { since: String(s.since) } : {}), ...(s?.by ? { by: String(s.by) } : {}) };
 }
 export function readSettings(root) { return cleanSettings(readJson(path.join(root, 'model-routing.json'))?.fleetMaintenance); }
@@ -87,10 +95,31 @@ export function writeSettings(root, { enabled, looseMax = null, by }) {
     lm = n;
   }
   const at = new Date().toISOString();
-  const next = { ...j, fleetMaintenance: { enabled: !!enabled, looseMax: lm, since: cur.enabled === !!enabled && cur.since ? cur.since : at, by } };
+  const next = { ...j, fleetMaintenance: { enabled: !!enabled, looseMax: lm, chefMemoryBackup: cur.chefMemoryBackup, since: cur.enabled === !!enabled && cur.since ? cur.since : at, by } };
   next.history = [...(Array.isArray(j.history) ? j.history : []), { at, task: 'fleetMaintenance', from: cur.enabled ? 'on' : 'off', to: enabled ? 'on' : 'off', by }].slice(-500);
   writeFileAtomic(file, JSON.stringify(next, null, 2) + '\n', `${file}.${process.pid}.tmp`);
   return readSettings(root);
+}
+/** Switches the daily backup of the chef's memory (private repository) on or off; everything else is kept. */
+export function writeChefBackup(root, on) {
+  const file = path.join(root, 'model-routing.json');
+  const j = readJson(file) || { version: 2, assignments: {} };
+  const next = { ...j, fleetMaintenance: { ...(j.fleetMaintenance || {}), chefMemoryBackup: !!on } };
+  writeFileAtomic(file, JSON.stringify(next, null, 2) + '\n', `${file}.${process.pid}.tmp`);
+  return readSettings(root);
+}
+/** The real backup of the chef's memory (same sources as the script's own CLI). */
+async function defaultChefBackup() {
+  const { backupChefMemory } = await import('./chef-memory-backup.mjs');
+  return backupChefMemory({ memoryDir: path.join(os.homedir(), '.claude', 'projects', 'I--Dev-Chef', 'memory'), chefDir: 'I:\\Dev\\Chef' });
+}
+/** Runs the backup; never throws. Only the cause code and file names are kept, never a raw error. */
+async function runChefBackup(backup) {
+  try {
+    const o = await backup();
+    if (o?.status === 'committed' || o?.status === 'unchanged') return { status: o.status };
+    return { status: 'blocked', reason: String(o?.reason || 'unknown'), ...(Array.isArray(o?.files) ? { files: o.files.map(String) } : {}) };
+  } catch { return { status: 'blocked', reason: 'backup-crashed' }; }
 }
 export function describeSettings(s) {
   return `fleetMaintenance : ${s.enabled ? 'allumée' : 'coupée'} — une fois par jour, le matin : git gc des dépôts de plus de ${s.looseMax} objets non regroupés, nettoyage des processus de test restés ouverts, rapprochement des tâches confiées par le chef avec ce qui a été livré, rapport au chef` +
@@ -241,7 +270,7 @@ export async function cleanTestLeftovers({ dryRun = false, tmp = os.tmpdir(), li
 // ---------------------------------------------------------------------------
 /** Something worth telling the chef? (pure) */
 export const worthReporting = (r) => r.repos.some(x => x.action !== 'ok') || r.tests.browsers.length > 0 || r.tests.processes.length > 0 ||
-  (r.survival?.boots || []).some(b => b.turns.length > 0) || (r.followUp?.flagged?.length || 0) > 0;
+  (r.survival?.boots || []).some(b => b.turns.length > 0) || (r.followUp?.flagged?.length || 0) > 0 || r.chefBackup?.status === 'blocked';
 
 export function reportText(r) {
   const L = [`[MAINTENANCE FLOTTE] passage du ${r.at.slice(0, 16).replace('T', ' ')}${r.dryRun ? ' (essai, rien n’est fait)' : ''}`];
@@ -266,6 +295,7 @@ export function reportText(r) {
   // 0.206.0: the chef's tasks with neither a report nor a delivery.
   const follow = reconcileText(r.followUp, { now: Date.parse(r.at) });
   if (follow) L.push(follow);
+  if (r.chefBackup?.status === 'blocked') L.push(`- sauvegarde de la mémoire du chef (chef-memory) : échec — ${r.chefBackup.reason}${r.chefBackup.files?.length ? ` (${r.chefBackup.files.join(', ')})` : ''}`);
   return L.join('\n');
 }
 
@@ -278,7 +308,7 @@ function takeLock(logsDir) {
   }
 }
 
-export async function runMaintenance({ root, ifDue = false, dryRun = false, notify = true, now = Date.now(), tmp = os.tmpdir(), morningHour = MORNING_HOUR }) {
+export async function runMaintenance({ root, ifDue = false, dryRun = false, notify = true, now = Date.now(), tmp = os.tmpdir(), morningHour = MORNING_HOUR, chefMemoryBackup = defaultChefBackup }) {
   const logsDir = path.join(root, 'logs');
   const settings = readSettings(root);
   if (ifDue && !settings.enabled) return { skipped: 'coupée' };
@@ -291,6 +321,8 @@ export async function runMaintenance({ root, ifDue = false, dryRun = false, noti
       tests: await cleanTestLeftovers({ dryRun, tmp }),
       survival: (() => { try { return checkSurvival({ root, hours: 26, now }); } catch { return null; } })(),
       followUp: (() => { try { return reconcileTasks({ root, logsDir, config, now, dryRun }); } catch (e) { return { error: e.message, flagged: [] }; } })() };
+    // Off by default, never in a dry run; a failure is reported but never stops the rest.
+    if (!dryRun && settings.chefMemoryBackup) r.chefBackup = await runChefBackup(chefMemoryBackup);
     r.text = reportText(r);
     r.reported = false;
     if (!dryRun) {
@@ -325,7 +357,12 @@ if (isMain) {
     console.log(s.lastRun ? `dernier passage : ${s.lastRun.at}${s.lastRun.reported ? ' (rapporté au chef)' : ''}` : 'aucun passage');
     process.exit(0);
   }
-  if (cmd !== 'run') { console.error('usage: node scripts/fleet-maintenance.mjs run [--if-due] [--dry-run] [--json] | status'); process.exit(64); }
+  if (cmd === 'chef-backup' && ['on', 'off'].includes(argv[1])) {
+    writeChefBackup(ROOT, argv[1] === 'on');
+    console.log(`sauvegarde de la mémoire du chef : ${argv[1] === 'on' ? 'allumée' : 'coupée'}`);
+    process.exit(0);
+  }
+  if (cmd !== 'run') { console.error('usage: node scripts/fleet-maintenance.mjs run [--if-due] [--dry-run] [--json] | status | chef-backup on|off'); process.exit(64); }
   const r = await runMaintenance({ root: ROOT, ifDue: argv.includes('--if-due'), dryRun: argv.includes('--dry-run') });
   if (argv.includes('--json')) console.log(JSON.stringify(r, null, 2));
   else console.log(r.skipped ? `rien à faire : ${r.skipped}` : r.text);
