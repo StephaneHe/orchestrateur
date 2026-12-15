@@ -30,6 +30,10 @@ const SECRET_PATTERNS = [
   // Generic formats: a named credential assigned a value of 8+ characters, and bearer tokens.
   /\b[\w.-]*(?:api[_-]?key|secret|passwd|password|pwd|token)[\w.-]*["']?\s*[:=]\s*["']?[^\s"'<>,;]{8,}/i,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/, /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/, /\bAIza[0-9A-Za-z_-]{35}/,
+  // More common formats: OpenAI keys, GitLab and npm tokens, JWTs, a password inside a connection URL.
+  /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}/, /\bglpat-[A-Za-z0-9_-]{20,}/, /\bnpm_[A-Za-z0-9]{36}/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:[^\s@\/]{3,}@[^\s\/]+/i,
 ];
 
 const listFiles = (dir) => {
