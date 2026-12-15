@@ -257,6 +257,14 @@ interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.
   `%TEMP%\orch-cmd-*` d'une commande de tests dont le lanceur est mort (`owner.json`, écrit par
   `test-process.mjs`) ou, sans propriétaire, vieux de 6 h — rien d'autre n'est tué ; rapport au chef
   (source `supervision`) seulement s'il y a quelque chose. Essai : `run --dry-run`.
+  **Sauvegarde de la mémoire du chef** (demande du 2026-12-16, `scripts/chef-memory-backup.mjs`) : étape
+  du même passage, active seulement si `fleetMaintenance.chefMemoryBackup` est vrai (absent = coupée) et la
+  maintenance allumée ; jamais en essai (`--dry-run`). Silencieuse si elle réussit (`committed` /
+  `unchanged`) ; si elle échoue, le rapport au chef ajoute une ligne avec le code de cause
+  (`not-private`, `secret`, `push-failed`, `backup-crashed`…) et les noms de fichiers, jamais une valeur
+  de secret ni l'erreur brute, et le reste du passage se fait quand même. Allumer :
+  `node scripts/fleet-maintenance.mjs chef-backup on` ; couper : `node scripts/fleet-maintenance.mjs
+  chef-backup off`. Recette : `_test_fleet_maintenance_chef_backup.mjs`.
 - **Survie des tours aux redémarrages** (`scripts/restart-survival-check.mjs`, lecture seule, `--root
   <orchestrateur>`) : tours qui ont traversé un vrai redémarrage, finis et lus / en cours / muets ; inclus
   dans le rapport quotidien. **Au 2026-11-24, aucun redémarrage servi par ≥ 0.199.0 n'a eu lieu pendant un

@@ -811,6 +811,7 @@
         "_test_budget_step_hold.mjs",
         "_test_budget_week_bypass.mjs",
         "_test_task_reconcile.mjs",
+        "_test_fleet_maintenance_chef_backup.mjs",
         "_test_stale_orphan_runs.mjs"
       ],
       "uses": [
@@ -1047,6 +1048,7 @@
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
+            "_test_fleet_maintenance_chef_backup.mjs",
             "_test_test_catalog.mjs",
             "_test_todo_list_not_dirt.mjs",
             "_test_tools_resolution.mjs",
@@ -1116,6 +1118,7 @@
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
             "_test_task_reconcile.mjs",
+            "_test_fleet_maintenance_chef_backup.mjs",
             "_test_test_catalog.mjs",
             "_test_todo_list_not_dirt.mjs",
             "_test_tools_resolution.mjs",
