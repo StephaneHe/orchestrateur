@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.250.1] - 2026-12-16
+
+### Security
+- Chef memory backup (`scripts/chef-memory-backup.mjs`): the files are now searched for secrets by gitleaks (`GITLEAKS_BIN`, then the fixed location) with its default rules only, in addition to the built-in patterns. `gitleaks:allow` comments and inherited configuration or ignore files have no effect.
+- A search of the files that cannot run (tool absent, failing or too slow, unreadable report) blocks the commit and the push with the reason `scan-failed`, distinct from `secret`. It never falls back on the built-in patterns alone.
+- Local commits not yet pushed are checked with the built-in patterns before any push: a secret since removed from the files but still in that history blocks the push. If this check cannot run, the push is blocked with `scan-failed`.
+- More built-in patterns: a value assigned to a name containing API key, secret, password or token, bearer tokens, Stripe, Google, OpenAI, GitLab and npm keys, JWTs, and a password inside a connection URL.
+
+Covered by the new suites `scripts/_test_chef_memory_gitleaks.mjs`, `scripts/_test_chef_memory_scan_failed.mjs`, `scripts/_test_chef_memory_secrets.mjs` and `scripts/_test_chef_memory_secret_formats.mjs`.
+
 ## [0.250.0] - 2026-12-16
 
 ### Added
@@ -10766,6 +10776,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.250.1]: ./
 [0.250.0]: ./
 [0.249.7]: ./
 [0.249.6]: ./
