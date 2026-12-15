@@ -63,8 +63,8 @@ export function findSecrets(pairs) {
 export function findSecretsInUnpushed(repoDir) {
   const o = gitSync(['-C', repoDir, 'log', '-p', '--format=', '--no-color', 'HEAD', '--not', '--remotes=origin'], { encoding: 'utf8' });
   if (o.status !== 0) return { error: o.stderr || String(o.error || '') };
-  const files = new Set();
-  let current = '';
+  const files = new Set(); // local accumulator, confined to this parse
+  let current = ''; // cursor on the file of the diff being read, confined to this loop
   for (const line of o.stdout.split('\n')) {
     const h = /^\+\+\+ b\/(.+)$/.exec(line);
     if (h) { current = h[1]; continue; }
@@ -98,8 +98,7 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   if (missingSources.length) return { status: 'blocked', reason: 'source-missing', files: missingSources };
   const pairs = whitelist({ memoryDir, chefDir, ...(docsDir ? { docsDir } : {}) });
   // A search that cannot run is never read as "no secret": distinct reason, no raw error reported.
-  let scan;
-  try { scan = await scanSecrets(pairs); } catch { scan = { error: true }; }
+  const scan = await Promise.resolve().then(() => scanSecrets(pairs)).catch(() => ({ error: true }));
   if (!scan || scan.error !== undefined || !Array.isArray(scan.files)) return { status: 'blocked', reason: 'scan-failed', step: 'files' };
   if (scan.files.length) return { status: 'blocked', reason: 'secret', files: scan.files };
 
@@ -169,7 +168,7 @@ export async function initChefMemory({ repoDir = DEFAULT_REPO_DIR, before, now, 
   const statePath = path.join(repoDir, '.git', INIT_STATE);
   const readState = () => { try { return JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch { return null; } };
   const hasHistory = fs.existsSync(path.join(repoDir, '.git')) && gitSync(['-C', repoDir, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).status === 0;
-  let phase = 'before';
+  let phase = 'before'; // set once from the resume state, local to this call
   if (resume) {
     const s = readState();
     if (!s || s.remote !== remote || !['before', 'current'].includes(s.phase)) return { status: 'blocked', reason: 'init-resume-invalid' };
@@ -182,7 +181,7 @@ export async function initChefMemory({ repoDir = DEFAULT_REPO_DIR, before, now, 
     if (ls.stdout.trim() !== '') return { status: 'blocked', reason: 'init-refused' };
   }
   const steps = [['before', before, 'chef memory: state before the cleanup'], ['current', now, 'chef memory: current state']];
-  let last = null;
+  let last = null; // result of the latest step, read after the sequential loop
   for (const [name, src, message] of steps.slice(phase === 'before' ? 0 : 1)) {
     last = await backupChefMemory({ repoDir, remote, checkPrivate, message, ...src });
     if (last.status === 'blocked') {

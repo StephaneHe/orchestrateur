@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Protects: a secret search that cannot run (scanner throws, reports an error, or a file cannot be
-// read) blocks the chef memory backup commit AND push with the reason `scan-failed`, distinct from
+// Protects: a secret search that cannot run (scanner throws or reports an error) blocks the chef memory backup commit AND push with the reason `scan-failed`, distinct from
 // `secret` (user request 2026-12-16, « inclure les fichiers dans un git privé »). Imports the shipped
 // module scripts/chef-memory-backup.mjs; temp folders and a local bare repository standing for the remote.
 import assert from 'node:assert/strict';
