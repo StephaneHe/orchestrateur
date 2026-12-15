@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import './no-window.cjs'; // no console window for child processes
 import { gitSync } from './git-run.mjs';
+import { writeFileAtomic } from './atomic-file.mjs';
 
 export const DEFAULT_REPO_DIR = 'I:\\Dev\\chef-memory';
 export const DEFAULT_REMOTE = 'https://github.com/StephaneHe/chef-memory.git';
@@ -37,13 +38,13 @@ const listFiles = (dir) => {
 };
 
 /** The whitelist as [source, relative destination] pairs. */
-export function whitelist({ memoryDir, chefDir }) {
+// docsDir: two sources store the chef documents in different folders; the repository path is always docs-chef/
+export function whitelist({ memoryDir, chefDir, docsDir = path.join(chefDir, 'docs', 'chef') }) {
   const mem = fs.existsSync(memoryDir) ? fs.readdirSync(memoryDir).filter(f => f.endsWith('.md')) : [];
-  const docsRoot = path.join(chefDir, 'docs', 'chef');
   return [
     ...mem.map(f => [path.join(memoryDir, f), path.posix.join('memory', f)]),
     ...CHEF_FILES.filter(f => fs.existsSync(path.join(chefDir, f))).map(f => [path.join(chefDir, f), f]),
-    ...listFiles(docsRoot).map(p => [p, path.posix.join('docs-chef', path.relative(docsRoot, p).split(path.sep).join('/'))]),
+    ...listFiles(docsDir).map(p => [p, path.posix.join('docs-chef', path.relative(docsDir, p).split(path.sep).join('/'))]),
   ];
 }
 
@@ -65,7 +66,7 @@ export function slugFromRemote(remote) {
   return m ? m[1] : null;
 }
 
-export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, chefDir, remote = DEFAULT_REMOTE,
+export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, chefDir, docsDir, remote = DEFAULT_REMOTE,
   checkPrivate = (slug) => (slug ? ghIsPrivate(slug) : false), message = `chef memory backup ${new Date().toISOString().slice(0, 10)}` }) {
   const git = (...args) => gitSync(['-C', repoDir, ...args], { encoding: 'utf8' });
   // An absent source is a mistake (wrong path, moved folder, missing disk), never a deliberate deletion.
@@ -73,7 +74,7 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   const hasNotes = fs.existsSync(memoryDir) && fs.readdirSync(memoryDir).some(f => f.endsWith('.md'));
   const missingSources = [hasNotes ? null : memoryDir, fs.existsSync(chefDir) ? null : chefDir].filter(Boolean);
   if (missingSources.length) return { status: 'blocked', reason: 'source-missing', files: missingSources };
-  const pairs = whitelist({ memoryDir, chefDir });
+  const pairs = whitelist({ memoryDir, chefDir, ...(docsDir ? { docsDir } : {}) });
   const secrets = findSecrets(pairs);
   if (secrets.length) return { status: 'blocked', reason: 'secret', files: secrets };
 
@@ -98,8 +99,11 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   for (const [src, rel] of pairs) {
     const dst = path.join(repoDir, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
+    // Not copyFileSync: it keeps the source mtime, and with the same size git's stat cache can then miss a changed file.
+    fs.writeFileSync(dst, fs.readFileSync(src));
   }
+  // Rebuild the index from the content: a same-size file rewritten within one timestamp tick must not be missed by the stat cache.
+  fs.rmSync(path.join(repoDir, '.git', 'index'), { force: true });
   const add = git('add', '-A');
   if (add.status !== 0) return failed('add', add);
   const st = git('status', '--porcelain');
@@ -123,6 +127,42 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   const p = git('push', 'origin', 'HEAD:main');
   if (p.status !== 0) return { status: 'blocked', reason: 'push-failed', commit: head, detail: p.stderr };
   return { status: 'committed', commit: head };
+}
+
+const INIT_STATE = 'chef-memory-init.json'; // under .git: never versioned
+
+/**
+ * Initialises the repository with exactly two commits: the state before the cleanup (`before`),
+ * then the current one (`now`). Refuses when any history exists; `resume` completes an
+ * interrupted initialisation (pushes the existing commit, adds the missing one), never rewrites.
+ */
+export async function initChefMemory({ repoDir = DEFAULT_REPO_DIR, before, now, remote = DEFAULT_REMOTE, checkPrivate, resume = false }) {
+  const statePath = path.join(repoDir, '.git', INIT_STATE);
+  const readState = () => { try { return JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch { return null; } };
+  const hasHistory = fs.existsSync(path.join(repoDir, '.git')) && gitSync(['-C', repoDir, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).status === 0;
+  let phase = 'before';
+  if (resume) {
+    const s = readState();
+    if (!s || s.remote !== remote || !['before', 'current'].includes(s.phase)) return { status: 'blocked', reason: 'init-resume-invalid' };
+    phase = s.phase;
+  } else {
+    if (hasHistory) return { status: 'blocked', reason: 'init-refused' };
+    const ls = gitSync(['ls-remote', remote], { encoding: 'utf8' });
+    // An unreachable remote is never read as an empty one.
+    if (ls.status !== 0) return { status: 'blocked', reason: 'init-remote-unreachable' };
+    if (ls.stdout.trim() !== '') return { status: 'blocked', reason: 'init-refused' };
+  }
+  const steps = [['before', before, 'chef memory: state before the cleanup'], ['current', now, 'chef memory: current state']];
+  let last = null;
+  for (const [name, src, message] of steps.slice(phase === 'before' ? 0 : 1)) {
+    last = await backupChefMemory({ repoDir, remote, checkPrivate, message, ...src });
+    if (last.status === 'blocked') {
+      if (fs.existsSync(path.join(repoDir, '.git'))) writeFileAtomic(statePath, JSON.stringify({ phase: name, remote }));
+      return { status: 'blocked', reason: 'init-incomplete', phase: name, cause: last.reason, ...(last.files ? { files: last.files } : {}) };
+    }
+  }
+  writeFileAtomic(statePath, JSON.stringify({ phase: 'done', remote }));
+  return last;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

@@ -736,6 +736,7 @@
       ],
       "suites": [
         "_test_chef_memory_backup.mjs",
+        "_test_chef_memory_init.mjs",
         "_test_orphan_worktree.mjs",
         "_test_chef_state.mjs",
         "_test_chef_state_answers.mjs",
