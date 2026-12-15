@@ -87,7 +87,9 @@ export function slugFromRemote(remote) {
 }
 
 export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, chefDir, docsDir, remote = DEFAULT_REMOTE,
-  checkPrivate = (slug) => (slug ? ghIsPrivate(slug) : false), message = `chef memory backup ${new Date().toISOString().slice(0, 10)}` }) {
+  checkPrivate = (slug) => (slug ? ghIsPrivate(slug) : false), message = `chef memory backup ${new Date().toISOString().slice(0, 10)}`,
+  // Injectable scanner: returns { files } or { error }; a throw or an error means the search is impossible.
+  scanSecrets = async (p) => ({ files: findSecrets(p) }) }) {
   const git = (...args) => gitSync(['-C', repoDir, ...args], { encoding: 'utf8' });
   // An absent source is a mistake (wrong path, moved folder, missing disk), never a deliberate deletion.
   // A memory folder without any .md note counts as missing too: an emptied folder would otherwise wipe the repository.
@@ -95,8 +97,11 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   const missingSources = [hasNotes ? null : memoryDir, fs.existsSync(chefDir) ? null : chefDir].filter(Boolean);
   if (missingSources.length) return { status: 'blocked', reason: 'source-missing', files: missingSources };
   const pairs = whitelist({ memoryDir, chefDir, ...(docsDir ? { docsDir } : {}) });
-  const secrets = findSecrets(pairs);
-  if (secrets.length) return { status: 'blocked', reason: 'secret', files: secrets };
+  // A search that cannot run is never read as "no secret": distinct reason, no raw error reported.
+  let scan;
+  try { scan = await scanSecrets(pairs); } catch { scan = { error: true }; }
+  if (!scan || scan.error !== undefined || !Array.isArray(scan.files)) return { status: 'blocked', reason: 'scan-failed', step: 'files' };
+  if (scan.files.length) return { status: 'blocked', reason: 'secret', files: scan.files };
 
   // An existing non-empty folder without .git is not ours: we would `git init` it and empty it below.
   if (fs.existsSync(repoDir) && !fs.existsSync(path.join(repoDir, '.git')) && fs.readdirSync(repoDir).length > 0) {
@@ -142,7 +147,7 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   if (!dirty && head === remoteHead) return { status: 'unchanged', commit: head };
 
   const leaked = findSecretsInUnpushed(repoDir);
-  if (leaked.error !== undefined) return failed('scan-history', { stderr: leaked.error });
+  if (leaked.error !== undefined) return { status: 'blocked', reason: 'scan-failed', step: 'history', commit: head };
   if (leaked.files.length) return { status: 'blocked', reason: 'secret', files: leaked.files, commit: head };
 
   let isPrivate = false;
