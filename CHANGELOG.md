@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.4] - 2026-12-16
+
+### Fixed
+- Chef thread: an answer followed by another one in the same turn (a background command ending after it) was never shown, on the dashboard nor through `/api/conductor-chat` (Android app). Each `result` now serves its own text, so past answers reappear.
+- A test suite could post its notices to the production chef thread: suites run by the regression now get a closed port by default, and a temporary orchestrator root with no port asked for spools its notice instead.
+- On a phone, the waiting requests area is lower (30 % of the screen): the chef thread keeps at least a quarter of the screen even with the « processus perdu » banner.
+- The regression check of `/api/activity` still counted the user's own terminal as work, against the 0.252.3 rule.
+
 ## [0.252.3] - 2026-12-16
 
 ### Fixed
@@ -10843,6 +10851,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.4]: ./
 [0.252.3]: ./
 [0.252.2]: ./
 [0.252.1]: ./

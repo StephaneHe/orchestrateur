@@ -15,6 +15,7 @@
 // ============================================================================
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -36,13 +37,22 @@ export function spoolNotify(logsDir, payload, now = Date.now()) {
   return file;
 }
 
+/** Is this orchestrator root a throwaway one (under the system temp folder)? */
+const isTempRoot = (root) => {
+  const rel = path.relative(path.resolve(os.tmpdir()), path.resolve(root));
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
 /**
  * POST /api/notify, else spool. root: the orchestrator root (its logs/ and
  * .token); payload: {project, text, source?, about?}. → { delivered, spooled,
  * status, file?, notifyId }. Only a network failure (refused, reset, timeout)
  * spools: an HTTP refusal (400, 404, 413…) is the server's answer, returned.
+ * A throwaway root with no port asked for (ORCH_PORT or `port`) never posts to
+ * the default 7777, the production: a test suite running the real engine wrote
+ * its notices in the chef's real thread (incident 2026-12-16). It spools in its own root.
  */
-export function postNotifyOrSpool({ root, payload, port = Number(process.env.ORCH_PORT) || 7777, timeoutMs = 4000, token = null }) {
+export function postNotifyOrSpool({ root, payload, port = Number(process.env.ORCH_PORT) || null, timeoutMs = 4000, token = null }) {
   const notifyId = NOTIFY_ID_RE.test(payload?.notifyId || '') ? payload.notifyId : newNotifyId();
   const full = { ...payload, notifyId };
   let tok = token;
@@ -52,10 +62,11 @@ export function postNotifyOrSpool({ root, payload, port = Number(process.env.ORC
     try { return { delivered: false, spooled: true, status: 0, why, notifyId, file: spoolNotify(path.join(root, 'logs'), full) }; }
     catch (e) { return { delivered: false, spooled: false, status: 0, why: `${why} ; mise en attente impossible : ${e.message}`, notifyId }; }
   };
+  if (!port && isTempRoot(root)) return Promise.resolve(spool('racine temporaire sans port demandé : jamais la production'));
   return new Promise((resolve) => {
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-    const req = http.request({ hostname: '127.0.0.1', port, path: '/api/notify', method: 'POST',
+    const req = http.request({ hostname: '127.0.0.1', port: port || 7777, path: '/api/notify', method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length, ...(tok ? { 'X-Orchestrator-Token': tok } : {}) } },
     (res) => {
       let data = '';

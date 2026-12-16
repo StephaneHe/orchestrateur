@@ -1655,6 +1655,7 @@ export async function browserChecks(sb, t) {
           const mp = await mctx.newPage();
           await mp.goto(`${sb.url}/?token=${sb.token}`); await mp.locator('.brand').waitFor();
           assert(await until(async () => (await measure(mp)).items >= 30, 10_000), 'mobile : décisions absentes');
+          await sleep(1500); // the system banner and the attention line come after the first paint
           const mm = await measure(mp);
           assert(mm.dockH <= 0.5 * mm.vh && mm.scroll && mm.cvH >= 0.25 * mm.vh, `mobile : zone trop haute ou page masquée : ${JSON.stringify(mm)}`);
           await shot(mp, 'notif-dock-mobile');
@@ -3189,7 +3190,7 @@ export async function browserChecks(sb, t) {
         { type: 'user_prompt', text: 'Recette sortie Markdown' },
         { type: 'system', subtype: 'init', model: 'claude-opus-5-5' },
         { type: 'assistant', message: { content: [{ type: 'text', text: '## MD-OUT titre\n\n- **MD-OUT gras**\n- `code`' }] } },
-        { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1000, duration_api_ms: 800, result: '## MD-OUT titre' },
+        { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1000, duration_api_ms: 800, result: '## MD-OUT titre\n\n- **MD-OUT gras**\n- `code`' },
       ]);
       await tp.goto(`${sb.url}/?token=${sb.token}`);
       await tp.locator('.brand').waitFor();
@@ -3297,7 +3298,7 @@ export async function browserChecks(sb, t) {
         { type: 'user_prompt', text: 'Recette identifiants Markdown' },
         { type: 'system', subtype: 'init', model: 'claude-opus-5-5' },
         { type: 'assistant', message: { content: [{ type: 'text', text: 'IDREF-MD : voir **[[t-a10001]]** et `t-a10001`.' }] } },
-        { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1000, duration_api_ms: 800, result: 'IDREF-MD' },
+        { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 1000, duration_api_ms: 800, result: 'IDREF-MD : voir **[[t-a10001]]** et `t-a10001`.' },
       ]);
       await tp.goto(`${sb.url}/?token=${sb.token}`);
       await tp.locator('.brand').waitFor();
