@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.6] - 2026-12-17
+
+### Fixed
+- (server) Activity list: a declared server that runs and listens on its declared port is always shown as that
+  service, and is no longer announced « arrêté » when the form of its command line is not recognised (program path
+  with a space and no quotes, unlisted program, launcher that is itself a script, launcher whose child listens on
+  the port).
+- (server) Activity list: a process that only cites a service's script, inside a command passed as text
+  (`bash -c`, `powershell -Command`, `node -e`) or after `-m` / `--check`, is no longer shown as that service. It
+  stays visible as an unregistered process. A shell that really runs the script from its text command
+  (`cmd /c "node <script> >> log"`) is still recognised.
+
 ## [0.252.5] - 2026-12-16
 
 ### Fixed
@@ -10860,6 +10872,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.6]: ./
 [0.252.5]: ./
 [0.252.4]: ./
 [0.252.3]: ./

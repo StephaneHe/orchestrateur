@@ -72,8 +72,10 @@
 // `user-terminal`, no project, not counted as work). A service belongs to the
 // project that declares it, else to the one whose folder its command line names,
 // before the turn it seems to descend from (Windows reuses the pid of old turns).
-// A service declared by a script is recognised when the command RUNS that script,
-// not when it only cites it.
+// A service declared by a script is recognised when the command RUNS that script
+// (directly or through the text command of a shell), not when it only cites it; a
+// process naming the script and listening on the declared port is that service
+// whatever the form of its command line. One that only cites it stays listed.
 // ============================================================================
 
 import fs from 'node:fs';
@@ -429,8 +431,65 @@ const SCRIPT_FILE = /\.(?:m?js|cjs|ts|py|pyw|rb|ps1|sh|jar|bat|cmd)(?=["'\s]|$)/
 const RUNNERS = /^(?:node|nodemon|tsx|ts-node|electron|deno|bun|python[\d.]*|pythonw|py|uv|ruby|java|javaw|powershell|pwsh|bash|sh|cmd|pm2)(?:\.exe|\.cmd)?$/i;
 const VALUE_FLAGS = /^(?:-r|--require|--import|--loader|--experimental-loader)$/;
 
-/** Does a command line RUN the declared script, or only cite it as an argument of another one? (pure) */
+const SHELLS = /^(?:bash|sh|powershell|pwsh|cmd)(?:\.exe)?$/i;
+// Flags after which what follows is a text (shell command, code) or a module, not the script to run.
+const TEXT_FLAGS = [
+  [/^(?:bash|sh)(?:\.exe)?$/i, /^-[a-z]*c$/],
+  [/^(?:powershell|pwsh)(?:\.exe)?$/i, /^-(?:c|com|comm|comma|comman|command)$/i],
+  [/^cmd(?:\.exe)?$/i, /^\/[ck]$/i],
+  [/^(?:node|tsx|ts-node|bun|deno)(?:\.exe|\.cmd)?$/i, /^(?:-e|-p|-pe|-c|--eval|--print|--check)(?:=.*)?$/],
+  [/^(?:python[\d.]*|pythonw|py)(?:\.exe)?$/i, /^-[cm]$/],
+  [/^ruby(?:\.exe)?$/i, /^-[ec]$/],
+];
+// Words a shell command may put before the program it starts.
+const SHELL_PREFIX = /^\s*(?:(?:exec|nohup|call|env)\s+|start(?:\s+""|\s+\/\w+)*\s+|[A-Za-z_]\w*=\S*\s+)+/;
+
+// PowerShell without -Command or -File reads its first positional argument as a command text.
+const POWERSHELL = /^(?:powershell|pwsh)(?:\.exe)?$/i;
+const PS_FILE_FLAG = /^-f(?:i|il|ile)?$/i;
+const PS_VALUE_FLAG = /^-(?:ex\w*|ep|w|wi\w*|wd|wo\w*|v\w*|inp\w*|if|o\w*|config\w*|psc\w*|settings\w*|custom\w*)$/i;
+
+/** Index of the token opening the implicit command of a PowerShell line, or -1. (pure) */
+function implicitCommandAt(tokens) {
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i].text;
+    if (!/^-|^\/[a-z]+$/i.test(t)) return i;
+    if (PS_FILE_FLAG.test(t)) return -1;
+    if (PS_VALUE_FLAG.test(t)) i++; // its value is not the command
+  }
+  return -1;
+}
+
+const tokensOf = (cmd) => [...String(cmd || '').matchAll(/"[^"]*"|'[^']*'|\S+/g)].map(m => ({ text: m[0].replace(/^["']|["']$/g, ''), end: m.index + m[0].length }));
+const programOf = (token) => token.replace(/\//g, '\\').split('\\').pop();
+/** The text command of a shell without its wrapping quotes (a quoted program followed by arguments is kept). */
+const unwrap = (text) => (/^(["']).*\1$/s.test(text) && !/^(?:"[^"]*"|'[^']*')\s/.test(text) ? text.slice(1, -1) : text);
+/** The simple commands of a shell text, split on the separators outside quotes. */
+const commandsOf = (text) => (text.match(/(?:"[^"]*"|'[^']*'|[^;&|"'\n])+/g) || []).map(c => c.replace(SHELL_PREFIX, ''));
+
+/** Does a command line RUN the declared script, or only cite it? (pure) */
 function runsScript(cmd, excerpt) {
+  if (!SCRIPT_FILE.test(excerpt)) return true; // not a script file: the excerpt is all there is to go by
+  const tokens = tokensOf(cmd);
+  const at = norm(cmd).indexOf(norm(excerpt));
+  if (!tokens.length || at < 0) return false;
+  if (at < tokens[0].end) return true; // the script is the program itself
+  const program = programOf(tokens[0].text);
+  if (!RUNNERS.test(program)) return false;
+  const textFlag = TEXT_FLAGS.find(([p]) => p.test(program))?.[1];
+  const flag = textFlag ? tokens.findIndex((t, i) => i > 0 && textFlag.test(t.text)) : -1;
+  const runsText = (from) => commandsOf(unwrap(String(cmd).slice(from).trim())).some(c => runsScript(c, excerpt));
+  if (flag > 0 && !tokens.slice(1, flag).some(t => SCRIPT_FILE.test(t.text))) {
+    return SHELLS.test(program) && runsText(tokens[flag].end);
+  }
+  const implicit = flag < 0 && POWERSHELL.test(program) ? implicitCommandAt(tokens) : -1;
+  if (implicit > 0) return runsText(tokens[implicit - 1].end);
+  const script = tokens.find((t, i) => i > 0 && SCRIPT_FILE.test(t.text) && !VALUE_FLAGS.test(tokens[i - 1].text));
+  return !script || at < script.end;
+}
+
+/** The looser reading (a script handed as an argument to a runner): what it accepts stays visible. (pure) */
+function takesScript(cmd, excerpt) {
   if (!SCRIPT_FILE.test(excerpt)) return true; // not a script file: the excerpt is all there is to go by
   const tokens = [...norm(cmd).matchAll(/"[^"]*"|\S+/g)].map(m => ({ text: m[0].replace(/"/g, ''), end: m.index + m[0].length }));
   const at = norm(cmd).indexOf(norm(excerpt));
@@ -533,7 +592,10 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
       && !HELPER_NAMES.has(String(p.name).toLowerCase()) && !HELPERS.test(p.cmd || '')
       && created(p) != null && now - created(p) >= minAgeMs && parentOf(p) && isUserTerminal(parentOf(p)))
       .map(p => Object.freeze({ pid: p.pid, project: null, userTerminal: true, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: now - created(p), why: 'terminal ouvert par l’utilisateur' }));
-    return withServices([...windowed, ...out, ...terminal], { processes, byPid, ancestors, created, declared, listening, now });
+    const ownerOf = (p) => (inUserTerminal(p) ? { project: null, userTerminal: true } : classify(p));
+    const recorded = (p) => [p, ...ancestors(p)].some(q => registered.has(q.pid));
+    const inLiveTurn = (p) => ancestors(p).some(a => liveTurnPid.has(a.pid));
+    return withServices([...windowed, ...out, ...terminal], { processes, byPid, ancestors, created, ownerOf, recorded, inLiveTurn, declared, listening, now });
   }
 
   /**
@@ -541,24 +603,29 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
    * attribute (running: the top process matching `process` and naming the project's folder;
    * else « arrêté » when a `process` is declared).
    */
-  function withServices(findings, { processes, byPid, ancestors, created, declared, listening, now }) {
+  function withServices(findings, { processes, byPid, ancestors, created, ownerOf, recorded, inLiveTurn, declared, listening, now }) {
     const dirOf = new Map(dirs.map(d => [d.name, d.dir]));
     const absolute = (f) => /^(?:[a-z]:[\\/]|\\\\)/i.test(f);
     const namesFleetDir = (q) => dirs.some(x => namesDir(q.cmd, x.dir));
-    const runsDeclared = (p, d) => !!d.process && norm(p.cmd).includes(norm(d.process)) && runsScript(p.cmd, d.process);
-    // The command line alone proves whose service it is (absolute script, or the project's folder).
-    const provenBy = (p, d, project) => runsDeclared(p, d)
-      && (absolute(d.process) || namesDir(p.cmd, dirOf.get(project) || ''));
-    const matches = (p, d, project) => {
-      if (!runsDeclared(p, d)) return false;
-      if (provenBy(p, d, project)) return true;
-      // A relative script outside every folder of the fleet (cwd unknown: a Windows service's).
-      return /[\\/]/.test(d.process) && ![p, ...ancestors(p)].some(namesFleetDir);
-    };
     const portsOf = (p) => {
       const tree = processes.filter(q => q.pid === p.pid || ancestors(q).some(a => a.pid === p.pid));
       return [...new Set(tree.flatMap(q => (listening && listening.get(q.pid)) || []))].sort((a, b) => a - b);
     };
+    const names = (p, d) => !!d.process && norm(p.cmd).includes(norm(d.process));
+    // Whose service a command line naming the script is: absolute script or the project's folder,
+    // else a relative script outside every folder of the fleet (cwd unknown: a Windows service's).
+    const provesProject = (p, d, project) => absolute(d.process) || namesDir(p.cmd, dirOf.get(project) || '');
+    const fitsProject = (p, d, project) => provesProject(p, d, project)
+      || (/[\\/]/.test(d.process) && ![p, ...ancestors(p)].some(namesFleetDir));
+    // Listening on the declared port proves the server whatever the form of its command line. A
+    // descendant's port counts unless that descendant is itself recognised as this service.
+    const servesPort = (p, d, project) => !!d.port && processes.some(q => ((listening && listening.get(q.pid)) || []).includes(d.port)
+      && (q.pid === p.pid || (ancestors(q).some(a => a.pid === p.pid) && !(names(q, d) && fitsProject(q, d, project)))));
+    const runsDeclared = (p, d, project) => names(p, d) && (runsScript(p.cmd, d.process) || servesPort(p, d, project));
+    const takesDeclared = (p, d) => names(p, d) && takesScript(p.cmd, d.process);
+    // The command line alone proves whose service it is.
+    const provenBy = (p, d, project) => runsDeclared(p, d, project) && provesProject(p, d, project);
+    const matches = (p, d, project, runs = runsDeclared) => runs(p, d, project) && fitsProject(p, d, project);
     const declaredSvc = (d, ports, extraWhy = '') => ({ name: d.name, declared: true, process: d.process, port: d.port ?? ports[0] ?? null, ports, task: d.task,
       tooling: !!d.tooling, health: d.health || null, why: `service ${d.tooling ? 'd’outillage ' : ''}déclaré${extraWhy}` });
     const under = (p) => Object.freeze(ancestors(p).map(a => a.pid));
@@ -617,7 +684,29 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
         }
       }
     }
-    return [...marked, ...extra];
+    // A process that only cites a service's script is not that service, but it stays visible.
+    // One line per tree: nothing is added under a listed process, nor above a service it launched.
+    const shown = [...marked, ...extra];
+    const listed = new Set(shown.map(f => f.pid));
+    const launchers = new Set(shown.flatMap(f => (f.service ? f.under || [] : [])));
+    const isUp = (project, d) => shown.some(f => f.project === project && f.service?.name === d.name && Number.isInteger(f.pid));
+    // Beside a running server, the net's own rules hold: a live turn stands for its processes,
+    // and a short command is not reported. With no server, what cites it was shown and stays.
+    const brief = (p) => inLiveTurn(p) || (created(p) != null && now - created(p) < minAgeMs);
+    const represented = (p) => listed.has(p.pid) || launchers.has(p.pid) || recorded(p) || ancestors(p).some(a => listed.has(a.pid));
+    const citing = Object.entries(declared || {}).flatMap(([project, list]) => processes
+      // The command line is tested first: ancestors are walked only for what names a script.
+      .filter(p => list.some(d => names(p, d)) && !represented(p)
+        && list.some(d => matches(p, d, project, takesDeclared) && !matches(p, d, project) && !(isUp(project, d) && brief(p))))
+      .map(p => ({ p, project })));
+    const citingPids = new Set(citing.map(c => c.p.pid));
+    const cited = [...new Map(citing.filter(c => !ancestors(c.p).some(a => citingPids.has(a.pid))).map(c => [c.p.pid, c])).values()]
+      .map(({ p, project }) => {
+        const owner = ownerOf(p);
+        return Object.freeze({ pid: p.pid, ...(owner?.userTerminal ? { project: null, userTerminal: true } : { project: owner?.project || project }),
+          name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: created(p) != null ? now - created(p) : 0, why: 'cite le script d’un service' });
+      });
+    return [...marked, ...extra, ...cited];
   }
   const state = () => ({ turns: [...turns.values()], attributed: [...attributed] });
   const restore = (s) => {
