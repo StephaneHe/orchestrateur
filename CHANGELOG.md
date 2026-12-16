@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.5] - 2026-12-16
+
+### Fixed
+- (server) The chef could answer the same message twice: a turn that had delivered its answer was
+  relaunched as « lost » when its `claude` process had ended but the result was not yet written or
+  read. The pool now waits for the dispatch process (also after a server restart), closes the ticket
+  on a result found in the log, and a late or earlier-attempt result never closes another ticket.
+  A turn that really died without a result is still relaunched once.
+
 ## [0.252.4] - 2026-12-16
 
 ### Fixed
@@ -10851,6 +10860,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.5]: ./
 [0.252.4]: ./
 [0.252.3]: ./
 [0.252.2]: ./
