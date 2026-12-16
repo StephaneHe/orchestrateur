@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.1] - 2026-12-16
+
+### Fixed
+- Daily pass over the chef's memory: an answer that moves a line of `ETAT_COURANT.md` to another subject, or changes the order of its lines, is now refused.
+- Daily pass over the chef's memory: a note of type `feedback` or `user` (a rule or a decision of the user) can no longer be removed or reworded, with or without quotation marks. The only accepted changes are adding a reference link (no alias, for example a closing « Voir [[name]]. » line) and repairing a dead link. An existing valid link keeps its target, its alias and its place. The model is told which form to use.
+- Both known limitations of 0.252.0 are lifted. Outdated information in a `feedback` or `user` note is now only reported, no longer corrected by the pass.
+
+Covered by the new suite `scripts/_test_chef_memory_pass_controls.mjs`, which also protects the existing behaviour: nothing written when a chef turn starts during the model call, files put back when the commit after is refused, and a dead link repaired while another old dead link remains.
+
 ## [0.252.0] - 2026-12-16
 
 ### Added
@@ -10816,6 +10825,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.1]: ./
 [0.252.0]: ./
 [0.251.1]: ./
 [0.251.0]: ./

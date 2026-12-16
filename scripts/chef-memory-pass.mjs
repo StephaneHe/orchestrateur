@@ -41,8 +41,9 @@ const lf = (s) => s.replace(/\r\n/g, '\n');
 // ---------------------------------------------------------------------------
 const linksOf = (text) => [...text.matchAll(/\[\[([^\]|#\n]+)[^\]\n]*\]\]/g)].map(m => m[1].trim());
 const notesOf = (files) => Object.keys(files).filter(f => NOTE_RE.test(f) && f !== INDEX);
+const knownNames = (files) => new Set(notesOf(files).flatMap(f => [path.posix.basename(f, '.md'), /^name:\s*(.+?)\s*$/m.exec(files[f])?.[1]]).filter(Boolean));
 const brokenLinks = (files) => {
-  const known = new Set(notesOf(files).flatMap(f => [path.posix.basename(f, '.md'), /^name:\s*(.+?)\s*$/m.exec(files[f])?.[1]]).filter(Boolean));
+  const known = knownNames(files);
   return Object.entries(files).flatMap(([f, text]) => linksOf(text).filter(l => !known.has(l)).map(l => `${f} → [[${l}]]`));
 };
 const indexGaps = (files) => {
@@ -65,6 +66,63 @@ const truncated = (before, after) => {
   return ['name', 'description'].some(k => hasKey(h0, k) && !hasKey(h1, k)) || bodySize(after, h1) * 2 < bodySize(before, h0);
 };
 
+/** Non-empty lines, each one with the headings it sits under. */
+const placedLines = (text = '') => lf(text).split('\n').map(l => l.trim()).filter(Boolean).reduce(({ trail, placed }, line) => {
+  const level = /^(#{1,6})\s/.exec(line)?.[1].length;
+  const next = level ? [...trail.filter(h => h.level < level), { level, line }] : trail;
+  return { trail: next, placed: [...placed, JSON.stringify([...next.map(h => h.line), ...(level ? [] : [line])])] };
+}, { trail: [], placed: [] }).placed;
+const isSubsequence = (part, whole) => {
+  let from = 0; // local cursor: each element must be found after the previous one
+  return part.every(x => { const i = whole.indexOf(x, from); from = i + 1; return i >= 0; });
+};
+
+// A rule or a decision of the user may only gain reference links and have its dead links repaired.
+const PLAIN_LINK = String.raw`\[\[[^\]|#\n]+\]\]`; // no alias: free text cannot come in with a link
+const ANY_LINK = String.raw`\[\[[^\]\n]*\]\]`;
+const LABEL = String.raw`(?:voir(?: aussi)?|cf\.?|liens?(?: utiles)?|(?:notes? )?li[ée]e?s?(?: à)?)`;
+const listOf = (link) => String.raw`${link}(?:\s*(?:[,;]|et)\s*${link})*`;
+/** A line holding only links, with an optional « Voir : » label. */
+const REFERENCE_LINE = new RegExp(String.raw`^(?:[-*]\s+)?[*_]{0,2}(?:${LABEL}\s*:?\s*[*_]{0,2}\s*:?\s*)?${listOf(ANY_LINK)}\s*\.?$`, 'i');
+const ADDED_REFERENCE = String.raw`(?:${LABEL}\s*:?\s*)?${listOf(PLAIN_LINK)}`;
+const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const rawLinks = (line) => line.match(new RegExp(ANY_LINK, 'g')) || [];
+const isDead = (link, known) => linksOf(link).every(target => !known.has(target));
+const onlyPlainAdded = (links, old) => links.every(l => old.includes(l) || new RegExp(`^${PLAIN_LINK}$`).test(l));
+
+/** Is line \`after\` the line \`before\`, with at most reference links added or dead links repaired? */
+const sameRule = (before, after, known) => {
+  if (before === after) return true;
+  const old = rawLinks(before);
+  if (REFERENCE_LINE.test(before)) {
+    const links = rawLinks(after);
+    return REFERENCE_LINE.test(after) && onlyPlainAdded(links, old) && isSubsequence(old.filter(l => !isDead(l, known)), links);
+  }
+  const [, core, end] = /^(.*?)([.!?…:]*)$/.exec(before);
+  // A dead link may take another target, its alias unchanged.
+  const source = core.split(new RegExp(`(${ANY_LINK})`)).map((part, i) => {
+    if (i % 2 === 0 || !isDead(part, known)) return literal(part);
+    const suffix = literal(/[|#][^\]]*(?=\]\]$)/.exec(part)?.[0] ?? '');
+    return String.raw`(?:${literal(part)}|\[\[[^\]|#\n]+${suffix}\]\])`;
+  }).join('');
+  const sentence = end ? String.raw`(?:\s+${ADDED_REFERENCE}\s*\.?)?` : '';
+  return new RegExp(String.raw`^${source}(?:\s*\(${ADDED_REFERENCE}\))?${literal(end)}${sentence}$`, 'i').test(after);
+};
+
+/** Every line of the rule stays, in order; any other line of the result only holds links. */
+const keepsRule = (before, after, known) => {
+  const [old, lines] = [before, after].map(t => t.split('\n').map(l => l.trim()).filter(Boolean));
+  const droppable = (line) => REFERENCE_LINE.test(line) && rawLinks(line).every(l => isDead(l, known));
+  let i = 0; // local cursor on the lines of \`before\`
+  for (const line of lines) {
+    while (i < old.length && !sameRule(old[i], line, known) && droppable(old[i])) i += 1;
+    if (i < old.length && sameRule(old[i], line, known)) i += 1;
+    else if (!REFERENCE_LINE.test(line) || !onlyPlainAdded(rawLinks(line), [])) return false;
+  }
+  return old.slice(i).every(droppable);
+};
+const isUserRule = (text) => /^\s*type:\s*(feedback|user)\s*$/m.test(headerOf(text)?.[1] ?? '');
+
 /** Why this result must be refused (empty = accepted). */
 export function problemsOf(before, edits) {
   const scope = edits.flatMap((e, i) => {
@@ -82,6 +140,8 @@ export function problemsOf(before, edits) {
   const [etat0, etat1, arch0, arch1] = [before[ETAT], after[ETAT], before[ARCHIVE], after[ARCHIVE]].map(lineCounts);
   const lost = [...etat0].some(([l, n]) => (etat1.get(l) || 0) + (arch1.get(l) || 0) - (arch0.get(l) || 0) < n);
   const rewritten = [...etat1].some(([l, n]) => n > (etat0.get(l) || 0)) || [...arch0].some(([l, n]) => (arch1.get(l) || 0) < n);
+  // The lines that stay keep their order and their subject.
+  const moved = !rewritten && !isSubsequence(placedLines(after[ETAT]), placedLines(before[ETAT]));
   // A dead link moved to the archive with its line is not new: every added archive line holding it
   // must come word for word from the current state.
   const addedArchive = [...arch1].filter(([l, n]) => n > (arch0.get(l) || 0)).map(([l]) => l);
@@ -92,8 +152,10 @@ export function problemsOf(before, edits) {
     ...added(brokenLinks(before), brokenLinks(after)).filter(l => !movedLinks.has(l)).map(l => `lien vers une note inexistante : ${l}`),
     ...added(indexGaps(before), indexGaps(after)).map(g => `index incohérent, ${g}`),
     ...quotes,
+    ...notesOf(before).filter(f => isUserRule(before[f]) && !keepsRule(before[f], after[f], knownNames(before))).map(f => `règle de l’utilisateur modifiée : ${f}`),
     ...notesOf(before).filter(f => truncated(before[f], after[f])).map(f => `note tronquée : ${f}`),
     ...(lost ? ['sujet retiré de l’état courant sans être archivé'] : []),
+    ...(moved ? ['lignes de l’état courant changées de sujet ou d’ordre'] : []),
     ...(rewritten ? ['état courant ou archive réécrit au lieu d’être déplacé'] : []),
   ];
 }
@@ -134,6 +196,7 @@ function promptOf(files, evidence, block) {
     '- garder memory/MEMORY.md d’accord avec les fichiers (une ligne par note) ;',
     `- dans ${ETAT}, déplacer les sujets explicitement clos vers ${ARCHIVE} : texte d’origine conservé, dates gardées, aucune autre modification de ${ETAT}.`,
     'Interdits : supprimer ou changer le sens d’une règle ou d’une décision de l’utilisateur ; modifier une citation (« … ») ; créer une nouvelle règle ou une nouvelle note ; toucher un autre fichier.',
+    'Dans une note de type feedback ou user (règle ou décision de l’utilisateur), seuls sont acceptés l’ajout d’un lien, sous la forme d’une ligne « Voir [[nom]]. » en fin de note (sans alias), et la réparation d’un lien cassé : tout autre changement va dans "doubts".',
     'En cas de doute : ne rien changer et le signaler dans "doubts" (en français, une phrase par doute).',
     'Réponds par ce seul JSON : {"edits":[{"file":"<nom>","content":"<contenu complet du fichier modifié>"}],"doubts":[]}.',
     `Pour l’archive, qui n’est pas reproduite ici : {"file":"${ARCHIVE}","append":"<texte à ajouter à la fin>"}.`,
