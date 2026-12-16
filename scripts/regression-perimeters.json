@@ -335,6 +335,7 @@
         "_test_loop_lag.mjs",
         "_test_crash_log_rotation.mjs",
         "_test_chat_tags.mjs",
+        "_test_chef_answers_never_lost.mjs",
         "_test_supervision_thread.mjs",
         "_test_service_messages.mjs",
         "_test_stale_notices.mjs",
@@ -392,6 +393,7 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
+            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -430,6 +432,7 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
+            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -439,6 +442,7 @@
           "suites": [
             "_test_android_parity.mjs",
             "_test_app_publish.mjs",
+            "_test_chef_answers_never_lost.mjs",
             "_test_media_route.mjs",
             "_test_permission_prompt.mjs",
             "_test_phase2_5_integrated.mjs",
@@ -477,6 +481,7 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
+            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -510,6 +515,7 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
+            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
             "_test_watchdog_frozen.mjs",
@@ -544,6 +550,7 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
+            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]

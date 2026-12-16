@@ -1041,6 +1041,7 @@ const App = {
   _currentMissions: null,     // entrée `{role:"missions"}` du tour en cours
   _wakeObservedAt: 0,         // réveil OBSERVÉ (jamais affiché) → prochain tour = point
   _openSupervision: null,     // 0.188.0 — message de supervision qui a ouvert le tour du chef
+  _foldedSupervision: null,   // {entry, turn} : sa première réponse a été repliée
   _turnIsReport: false,       // le tour courant est un « point sur les résultats »
   _lastTurnStartTs: 0,        // début du dernier tour chef (frontière des paniers)
   // Results received since the last chef turn started → rendered as the next
@@ -2965,7 +2966,8 @@ const App = {
       // Chef finished — clear the waiting flag regardless of success/error.
       this._awaitingConductorResponse = false;
       this._awaitingSince = 0;
-      let txt = (musician.lastAssistantText || "").trim();
+      // Each result shows its own answer (a turn may hold several).
+      let txt = window.TurnCore.resultText(raw, musician.lastAssistantText);
       // Close the last still-open reflection (search BACKWARDS — a musician
       // callback may have been pushed after it, so it isn't always the tail) and
       // drop any reflection text event equal to the final answer. The chef's
@@ -2983,10 +2985,12 @@ const App = {
       if (!txt) { this._openSupervision = null; this._endChefTurn(); return this.renderChat(); }
       // 0.188.0 — reply to an alert-like supervision message: folded with it,
       // its reflection too, unless it holds news for the user.
-      const sup = this._openSupervision;
+      const folded = raw.orch_turn && this._foldedSupervision?.turn === raw.orch_turn ? this._foldedSupervision.entry : null;
+      const sup = this._openSupervision || folded;
       this._openSupervision = null;
       if (sup && !window.TurnCore?.chefReplyShown?.(txt, { kind: sup.kind, launched: !!this._currentMissions })) {
-        sup.reply = txt;
+        sup.reply = sup.reply ? `${sup.reply}\n\n${txt}` : txt;
+        this._foldedSupervision = { entry: sup, turn: raw.orch_turn || null };
         const at = this.chat.indexOf(sup);
         if (at !== -1) this.chat = this.chat.filter((e, i) => i <= at || e.role !== "reflection");
         musician.markRead();

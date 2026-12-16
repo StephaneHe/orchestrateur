@@ -661,6 +661,17 @@ message ([ALERTE n=1] ...) ».
 - Recettes : `_test_supervision_thread.mjs`, HTTP et navigateur
   `chef-thread-supervision`, JVM `SupervisionRuleTest`.
 
+## Fil du chef : chaque réponse est montrée (2026-12-16)
+
+- Un tour peut porter plusieurs `result` (une commande d’arrière-plan finit après la réponse),
+  et le journal écrit le premier APRÈS le texte du second (retenue du contrôle de langue).
+  Règle unique `TurnCore.resultText` : un `result` affiche son propre champ `result`, le
+  dernier texte seulement s’il est vide ou en erreur (API du fil et direct). Une réponse repliée
+  avec sa supervision entraîne les suivantes du même tour. Recette :
+  `_test_chef_answers_never_lost.mjs`.
+- **Aucune suite ne publie en production** : `runNode` impose `ORCH_PORT=9` ; une racine sous
+  le dossier temporaire sans port demandé met l’avis en attente (`notify-spool.mjs`).
+
 ## Fil du chef : les messages de service sont repliés (0.222.0)
 
 Demande utilisateur (2026-11-26) : « Je ne veux pas voir les messages de service. Il faut

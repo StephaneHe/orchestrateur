@@ -29,8 +29,10 @@ export async function runNode(file, cwd, timeoutMs = 300_000, extraEnv = {}) {
   // ORCH_REGRESS_LIVE=0: a regression a suite starts on its fixtures is not a
   // run of this checkout and stays out of the dashboard (0.119.0).
   // ORCH_AUTO_RELEASE=0: a commit a suite makes never arms a production jump (0.182.0).
+  // ORCH_PORT=9 (nothing listens): a notice of a suite never reaches the production,
+  // even when the runner inherited its port; a suite or extraEnv sets its own.
   const r = await runTestCommandAsync({ cwd, command: process.execPath, args: [file], shell: false, timeoutMs,
-    env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1', ...extraEnv },
+    env: { ...process.env, ANTHROPIC_API_KEY: '', ORCH_REGRESS_LIVE: '0', ORCH_AUTO_RELEASE: '0', ORCH_PORT: '9', ORCH_SCI_OFFLINE: process.env.ORCH_SCI_OFFLINE || '1', ...extraEnv },
     onSpawn: (c) => { child = c; liveSuites.add(c); } });
   if (child) liveSuites.delete(child);
   return { code: r.code, out: r.out, timedOut: r.timedOut, leftovers: r.leftovers || [] };
@@ -61,6 +63,7 @@ export function keepFailedOutput({ dir, suite, code, out, durationS }) {
 // after the parallel ones. Results are always delivered in the original order.
 // ---------------------------------------------------------------------------
 export const SERIAL_SUITES = new Set([
+  '_test_chef_answers_never_lost.mjs', // real server.js and a headless browser, timed waits
   '_test_model_backoff.mjs',       // timing windows (back-off waits, 300 ms notice)
   '_test_folder_isolation.mjs',    // real concurrent processes, overlap of their time spans measured
   '_test_chef_pause_deadlocks.mjs', // a signal timed WHILE an 8 s lane wait runs, real dispatch.mjs runs

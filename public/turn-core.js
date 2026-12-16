@@ -47,6 +47,13 @@
     return !!ev && ev.type === "result" && !ev.synthetic &&
       ev.num_turns === 0 && ev.duration_api_ms === 0;
   }
+  /** The text a `result` answers with: its own `result` field, else the last
+   *  assistant text. The last text alone is not enough: a turn may hold several
+   *  results, written after the text of the next one (incident 2026-12-16). */
+  function resultText(ev, lastText) {
+    const own = !isResultError(ev) && typeof ev?.result === "string" ? ev.result.trim() : "";
+    return own || String(lastText || "").trim();
+  }
   function isResultError(ev) {
     return !!ev && (!!ev.is_error || (typeof ev.subtype === "string" && ev.subtype.startsWith("error")));
   }
@@ -730,7 +737,7 @@
 
   g.TurnCore = {
     isServiceMessage, NO_USER_DECISION_RE,
-    isAcknowledged, isQuestionResolved, isConductorStop, isPhantomResult,
+    isAcknowledged, isQuestionResolved, isConductorStop, isPhantomResult, resultText,
     isResultError, isTurnStart, stateAtTurnStart, stopInfo, stopWord, stopText, testInfo, reconcileBusy, snapshotState, questionOpen, questionOf, questionExcerpt, answerPrefix,
     summarizePrompt, summarizeResult, cleanPrompt, createJournal, FULL_MAX,
     machinePrompt, chefReplyShown, stripForUserMark, SUPERVISION_SOURCE, FOR_USER_MARK,
