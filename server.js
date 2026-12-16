@@ -1079,6 +1079,7 @@ function spawnDirectDispatch(name, prompt, attachmentPaths = [], videoPaths = []
     detached: true,
   });
   child.unref();
+  opts.onSpawn?.(child);
   child.on('error', (err) => console.error(`[queue-dispatch] ${name} spawn error: ${err.message}`));
   // Patch 1.4: idempotent lifecycle end logging — both exit and close fire,
   // either order. We don't strictly need the close here (no resources to
@@ -1571,6 +1572,8 @@ const POOL_LOST_MS    = 60_000;
 const POOL_RETRY_MS   = 5_000;
 const POOL_MAX_QUEUE  = 100;
 const POOL_HEAD_CHARS = 120;
+// Past this age a pid read back from a ticket is assumed recycled.
+const POOL_PID_MAX_MS = 12 * 60 * 60 * 1000;
 
 const pool = {
   queue: [],     // tickets QUEUED, du plus ancien au plus récent
@@ -1578,6 +1581,10 @@ const pool = {
   timer: null,
   timerAt: 0,
   lastResultAt: new Map(),   // nom de slot → ts du dernier result observé
+  // Live handles, never persisted: ticket id → its dispatch.mjs child.
+  dispatchers: new Map(),
+  // Results already used to close a ticket from the log, which the pump will still read.
+  closedFromLog: new Set(),
 };
 
 function poolSize() {
@@ -1687,13 +1694,15 @@ function loadPoolFromDisk() {
     }
     // 0.199.0: the turn outlived the previous server and ENDED while it was
     // down — its result is in the slot's log. Closed, never launched again.
-    const ended = s ? ticketResultInLog(path.join(LOGS_DIR, `${s.name}.jsonl`), t.id) : null;
+    const ended = s ? poolResultInLog(s, t) : null;
     if (ended) {
-      t.state = ended.is_error ? 'FAILED' : 'DONE';
-      t.endedAt = Date.parse(ended.timestamp || '') || Date.now();
-      if (t.class === 'point') wake.inFlight = false;
-      poolJournalWrite('done_while_down', t, { synthetic: !!ended.synthetic });
-      console.log(`[pool] ticket ${t.id} : tour terminé pendant l'arrêt du serveur — clos (${t.state}), pas relancé`);
+      const closed = poolCloseFromLog(t, ended, 'done_while_down');
+      console.log(`[pool] ticket ${closed.id} : tour terminé pendant l'arrêt du serveur — clos (${closed.state}), pas relancé`);
+      continue;
+    }
+    // The detached dispatch.mjs can outlive claude's .pid: its result is still to come.
+    if (s && poolDispatcherRunning(t)) {
+      s.ticket = t; s.assignedAt = t.assignedAt || Date.now();
       continue;
     }
     poolRequeueLost(t, 'restart');
@@ -1703,6 +1712,37 @@ function loadPoolFromDisk() {
     persistPool();
     schedulePool('boot');
   }
+}
+
+/** The result that already ended this ticket's turn, as written in the slot's log. */
+function poolResultInLog(s, t) {
+  return ticketResultInLog(path.join(LOGS_DIR, `${s.name}.jsonl`), t.id);
+}
+
+/** Closes a ticket on a result found in the log before the pump reported it.
+ *  Returns the closed copy. */
+function poolCloseFromLog(t, ended, event) {
+  const closed = {
+    ...t,
+    state: ended.is_error ? 'FAILED' : 'DONE',
+    endedAt: Date.parse(ended.timestamp || '') || Date.now(),
+  };
+  if (t.class === 'point') wake.inFlight = false;
+  pool.closedFromLog.add(JSON.stringify(ended));
+  pool.dispatchers.delete(t.id);
+  poolJournalWrite(event, closed, { state: closed.state, synthetic: !!ended.synthetic });
+  return closed;
+}
+
+/** True while the dispatch.mjs of this ticket runs: claude may already be gone
+ *  (no live .pid) while the result is still being written. */
+function poolDispatcherRunning(t) {
+  const c = pool.dispatchers.get(t.id);
+  if (c) return c.exitCode === null && c.signalCode === null;
+  // No handle after a server restart: fall back to the pid saved on the ticket.
+  if (!t.pid || !(Date.now() - (t.assignedAt || 0) < POOL_PID_MAX_MS)) return false;
+  // Our own child is always signalable, so EPERM means a recycled pid too.
+  try { process.kill(t.pid, 0); return true; } catch { return false; }
 }
 
 /** Un ticket dont le tour a disparu : remis en tête UNE fois, avec une note de
@@ -1810,6 +1850,7 @@ function poolAssign(s, t) {
     traceId: t.traceId,
     poolAssign: true,
     obsId: t.obsId,
+    onSpawn: (child) => pool.dispatchers.set(t.id, child),
   });
   t.pid = pid || null;
 }
@@ -1823,11 +1864,15 @@ function poolReapLost() {
     const t = s.ticket;
     if (!t) continue;
     if (Date.now() - (s.assignedAt || 0) < POOL_LOST_MS) continue;
-    if (dispatchPidAlive(s.name)) continue;
+    if (dispatchPidAlive(s.name) || poolDispatcherRunning(t)) continue;
     s.ticket = null; s.assignedAt = 0;
-    if (t.class === 'point') wake.inFlight = false;
-    poolRequeueLost(t, 'processus perdu');
     changed = true;
+    // A dead process is not a lost turn: the pump may just not have read its result yet.
+    const ended = poolResultInLog(s, t);
+    if (ended) { poolCloseFromLog(t, ended, ended.is_error ? 'failed' : 'done'); continue; }
+    if (t.class === 'point') wake.inFlight = false;
+    pool.dispatchers.delete(t.id);
+    poolRequeueLost(t, 'processus perdu');
   }
   if (changed) { persistPool(); broadcastPool('lost'); }
 }
@@ -1901,8 +1946,13 @@ function poolMarkRunning(name, ticketId) {
 function poolOnSlotResult(name, ev) {
   pool.lastResultAt.set(name, Date.now());
   const s = pool.slots.find(x => x.name === name);
-  if (s && s.ticket) {
+  // Not the current ticket's turn: a result already used to close its own
+  // ticket, or one of an earlier attempt read before the retry's user_prompt.
+  const stale = pool.closedFromLog.delete(JSON.stringify(ev))
+    || (s?.ticket?.attempts > 1 && s.ticket.state !== 'RUNNING');
+  if (s && s.ticket && !stale) {
     const t = s.ticket;
+    pool.dispatchers.delete(t.id);
     t.state = ev?.is_error ? 'FAILED' : 'DONE';
     t.endedAt = Date.now();
     s.ticket = null;
