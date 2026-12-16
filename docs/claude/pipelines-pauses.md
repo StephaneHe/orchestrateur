@@ -269,6 +269,17 @@ interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.
   la même commande avec `--resume`. Tant qu’elle n’est pas terminée, la sauvegarde rend la cause
   `init-incomplete`, que la maintenance quotidienne rapporte (remède : relancer `init` avec `--resume`).
   Recette : `_test_fleet_maintenance_chef_backup.mjs`, `_test_chef_memory_hardening.mjs`.
+  **Passe quotidienne sur la mémoire du chef** (demande du 2026-12-16, `scripts/chef-memory-pass.mjs`) :
+  étape du même passage, avant la sauvegarde, active seulement si `fleetMaintenance.chefMemoryPass` est
+  vrai (`fleet-maintenance.mjs chef-pass on|off`, absent = coupée), jamais en essai ni pendant un tour du
+  chef (la passe du jour est alors sautée). Modèle : case `kg.entretien` de la page Models (Claude
+  seulement). Périmètre : les notes `memory/*.md`, `ETAT_COURANT.md` et son archive. Le modèle propose,
+  le programme contrôle (périmètre, note disparue, lien mort nouveau, index, citations, texte archivé mot
+  pour mot), écrit entre deux commits du dépôt privé, et ne touche à rien au moindre refus ou si un
+  fichier a changé pendant l’appel. Rien de nouveau : aucun appel. Au chef : une ligne s’il y a un
+  changement, un doute ou un refus. Trace et coût : `logs/chef-memory-pass.ndjson`. Elle attend que le
+  dépôt soit initialisé (`repo-not-initialised`). Passe à la main : `node scripts/chef-memory-pass.mjs run`.
+  Recette : `_test_chef_memory_pass.mjs`.
 - **Survie des tours aux redémarrages** (`scripts/restart-survival-check.mjs`, lecture seule, `--root
   <orchestrateur>`) : tours qui ont traversé un vrai redémarrage, finis et lus / en cours / muets ; inclus
   dans le rapport quotidien. **Au 2026-11-24, aucun redémarrage servi par ≥ 0.199.0 n'a eu lieu pendant un

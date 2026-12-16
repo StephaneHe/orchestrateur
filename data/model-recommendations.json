@@ -232,6 +232,14 @@
         "note": "décision 8 de l'utilisateur (2026-10-20) : jugement court d'une paire de règles suspecte"
       }
     },
+    "kg.entretien": {
+      "step": "routage",
+      "principal": {
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "note": "passe quotidienne sur la mémoire du chef (2026-12-16) : même model que les autres cases de la mémoire, à ajuster après les premières passes"
+      }
+    },
     "routage.chef": {
       "step": "routage",
       "principal": {

@@ -678,6 +678,8 @@ export const PIPELINES = [
         example: '« Pour le développement de boxapp, router… » → la mémoire s’applique à boxapp (proposé).' },
       { id: 'juger', n: '2', title: 'Juger une paire suspecte', what: 'Deux règles actives visent la même cible : se contredisent-elles ? Le programme choisit la paire, le model juge, vous tranchez (« celle-ci vaut »).',
         example: '« Tout sur Opus 5.5 » et « boxapp avec Opus 5 » → contradiction possible, montrée dans la revue.' },
+      { id: 'entretien', n: '3', title: 'Entretenir la mémoire du chef', what: 'Une fois par jour : relire la mémoire du chef, corriger ce qu’une preuve contredit, relier les notes, archiver les sujets clos. Le programme contrôle le résultat et garde l’état d’avant au moindre écart. Défaut : claude-sonnet-5-5.',
+        example: 'Une note donne un ancien port, la configuration en donne un autre → la note est corrigée.' },
     ],
   },
 
@@ -734,7 +736,7 @@ export const JUDGE_STEPS = new Set([
   'dev.concevoir', 'dev.liste-tests', 'dev.relecture-tests', 'dev.revue',
   'discussion.comprendre', 'discussion.repondre',
   'routage.lire', 'routage.classifier', 'routage.decomposer', 'routage.rapporter',
-  'kg.extraire', 'kg.juger',
+  'kg.extraire', 'kg.juger', 'kg.entretien',
   'incident.evaluer',
   'recherche.cadrer', 'recherche.recouper', 'recherche.synthetiser',
   'audit.second-avis',

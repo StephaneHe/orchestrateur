@@ -725,6 +725,7 @@
         "scripts/usage-budget.mjs",
         "scripts/fleet-maintenance.mjs",
         "scripts/chef-memory-backup.mjs",
+        "scripts/chef-memory-pass.mjs",
         "scripts/restart-survival-check.mjs",
         "scripts/lane-end-wake.mjs",
         "scripts/report-wake.mjs",
@@ -736,6 +737,7 @@
       ],
       "suites": [
         "_test_chef_memory_backup.mjs",
+        "_test_chef_memory_pass.mjs",
         "_test_chef_memory_init.mjs",
         "_test_chef_memory_hardening.mjs",
         "_test_chef_memory_secrets.mjs",
@@ -835,7 +837,8 @@
           "perimeter": "kg",
           "suites": [
             "_test_less_interruptions.mjs",
-            "_test_swarm.mjs"
+            "_test_swarm.mjs",
+            "_test_chef_memory_pass.mjs"
           ]
         },
         {
@@ -905,7 +908,8 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs"
+            "_test_workspace_trust.mjs",
+            "_test_chef_memory_pass.mjs"
           ]
         },
         {
@@ -1056,7 +1060,8 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs"
+            "_test_workspace_trust.mjs",
+            "_test_chef_memory_pass.mjs"
           ]
         },
         {
@@ -1126,7 +1131,8 @@
             "_test_turn_logs.mjs",
             "_test_turn_report.mjs",
             "_test_wake_report_only.mjs",
-            "_test_workspace_trust.mjs"
+            "_test_workspace_trust.mjs",
+            "_test_chef_memory_pass.mjs"
           ]
         },
         {

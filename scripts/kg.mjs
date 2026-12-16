@@ -1523,7 +1523,7 @@ export async function callKgModel(prompt, { model, timeoutMs = 180_000, env = pr
       }
       const text = typeof result?.result === 'string' ? result.result : '';
       const ok = code === 0 && result && !result.is_error && text.trim();
-      resolve({ ok: !!ok, text, served, ms: Date.now() - t0, ...(ok ? {} : { why: String(result?.result || err || `code ${code}`).replace(/\s+/g, ' ').slice(0, 300) }) });
+      resolve({ ok: !!ok, text, served, costUsd: result?.total_cost_usd ?? null, ms: Date.now() - t0, ...(ok ? {} : { why: String(result?.result || err || `code ${code}`).replace(/\s+/g, ' ').slice(0, 300) }) });
     });
     c.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } }) + '\n');
   });
