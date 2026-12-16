@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.3] - 2026-12-16
+
+### Fixed
+- (server) Activity list: what a Windows Terminal opened from the explorer runs directly is now shown as the user's own terminal, with its duration, under no musician and outside the activity count, instead of "unregistered process".
+- (server) Activity list: a declared service is filed under the project that declares it (absolute script path, or a script in its folder), even when it seems to descend from another musician's turn. An undeclared service goes to the project whose folder its command line names.
+- (server) Activity list: a process that only passes a declared service's script as an argument of another script is no longer shown as that service.
+
+### Known limits
+- Some processes listed by 0.252.2 are no longer listed: a program or a listening server started from a shell inside the user's terminal, and what a musician's turn left behind when that turn itself descends from the terminal. A visible window opened by such a turn is shown as the user's terminal.
+- A declared server whose command line is not recognised (unquoted program path with a space, unlisted program, launcher that is itself a script) is not listed, and its service is shown as stopped.
+- A leftover process that cites a declared service's script inside a command passed as text (`bash -c`, `powershell -Command`, `node -e`) or after `-m` / `--check` is still shown as that service.
+
 ## [0.252.2] - 2026-12-16
 
 ### Fixed
@@ -10831,6 +10843,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.3]: ./
 [0.252.2]: ./
 [0.252.1]: ./
 [0.252.0]: ./
