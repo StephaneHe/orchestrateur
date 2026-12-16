@@ -264,7 +264,11 @@ interrupteurs de `model-routing.json`, **coupés par défaut** ; coupé = 0.202.
   (`not-private`, `secret`, `push-failed`, `backup-crashed`…) et les noms de fichiers, jamais une valeur
   de secret ni l'erreur brute, et le reste du passage se fait quand même. Allumer :
   `node scripts/fleet-maintenance.mjs chef-backup on` ; couper : `node scripts/fleet-maintenance.mjs
-  chef-backup off`. Recette : `_test_fleet_maintenance_chef_backup.mjs`.
+  chef-backup off`. Initialisation (une fois, avant d’allumer) :
+  `node scripts/chef-memory-backup.mjs init --before <copie>` ; reprise après un échec ou un arrêt :
+  la même commande avec `--resume`. Tant qu’elle n’est pas terminée, la sauvegarde rend la cause
+  `init-incomplete`, que la maintenance quotidienne rapporte (remède : relancer `init` avec `--resume`).
+  Recette : `_test_fleet_maintenance_chef_backup.mjs`, `_test_chef_memory_hardening.mjs`.
 - **Survie des tours aux redémarrages** (`scripts/restart-survival-check.mjs`, lecture seule, `--root
   <orchestrateur>`) : tours qui ont traversé un vrai redémarrage, finis et lus / en cours / muets ; inclus
   dans le rapport quotidien. **Au 2026-11-24, aucun redémarrage servi par ≥ 0.199.0 n'a eu lieu pendant un

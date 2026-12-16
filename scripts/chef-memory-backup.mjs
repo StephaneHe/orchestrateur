@@ -10,6 +10,8 @@
 // A commit on demand = a call with `message`.
 //
 //   node scripts/chef-memory-backup.mjs run [--message "<text>"]
+//   node scripts/chef-memory-backup.mjs init --before <copy> [--resume]
+// <copy> holds memory/, docs-chef/, CLAUDE.md, ETAT_COURANT.md, TODO_LIST.md (state before the cleanup).
 // ============================================================================
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,12 +30,12 @@ const SECRET_PATTERNS = [
   /gh[pousr]_[A-Za-z0-9]{30,}/, /github_pat_[A-Za-z0-9_]{30,}/, /sk-ant-[A-Za-z0-9_-]{20,}/,
   /AKIA[0-9A-Z]{16}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /xox[baprs]-[A-Za-z0-9-]{10,}/,
   // Generic formats: a named credential assigned a value of 8+ characters, and bearer tokens.
-  /\b[\w.-]*(?:api[_-]?key|secret|passwd|password|pwd|token)[\w.-]*["']?\s*[:=]\s*["']?[^\s"'<>,;]{8,}/i,
+  /\b[\w.-]*(?:api[_-]?key|secret|passwd|password|pwd|token|mots?[ _-]de[ _-]passe)[\w.-]*(?:\*\*|__)?["'`]?\s*[:=](?:\*\*|__)?\s*["'`]?[^\s"'`<>,;]{8,}/i,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/, /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/, /\bAIza[0-9A-Za-z_-]{35}/,
   // More common formats: OpenAI keys, GitLab and npm tokens, JWTs, a password inside a connection URL.
   /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}/, /\bglpat-[A-Za-z0-9_-]{20,}/, /\bnpm_[A-Za-z0-9]{36}/,
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:[^\s@\/]{3,}@[^\s\/]+/i,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]*:[^\s@\/]{3,}@[^\s\/]+/i,
 ];
 
 const listFiles = (dir) => {
@@ -65,12 +67,12 @@ export function findSecrets(pairs) {
  * files since is still in the history that would be pushed). Names only, never values.
  */
 export function findSecretsInUnpushed(repoDir) {
-  const o = gitSync(['-C', repoDir, 'log', '-p', '--format=', '--no-color', 'HEAD', '--not', '--remotes=origin'], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }); // diffs of notes can exceed the 1 MiB default
+  const o = gitSync(['-C', repoDir, '-c', 'core.quotepath=false', 'log', '-p', '--format=', '--no-color', 'HEAD', '--not', '--remotes=origin'], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }); // diffs of notes can exceed the 1 MiB default
   if (o.status !== 0) return { error: o.stderr || String(o.error || '') };
   const files = new Set(); // local accumulator, confined to this parse
   let current = ''; // cursor on the file of the diff being read, confined to this loop
   for (const line of o.stdout.split('\n')) {
-    const h = /^\+\+\+ b\/(.+)$/.exec(line);
+    const h = /^\+\+\+ b\/([^\t]+)/.exec(line); // git appends a tab after a name holding spaces
     if (h) { current = h[1]; continue; }
     if (line.startsWith('+') && SECRET_PATTERNS.some(re => re.test(line.slice(1)))) files.add(current);
   }
@@ -135,9 +137,17 @@ export function slugFromRemote(remote) {
   return m ? m[1] : null;
 }
 
+const INIT_STATE = 'chef-memory-init.json'; // under .git: never versioned
+const INIT_MESSAGES = ['chef memory: state before the cleanup', 'chef memory: current state'];
+const initStatePath = (repoDir) => path.join(repoDir, '.git', INIT_STATE);
+const readInitState = (repoDir) => { try { return JSON.parse(fs.readFileSync(initStatePath(repoDir), 'utf8')); } catch { return null; } };
+
 export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, chefDir, docsDir, remote = DEFAULT_REMOTE,
   checkPrivate = (slug) => (slug ? ghIsPrivate(slug) : false), message = `chef memory backup ${new Date().toISOString().slice(0, 10)}`,
   gitleaksFixedPath, scanTimeoutMs,
+  // Set by initChefMemory only: initStep passes the incomplete-init guard, allowEmpty commits an identical
+  // state, pushOnly sends the existing commits without touching the working tree.
+  initStep = false, allowEmpty = false, pushOnly = false,
   // Injectable scanner: returns { files } or { error }; a throw or an error means the search is impossible.
   scanSecrets = (p) => scanWithGitleaks(p, { ...(gitleaksFixedPath ? { fixedPath: gitleaksFixedPath } : {}), ...(scanTimeoutMs ? { timeoutMs: scanTimeoutMs } : {}) }) }) {
   const git = (...args) => gitSync(['-C', repoDir, ...args], { encoding: 'utf8' });
@@ -146,6 +156,8 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   const hasNotes = fs.existsSync(memoryDir) && fs.readdirSync(memoryDir).some(f => f.endsWith('.md'));
   const missingSources = [hasNotes ? null : memoryDir, fs.existsSync(chefDir) ? null : chefDir].filter(Boolean);
   if (missingSources.length) return { status: 'blocked', reason: 'source-missing', files: missingSources };
+  // An ordinary backup on an unfinished initialisation would put the current state before the old one.
+  if (!initStep && fs.existsSync(initStatePath(repoDir)) && readInitState(repoDir)?.phase !== 'done') return { status: 'blocked', reason: 'init-incomplete' };
   const pairs = whitelist({ memoryDir, chefDir, ...(docsDir ? { docsDir } : {}) });
   // A search that cannot run is never read as "no secret": distinct reason, no raw error reported.
   const scan = await Promise.resolve().then(() => scanSecrets(pairs)).catch(() => ({ error: true }));
@@ -169,22 +181,22 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
 
   // Empty the working tree (keep .git) so `add -A` can only ever see the whitelist copy:
   // a stray file would otherwise be committed without passing through findSecrets.
-  for (const e of fs.readdirSync(repoDir)) if (e !== '.git') fs.rmSync(path.join(repoDir, e), { recursive: true, force: true });
-  for (const [src, rel] of pairs) {
+  for (const e of pushOnly ? [] : fs.readdirSync(repoDir)) if (e !== '.git') fs.rmSync(path.join(repoDir, e), { recursive: true, force: true });
+  for (const [src, rel] of pushOnly ? [] : pairs) {
     const dst = path.join(repoDir, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     // Not copyFileSync: it keeps the source mtime, and with the same size git's stat cache can then miss a changed file.
     fs.writeFileSync(dst, fs.readFileSync(src));
   }
   // Rebuild the index from the content: a same-size file rewritten within one timestamp tick must not be missed by the stat cache.
-  fs.rmSync(path.join(repoDir, '.git', 'index'), { force: true });
-  const add = git('add', '-A');
-  if (add.status !== 0) return failed('add', add);
-  const st = git('status', '--porcelain');
-  if (st.status !== 0) return failed('status', st);
-  const dirty = st.stdout.trim() !== '';
+  if (!pushOnly) fs.rmSync(path.join(repoDir, '.git', 'index'), { force: true });
+  const add = pushOnly ? null : git('add', '-A');
+  if (add && add.status !== 0) return failed('add', add);
+  const st = pushOnly ? null : git('status', '--porcelain');
+  if (st && st.status !== 0) return failed('status', st);
+  const dirty = !pushOnly && (allowEmpty || st.stdout.trim() !== '');
   if (dirty) {
-    const c = git('-c', 'user.name=chef-memory-backup', '-c', 'user.email=chef-memory-backup@localhost', 'commit', '-m', message);
+    const c = git('-c', 'user.name=chef-memory-backup', '-c', 'user.email=chef-memory-backup@localhost', 'commit', ...(allowEmpty ? ['--allow-empty'] : []), '-m', message);
     if (c.status !== 0) return { status: 'blocked', reason: 'commit-failed', detail: c.stderr };
   }
   const rp = git('rev-parse', 'HEAD');
@@ -207,50 +219,71 @@ export async function backupChefMemory({ repoDir = DEFAULT_REPO_DIR, memoryDir, 
   return { status: 'committed', commit: head };
 }
 
-const INIT_STATE = 'chef-memory-init.json'; // under .git: never versioned
-
 /**
  * Initialises the repository with exactly two commits: the state before the cleanup (`before`),
- * then the current one (`now`). Refuses when any history exists; `resume` completes an
- * interrupted initialisation (pushes the existing commit, adds the missing one), never rewrites.
+ * then the current one (`now`). Refuses when any history exists. The phase is recorded before each
+ * step, and `resume` reads what is already committed from the local history, so a killed process
+ * can be completed: missing commits are added, existing ones pushed, never rewritten.
  */
 export async function initChefMemory({ repoDir = DEFAULT_REPO_DIR, before, now, remote = DEFAULT_REMOTE, checkPrivate, resume = false }) {
-  const statePath = path.join(repoDir, '.git', INIT_STATE);
-  const readState = () => { try { return JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch { return null; } };
-  const hasHistory = fs.existsSync(path.join(repoDir, '.git')) && gitSync(['-C', repoDir, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).status === 0;
-  let phase = 'before'; // set once from the resume state, local to this call
+  const git = (...args) => gitSync(['-C', repoDir, ...args], { encoding: 'utf8' });
+  const hasGit = () => fs.existsSync(path.join(repoDir, '.git'));
+  const log = hasGit() ? git('log', '--reverse', '--format=%s') : null;
+  const committed = log?.status === 0 ? log.stdout.split('\n').filter(Boolean) : [];
   if (resume) {
-    const s = readState();
-    if (!s || s.remote !== remote || !['before', 'current'].includes(s.phase)) return { status: 'blocked', reason: 'init-resume-invalid' };
-    phase = s.phase;
+    const s = readInitState(repoDir);
+    // Without a state file, only a repository pointing at this remote with an init commit is resumable.
+    const known = s ? s.remote === remote && s.phase !== 'done'
+      : committed.length > 0 && git('remote', 'get-url', 'origin').stdout.trim() === remote;
+    const isInitHistory = committed.length <= INIT_MESSAGES.length && committed.every((m, i) => m === INIT_MESSAGES[i]);
+    if (!known || !isInitHistory) return { status: 'blocked', reason: 'init-resume-invalid' };
   } else {
-    if (hasHistory) return { status: 'blocked', reason: 'init-refused' };
+    if (committed.length) return { status: 'blocked', reason: 'init-refused' };
     const ls = gitSync(['ls-remote', remote], { encoding: 'utf8' });
     // An unreachable remote is never read as an empty one.
     if (ls.status !== 0) return { status: 'blocked', reason: 'init-remote-unreachable' };
     if (ls.stdout.trim() !== '') return { status: 'blocked', reason: 'init-refused' };
   }
-  const steps = [['before', before, 'chef memory: state before the cleanup'], ['current', now, 'chef memory: current state']];
+  // The repository is created here so the state exists before anything can fail; a foreign folder is left to the backup to refuse.
+  if (!hasGit() && !(fs.existsSync(repoDir) && fs.readdirSync(repoDir).length > 0)) {
+    fs.mkdirSync(repoDir, { recursive: true });
+    gitSync(['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+  }
+  const record = (phase) => { if (hasGit()) writeFileAtomic(initStatePath(repoDir), JSON.stringify({ phase, remote })); };
+  const steps = [['before', before], ['current', now]].map(([phase, src], i) => ({ phase, src, message: INIT_MESSAGES[i] }));
+  const pending = committed.length < steps.length ? steps.slice(committed.length) : [{ ...steps[1], pushOnly: true }];
   let last = null; // result of the latest step, read after the sequential loop
-  for (const [name, src, message] of steps.slice(phase === 'before' ? 0 : 1)) {
-    last = await backupChefMemory({ repoDir, remote, checkPrivate, message, ...src });
+  for (const { phase, src, message, pushOnly = false } of pending) {
+    record(phase);
+    last = await backupChefMemory({ repoDir, remote, checkPrivate, message, ...src, initStep: true, allowEmpty: phase === 'current' && !pushOnly, pushOnly });
     if (last.status === 'blocked') {
-      if (fs.existsSync(path.join(repoDir, '.git'))) writeFileAtomic(statePath, JSON.stringify({ phase: name, remote }));
-      return { status: 'blocked', reason: 'init-incomplete', phase: name, cause: last.reason, ...(last.files ? { files: last.files } : {}) };
+      return { status: 'blocked', reason: 'init-incomplete', phase, cause: last.reason, ...(last.files ? { files: last.files } : {}) };
     }
   }
-  writeFileAtomic(statePath, JSON.stringify({ phase: 'done', remote }));
+  record('done');
   return last;
 }
+
+const USAGE = 'usage: chef-memory-backup.mjs run [--message "<text>"] | init --before <copy> [--resume]';
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const argv = process.argv.slice(2);
-  const i = argv.indexOf('--message');
-  const r = await backupChefMemory({
-    memoryDir: path.join(os.homedir(), '.claude', 'projects', 'I--Dev-Chef', 'memory'), chefDir: 'I:\\Dev\\Chef',
-    ...(i >= 0 ? { message: argv[i + 1] } : {}),
-  });
-  if (r.status !== 'unchanged') console.log(JSON.stringify(r));
+  const command = argv[0] && !argv[0].startsWith('--') ? argv[0] : 'run';
+  const option = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+  const now = { memoryDir: path.join(os.homedir(), '.claude', 'projects', 'I--Dev-Chef', 'memory'), chefDir: 'I:\\Dev\\Chef' };
+  const copy = option('--before');
+  if (!['run', 'init'].includes(command) || (command === 'init' && (!copy || copy.startsWith('--')))) {
+    console.error(USAGE);
+    process.exit(2);
+  }
+  const message = option('--message');
+  const r = command === 'init'
+    ? await initChefMemory({
+      before: { memoryDir: path.join(copy, 'memory'), chefDir: copy, docsDir: path.join(copy, 'docs-chef') },
+      now, resume: argv.includes('--resume'),
+    })
+    : await backupChefMemory({ ...now, ...(message ? { message } : {}) });
+  if (command === 'init' || r.status !== 'unchanged') console.log(JSON.stringify(r));
   process.exit(r.status === 'blocked' ? 1 : 0);
 }

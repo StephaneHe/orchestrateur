@@ -11,6 +11,22 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.251.1] - 2026-12-16
+
+### Added
+- Chef memory backup (`scripts/chef-memory-backup.mjs`): the initialisation of the private repository is now a command, `node scripts/chef-memory-backup.mjs init --before <copy> [--resume]`. `<copy>` holds the state before the cleanup (`memory/`, `docs-chef/`, `CLAUDE.md`, `ETAT_COURANT.md`, `TODO_LIST.md`).
+
+### Fixed
+- An ordinary backup no longer bypasses an unfinished initialisation: it is blocked with `init-incomplete` until `init --resume` has completed.
+- An initialisation killed after its first commit can be resumed; the commits already made are read from the local history and never rewritten.
+- The initialisation creates its two commits even when the state before and the current state are identical.
+- A secret found in a file with an accented name is reported under its real name.
+
+### Security
+- More password spellings are detected: a colon inside or after markdown bold, the French label `mot de passe`, and a connection URL with a password but no user name.
+
+Covered by the new suite `scripts/_test_chef_memory_hardening.mjs`.
+
 ## [0.251.0] - 2026-12-16
 
 ### Added
@@ -10785,6 +10801,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.251.1]: ./
 [0.251.0]: ./
 [0.250.1]: ./
 [0.250.0]: ./
