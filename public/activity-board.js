@@ -14,7 +14,7 @@
   "use strict";
   const POLL_MS = 10000, POLL_HIDDEN_MS = 30000;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const MARK = { turn: "●", "lane-turn": "●", "verify-job": "⏳", "pipeline-run": "⇄", "pipeline-paused": "❓", unregistered: "⚠", window: "🪟" };
+  const MARK = { turn: "●", "lane-turn": "●", "verify-job": "⏳", "pipeline-run": "⇄", "pipeline-paused": "❓", unregistered: "⚠", window: "🪟", "user-terminal": "⌨" };
 
   /** Lignes de la vue (pur, testé sous Node). */
   function rowsHtml(data, now = Date.now()) {
@@ -23,10 +23,10 @@
     const rows = [...(data.items || []), ...(data.waiting || [])];
     return rows.map((it) => {
       const waiting = it.kind === "pipeline-paused";
-      const act = waiting ? "waiting" : it.kind === "turn" || it.kind === "lane-turn" ? "turn" : "background";
+      const act = waiting ? "waiting" : it.kind === "user-terminal" ? "terminal" : it.kind === "turn" || it.kind === "lane-turn" ? "turn" : "background";
       return `<div class="ab-row" data-act="${esc(act)}" data-kind="${esc(it.kind)}" data-project="${esc(it.project)}"${it.registered === false ? ' data-unregistered="1"' : ""}>
           <span class="ab-mark">${esc(MARK[it.kind] || "◐")}</span>
-          <b class="ab-project">${esc(it.project)}</b>
+          <b class="ab-project">${esc(it.project ?? "toi")}</b>
           <span class="ab-text">${esc(C.itemText(it, now))}</span>
         </div>`;
     }).join("");
@@ -81,7 +81,8 @@
 
   // Demande utilisateur (2026-12-01) : « Il faut faire la différence entre les services lancés sur
   // le serveur (bookhaven, soundhive, vubox, ...) et les musiciens qui tournent. Il faut une
-  // distinction beaucoup plus nette » — ce volet ne montre que le TRAVAIL des musiciens ; les
+  // distinction beaucoup plus nette » — ce volet montre le TRAVAIL des musiciens, et, hors
+  // compteur, le terminal ouvert par l'utilisateur (2026-12-16, élément `user-terminal`) ; les
   // services du serveur ont leur compteur et leur volet à eux (services-board.js). Une fenêtre
   // d'un vrai travail reste une ligne d'activité (élément `window`) ; celle d'un service est dans
   // le tableau des services.

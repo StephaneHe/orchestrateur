@@ -822,6 +822,14 @@ détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
   ❓ TA DÉCISION (ambre) / ○ au repos. Cadres (`salle.js`, `data-activity`), vue « Activité en
   cours » `#activity-board` et compteur `#activity-count` (`public/activity-board.js`, 10 s) ; app :
   `PilotageSheet` (« En cours » compte le fond) et en-tête.
+- **Rangement** (2026-12-16, « Je veux voir tout ce qui tourne ») : on ne masque rien, on range.
+  Ce qui tourne dans un Windows Terminal ouvert depuis l’explorateur est le terminal de
+  l’utilisateur (élément `user-terminal`, `project: null`, listé avec sa durée, hors `total` et
+  hors cartes). Un service appartient au projet qui le déclare (script en chemin absolu ou dans son
+  dossier), sinon à celui dont la ligne de commande nomme le dossier, avant le tour dont il semble
+  descendre : la mémoire du filet ne clôt pas les tours et Windows réutilise leurs numéros de
+  processus. Un service déclaré par un script est reconnu quand la commande EXÉCUTE ce script,
+  pas quand elle le cite. Test : `scripts/_test_activity_filing.mjs`.
 - Route `GET /api/activity[?project=]`. Redémarrage nécessaire (route, filet) ; `bg.mjs` et la
   consigne sont actifs tout de suite.
 - Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.

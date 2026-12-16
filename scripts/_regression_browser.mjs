@@ -3905,7 +3905,7 @@ export async function browserChecks(sb, t) {
       }
       await page.click('#activity-count');
       assert(await until(async () => visible(page, '#activity-board'), 3000), 'le volet ne s’ouvre pas au clic');
-      assert(/en cours|calme|●|⏳|⇄|❓|◐|⚠/.test(await page.textContent('#activity-board .ab-body')), 'volet vide');
+      assert(/en cours|calme|●|⏳|⇄|❓|◐|⚠|⌨/.test(await page.textContent('#activity-board .ab-body')), 'volet vide');
       const fixed = await page.evaluate(() => getComputedStyle(document.getElementById('activity-board')).position);
       const cvAfter = await page.evaluate(() => document.querySelector('.cv-scroll, #conductor-view, .conductor-view')?.getBoundingClientRect().top ?? null);
       assert(fixed === 'fixed' && cvBefore === cvAfter, `le volet déplace la page : position ${fixed}, fil ${cvBefore} → ${cvAfter}`);
