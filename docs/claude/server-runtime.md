@@ -363,3 +363,18 @@ boucle d'événements », puis « j'autorise une rotation des journaux du serveu
 - Redémarrage nécessaire. Recettes : `_test_server_log_no_block.mjs`, `_test_server_log_order.mjs`,
   `_test_server_log_failures.mjs`, `_test_server_log_flush.mjs`, `_test_server_log_guard.mjs`,
   `_test_async_log_rotation.mjs`, `_test_server_log_scope.mjs`.
+
+## Rien ne doit attendre un programme sur la boucle (0.252.2)
+
+Incident du 2026-12-16 : un PowerShell synchrone par processus (`/api/activity`, balayage
+d'activité) et un git synchrone par projet (non-régression d'inactivité) tenaient la boucle.
+
+- Heure de démarrage d'un processus sur la boucle : `holderAliveNoWait` (`process-identity.mjs`),
+  jamais `processStartMs`. Elle rend la dernière valeur connue (alimentée par la table des
+  processus du balayage, `noteProcessStarts`) et lit le reste en tâche de fond ; inconnue = le
+  PID seul décide. Un programme en ligne de commande passe `holderAlive` (réponse exacte).
+- Commit courant : `readHeadFromFiles` (`git-run.mjs`), git seulement pour un dépôt « reftable ».
+- Tout balayage est enveloppé par `loopMon.wrap` ; le travail synchrone après un `await` a sa
+  propre section `loopMon.tracked`. La partie synchrone de chaque route est chronométrée.
+- La ligne `[loop-lag]` donne aussi le temps processeur du blocage : élevé = le serveur
+  calculait ; faible = il attendait (disque, programme externe, machine saturée).

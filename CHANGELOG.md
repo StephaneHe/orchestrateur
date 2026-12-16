@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.2] - 2026-12-16
+
+### Fixed
+- (server) Server freezes: the live activity and the reading of project commits no longer make the event loop wait for PowerShell or git.
+- (server) Every sweep and the synchronous part of each route are now timed, and a `[loop-lag]` line also gives the CPU time of the process, so a freeze with no tracked section still says where to look.
+
 ## [0.252.1] - 2026-12-16
 
 ### Fixed
@@ -10825,6 +10831,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.2]: ./
 [0.252.1]: ./
 [0.252.0]: ./
 [0.251.1]: ./

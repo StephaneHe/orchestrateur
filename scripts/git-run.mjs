@@ -154,6 +154,43 @@ export function gitSync(args, opts = {}) {
   return Object.assign(r, { status: null, stderr, timedOut: true, gitTimeout: failure });
 }
 
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const readText = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; } };
+
+/** The git directory of `dir` or of the closest parent holding one, or null. */
+function gitDirOf(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    const dot = path.join(d, '.git');
+    let st = null;
+    try { st = fs.statSync(dot); } catch { /* none here */ }
+    if (st?.isDirectory()) return dot;
+    if (st) { const m = /^gitdir:\s*(.+)$/m.exec(readText(dot) || ''); return m ? path.resolve(d, m[1].trim()) : null; }
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+/**
+ * HEAD commit of the checkout read from git's own files, without running git
+ * (one git per project held the server's loop for seconds, 2026-12-16). Returns
+ * the sha, null when there is none, or undefined when only git can tell
+ * (reftable repository).
+ */
+export function readHeadFromFiles(dir) {
+  const gitDir = gitDirOf(dir);
+  if (!gitDir) return null;
+  const shared = readText(path.join(gitDir, 'commondir'));
+  const common = shared ? path.resolve(gitDir, shared) : gitDir;
+  if (fs.existsSync(path.join(common, 'reftable'))) return undefined;
+  let value = readText(path.join(gitDir, 'HEAD'));
+  for (let hop = 0; value && hop < 5; hop++) {
+    const ref = /^ref:\s*(\S+)$/.exec(value)?.[1];
+    if (!ref) return SHA.test(value) ? value : null;
+    value = readText(path.join(gitDir, ref)) || readText(path.join(common, ref))
+      || (readText(path.join(common, 'packed-refs')) || '').split(/\r?\n/).find((l) => l.endsWith(` ${ref}`))?.split(' ')[0] || null;
+  }
+  return null;
+}
+
 /** Thrown where a git failure must stop the work (wrong data otherwise). */
 export class GitFailure extends Error {
   constructor(message, details = {}) { super(message); this.name = 'GitFailure'; this.gitFailure = true; Object.assign(this, details); }

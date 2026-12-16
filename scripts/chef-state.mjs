@@ -25,6 +25,7 @@ import path from 'node:path';
 import { tailLines } from './fleet-status-core.mjs';
 import { queueLengthOf } from './queue-hold.mjs';
 import { collectActivity, readDeclaredServices } from './live-activity.mjs';
+import { holderAlive } from './process-identity.mjs';
 import { readJobs } from './verify-job.mjs';
 import { readEntries as readBgEntries } from './bg-processes.mjs';
 import { refreshRunIndex } from './run-index.mjs';
@@ -185,7 +186,7 @@ export function buildRestoration({ root, config, conductor, reason, questions: g
   const questions = [...outOfWindow, ...inWindow];
   const promises = givenPromises ?? collectPromises({ root, logsDir, conductor, config });
   let items = [];
-  try { items = collectActivity(root, { config }).items.filter(i => i.project !== conductor); } catch { /* collector unavailable: said below */ }
+  try { items = collectActivity(root, { config, alive: holderAlive }).items.filter(i => i.project !== conductor); } catch { /* collector unavailable: said below */ }
   const queues = names.map(n => [n, queueLengthOf(n, logsDir)]).filter(([, n]) => n > 0);
   const conductorProject = (config.projects || []).find(p => p.name === conductor);
   const manual = conductorProject?.path ? readManual(conductorProject.path) : null;

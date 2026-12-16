@@ -71,7 +71,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readEntries as readBgEntries, KINDS as BG_KINDS } from './bg-processes.mjs';
 import { readJobs as readVerifyJobs } from './verify-job.mjs';
-import { holderAlive } from './process-identity.mjs';
+import { holderAliveNoWait, noteProcessStarts } from './process-identity.mjs';
 import { listProcessesAsync, listWindowedAsync, listListeningAsync } from './proc-tree.mjs';
 import { maxParallelInfo, laneFiles, lockHolder, readTask } from './lanes.mjs';
 import { holdsMainCopy } from './queue-requeue.mjs';
@@ -163,7 +163,7 @@ function since(iso, now) { const t = ms(iso); return t == null ? null : Math.max
  * headline, items, waiting, queue}} }. `unregistered`: the safety net's findings
  * (createProcessWatch().observe). `alive({pid, since})` for tests.
  */
-export function collectActivity(root, { now = Date.now(), unregistered = [], config = null, alive = holderAlive } = {}) {
+export function collectActivity(root, { now = Date.now(), unregistered = [], config = null, alive = holderAliveNoWait } = {}) {
   const cfg = config || readConfig(root);
   const names = (cfg.projects || []).map(p => p.name).filter(Boolean);
   const items = [];
@@ -566,7 +566,7 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
 }
 
 /** The turns the safety net needs, read from the pid files (alive now). */
-export function liveTurns(root, { config = null, alive = holderAlive } = {}) {
+export function liveTurns(root, { config = null, alive = holderAliveNoWait } = {}) {
   const cfg = config || readConfig(root);
   const out = [];
   const logs = path.join(root, 'logs');
@@ -593,13 +593,17 @@ export function registeredPids(root) {
  * asynchronously (never on the event loop), then observe(). → findings, or null
  * when the table could not be read (the previous findings are kept by the caller).
  */
-export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync, listWindows = listWindowedAsync, listListening = listListeningAsync } = {}) {
+export async function scanUnregistered(root, watch, { config = null, now = Date.now(), listProcesses = listProcessesAsync, listWindows = listWindowedAsync, listListening = listListeningAsync, track = (_name, fn) => fn() } = {}) {
   const [table, windows, listening] = await Promise.all([listProcesses({ after: now - 1 }), listWindows(), listListening()]);
   if (!table) return null;
   const processes = Array.isArray(table) ? table : table.processes || [];
-  const cfg = config || readConfig(root);
-  const declared = readDeclaredServices((cfg.projects || []).map(p => ({ name: p.name, path: p.path || p.cwd })));
-  return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), windows: windows || [], declared, listening: listening || new Map(), now: Date.now() });
+  // After the await: its own tracked section, or a block here would have no name.
+  return track('sweepActivityWatch/observe', () => {
+    noteProcessStarts(processes);
+    const cfg = config || readConfig(root);
+    const declared = readDeclaredServices((cfg.projects || []).map(p => ({ name: p.name, path: p.path || p.cwd })));
+    return watch.observe({ processes, turns: liveTurns(root, { config }), registeredPids: registeredPids(root), windows: windows || [], declared, listening: listening || new Map(), now: Date.now() });
+  });
 }
 
 /** The journal line a musician receives for a new visible window of its own (pure). */

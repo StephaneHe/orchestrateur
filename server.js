@@ -1485,7 +1485,7 @@ async function sweepLaneBranches() {
     const lanes = await import('./scripts/lanes.mjs');
     for (const p of config.projects || []) {
       if (!lanes.readRetained(LOGS_DIR, p.name).length) continue;
-      const r = lanes.pruneRetainedBranches({ logsDir: LOGS_DIR, project: p });
+      const r = loopMon.tracked(`sweepLaneBranches/prune ${p.name}`, () => lanes.pruneRetainedBranches({ logsDir: LOGS_DIR, project: p }));
       if (r.deleted.length) {
         try { fs.appendFileSync(path.join(LOGS_DIR, `${p.name}.jsonl`), JSON.stringify({ type: 'system', subtype: 'lane_branches_pruned', branches: r.deleted, text: `Branches de tâches terminées depuis plus d'une semaine supprimées : ${r.deleted.join(', ')}`, timestamp: new Date().toISOString() }) + '\n'); } catch {}
         debugLog(`[lane-branches] ${p.name} : supprimées ${r.deleted.join(', ')}`);
@@ -1493,6 +1493,7 @@ async function sweepLaneBranches() {
     }
   } catch (e) { debugLog(`[lane-branches] balayage : ${e.message}`); }
 }
+sweepLaneBranches = loopMon.wrap('sweepLaneBranches', sweepLaneBranches);
 setInterval(sweepLaneBranches, Number(process.env.ORCH_LANE_BRANCH_SWEEP_MS) || 3600_000).unref();
 
 // 0.200.0 — a lane task whose process is gone (killed by the chef, crashed) is
@@ -1505,7 +1506,7 @@ async function sweepDeadLanes() {
   try {
     const lanes = await import('./scripts/lanes.mjs');
     for (const p of config.projects || []) {
-      if (laneReaping.has(p.name) || !lanes.deadLaneCandidates(LOGS_DIR, p.name).length) continue;
+      if (laneReaping.has(p.name) || !loopMon.tracked(`sweepDeadLanes/read ${p.name}`, () => lanes.deadLaneCandidates(LOGS_DIR, p.name)).length) continue;
       laneReaping.add(p.name);
       const child = spawn(process.execPath, [path.join(__dirname, 'scripts', 'lanes.mjs'), 'reap', p.name], { cwd: __dirname, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
@@ -1516,6 +1517,7 @@ async function sweepDeadLanes() {
     }
   } catch (e) { debugLog(`[lane-reap] balayage : ${e.message}`); }
 }
+sweepDeadLanes = loopMon.wrap('sweepDeadLanes', sweepDeadLanes);
 setInterval(sweepDeadLanes, Number(process.env.ORCH_LANE_REAP_SWEEP_MS) || 60_000).unref();
 
 // 0.203.0 — daily preventive maintenance of the fleet (scripts/fleet-maintenance.mjs:
@@ -2156,7 +2158,8 @@ app.use(networkGuard.middleware);
 // A page of another site, open in a browser of this machine, passes the network
 // guard (its requests come from 127.0.0.1): no write from another origin.
 app.use(crossSiteWriteGuard((m) => console.warn(m)));
-app.use((req, res, next) => { loopMon.noteRoute(`${req.method} ${req.path}`); next(); });
+// The synchronous part of each handler is timed too: a route that holds the loop is named.
+app.use((req, res, next) => { const label = `${req.method} ${req.path}`; loopMon.noteRoute(label); loopMon.tracked(`route ${label}`, () => next()); });
 
 // ---------- Public routes (no token gate) ------------------------------------
 
@@ -4702,7 +4705,7 @@ app.get('/api/project/:name/artifacts/file', async (req, res) => {
 // appended since (async, never the event loop). Opening a sheet then reads a
 // minute of log at most.
 const JOURNAL_WARM_MS = Number(process.env.ORCH_JOURNAL_WARM_MS) || 60_000;
-const warmJournals = () => journals.warm((config.projects || []).map(p => p.name), { onError: (name, e) => debugLog(`[journal-warm] ${name} : ${e.message}`) });
+const warmJournals = loopMon.wrap('warmJournals', () => journals.warm((config.projects || []).map(p => p.name), { onError: (name, e) => debugLog(`[journal-warm] ${name} : ${e.message}`) }));
 setTimeout(() => { warmJournals(); setInterval(warmJournals, JOURNAL_WARM_MS).unref?.(); }, Number(process.env.ORCH_JOURNAL_WARM_DELAY_MS) || 20_000).unref?.();
 
 app.get('/api/project/:name/journal', async (req, res) => {
@@ -6433,6 +6436,7 @@ function sweepNotifySpool(why) {
     if (r.delivered || r.duplicates || r.rejected) debugLog(`[notify-spool] ${why} : ${r.delivered} livré(s), ${r.duplicates} doublon(s) écarté(s), ${r.rejected} refusé(s), ${r.kept} en attente`);
   } catch (e) { debugLog(`[notify-spool] ${why} : ${e.message}`); }
 }
+sweepNotifySpool = loopMon.wrap('sweepNotifySpool', sweepNotifySpool);
 setTimeout(() => sweepNotifySpool('démarrage'), 1500).unref?.();
 setInterval(() => sweepNotifySpool('balayage'), Number(process.env.ORCH_NOTIFY_SPOOL_SWEEP_MS) || 30_000).unref?.();
 
@@ -6451,9 +6455,10 @@ async function sweepOrphanedRuns(why) {
     for (const r of st?.closed || []) { const m = `[orphan-runs] ${why} : ${r.run} (${r.project}) en pause sans processus depuis ${r.days} j — close « abandonnée — orpheline », travail intouché`; console.log(m); debugLog(m); }
     for (const f of st?.failed || []) debugLog(`[orphan-runs] ${why} : clôture de ${f.run} impossible : ${f.why}`);
     if (st?.error) debugLog(`[orphan-runs] ${why} : clôture des orphelines : ${st.error}`);
-    if (st?.text) { const r = deliverNotify({ project: conductorName(), text: st.text, source: 'supervision' }); if (!r.ok) debugLog(`[orphan-runs] avis au chef refusé : ${r.error}`); }
+    if (st?.text) { const r = loopMon.tracked('sweepOrphanedRuns/notify', () => deliverNotify({ project: conductorName(), text: st.text, source: 'supervision' })); if (!r.ok) debugLog(`[orphan-runs] avis au chef refusé : ${r.error}`); }
   } catch (e) { debugLog(`[orphan-runs] ${why} : ${e.message}`); }
 }
+sweepOrphanedRuns = loopMon.wrap('sweepOrphanedRuns', sweepOrphanedRuns);
 setTimeout(() => { sweepOrphanedRuns('démarrage'); }, 3000).unref?.();
 setInterval(() => { sweepOrphanedRuns('balayage'); }, Number(process.env.ORCH_ORPHAN_SWEEP_MS) || 60_000).unref?.();
 
@@ -6507,7 +6512,7 @@ async function sweepBackgroundProcesses(why) {
     // Notices waiting for a musician that is free now (read by the worker).
     for (const name of v?.noticeProjects || []) {
       if (!config.projects.find(p => p.name === name) || readLimitedUntil()) continue;
-      if (startNoticeWake(name)) { const m = `[bg] ${name} : session principale libre — réveil pour ses avis de fin en attente`; console.log(m); debugLog(m); }
+      if (loopMon.tracked(`sweepBackgroundProcesses/wake ${name}`, () => startNoticeWake(name))) { const m = `[bg] ${name} : session principale libre — réveil pour ses avis de fin en attente`; console.log(m); debugLog(m); }
     }
     if (!v?.pending?.length) return;
     const conductor = conductorName();
@@ -6525,6 +6530,7 @@ async function sweepBackgroundProcesses(why) {
   } catch (e) { debugLog(`[bg] ${why} : ${e.message}`); }
   finally { bgDeliverBusy = false; }
 }
+sweepBackgroundProcesses = loopMon.wrap('sweepBackgroundProcesses', sweepBackgroundProcesses);
 setTimeout(() => { sweepBackgroundProcesses('démarrage'); }, 4000).unref?.();
 setInterval(() => { sweepBackgroundProcesses('balayage'); }, Number(process.env.ORCH_BG_SWEEP_MS) || 30_000).unref?.();
 
@@ -6538,6 +6544,7 @@ function refreshProdLag() {
     prodLagState = v ? { ...v, text: ProdLag.lagText(v) } : null;
   } catch (e) { debugLog(`[prod-lag] ${e.message}`); }
 }
+refreshProdLag = loopMon.wrap('refreshProdLag', refreshProdLag);
 setTimeout(refreshProdLag, 20_000).unref?.();
 setInterval(refreshProdLag, Number(process.env.ORCH_PROD_LAG_MS) || 5 * 60_000).unref?.();
 // 2026-11-26 — safety net of /api/activity: long processes of a musician nobody recorded (a chain
@@ -6556,7 +6563,7 @@ async function sweepActivityWatch(why) {
   if (activityWatch.busy) return;
   activityWatch.busy = true;
   try {
-    const found = await LiveActivity.scanUnregistered(__dirname, activityWatchFor(), { config });
+    const found = await LiveActivity.scanUnregistered(__dirname, activityWatchFor(), { config, track: loopMon.tracked });
     if (!found) return;
     const keyOf = (x) => `${x.window ? 'win:' : ''}${x.pid}:${x.created}`;
     const before = new Set(activityWatch.found.map(keyOf));
@@ -6574,6 +6581,7 @@ async function sweepActivityWatch(why) {
   } catch (e) { debugLog(`[activité] ${why} : ${e.message}`); }
   finally { activityWatch.busy = false; }
 }
+sweepActivityWatch = loopMon.wrap('sweepActivityWatch', sweepActivityWatch);
 setTimeout(() => { sweepActivityWatch('démarrage'); }, 8000).unref?.();
 setInterval(() => { sweepActivityWatch('balayage'); }, Number(process.env.ORCH_ACTIVITY_WATCH_MS) || 60_000).unref?.();
 
@@ -6602,6 +6610,7 @@ async function sweepQueueSpool(why) {
   } catch (e) { debugLog(`[queue-spool] ${why} : ${e.message}`); }
   finally { queueSpoolBusy = false; }
 }
+sweepQueueSpool = loopMon.wrap('sweepQueueSpool', sweepQueueSpool);
 setTimeout(() => { sweepQueueSpool('démarrage'); }, 2000).unref?.();
 setInterval(() => { sweepQueueSpool('balayage'); }, Number(process.env.ORCH_QUEUE_SPOOL_SWEEP_MS) || 30_000).unref?.();
 

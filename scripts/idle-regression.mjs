@@ -59,7 +59,7 @@ import { fileURLToPath } from 'node:url';
 import { withExclusiveLock, writeFileAtomic } from './atomic-file.mjs';
 import { describeFailures, failureLines } from './test-failures.mjs';
 import { declaredCommand, readCleanChecks, recordCleanCheck, cleanCheckNeeded, commandText, summarize, removeWorktree, removeOrphanWorktrees } from './clean-copy-check.mjs';
-import { gitSync } from './git-run.mjs';
+import { gitSync, readHeadFromFiles } from './git-run.mjs';
 
 export const DEFAULT_IDLE_MIN = 30;
 export const MAX_IDLE_MIN = 24 * 60;
@@ -661,7 +661,11 @@ function git(dir, args) {
   const r = gitSync(['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return { ok: r.status === 0, out: (r.stdout || '').trim() };
 }
-export const gitHead = (dir) => git(dir, ['rev-parse', 'HEAD']).out || null;
+// Read from git's files: this runs for every project at each sweep, on the server's loop.
+export const gitHead = (dir) => {
+  const read = readHeadFromFiles(dir);
+  return read === undefined ? git(dir, ['rev-parse', 'HEAD']).out || null : read;
+};
 export const gitRevList = (dir, a, b) => git(dir, ['rev-list', '--reverse', '--first-parent', `${a}..${b}`]).out.split('\n').filter(Boolean);
 /** True when `commit` adds a file that is one of the failing tests (suite:<name>.mjs, or a path named by a KO). */
 export function gitCommitCreatesTest(dir, commit, ko = []) {

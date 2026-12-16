@@ -61,6 +61,7 @@ export function keepFailedOutput({ dir, suite, code, out, durationS }) {
 // after the parallel ones. Results are always delivered in the original order.
 // ---------------------------------------------------------------------------
 export const SERIAL_SUITES = new Set([
+  '_test_loop_lag.mjs',            // time the event loop is held, measured against 600 ms
   '_test_model_backoff.mjs',       // timing windows (back-off waits, 300 ms notice)
   '_test_folder_isolation.mjs',    // real concurrent processes, overlap of their time spans measured
   '_test_chef_pause_deadlocks.mjs', // a signal timed WHILE an 8 s lane wait runs, real dispatch.mjs runs

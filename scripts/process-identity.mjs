@@ -7,7 +7,7 @@
 // without loading the suite machinery (git trees, tuning values).
 // ============================================================================
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -37,6 +37,60 @@ export function processStartMs(pid) {
   startCache.set(n, { at: Date.now(), ms });
   return ms;
 }
+
+// Non-blocking reading, for the server's loop (incident 2026-12-16: one synchronous
+// PowerShell per process held it for seconds). Both collections below are confined
+// I/O state of this module: the pids waiting to be read, and the reading in flight.
+const PRUNE_MS = 10 * 60_000;
+const wanted = new Set();
+let reading = false;
+
+/** Fills the cache from a process table already read elsewhere ([{pid, created}]). */
+export function noteProcessStarts(processes, now = Date.now()) {
+  for (const [pid, c] of startCache) if (now - c.at > PRUNE_MS) startCache.delete(pid);
+  for (const p of processes || []) {
+    const ms = Date.parse(p?.created || '');
+    if (Number.isInteger(p?.pid) && Number.isFinite(ms)) startCache.set(p.pid, { at: now, ms });
+  }
+}
+
+function readWanted() {
+  if (reading || !wanted.size) return;
+  reading = true;
+  const pids = [...wanted];
+  wanted.clear();
+  const win = process.platform === 'win32';
+  const [exe, args] = win
+    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | ForEach-Object { '{0}|{1}' -f $_.Id, $_.StartTime.ToUniversalTime().ToString('o') }`]]
+    : ['ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')]];
+  execFile(exe, args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 }, (_err, stdout) => {
+    const read = new Map(String(stdout || '').split(/\r?\n/).map((line) => {
+      const m = /^\s*(\d+)[|\s]+(.+?)\s*$/.exec(line);
+      return m ? [Number(m[1]), Date.parse(m[2])] : [null, NaN];
+    }));
+    for (const pid of pids) startCache.set(pid, { at: Date.now(), ms: Number.isFinite(read.get(pid)) ? read.get(pid) : null });
+    reading = false;
+    readWanted();
+  });
+}
+
+/**
+ * Like processStartMs but never waits: the last known value (null when none yet),
+ * a missing or old one being read in the background for the next call.
+ */
+export function processStartNoWait(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  const c = startCache.get(n);
+  if (!c || Date.now() - c.at >= START_CACHE_MS) {
+    wanted.add(n);
+    setImmediate(readWanted); // groups the pids of one pass into one program
+  }
+  return c?.ms ?? null;
+}
+
+/** holderAlive for the server's loop: an unread start time counts as « still the holder ». */
+export function holderAliveNoWait(h) { return holderAlive(h, { startOf: processStartNoWait }); }
 
 /**
  * Is the lock's holder still running? Its pid must be alive AND, when the OS

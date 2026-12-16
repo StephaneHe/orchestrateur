@@ -19,11 +19,13 @@ export function createLoopMonitor({
   slowSectionMs = 250,
   log = () => {},
   now = () => Date.now(),
+  cpuUsage = () => process.cpuUsage(),
 } = {}) {
   let timer = null;
   let lastTick = now();
   let sections = [];                  // { name, ms, at } held the loop long since the last tick
   let routes = [];                    // { label, at } recent requests
+  let lastCpu = cpuUsage();
   const blocks = [];                  // what was logged, for tests and /diagnostics
 
   function tracked(name, fn) {
@@ -53,6 +55,9 @@ export function createLoopMonitor({
     const late = t - lastTick - intervalMs;
     const from = lastTick;
     lastTick = t;
+    const cpu = cpuUsage();
+    const cpuMs = Math.round((cpu.user + cpu.system - lastCpu.user - lastCpu.system) / 1000);
+    lastCpu = cpu;
     const mine = sections; sections = [];
     if (late < thresholdMs) return null;
     const secs = mine.sort((a, b) => b.ms - a.ms).slice(0, 4).map(s => `${s.name} ${s.ms}ms`);
@@ -60,9 +65,14 @@ export function createLoopMonitor({
     // middleware runs, so one that arrived during the block is only noted after it ends
     // and shows in the NEXT report. The sections are the reliable origin.
     const rts = [...new Set(routes.filter(r => r.at >= from).map(r => r.label))].slice(-6);
+    // With no tracked section, the CPU time still says where to look.
+    const hint = cpuMs >= late / 2
+      ? 'the server itself was computing'
+      : 'the server was waiting: disk, a synchronous external program, or the machine gave it no CPU';
     const line = `[loop-lag] event loop blocked ~${late}ms (threshold ${thresholdMs}ms) — ` +
-      `sweeps: ${secs.length ? secs.join(', ') : 'none tracked'}; routes started meanwhile: ${rts.length ? rts.join(', ') : 'none'}`;
-    const rec = { at: new Date(t).toISOString(), lateMs: late, sections: mine.slice(0, 4), routes: rts, line };
+      `sweeps: ${secs.length ? secs.join(', ') : 'none tracked'}; routes started meanwhile: ${rts.length ? rts.join(', ') : 'none'}` +
+      `; process CPU ${cpuMs}ms (${hint})`;
+    const rec = { at: new Date(t).toISOString(), lateMs: late, cpuMs, sections: mine.slice(0, 4), routes: rts, line };
     blocks.push(rec); if (blocks.length > 50) blocks.shift();
     try { log(line); } catch { /* the monitor must not take the server down */ }
     return rec;
@@ -71,6 +81,7 @@ export function createLoopMonitor({
   function start() {
     if (timer) return;
     lastTick = now();
+    lastCpu = cpuUsage();
     timer = setInterval(tick, intervalMs);
     timer.unref?.();
   }
