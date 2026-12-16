@@ -1017,9 +1017,11 @@ async function apiChecks(sb) {
           `occupation : ${JSON.stringify(one.occupancy).slice(0, 300)}`);
       }
       // 0.243.0 (« Il faut une distinction beaucoup plus nette »): services counted apart, never in `total`.
+      // 0.252.3: the user's own terminal is listed in `items` but is not work, so not in `total`.
+      const work = d.items.filter(i => i.kind !== 'user-terminal').length;
       if (fs.readFileSync(path.join(sb.root, 'scripts', 'live-activity.mjs'), 'utf8').includes('serviceCounts')) {
-        assert(Number.isInteger(d.serviceCounts?.running) && Number.isInteger(d.serviceCounts?.stopped) && d.serviceCounts.running + d.serviceCounts.stopped === d.services.length && d.total === d.items.length,
-          `services à part : ${JSON.stringify({ total: d.total, items: d.items.length, serviceCounts: d.serviceCounts, services: d.services?.length })}`);
+        assert(Number.isInteger(d.serviceCounts?.running) && Number.isInteger(d.serviceCounts?.stopped) && d.serviceCounts.running + d.serviceCounts.stopped === d.services.length && d.total === work,
+          `services à part : ${JSON.stringify({ total: d.total, work, items: d.items.length, serviceCounts: d.serviceCounts, services: d.services?.length })}`);
       }
       const u = await fetch(sb.url + '/api/activity?project=__inconnu__', { headers: H });
       assert(u.status === 404, `projet inconnu → ${u.status}`);
@@ -1359,15 +1361,15 @@ async function apiChecks(sb) {
       { orch_turn: T(1), type: 'user_prompt', text: `${u} où en est le travail ?`, timestamp: ts() },
       { orch_turn: T(1), type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node launch.mjs' } }] } },
       { orch_turn: T(1), type: 'assistant', message: { content: [{ type: 'text', text: `${u} c'est lancé.` }] } },
-      { orch_turn: T(1), type: 'result', subtype: 'success', result: 'x', num_turns: 2, duration_api_ms: 10 },
+      { orch_turn: T(1), type: 'result', subtype: 'success', result: `${u} c'est lancé.`, num_turns: 2, duration_api_ms: 10 },
       { type: 'notification', subtype: 'musician_done', source: 'alpha', outcome: 'done', text: `${u} [alpha] Tour terminé.`, timestamp: ts() },
       { orch_turn: T(2), type: 'user_prompt', source: 'wake', text: `[CALLBACK_WAKE lot=1 gen=1]\n\n— alpha ✓ 1m00\n  ${u} fait`, timestamp: ts() },
       // 0.222.0: a wake reply reaches the user's thread only when marked for him.
       { orch_turn: T(2), type: 'assistant', message: { content: [{ type: 'text', text: `[POUR_UTILISATEUR] ${u} point : terminé.` }] } },
-      { orch_turn: T(2), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+      { orch_turn: T(2), type: 'result', subtype: 'success', result: `[POUR_UTILISATEUR] ${u} point : terminé.`, num_turns: 1, duration_api_ms: 10 },
       { orch_turn: T(3), type: 'user_prompt', text: `${u} autre sujet`, timestamp: ts() },
       { orch_turn: T(3), type: 'assistant', message: { content: [{ type: 'text', text: `${u} voir [[projet:beta]].` }] } },
-      { orch_turn: T(3), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+      { orch_turn: T(3), type: 'result', subtype: 'success', result: `${u} voir [[projet:beta]].`, num_turns: 1, duration_api_ms: 10 },
       { type: 'user_prompt', source: 'pipeline-defect', text: `[DÉFAUT — x — ${run}] ${u} défaut`, timestamp: ts() },
     ];
     fs.appendFileSync(path.join(sb.root, 'logs', 'chef.jsonl'), '\n' + lines.map(l => JSON.stringify(l)).join('\n') + '\n');
@@ -1405,7 +1407,7 @@ async function apiChecks(sb) {
     const ts = () => new Date().toISOString();
     const say = (k, text) => [
       { orch_turn: T(k), type: 'assistant', message: { content: [{ type: 'text', text }] } },
-      { orch_turn: T(k), type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+      { orch_turn: T(k), type: 'result', subtype: 'success', result: text, num_turns: 1, duration_api_ms: 10 },
     ];
     const lines = [
       { orch_turn: T(1), type: 'user_prompt', source: 'supervision', text: `[ALERTE n=1]\nLe serveur signale un événement.\n\n1. ✕ Non-régression terminée KO — alpha · ${u}-a`, timestamp: ts() },
@@ -1453,12 +1455,12 @@ async function apiChecks(sb) {
     const lines = [
       { orch_turn: `t-${day}-cpf0`, type: 'user_prompt', text: `Alpha : ${u} ancienne question`, timestamp: ts() },
       { orch_turn: `t-${day}-cpf0`, type: 'assistant', message: { content: [{ type: 'text', text: `${u} réponse sur [[projet:alpha]].` }] } },
-      { orch_turn: `t-${day}-cpf0`, type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 },
+      { orch_turn: `t-${day}-cpf0`, type: 'result', subtype: 'success', result: `${u} réponse sur [[projet:alpha]].`, num_turns: 1, duration_api_ms: 10 },
     ];
     for (let k = 1; k <= 6; k++) {
       lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'user_prompt', text: `${u} bavardage ${k} sur [[projet:beta]]`, timestamp: ts() });
       lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'assistant', message: { content: [{ type: 'text', text: `${u} ok ${k}` }] } });
-      lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 });
+      lines.push({ orch_turn: `t-${day}-cpf${k}`, type: 'result', subtype: 'success', result: `${u} ok ${k}`, num_turns: 1, duration_api_ms: 10 });
     }
     fs.appendFileSync(path.join(sb.root, 'logs', 'chef.jsonl'), '\n' + lines.map(l => JSON.stringify(l)).join('\n') + '\n');
     const plain = await (await get('/api/conductor-chat?n=6')).json();

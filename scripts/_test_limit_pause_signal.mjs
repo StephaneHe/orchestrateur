@@ -345,7 +345,7 @@ test('on a test instance, a limit pause is one supervision line of the chef thre
     assert.equal(written().length, 1, 'precondition: the server wrote the signal in the chef thread');
     append('chef',
       { orch_turn: 't-limit-line', type: 'assistant', message: { content: [{ type: 'text', text: 'LIMIT-LINE-REPLY nothing to do.' }] } },
-      { orch_turn: 't-limit-line', type: 'result', subtype: 'success', result: 'x', num_turns: 1, duration_api_ms: 10 });
+      { orch_turn: 't-limit-line', type: 'result', subtype: 'success', result: 'LIMIT-LINE-REPLY nothing to do.', num_turns: 1, duration_api_ms: 10 });
     await sleep(3000); // time for a wake or a dispatch to show up, if any
 
     const msgs = await thread();

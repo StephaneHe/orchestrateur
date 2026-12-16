@@ -397,13 +397,14 @@ ${process.env.FAKE_CLAUDE_TOOL_OUTPUT}` : ''}` },
     await sleep(LATENCY);
   }
 
-  // 3. Final assistant text
+  // 3. Final assistant text (the real CLI repeats it in `result`)
+  const finalText = fixedReply || `fake reply to: ${userText.slice(0, 60)}${synthesisNote}${permNote}`;
   emit({
     type: 'assistant',
     message: {
       ...(process.env.FAKE_CLAUDE_ECHO_MODEL === '1' ? { model: servedModel } : {}),
       content: [
-        { type: 'text', text: fixedReply || `fake reply to: ${userText.slice(0, 60)}${synthesisNote}${permNote}` },
+        { type: 'text', text: finalText },
       ],
     },
   });
@@ -423,7 +424,7 @@ ${process.env.FAKE_CLAUDE_TOOL_OUTPUT}` : ''}` },
   emit({
     type: 'result',
     session_id: sessionId,
-    result: fixedReply || ((synthesisNote ? `fake result${synthesisNote}` : 'fake result') + permNote),
+    result: finalText,
     ...(process.env.FAKE_CLAUDE_PERM ? { permission_denials: permDenials } : {}),
     total_cost_usd: 0,
     duration_ms: elapsed,

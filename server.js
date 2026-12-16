@@ -5470,6 +5470,8 @@ app.get('/api/conductor-chat', (req, res) => {
   const { tags: chatTags, wakeTurns, turnTasks: chatTurnTasks } = tagged?.events === chatEvents ? tagged : tagChat(chatEvents);
   // 0.188.0: the supervision message that opened the current chef turn, if any.
   let openSupervision = null;
+  // The one whose first reply was folded: a later result of the same turn joins it.
+  let foldedSupervision = null;
 
   const msgs = [];
   let lastAssistantText = '';
@@ -5523,25 +5525,31 @@ app.get('/api/conductor-chat', (req, res) => {
         if (b?.type === 'text' && b.text?.trim()) lastAssistantText = b.text.trim();
       }
       if (ev.lang?.reformulated) lastLang = ev.lang;
-    } else if (ev.type === 'result' && !ev.is_error && lastAssistantText && !isPhantomResult(ev)) {
+    } else if (ev.type === 'result' && !ev.is_error && !isPhantomResult(ev)) {
+      // Each result serves its own answer (a turn may hold several).
+      const answer = globalThis.TurnCore.resultText(ev, lastAssistantText);
+      if (!answer) return;
       // A chef reply that ENDS with NEEDS_USER_INPUT used to be dropped here, so
       // the chef's own question vanished from the thread on every reload. Keep
       // it, flagged, so the client can render it as a question bubble.
-      const needs = /^NEEDS_USER_INPUT:/m.test(lastAssistantText);
+      const needs = /^NEEDS_USER_INPUT:/m.test(answer);
       // 0.188.0: the reply to an alert-like supervision message stays folded
       // with it, unless it asks the user, is marked for the user, or launched tasks.
-      const sup = openSupervision && (!openSupervision.turn || !ev.orch_turn || openSupervision.turn === ev.orch_turn) ? openSupervision : null;
+      const sup = openSupervision && (!openSupervision.turn || !ev.orch_turn || openSupervision.turn === ev.orch_turn) ? openSupervision
+        : ev.orch_turn && foldedSupervision?.turn === ev.orch_turn ? foldedSupervision : null;
       openSupervision = null;
-      if (sup && !globalThis.TurnCore.chefReplyShown(lastAssistantText, {
+      if (sup && !globalThis.TurnCore.chefReplyShown(answer, {
         kind: sup.entry.machine.kind, launched: (chatTurnTasks?.get(ev.orch_turn) || []).length > 0,
       })) {
-        sup.entry.machine = { ...sup.entry.machine, reply: lastAssistantText };
+        const earlier = sup.entry.machine.reply;
+        sup.entry.machine = { ...sup.entry.machine, reply: earlier ? `${earlier}\n\n${answer}` : answer };
+        foldedSupervision = sup;
         if (lastTicket) lastTicket = null;
         lastLang = null;
         lastAssistantText = '';
         return;
       }
-      const entry = { role: 'conductor', text: globalThis.TurnCore.stripForUserMark(lastAssistantText), ts: monotonic(stampFrom(ev)), projects };
+      const entry = { role: 'conductor', text: globalThis.TurnCore.stripForUserMark(answer), ts: monotonic(stampFrom(ev)), projects };
       // Reply to a wake: the client takes the woken results as its « prend en compte ».
       if (wakeTurns.has(ev.orch_turn)) entry.wake = true;
       if (needs) entry.question = true;
