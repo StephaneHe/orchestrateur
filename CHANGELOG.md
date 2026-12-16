@@ -11,6 +11,21 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.0] - 2026-12-16
+
+### Added
+- Daily pass over the chef's memory (`scripts/chef-memory-pass.mjs`), run by the daily fleet maintenance before the memory backup. Once a day a model may correct information that verifiable evidence contradicts, link related notes, keep the index in line with the files and move explicitly closed subjects of the current state to its archive. Off by default: `node scripts/fleet-maintenance.mjs chef-pass on|off`. Manual run: `node scripts/chef-memory-pass.mjs run`.
+- Model case `kg.entretien` on the Models page (default: `claude-sonnet-5-5`).
+- The program checks the proposed result before writing it (files out of scope, removed or truncated note, new dead link, inconsistent index, changed quotation, text lost or rewritten between the current state and its archive). A refusal leaves the files as they were. An accepted result is written between two commits of the private memory repository.
+- No model call when nothing changed since the last pass. No pass during a chef turn, and nothing is written over a file modified during the model call.
+- The chef gets one line when something changed, was in doubt or was refused; nothing otherwise. Each model call that produced an answer is recorded with its cost in `logs/chef-memory-pass.ndjson`.
+
+### Known limitations
+- The order of the lines of the current state is not checked: a result that swaps lines between two subjects is not refused.
+- A user rule written without quotation marks is protected by the model's instructions, not by a program check.
+
+Covered by the new suite `scripts/_test_chef_memory_pass.mjs`.
+
 ## [0.251.1] - 2026-12-16
 
 ### Added
@@ -10801,6 +10816,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.0]: ./
 [0.251.1]: ./
 [0.251.0]: ./
 [0.250.1]: ./
