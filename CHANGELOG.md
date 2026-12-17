@@ -11,6 +11,17 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.8] - 2026-12-17
+
+### Fixed
+- (server) Activity list: what descends from the user's Windows Terminal is shown again, as before 0.252.3:
+  a long program or an undeclared server started from one of its prompts in a project folder, and what a
+  musician's turn running inside that terminal left behind or opened in a window (kept under that musician).
+- (server) Activity list: a declared service started from that terminal is listed once when one of its child
+  processes holds the port, and a second declared service started by the first one is listed too. A program
+  that only cites a service's script stays listed under a prompt of that terminal, and a program listed as the
+  user's stays listed once its tab is closed.
+
 ## [0.252.7] - 2026-12-17
 
 ### Fixed
