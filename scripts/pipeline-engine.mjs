@@ -91,6 +91,7 @@ import * as Exploit from './exploitation.mjs';
 import * as Loop from './loop-guard.mjs';
 import * as Stale from './stale-tests.mjs';
 import * as Design from './design.mjs';
+import * as SecondOpinion from './second-opinion.mjs';
 import * as SlotPrompts from './slot-prompts.mjs';
 import * as Montage from './video-montage.mjs';
 import * as Interface from './interface.mjs';
@@ -4874,6 +4875,7 @@ async function runPipelineInner(o) {
     // Smart pause answers (0.122.0): what was split off or adjusted is said in the result.
     if (!paused && !isError && state.splitOff?.length) result = `${result}\n\n**Reste à demander séparément** (${state.noEscalate && !state.escalated ? 'pas de montée en complet demandée' : 'découpage choisi à la pause'} ; liste dans reste.md) :\n${state.splitOff.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
     if (!paused && !isError && state.relaxed?.length) result = `${result}\n\n**Critère(s) ajusté(s) pour cette exécution, à votre demande** : ${state.relaxed.map(r => `${r.criterion === 'citedPaths' ? 'chemins cités (signalés au lieu d’être refusés)' : `nombre de tests de l’item ${r.item ?? '?'}`}`).join(' ; ')}.`;
+    if (!isError && state.secondSkipped?.length) result = `${result}\n\n${state.secondSkipped.map(x => `**Second avis indépendant non fait** : ${x.why}.`).join('\n')}`;
     const target = languageFor(root, projectName);
     let resultLang = null;
     if (paused || isError) {
@@ -5351,7 +5353,9 @@ async function runPipelineInner(o) {
   // ── Une étape : un tour, sur le model de sa case, jeton signé ────────────
   const runStep = async (step, attempt, extra) => {
     const choices = readRoutingChoices(root);
-    const info = slotOf(choices.assignments, step);
+    const assigned = slotOf(choices.assignments, step);
+    // Second opinion on an empty case: the project's default model is named, so no failover can replace it.
+    const info = step.secondOpinionOf && !assigned.model ? { ...assigned, ...SecondOpinion.pinnedDefault(SecondOpinion.defaultOf(project, readConfig(root))) } : assigned;
     // Placement prompts (0.168.0): those of the case that runs, read now — a
     // change on the Models page applies to the next step, without restart.
     const placed = step.kind === 'code' ? [] : SlotPrompts.activeSlotPrompts(choices.slotPrompts, info.slot, info.source === 'pipeline' ? choices.assignments[info.slot] : null);
@@ -5550,6 +5554,17 @@ async function runPipelineInner(o) {
     return { rec, crit: c, info, before, after, log };
   };
 
+  // A second opinion not asked (second-opinion.mjs): said, chef told, run goes on.
+  const announceSecondSkipped = async (step, why) => {
+    const text = `⚠ Second avis non fait — ${projectName}, exécution ${run}, étape « ${step.title} » : ${why}. Aucun autre model ne le remplace ; l’exécution continue sans lui.`;
+    state.secondSkipped = [...(state.secondSkipped || []).filter(x => x.step !== step.id), { step: step.id, why }];
+    saveState();
+    writeEvent({ type: 'system', subtype: 'pipeline_second_opinion_skipped', pipeline: { run, step: step.id }, why, text });
+    await postNotify(root, 'chef', `[PIPELINE — ${projectName} — ${run}] ${text}`, 'pipeline-second-opinion');
+  };
+  const skippedRec = (step, info, why) => ({ id: step.id, key: `${String(state.steps.length + 1).padStart(2, '0')}-${step.id}`, title: step.title,
+    slot: info.slot, model: info.model, provider: info.provider, source: info.source, status: 'skipped', why, attempt: 1, durationMs: 0 });
+
   const record = (r) => {
     state.steps.push(r.rec);
     saveState();
@@ -5557,7 +5572,7 @@ async function runPipelineInner(o) {
     writeEvent({ type: 'system', subtype: 'pipeline_step_done', pipeline: { run, step: s.id, key: s.key, slot: s.slot, attempt: s.attempt, ...(s.item ? { item: s.item } : {}) },
       model: s.model, served: s.served, provider: s.provider, modelSource: s.source, status: s.status, why: s.why ? String(s.why).slice(0, 2000) : undefined,
       durationMs: s.durationMs, costUsd: s.costUsd, changed: s.changed, test: s.test, ...(s.covered ? { covered: true } : {}), ...(s.citedReported ? { citedReported: s.citedReported } : {}), ...(s.cached ? { cached: s.cached } : {}), ...(s.source === 'code' ? { byCode: true } : {}), log: `logs/runs/${run}/${s.key}.jsonl`,
-      text: `étape ${s.title} : ${s.status === 'ok' ? `✓ critère vérifié${s.source === 'code' ? ' (fait par le programme)' : ''}${s.citedReported ? ` — chemins acceptés hors projet : ${s.citedReported.map(r => `${r.path} (${r.why})`).join(', ').slice(0, 300)}` : ''}` : s.status === 'refused' ? `✕ refusée — ${String(s.why).split('\n')[0].slice(0, 200)}` : s.status === 'model_unavailable' ? '⏸ model indisponible' : `✕ échec — ${String(s.why).split('\n')[0].slice(0, 200)}`}` });
+      text: `étape ${s.title} : ${s.status === 'ok' ? `✓ critère vérifié${s.source === 'code' ? ' (fait par le programme)' : ''}${s.citedReported ? ` — chemins acceptés hors projet : ${s.citedReported.map(r => `${r.path} (${r.why})`).join(', ').slice(0, 300)}` : ''}` : s.status === 'refused' ? `✕ refusée — ${String(s.why).split('\n')[0].slice(0, 200)}` : s.status === 'model_unavailable' ? '⏸ model indisponible' : s.status === 'skipped' ? `sautée — ${String(s.why).split('\n')[0].slice(0, 200)}` : `✕ échec — ${String(s.why).split('\n')[0].slice(0, 200)}`}` });
   };
 
   // User rule (2026-10-10) « tout problème détecté doit bloquer une livraison
@@ -6322,6 +6337,17 @@ async function runPipelineInner(o) {
         text: proofs.length ? `item ${ctx.item.n} annoncé déjà couvert par la liste de tests — preuve vérifiée (${proofs.map(p => p.ref).join(', ')}) : l’étape le sait dès son premier essai`
           : `item ${ctx.item.n} annoncé déjà couvert par la liste de tests, mais la preuve « ${claim.slice(0, 120)} » est introuvable : traité normalement` });
     }
+    if (step.secondOpinionOf) {
+      const info = slotOf(readAssignments(root), step);
+      const first = [...state.steps].reverse().find(s => s.id === step.secondOpinionOf && s.status === 'ok');
+      const why = SecondOpinion.skipReason({ info, first, fallback: SecondOpinion.defaultOf(project, readConfig(root)) });
+      if (why) {
+        try { fs.unlinkSync(path.join(artDir, step.artefact)); } catch {}
+        record({ rec: skippedRec(step, info, why) });
+        await announceSecondSkipped(step, why);
+        state.index++; saveState(); continue;
+      }
+    }
     let maxAttempts = step.id === 'vert' ? limits.greenAttempts : limits.criteriaAttempts;
     // An honest "already covered" claim refused on form (missing proof, test not
     // rewritten after a refused try) is not a failure: it does not consume the
@@ -6343,6 +6369,14 @@ async function runPipelineInner(o) {
       let r;
       try { r = await runStep(step, attempt, { retryWhy, freshSession, methodChange }); }
       finally { for (const f of hidden) { try { fs.renameSync(path.join(runDir, `hidden-${f}`), path.join(artDir, f)); } catch {} } }
+      // A second opinion whose model is down is skipped: no retry elsewhere, no pause.
+      const outage = step.secondOpinionOf && !(r.infra?.cause === 'refusal' && !freshTried) ? SecondOpinion.outageReason(r) : null;
+      if (outage) {
+        if (r.before && r.after) restoreFiles(cwd, r.before, r.after, null);
+        record({ rec: { ...r.rec, status: 'skipped', why: outage } });
+        await announceSecondSkipped(step, outage);
+        state.index++; saveState(); continue steps;
+      }
       record(r);
       // Infrastructure failure (phase 0 a): never a try of the step, never a defect.
       if (r.infra) {
@@ -6368,6 +6402,12 @@ async function runPipelineInner(o) {
         attempt--;
         launchFails++;
         const tier = tierAfter(launchFails, BO);
+        if (tier > BO.maxTiers && step.secondOpinionOf) {
+          const why = `le model prévu (${r.info.model || 'défaut du projet'}) ne démarre pas : ${String(r.rec.why || '').split('\n')[0].slice(0, 300)}`;
+          record({ rec: skippedRec(step, r.info, why) });
+          await announceSecondSkipped(step, why);
+          state.index++; saveState(); continue steps;
+        }
         if (tier > BO.maxTiers) return pauseForLaunch(step, r.info, r.rec, launchFails);
         if (tier) await backoffWait(step, r.info, r.rec, tier, launchFails);
         continue;

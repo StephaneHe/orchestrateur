@@ -374,3 +374,15 @@ chercheur.
 - Redémarrage nécessaire (route, section des clés) ; le moteur et `dispatch.mjs` sont actifs tout
   de suite.
 - Recettes : `_test_sci_sources.mjs`, HTTP `sci-search`.
+
+## A second opinion is never replaced (user rule 2026-12-17)
+
+A step declaring `secondOpinionOf` (audit and design `second-avis`) is decided by `scripts/second-opinion.mjs`.
+It is **skipped, never substituted**, and the run goes on (no pause) when: its case is empty and the project's
+default model is of the first pass's family; its case names the same model as the first pass; its model is down
+(turn failed, unavailable, infrastructure failure, launch back-off spent). The skip is a `skipped` step, a
+`pipeline_second_opinion_skipped` event, a notice to the chef and a line of the final result. A different model of
+the same family chosen on the Models page stays accepted. A new second-opinion step declares `secondOpinionOf`.
+Test: `scripts/_test_second_opinion.mjs`.
+With an empty case, when the step does run, its turn names the project's default model (`--model`), so no
+failover (session limit, codex) can replace it.
