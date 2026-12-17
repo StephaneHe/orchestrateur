@@ -19,6 +19,12 @@
 // Real dispatch.mjs, real engine, claude double, codex doubles (a failing one for
 // cases 1-3, an answering one for case 4), throw-away root
 // (DISPATCH_ROOT_FOR_TESTS), dead notification port.
+//
+// Follow-up (run p-20261217T154731-be0839): a second opinion skipped for an outage
+// leaves no second-avis.json behind (case 5), even when the dead model wrote it
+// first; no replacement nor pause on a session limit or an infrastructure failure
+// (case 6); the design second opinion follows the same rule (case 7); another
+// model of the same family chosen on purpose does run (case 8).
 // ============================================================================
 
 import fs from 'node:fs';
@@ -28,6 +34,7 @@ import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import { FAST_TEST_COMMAND } from '../tests/fixture-speed.mjs';
+import { CAPTURE_SCRIPT } from '../tests/design-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'tests', 'fake_claude', 'fake_claude.mjs');
@@ -54,7 +61,7 @@ function repo(name) {
   return dir;
 }
 
-const NAMES = ['A', 'B', 'C', 'D'];
+const NAMES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({
   conductor: 'chef', defaults: { model: 'claude-haiku-5-5', allowedTools: 'Read,Edit,Write,Bash', provider: 'claude' },
   projects: [{ name: 'chef', path: path.join(T, 'chef') }, ...NAMES.map(n => ({ name: n, path: path.join(T, n) }))],
@@ -151,6 +158,93 @@ ok(d.second.length > 0 && d.second.at(-1).status === 'skipped', 'étape « secon
 const artDirD = path.join(T, 'D', '.orchestrateur', 'runs', String(d.run));
 ok(fs.existsSync(artDirD) && !fs.existsSync(path.join(artDirD, 'second-avis.json')), 'aucun artefact de second avis n’est retenu');
 ok(chefNotices().some(p => /second avis[^\n]*non (fait|réalisé)/i.test(p.text) && p.text.includes(d.run)), 'le chef est prévenu', d.out.slice(-700));
+
+// Cases 4's fleet-wide Claude limit must not leak into the next cases.
+const clearLimit = () => { for (const f of ['claude-limited.until', 'claude-limit.json']) fs.rmSync(path.join(T, 'logs', f), { force: true }); };
+clearLimit();
+const whyOf = (x) => String(x.evs.find(e => e.subtype === 'pipeline_second_opinion_skipped')?.why || '');
+const artefactOf = (name, x) => path.join(T, name, '.orchestrateur', 'runs', String(x.run), 'second-avis.json');
+const statusOf = (x, id) => (x.st?.steps || []).filter(s => s.id === id).at(-1)?.status;
+
+section('5. Panne après écriture : le second avis sauté ne laisse aucun second-avis.json aux étapes suivantes');
+// A codex that writes the artefact it was asked for, then dies.
+const HALF_CODEX = path.join(T, 'half_codex.mjs');
+fs.writeFileSync(HALF_CODEX, `import fs from 'node:fs';
+let input = '';
+process.stdin.on('data', (d) => { input += d; });
+process.stdin.on('end', () => {
+  const artefact = (/^ARTEFACT=(.+)$/m.exec(input) || [])[1];
+  if (artefact) { fs.writeFileSync(artefact.trim(), JSON.stringify({ findings: [{ severity: 'haute', file: 'src/pipe.mjs', issue: 'avis à moitié écrit' }] })); fs.appendFileSync(${JSON.stringify(path.join(T, 'half-written.log'))}, artefact.trim() + '\\n'); }
+  console.error('codex sandbox unavailable');
+  process.exit(1);
+});
+`);
+env.CODEX_BIN = HALF_CODEX;
+routing({ 'audit.second-avis': codex });
+const e = run('E');
+ok(fs.existsSync(path.join(T, 'half-written.log')), 'le model en panne avait bien écrit l’artefact avant de tomber', e.out.slice(-700));
+ok(statusOf(e, 'second-avis') === 'skipped' && e.st?.status === 'done', 'étape « second avis » sautée, exécution terminée', JSON.stringify(e.second));
+ok(fs.existsSync(path.dirname(artefactOf('E', e))) && !fs.existsSync(artefactOf('E', e)), 'second-avis.json est retiré du dossier d’artefacts, comme sur le chemin de saut', artefactOf('E', e));
+ok(/indisponible/.test(whyOf(e)), 'la raison dit « indisponible »', whyOf(e));
+env.CODEX_BIN = LIVE_CODEX;
+
+section('6. Limite de session ou panne d’infrastructure : ni relance ailleurs, ni remplacement, ni pause');
+// The strike hits the 4th model turn (cartography, scans, manual review, then the second opinion).
+for (const [name, cause] of [['F', 'auth'], ['G', 'limit']]) {
+  clearLimit();
+  const infraFile = path.join(T, `infra-${name}.json`);
+  fs.writeFileSync(infraFile, JSON.stringify({ cause, left: 1, skip: 3 }));
+  env.FAKE_CLAUDE_INFRA_FILE = infraFile;
+  routing({ 'audit.second-avis': { provider: 'anthropic', model: 'claude-fable-5-1' }, 'audit.corriger': codex, 'audit.reverifier': codex });
+  const x = run(name);
+  delete env.FAKE_CLAUDE_INFRA_FILE;
+  ok(JSON.parse(fs.readFileSync(infraFile, 'utf8')).left === 0 && x.second.length === 1, `${cause} : le second avis a bien été atteint par la panne, une seule tentative`, JSON.stringify(x.second));
+  ok(statusOf(x, 'second-avis') === 'skipped' && /indisponible/.test(whyOf(x)), `${cause} : étape sautée et signalée avec la raison`, x.out.slice(-700));
+  ok(chefNotices().some(p => /second avis[^\n]*non (fait|réalisé)/i.test(p.text) && p.text.includes(x.run)), `${cause} : le chef est prévenu`);
+  ok(x.r.status === 0 && x.st?.status === 'done' && !x.evs.some(v => v.subtype === 'pipeline_infra_hold'), `${cause} : aucune pause, exécution terminée (${x.st?.status})`, x.out.slice(-700));
+}
+clearLimit();
+
+section('7. Design : case vide ou même model que le premier passage → second avis sauté, jamais remplacé');
+function designRepo(name) {
+  const dir = path.join(T, name);
+  const w = (rel, s) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), s); };
+  w('package.json', JSON.stringify({ name, version: '1.0.0', type: 'module' }, null, 2) + '\n');
+  w('CHANGELOG.md', '# Changelog\n\n## [1.0.0] - 2026-10-01\n- start\n');
+  w('site/page.html', '<!doctype html><link rel="stylesheet" href="style.css"><main><h1>Accueil</h1></main>\n');
+  w('site/style.css', 'body { margin: 8px; }\n');
+  w('scripts/capture.mjs', CAPTURE_SCRIPT);
+  w('test/base.test.mjs', "import { test } from 'node:test';\ntest('base', () => {});\n");
+  w('.orchestrateur/pipeline.json', JSON.stringify({ testCommand: FAST_TEST_COMMAND, testGlobs: ['test/**'], versionFiles: ['package.json'], changelog: 'CHANGELOG.md', design: { capture: 'node scripts/capture.mjs {out}' } }));
+  g(dir, 'init', '-q'); g(dir, 'add', '-A'); g(dir, 'commit', '-q', '-m', 'init');
+}
+for (const [name, label, second] of [['H', 'case vide', {}], ['I', 'même model', { 'design.second-avis': { provider: 'anthropic', model: 'claude-opus-5-5' } }]]) {
+  designRepo(name);
+  fs.writeFileSync(path.join(T, 'model-routing.json'), JSON.stringify({ version: 2, history: [], enforcement: { projects: NAMES, pipelines: ['audit'], tuning: { design: true } },
+    assignments: { 'design.critiquer': { provider: 'anthropic', model: 'claude-opus-5-5' }, 'design.corriger': { provider: 'anthropic', model: 'claude-opus-5-5' }, ...second } }, null, 2));
+  const seen = path.join(T, `seen-${name}.log`);
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dispatch.mjs'), name, 'refais la présentation', '--pipeline', 'design', '--test', 'règle utilisateur'],
+    { env: { ...env, FAKE_PIPE_SEEN_LOG: seen, FAKE_DESIGN_STATE: path.join(T, `design-${name}.json`), FAKE_DESIGN_IMPORTANT: '0' }, encoding: 'utf8', timeout: 240_000, windowsHide: true });
+  const evs = jsonLines(path.join(T, 'logs', `${name}.jsonl`));
+  const id = evs.find(v => v.type === 'user_prompt' && v.pipeline)?.pipeline.run;
+  let st = null;
+  try { st = JSON.parse(fs.readFileSync(path.join(T, 'logs', 'runs', id, 'run.json'), 'utf8')); } catch { /* no run */ }
+  const x = { st, evs, run: id };
+  const out = `${r.stdout || ''}${r.stderr || ''}`;
+  ok(statusOf(x, 'critiquer') === 'ok', `design, ${label} : la première critique a tourné`, out.slice(-900));
+  ok(!jsonLines(seen).some(v => v.step === 'second-avis') && statusOf(x, 'second-avis') === 'skipped', `design, ${label} : second avis sauté, jamais demandé à un autre model`, out.slice(-900));
+  ok(chefNotices().some(p => /second avis[^\n]*non (fait|réalisé)/i.test(p.text) && p.text.includes(id)), `design, ${label} : le chef est prévenu`);
+  ok(st?.status === 'done', `design, ${label} : l’exécution se termine sans le second avis (${st?.status})`, out.slice(-900));
+}
+
+section('8. Autre model de la même famille choisi volontairement : le second avis a lieu ; sauté, la suite fonctionne');
+routing({ 'audit.second-avis': { provider: 'anthropic', model: 'claude-fable-5-1' } });
+const j = run('J');
+ok(statusOf(j, 'second-avis') === 'ok' && !j.evs.some(v => v.subtype === 'pipeline_second_opinion_skipped'), 'second avis fait sur le model choisi, aucun saut', JSON.stringify(j.second));
+ok(j.second.at(-1)?.served === 'claude-fable-5-1', 'servi par le model choisi', JSON.stringify(j.second));
+for (const [label, x] of [['second avis fait', j], ['second avis sauté pour panne', e]]) {
+  ok(statusOf(x, 'corriger') === 'ok' && statusOf(x, 'reverifier') === 'ok', `${label} : « corriger » puis « re-vérifier » fonctionnent`, JSON.stringify((x.st?.steps || []).map(s => [s.id, s.status])));
+}
 
 fs.rmSync(T, { recursive: true, force: true });
 console.log(`\n${pass} ✓  ${fail} ✗`);

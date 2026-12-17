@@ -29,7 +29,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
 import { fileURLToPath } from 'node:url';
 import * as IR from './idle-regression.mjs';
@@ -47,6 +47,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const git = (dir, ...args) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', windowsHide: true });
 const MIN = 60_000;
+// The real runner of section 3 takes the machine-wide slot of complete runs: never the
+// real one (a real after-the-fact run of another project held it, section 3 waited past 60 s).
+process.env.ORCH_SUITE_LOCK_DIR = tmp('orch-idle-locks-');
+process.env.ORCH_FOLDER_LOCK_DIR = tmp('orch-idle-folder-locks-');
 
 // ---------------------------------------------------------------------------
 section('1. Interrupteur : coupé par défaut, réglable à chaud, figé par exécution');
@@ -98,9 +102,10 @@ section('2. Fenêtre d’inactivité (balayage, effets simulés)');
     targets: () => [{ name: 'P', path: L, plan: { full: ['run'], bisect: null, inPlace: false } }],
     busy: () => busy, head: () => head, revList: () => [], subject: () => null,
     launch: (step) => { const pid = nextPid++; alive.add(pid); launched.push({ ...step, pid }); return { pid }; },
-    alive: (pid) => alive.has(pid), kill: (pid) => { killed.push(pid); alive.delete(pid); },
+    alive: (pid) => alive.has(pid), kill: (pid, opts) => { killed.push(pid); killOpts.push(opts); alive.delete(pid); },
     dispatchFix: () => {}, chefAlertsOn: () => true,
   });
+  const killOpts = [];
   let v = IR.sweep({ ...deps(), settings: () => IR.cleanSettings({}) });
   ok(v.off && !launched.length && !fs.existsSync(IR.stateFile(L)), 'coupé : rien lu, rien écrit, rien lancé');
   v = IR.sweep(deps());
@@ -116,6 +121,8 @@ section('2. Fenêtre d’inactivité (balayage, effets simulés)');
   activity = now; v = IR.sweep(deps());
   ok(killed.includes(launched[0].pid) && !IR.readState(L).active && IR.readState(L).projects.P.interrupted === 1, 'activité reprise : arrêtée proprement (processus tué, état « interrompue »)');
   ok(fs.readFileSync(IR.journalFile(L), 'utf8').includes('activité de l’utilisateur reprise'), 'arrêt journalisé avec la raison');
+  // Run p-20261217T154731-be0839: a pid recorded before a server restart, reused since, was killed.
+  ok(killOpts[0]?.notAfter === now + IR.LAUNCH_SLACK_MS, `l’arrêt ne vise que le processus créé par le lancement (borne ${new Date(killOpts[0]?.notAfter || 0).toISOString()})`);
   now += 31 * MIN; v = IR.sweep(deps());
   ok(launched.length === 2 && launched[1].commit === head, 'nouvelle fenêtre d’inactivité : relancée');
   busy = true; v = IR.sweep(deps());
@@ -201,6 +208,18 @@ section('3. Bout en bout réel : verte → rouge → recherche du commit fautif 
   await sleep(500);
   let alive = true; try { process.kill(a.pid, 0); } catch { alive = false; }
   ok(a && !alive && !IR.readState(L).active, 'activité reprise : le vrai processus (et son arbre) est arrêté');
+  // The same pid reused by a stranger (created after the launch bound) is left alone.
+  const stranger = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+  await sleep(300);
+  IR.killTree(stranger.pid, { notAfter: Date.now() - 10 * MIN });
+  await sleep(500);
+  let strangerAlive = true; try { process.kill(stranger.pid, 0); } catch { strangerAlive = false; }
+  ok(strangerAlive, 'pid réattribué à un processus créé après le lancement : laissé en vie');
+  IR.killTree(stranger.pid, { notAfter: IR.launchedBy({ startedAt: new Date().toISOString() }) });
+  await sleep(500);
+  strangerAlive = true; try { process.kill(stranger.pid, 0); } catch { strangerAlive = false; }
+  ok(!strangerAlive, 'créé avant la borne : tué');
+  if (strangerAlive) stranger.kill();
   // With chef-alerts on, the alert is carried by its sweep (posterioriAlerts).
   chefAlertsOn = true;
   const L2 = path.join(W, 'logs2'); fs.mkdirSync(L2);

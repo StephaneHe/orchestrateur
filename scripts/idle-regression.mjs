@@ -542,7 +542,8 @@ function stopActive(deps, st, why, act) {
   const a = st.active;
   // A planned stop (the user came back, a turn started): closed quietly in the register before the kill.
   if (a.bgId) { try { closeProcess(path.dirname(deps.logsDir), a.bgId, { outcome: 'stopped', quiet: true, cause: `arrêt prévu : ${why}` }, { by: 'balayage d’inactivité' }); } catch { /* the safety net closes it */ } }
-  try { deps.kill(a.pid); } catch { /* already gone */ }
+  // The recorded pid may be dead and reused (server restart): only a process created by our launch is killed.
+  try { deps.kill(a.pid, { notAfter: launchedBy(a) }); } catch { /* already gone */ }
   cleanRunWorktree(deps, a);
   st.active = null;
   proj(st, a.project).interrupted++;
@@ -698,10 +699,25 @@ export function launchRunner(step, { root = OWN_ROOT, env = process.env } = {}) 
   return { pid: Number(r.out) || null, bgId: r.entry.id };
 }
 
-export function killTree(pid) {
+// `startedAt` is stamped from the sweep's clock read just before the launch, so the
+// supervisor is created a little after it; a reused pid is created much later.
+export const LAUNCH_SLACK_MS = 60_000;
+/** Latest creation time of the process an active step launched (pure). → ms or null */
+export const launchedBy = (active) => {
+  const t = Date.parse(active?.startedAt || '');
+  return Number.isFinite(t) ? t + LAUNCH_SLACK_MS : null;
+};
+
+/**
+ * `notAfter` (2026-12-17): the root must have been created by then. Without it, a pid
+ * recorded before a server restart and reused since is killed with its tree
+ * (_test_chef_pause_reply.mjs killed mid-run, exit 1 without output, in run
+ * p-20261217T154731-be0839).
+ */
+export function killTree(pid, { notAfter = null } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return;
   // 0.217.1: proven descendants only, never `/T` (stale parent ids reach strangers).
-  if (process.platform === 'win32') killProvenTree(pid);
+  if (process.platform === 'win32') killProvenTree(pid, { notAfter });
   else { try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } } }
 }
 

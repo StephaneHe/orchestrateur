@@ -5555,7 +5555,9 @@ async function runPipelineInner(o) {
   };
 
   // A second opinion not asked (second-opinion.mjs): said, chef told, run goes on.
+  // Every skip path ends here: no artefact of a skipped opinion is left for the next steps.
   const announceSecondSkipped = async (step, why) => {
+    fs.rmSync(path.join(artDir, step.artefact), { force: true });
     const text = `⚠ Second avis non fait — ${projectName}, exécution ${run}, étape « ${step.title} » : ${why}. Aucun autre model ne le remplace ; l’exécution continue sans lui.`;
     state.secondSkipped = [...(state.secondSkipped || []).filter(x => x.step !== step.id), { step: step.id, why }];
     saveState();
@@ -6342,7 +6344,6 @@ async function runPipelineInner(o) {
       const first = [...state.steps].reverse().find(s => s.id === step.secondOpinionOf && s.status === 'ok');
       const why = SecondOpinion.skipReason({ info, first, fallback: SecondOpinion.defaultOf(project, readConfig(root)) });
       if (why) {
-        try { fs.unlinkSync(path.join(artDir, step.artefact)); } catch {}
         record({ rec: skippedRec(step, info, why) });
         await announceSecondSkipped(step, why);
         state.index++; saveState(); continue;

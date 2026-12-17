@@ -11,6 +11,23 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.1] - 2026-12-17
+
+### Fixed
+- (server) A second opinion skipped because its model is down no longer leaves the `second-avis.json` it
+  may have written before failing: every skip path (empty case, same model, outage, session limit,
+  infrastructure failure) removes it, so the next steps (fix, re-check) never read a half-written opinion.
+  The suite now covers the outage after writing, the session limit and the infrastructure failure (no
+  replacement, no pause), the design second opinion (empty case or same model: skipped) and another model
+  of the same family chosen on purpose (runs normally).
+- (server) The idle after-the-fact non-regression no longer kills a stranger when it stops: the recorded
+  supervisor pid could be dead and reused after a server restart, and its whole proven tree was killed
+  (a suite of a delivery check was cut mid-run, exit 1 with no output, in run p-20261217T154731-be0839).
+  The stop now kills only a process created by the launch (`killTree(pid, { notAfter })`).
+- (server) `_test_idle_regression.mjs` uses its own suite and folder lock directories: a real
+  after-the-fact run of another project holding the machine-wide slot made its end-to-end section wait
+  past its 60 s and fail.
+
 ## [0.255.0] - 2026-12-17
 
 ### Added
@@ -10936,6 +10953,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.1]: ./
 [0.255.0]: ./
 [0.254.0]: ./
 [0.253.1]: ./
