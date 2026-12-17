@@ -604,6 +604,8 @@ function pipelineStep(text) {
       if (String(process.env.FAKE_PIPE_COVERED || '').split(',').includes(String(k))) {
         w(`test/pipe-${k}.test.mjs`, `import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { id } from '../src/pipe.mjs';\ntest('pipe-${k} déjà couvert', () => {\n  assert.equal(id(${k}), ${k});\n});\n`);
         w(artefact, `DEJA_COUVERT\n\n# Rouge + Vert\n\nid() de src/pipe.mjs assure déjà l'item ${k}. Le test passe d'emblée.\n`);
+        // A covered item still adds its requirement line (a document, never production code).
+        if (process.env.FAKE_PIPE_REQ_ROW === '1') fs.appendFileSync(path.join(cwd, 'docs', 'USER_REQUIREMENTS.md'), `| 2026-12-17 | item ${k} | test/pipe-${k}.test.mjs | — |\n`);
         break;
       }
       const noFail = String(process.env.FAKE_PIPE_RG_NOFAIL || '').split(',').includes(String(k));

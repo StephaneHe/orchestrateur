@@ -129,7 +129,7 @@ export function parseChefDecision(text, chefPause) {
   t = t.replace(/\bp-\d{8}T\d{6}-[a-z0-9]{4,8}\b/g, '').replace(/^[\s«"]+/, '').trim();
   const key = matchOptionKey(t, chefPause?.options || []);
   if (!key) return { ok: false, why: `réponse du chef hors des choix proposés (${(chefPause?.options || []).map(k => `« ${k} »`).join(', ')}) : « ${one(t, 200)} »` };
-  const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[’']/g, '\'');
+  const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[’'‘`´ʼ′]/g, '\'');
   const start = norm(t).indexOf(norm(key));
   const rest = start >= 0 ? t.slice(start + key.length) : '';
   const reason = one(rest.replace(/^[\s»"]*[—–:,.;-]*\s*/, '').split('\n')[0], 400);

@@ -258,7 +258,7 @@ const testLabel      = (takeFlagValue('--test') || process.env.ORCH_TEST_LABEL |
 // Sur un projet EN SERVICE (model-routing.json → enforcement), une demande sans
 // --pipeline est classée et part dans le bon pipeline ; un musicien ne peut pas
 // y lancer de tour ; une étape ne lance aucun tour.
-const pipelineArg       = takeFlagValue('--pipeline');
+let pipelineArg         = takeFlagValue('--pipeline');   // dropped for a bare pause answer citing its run (below)
 let pipelineResumeArg = takeFlagValue('--pipeline-resume');   // also set by a chef's answer to a process pause (0.133.0)
 const pipelineStepArg   = takeFlagValue('--pipeline-step');
 // --decided-by code|timeout (0.202.0): a pause answer launched by the code (process
@@ -594,6 +594,18 @@ if (PIPE_STEP || (ENFORCED && (DUAL_BRANCH || dualSynthesis))) {
 // classified as a new request. An older relay (no line) keeps the 0.133.0 rule.
 const chefRelay = await import('./chef-relay.mjs');
 const RELAY_TAG = chefRelay.relayTag(prompt);
+// 2026-12-17: « changer d'approche p-… » sent with --pipeline dev (a Routage task)
+// started a NEW run, found no free lane (its lane waited for that very answer) and
+// was requeued every ~20 s. A reply that IS a menu word and cites a paused run of
+// this project is that run's answer, whatever flag carried it (explicit menu word).
+if (pipelineArg && pipelineArg !== 'routage' && !pipelineResumeArg && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && !CHEF_TARGET && horsPipelineArg == null && RELAY_TAG?.kind !== 'question') {
+  const said = prompt.replace(chefRelay.RELAY_TAG_STRIP_RE, '').trim();
+  const cited = pauseMenu.bareMenuAnswer(said) ? pipeEngine.citedPausedRun(path.join(ROOT, 'logs'), projectName, said) : null;
+  if (cited) {
+    console.error(`[dispatch] ${projectName} : « ${said.slice(0, 120)} » répond à la pause de ${cited.run} — reprise de cette exécution, pas de nouvelle exécution ${pipelineArg}`);
+    pipelineArg = null;
+  }
+}
 const PAUSE_ANSWER_BASE = !pipelineArg && !PIPE_STEP && !DUAL_BRANCH && !dualSynthesis && !CHEF_TARGET && horsPipelineArg == null;
 const IS_CHEF_ANSWER = /^\s*\[CHEF_ANSWER\]/i.test(prompt);
 const PIPELINE_RESUME_GIVEN = !!pipelineResumeArg;

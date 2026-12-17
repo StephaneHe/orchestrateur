@@ -115,6 +115,12 @@ intelligent ».
   `repair` (`npm`/`pip` seulement), `extend`. **Ajouter une cause** :
   `CAUSE_KINDS`, détecteur dans `diagnosePause`, cas dans `smartMenu`, mot dans
   `OPTION_KEYS`, cas dans `_test_smart_pause.mjs`.
+  Apostrophes (' ’ ‘ ` ´ ʼ), guillemets, casse et espaces sont indifférents
+  (`keyNorm`). Une réponse qui n'est QUE le mot du menu (`bareMenuAnswer`) et
+  cite une exécution en pause du projet reprend cette exécution même arrivée
+  avec `--pipeline` (tâche du Routage) : jamais une nouvelle exécution qui
+  attendrait un couloir tenu par cette même pause (2026-12-17,
+  `_test_pause_answer_apostrophe.mjs`).
 - Réponse automatique : cause, choix et recommandation dans le prompt ;
   `normalizeAnswer` refuse une réponse hors du menu.
 - **Le motif d'une limite de budget cite le travail** (0.139.1, item citant

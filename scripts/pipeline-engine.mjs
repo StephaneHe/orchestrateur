@@ -3833,7 +3833,8 @@ function checkRedGreen(ctx, step, before, after, changed, art) {
   }
   const extra = tolerated ? { toleratedTests: tolerated } : {};
   const expected = expectedTests(cwd, cfg, tests);
-  if (!code.length) {
+  // A covered item still writes its requirement line: documents are no production code to prove red against.
+  if (!code.length || (claimed && code.every(f => Speed.isDocument(f, cfg)))) {
     // Already covered (Q10): the faithful test passes with the code as it is.
     const t = proofSuite(ctx);
     const unrun = toolingRefusal(expected, t, changed);

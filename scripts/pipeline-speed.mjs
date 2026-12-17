@@ -119,6 +119,14 @@ function isNeutral(f, cfg) {
   return [cfg.changelog || 'CHANGELOG.md', cfg.requirements].filter(Boolean).includes(p);
 }
 /**
+ * A document, never production code: a Markdown file, the changelog or the
+ * requirements register. Adding one does not turn an already covered item into new code.
+ */
+export function isDocument(f, cfg = {}) {
+  const p = posix(f);
+  return /\.md$/i.test(p) || [cfg.changelog || 'CHANGELOG.md', cfg.requirements].filter(Boolean).includes(p);
+}
+/**
  * Upkeep files every delivery writes by rule (version files, root package.json,
  * changelog, requirements registry, docs): their readers are searched strictly
  * (readsProjectFile), never by a mere mention of their name.
