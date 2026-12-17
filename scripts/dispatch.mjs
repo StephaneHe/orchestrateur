@@ -140,6 +140,8 @@ import { detectClaudeLimit, verifyLimit, clearLimit as liftClaudeLimit, limitFro
 import { recordUsage } from './usage-budget.mjs';
 import { newSpoolId, shouldSpool, spoolQueuePost } from './queue-spool.mjs';
 import { USER_ACTION_SENTINEL } from './report-wake.mjs';
+import { SANDBOX_DOWN_CODE, isSandboxRefusal } from './codex-sandbox.mjs';
+import { codeHead } from './failure-codes.mjs';
 
 // Scientific database keys (0.187.0): out of this process's env from the start,
 // so no child (model turn, one-shot call, tests) can inherit them; our modules
@@ -3402,6 +3404,9 @@ async function runCodex(isFailover = false) {
   let codexTurnFailed = false;
   let codexUsage      = null;
   let codexThreadId   = null;
+  // Sandbox outage: the turn's counters, confined to this run.
+  let codexRefusals = 0, codexRan = 0, codexStderrTail = '';
+  const countRefusal = (text) => { if (isSandboxRefusal(text)) codexRefusals++; };
 
   function writeAssistant(blocks) {
     if (!blocks.length) return;
@@ -3436,6 +3441,7 @@ async function runCodex(isFailover = false) {
             if (item.text) writeAssistant([{ type: 'thinking', thinking: item.text }]);
             return;
           case 'command_execution':
+            if (isSandboxRefusal(item.aggregated_output)) codexRefusals++; else codexRan++;
             writeAssistant([{
               type: 'tool_use', id: item.id || 'codex-cmd', name: 'Bash',
               input: { command: item.command ?? '', status: item.status },
@@ -3521,7 +3527,11 @@ async function runCodex(isFailover = false) {
   codexChild.stderr.on('data', (chunk) => {
     codexStderr.push(chunk);
     process.stderr.write(chunk);
+    const lines = (codexStderrTail + chunk.toString('utf8')).split(/\r?\n/);
+    codexStderrTail = lines.pop() ?? '';
+    lines.forEach(countRefusal);
   });
+  const codexStderrEnded = new Promise((resolve) => codexChild.stderr.once('end', resolve));
   codexChild.stderr.on('end', () => codexStderr.flush());
 
   codexChild.on('error', (err) => {
@@ -3539,6 +3549,10 @@ async function runCodex(isFailover = false) {
     if (codexDone) return;
     codexDone = true;
     clearInterval(heartbeat);
+    // 'exit' may precede the last stderr chunk, where codex logs its refusals;
+    // bounded wait, a surviving grandchild could hold the pipe open.
+    await Promise.race([codexStderrEnded, new Promise((resolve) => setTimeout(resolve, 2000).unref())]);
+    countRefusal(codexStderrTail);
 
     // Drain a trailing partial line (no newline before EOF).
     if (codexStdoutTail.trim()) {
@@ -3559,8 +3573,10 @@ async function runCodex(isFailover = false) {
     // A turn is an error if codex said so OR the process failed. Both are
     // checked: turn.failed can appear with exit 0 in principle, and a crash
     // can kill codex before it emits any event at all.
+    // Sandbox down: commands were refused and none ran — never a normal success.
+    const sandboxDown = codexRefusals > 0 && codexRan === 0;
     const isErr = codexTurnFailed || !!codexErrorMsg
-      || (code !== 0 && code !== null) || !!signal;
+      || (code !== 0 && code !== null) || !!signal || sandboxDown;
 
     if (isErr && !finalText) finalText = codexErrorMsg || `codex exited with code ${code}${signal ? ` (signal ${signal})` : ''}`;
 
@@ -3569,12 +3585,14 @@ async function runCodex(isFailover = false) {
     // fallback_refused, puis la pause côté chef (décision n° 8).
     // 0.47.2 : l'échec se lit tel quel (« ✕ échec : NVIDIA 504 après 5 min »),
     // jamais comme un processus perdu.
-    const failHead = isErr && !signal ? providerFailureText(PROVIDER_LABEL, codexErrorMsg, Date.now() - codexStartedAt) : null;
+    const failHead = isErr && !signal && !sandboxDown ? providerFailureText(PROVIDER_LABEL, codexErrorMsg, Date.now() - codexStartedAt) : null;
     if (harness && (codexTurnFailed || codexErrorMsg) && !signal) {
       try { fs.unlinkSync(lastMsgPath); } catch {}
       if (EXPLICIT_MODEL) { failExplicitModel(`${harness} : ${codexErrorMsg || 'tour codex en échec'}`, { thread_id: codexThreadId, headline: failHead }); return; }
     }
     if (failHead && !/^✕ échec/.test(finalText)) finalText = `${failHead}${finalText ? ` — ${finalText}` : ''}`;
+    // The code leads the result: pause messages and reports keep the head of it.
+    if (sandboxDown) finalText = `${codeHead(SANDBOX_DOWN_CODE)}${finalText ? `\n\n${finalText}` : ''}`;
 
     // Model EXPLICITE (hors failover) : codex a-t-il servi CE model ?
     if (!isFailover && EXPLICIT_MODEL) {
@@ -3607,6 +3625,7 @@ async function runCodex(isFailover = false) {
       subtype: isErr ? 'error' : 'success',
       is_error: isErr,
       result: finalText,
+      ...(sandboxDown ? { failureCode: SANDBOX_DOWN_CODE } : {}),
       ...(resultLang ? { lang: resultLang } : {}),
       session_id: fakeSid,
       thread_id: codexThreadId,
@@ -3628,7 +3647,7 @@ async function runCodex(isFailover = false) {
       else       console.error(`[FAILOVER] codex fallback completed ${projectName} via ${loggedCodexModel}`);
     }
     if (signal) { console.error(`[dispatch/codex] killed by ${signal}`); endLogAndExit(128); return; }
-    endLogAndExit(code ?? 1);
+    endLogAndExit(sandboxDown ? code || 1 : code ?? 1);
   }
   codexChild.on('exit',  (c, s) => finishCodex(c, s));
   codexChild.on('close', (c, s) => finishCodex(c, s));

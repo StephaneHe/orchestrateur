@@ -14,6 +14,7 @@
     "CODEX_NO_USER_SESSION": { "cause": "Le bac à sable codex est en panne en session 0 et aucun utilisateur n’est connecté à Windows.", "remedy": "ouvrir la session Windows (un écran verrouillé suffit), puis relancer", "decider": "chef" },
     "CODEX_BRIDGE_NO_START": { "cause": "La tâche planifiée qui lance codex dans la session de l’utilisateur n’a pas démarré.", "remedy": "lire la raison dans le journal du tour, vérifier la session ouverte et les tâches planifiées, puis relancer", "decider": "chef" },
     "CODEX_BRIDGE_LOST": { "cause": "Le lancement de codex dans la session de l’utilisateur a disparu avant la fin.", "remedy": "vérifier que la session Windows est restée ouverte, puis relancer", "decider": "chef" },
+    "CODEX_SANDBOX_DOWN": { "cause": "Le bac à sable codex est hors service sur la machine : aucune commande n’a pu être exécutée (« connecting runner pipe-in »).", "remedy": "panne d’environnement : vérifier « codex sandbox cmd /c ver » en session 0 ; redémarrer le PC (à demander à l’utilisateur) peut ne pas suffire : réparer le bac à sable codex avant de relancer", "decider": "utilisateur" },
 
     "TEST_ALREADY_PASSES": { "cause": "Le nouveau test passe déjà sans code nouveau.", "remedy": "réécrire le test ou déclarer le point déjà couvert", "decider": "chef", "match": { "engine": ["test_passes"] } },
     "TEST_MISSING": { "cause": "Aucun test n’a été écrit ni modifié.", "remedy": "relancer l’étape en exigeant le test", "decider": "chef", "match": { "engine": ["no_test"] } },

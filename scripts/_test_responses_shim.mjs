@@ -246,7 +246,7 @@ console.log('\n── 5. Routes de la passerelle');
 const hasCodex = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['codex'], { encoding: 'utf8' }).status === 0;
 function dispatch(args, extraEnv = {}) {
   const env = { ...process.env, DISPATCH_ROOT_FOR_TESTS: sb, CODEX_HOME: codexHome, TEMP: sbTmp, TMP: sbTmp, ORCH_PORT: String(gw.address().port), ORCH_PERM_DISABLE: '1', ...extraEnv };
-  for (const k of ['DISPATCH_SLOT', 'DISPATCH_TICKET', 'ORCH_OBS_ID', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'CLAUDE_BIN', 'CODEX_BIN']) if (!(k in extraEnv)) delete env[k];
+  for (const k of ['DISPATCH_SLOT', 'DISPATCH_TICKET', 'ORCH_OBS_ID', 'ORCH_TURN_ID', 'ORCH_TURN_PROJECT', 'ORCH_TURN_STEP', 'ORCH_STEP_TOKEN', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'CLAUDE_BIN', 'CODEX_BIN']) if (!(k in extraEnv)) delete env[k];
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [DISPATCH, 'labo', ...args], { cwd: sb, env, windowsHide: true });
     let out = ''; c.stdout.on('data', d => out += d); c.stderr.on('data', d => out += d);
@@ -255,7 +255,9 @@ function dispatch(args, extraEnv = {}) {
     c.on('exit', (code) => { clearTimeout(timer); resolve({ code, out, killed }); });
   });
 }
-const logOf = () => fs.readFileSync(path.join(sb, 'logs', 'labo.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+// A turn that wrote no journal must fail the checks below, not crash the suite.
+const readLog = (file) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+const logOf = () => readLog(path.join(sb, 'logs', 'labo.jsonl')).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
 const turn = () => { const l = logOf(); let i = l.length - 1; while (i > 0 && l[i].type !== 'user_prompt') i--; return l.slice(i); };
 
 console.log('\n── 6. Bout en bout NVIDIA : dispatch.mjs → codex → passerelle → faux NVIDIA');
@@ -263,6 +265,7 @@ if (!hasCodex) { console.log('  (codex absent de cette machine : section sautée
 else {
   const r = await dispatch(['ajoute une ligne à note.txt', '--provider', 'nvidia', '--model', 'moonshotai/kimi-k3']);
   t('tour codex terminé avant la limite de 240 s', !r.killed, `tour tué à 240 s : ${r.out.slice(-300)}`);
+  t('le tour codex a écrit son journal', logOf().length > 0, `code ${r.code} : ${r.out.slice(-800)}`);
   const ev = turn();
   const init = ev.find(e => e.subtype === 'init');
   t('system/init : provider nvidia, harnais codex, model et source explicites, bac à sable, web_fetch', init?.provider === 'nvidia' && init.harness === 'codex' && init.model === 'moonshotai/kimi-k3' && init.modelSource === 'flag' && init.sandbox === 'workspace-write' && /web_fetch/.test(init.webSearch), JSON.stringify(init));

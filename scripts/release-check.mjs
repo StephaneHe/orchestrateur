@@ -33,6 +33,8 @@ import { unlinkLinks } from './worktree-remove.mjs';
 import { runTestCommandSync } from './test-process.mjs';
 import { recordFlaky } from './flaky-tests.mjs';
 import { writeFileAtomic } from './atomic-file.mjs';
+import { SANDBOX_DOWN_CODE, isSandboxRefusal } from './codex-sandbox.mjs';
+import { FAILURE_CODES } from './failure-codes.mjs';
 
 export const RELEASE_TESTS_RULE = [
   'Condition unique du passage en prod (--restart-when-idle, donc auto-release) : UNE non-régression ciblée lancée sur le contenu EXACT du tag (copie de la dev au tag),',
@@ -98,6 +100,22 @@ export function releaseVerdict(report, { tree, prodHead, knownKo = [], same = (a
 /** Reads the report of the release run (null: none or unreadable). */
 export function readReleaseReport(dev, tag) {
   try { return JSON.parse(fs.readFileSync(reportPath(dev, tag), 'utf8')); } catch { return null; }
+}
+
+/**
+ * The refusal reason, led by the environment cause when the output of a red test
+ * shows the codex sandbox outage. Same line: the refusal sent to the chef keeps only that one.
+ */
+function withEnvironmentCause(dev, report, verdict) {
+  if (verdict.ok) return verdict;
+  const logOfResult = (r) => { try { return fs.readFileSync(path.resolve(dev, r.output), 'utf8'); } catch { return ''; } };
+  const hit = verdict.red.filter((t) => {
+    const r = report?.results?.find((x) => x.id === t.id);
+    return isSandboxRefusal(t.detail) || (!!r?.output && isSandboxRefusal(logOfResult(r)));
+  });
+  if (!hit.length) return verdict;
+  const c = FAILURE_CODES[SANDBOX_DOWN_CODE];
+  return { ...verdict, why: `${SANDBOX_DOWN_CODE} — cause d’environnement, pas une régression du code, pour ${hit.map(t => t.id).join(' ; ')} : ${c.cause} Remède : ${c.remedy}. ${verdict.why}` };
 }
 
 /** Same commit, as the dev repository sees it (a ref or a short sha is resolved). */
@@ -209,7 +227,9 @@ export function ensureReleaseCheck({ dev, tag, tree, prodHead, knownKo = [], log
   const prev = releaseVerdict(readReleaseReport(dev, tag), { tree, prodHead, knownKo, same });
   if (prev.ok) return { ...prev, ran: false, reportFile: reportPath(dev, tag) };
   const r = run({ dev, tag, prodHead, log });
-  const v = releaseVerdict(r.report, { tree, prodHead, knownKo, same });
+  // The runner has rescued the outputs into the dev: the report on disk names the kept copies.
+  const report = readReleaseReport(dev, tag) || r.report;
+  const v = withEnvironmentCause(dev, report, releaseVerdict(r.report, { tree, prodHead, knownKo, same }));
   const tail = r.report ? '' : ` (code ${r.code}${r.timedOut ? ', délai dépassé' : ''}) : ${String(r.out).trim().split('\n').slice(-4).join(' | ').slice(0, 400)}`;
   return { ...v, why: v.why + tail, ran: true, code: r.code, reportFile: reportPath(dev, tag) };
 }

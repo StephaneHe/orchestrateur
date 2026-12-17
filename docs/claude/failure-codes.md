@@ -38,12 +38,19 @@ a code is never renamed.
   single Livrer commit `deliveryCommit`), never the branch HEAD; none → « Aucun commit de cette
   exécution ».
 
+- `CODEX_SANDBOX_DOWN`: recognised from codex's own lines only (`scripts/codex-sandbox.mjs`, anchored
+  at the start of a line, so a quoted outage does not count). `dispatch.mjs` fails a codex turn
+  (nvidia / openrouter harness included) where at least one command was refused this way and none
+  ran; the code leads the result, so a pipeline pause shows it. `release-check.mjs` names it at the
+  head of a refusal when the output of a red test shows it; the refusal itself stands.
+
 ## Registry
 
 Causes and remedies are quoted from the registry (French: they are shown to the user).
 
 | Code | Cause | Remedy | Decides |
 |---|---|---|---|
+| `CODEX_SANDBOX_DOWN` | Le bac à sable codex est hors service sur la machine : aucune commande n’a pu être exécutée (« connecting runner pipe-in »). | panne d’environnement : vérifier « codex sandbox cmd /c ver » en session 0 ; redémarrer le PC (à demander à l’utilisateur) peut ne pas suffire : réparer le bac à sable codex avant de relancer | utilisateur |
 | `TESTLIST_STALE` | La liste générée des tests (docs/TESTS.md) ne correspond plus aux tests du contenu livré. | régénération automatique de docs/TESTS.md (node scripts/test-catalog.mjs write) | programme |
 | `TEMP_DIR_BUSY` | Windows refuse de supprimer un dossier temporaire encore tenu par un processus. | relancer la suite une fois ; si le dossier reste occupé, fermer dans le test les processus qui le tiennent | programme |
 | `PROCESS_LEAK` | Un processus lancé par les tests est resté ouvert et empêchait la suite de se terminer. | fermer ce processus à la fin du test qui le lance, puis relancer | chef |
