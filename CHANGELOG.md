@@ -11,6 +11,19 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.2] - 2026-12-17
+
+### Fixed
+- (server) Full Development with the « test + code in one call » lever: an item already covered by the
+  existing code that also adds its requirement line (a Markdown document, the changelog or the
+  requirements register — never production code) is accepted in that one call. It used to be refused
+  (« the test passes without the code »), and the item went back through the Red step: one model call
+  and one suite run more per such item. Its normal review stays.
+- (server) A pause answer is recognised whatever apostrophe (' ’ ‘ ` ´ ʼ), quotes, case or spacing it
+  was typed with. A bare menu answer that cites a paused run of the project (« changer d'approche p-… »)
+  resumes that run even when it came with `--pipeline` (a Routage task). It used to start a new run,
+  find no free lane (the lane waited for that very answer) and be requeued at the head every ~20 s.
+
 ## [0.255.1] - 2026-12-17
 
 ### Fixed
@@ -10953,6 +10966,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.2]: ./
 [0.255.1]: ./
 [0.255.0]: ./
 [0.254.0]: ./

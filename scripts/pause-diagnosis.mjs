@@ -539,7 +539,9 @@ const deliveryState = ({ delivered, provisional }) => (provisional?.length
   ? ` ; ${delivered ? `${delivered} item(s) livré(s)` : 'aucun item livré'}, commits provisoires non livrés : ${provisionalList(provisional)}`
   : delivered > 0 ? ', les autres sont livrés' : delivered === 0 ? ', aucun item n’est livré' : '');
 
-const keyNorm = (s) => STRIP(s).replace(/[’']/g, '\'').replace(/\s+/g, ' ').trim();
+// Every apostrophe a keyboard or an editor produces reads as the menu's own (« changer d'approche » = « changer d’approche »).
+const APOSTROPHES_RE = /[’'‘`´ʼ′]/g;
+const keyNorm = (s) => STRIP(s).replace(APOSTROPHES_RE, '\'').replace(/\s+/g, ' ').trim();
 
 /** The menu word a reply starts with (longest first), or null. Explicit menu words only. */
 export function matchOptionKey(reply, keys = Object.keys(OPTION_KEYS)) {
@@ -549,6 +551,18 @@ export function matchOptionKey(reply, keys = Object.keys(OPTION_KEYS)) {
     if (r === n || r.startsWith(`${n} `) || r.startsWith(`${n}.`) || r.startsWith(`${n},`) || r.startsWith(`${n}!`) || r.startsWith(`${n}»`) || r.startsWith(`${n} »`)) return k;
   }
   return null;
+}
+
+/**
+ * The menu word a reply consists of — run ids, quotes and punctuation aside —
+ * or null. « changer d'approche p-… » is that answer; « changer d’approche du
+ * cache de X » is a request (more than the menu word).
+ */
+export function bareMenuAnswer(reply) {
+  const bare = String(reply || '').replace(/^\s*\[CHEF_ANSWER\]\s*/i, '').replace(/\bp-\d{8}T\d{6}-[a-z0-9]{4,8}\b/g, ' ')
+    .replace(/[\s.!…:,;«»"“”„]+/g, ' ').trim();
+  const key = bare ? matchOptionKey(bare) : null;
+  return key && keyNorm(key).length >= keyNorm(bare).length - 1 ? key : null;
 }
 
 /**

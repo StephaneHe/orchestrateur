@@ -1348,6 +1348,7 @@
         "_test_release_prebump.mjs",
         "_test_orphaned_run.mjs",
         "_test_resume_message.mjs",
+        "_test_pause_answer_apostrophe.mjs",
         "_test_resume_clears_question.mjs",
         "_test_run_callback.mjs",
         "_test_presenter_artefact.mjs",
@@ -1583,7 +1584,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs"
+            "_test_video_pipeline_name.mjs",
+            "_test_pause_answer_apostrophe.mjs"
           ]
         },
         {
@@ -1709,7 +1711,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs"
+            "_test_video_pipeline_name.mjs",
+            "_test_pause_answer_apostrophe.mjs"
           ]
         },
         {
@@ -1826,7 +1829,8 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs"
+            "_test_video_montage.mjs",
+            "_test_pause_answer_apostrophe.mjs"
           ]
         },
         {
@@ -1940,7 +1944,8 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs"
+            "_test_video_pipeline_name.mjs",
+            "_test_pause_answer_apostrophe.mjs"
           ]
         },
         {
