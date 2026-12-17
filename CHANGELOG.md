@@ -11,6 +11,18 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.9] - 2026-12-17
+
+### Fixed
+- (server, tests) `_test_stale_notices.mjs` no longer depends on the load of the machine. Its fake runs were undated
+  (paused) or had no process (running), so the server's orphan sweep could close them when it ran while or after they
+  were written, and the notice of a run still paused was then hidden. The fake runs are now written as the engine
+  writes them, and the test waits for a sweep to have read them. No assertion removed or weakened; no production code
+  changed: the behaviour was already in place (stale orphaned pauses closed since 127b7a8, v0.239.0).
+- (server, tests) `_test_pipeline_gates.mjs`: a failure of « changement localisé … reste léger » now reports the exit
+  code, the steps run, the escalation or refusal reason and the end of the output. Its condition is unchanged. The
+  cause of the red seen on the v0.252.5 tag was not found: the test was not made to fail again.
+
 ## [0.252.8] - 2026-12-17
 
 ### Fixed
@@ -10893,6 +10905,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.9]: ./
 [0.252.7]: ./
 [0.252.6]: ./
 [0.252.5]: ./
