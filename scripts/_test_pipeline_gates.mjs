@@ -160,7 +160,8 @@ const res5 = r.evs.find(e => e.type === 'result')?.result || '';
 ok(/Monté de léger en complet/.test(res5) && runState(r.run).mode === 'complet' && runState(r.run).escalated, 'dit dans le résultat ; run.json : mode complet, escalated');
 reset();
 r = await go(['Ajoute une fonction double', '--mode', 'leger']);
-ok(r.code === 0 && !r.evs.some(e => e.subtype === 'pipeline_escalate') && seq(r.done) === 'rouge,vert,revue,livrer', 'changement localisé (fichier existant, 2 lignes) : reste léger');
+ok(r.code === 0 && !r.evs.some(e => e.subtype === 'pipeline_escalate') && seq(r.done) === 'rouge,vert,revue,livrer', 'changement localisé (fichier existant, 2 lignes) : reste léger',
+  `code ${r.code} · ${seq(r.done)} · ${[...r.evs.filter(e => e.subtype === 'pipeline_escalate').map(e => e.text), ...r.done.filter(d => d.status !== 'ok').map(d => d.why)].join(' | ')}\n      ${r.out.slice(-400)}`);
 reset();
 
 // 0.245.1 — user feedback (2026-12-01): « agent-local : c'est beaucoup trop long pour quelque chose d'aussi petit ».

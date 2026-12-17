@@ -35,20 +35,34 @@ const OPEN_RUN = 'p-20261202T060000-aaaaaa';
 const CHEF_RUN = 'p-20261202T061500-bbbbbb';
 const RESUMED_RUN = 'p-20261202T063500-dddddd';
 const PAUSE_RUN = 'p-20261202T062500-cccccc';
+// Undated pause the server's orphan sweep must close: proves a sweep has read the fixtures.
+const SENTINEL_RUN = 'p-20261202T064500-eeeeee';
+
+// The server's orphan sweep runs often, so that it has always seen the fixtures before
+// the thread is read, on a fast machine as on a loaded one.
+process.env.ORCH_ORPHAN_SWEEP_MS = '500';
 
 test('stale or no-decision notices stay out of the user thread, without being deleted', async (t) => {
   const sb = await startSandbox({ worktree: true }, 'stale-notices');
   try {
     const runsDir = path.join(sb.root, 'logs', 'runs');
-    const mkRun = (id, status) => {
+    // As the engine writes them: dated, and held by a live process while running. Without
+    // that, the orphan sweep rightly pauses the running run and closes the paused ones.
+    const mkRun = (id, status, extra = { updatedAt: new Date().toISOString(), pid: status === 'running' ? process.pid : null }) => {
       fs.mkdirSync(path.join(runsDir, id), { recursive: true });
-      fs.writeFileSync(path.join(runsDir, id, 'run.json'), JSON.stringify({ run: id, project: 'alpha', pipeline: 'dev', status }));
+      fs.writeFileSync(path.join(runsDir, id, 'run.json'), JSON.stringify({ run: id, project: 'alpha', pipeline: 'dev', status, ...extra }));
     };
     mkRun(CLOSED_RUN, 'abandoned');
     mkRun(OPEN_RUN, 'paused');
     mkRun(CHEF_RUN, 'paused');
     mkRun(PAUSE_RUN, 'paused');
     mkRun(RESUMED_RUN, 'running');
+    mkRun(SENTINEL_RUN, 'paused', {});
+    const sentinel = path.join(runsDir, SENTINEL_RUN, 'run.json');
+    const swept = () => { try { return JSON.parse(fs.readFileSync(sentinel, 'utf8')).status === 'abandoned'; } catch { return false; } };
+    for (const end = Date.now() + 60_000; !swept(); await new Promise(r => setTimeout(r, 100))) {
+      assert.ok(Date.now() < end, 'the orphan sweep never read the fixtures');
+    }
 
     const now = () => new Date().toISOString();
     const limitText = (run, mark, by) => `[PIPELINE — alpha — ${run}] ⏸ Limite atteinte — alpha : 1 item(s) mis de côté, 0 livré(s) … ITEMS_SET_ASIDE … ${by ? `(tranché par : ${by}) ` : ''}${mark} ⏸ alpha — travail en pause, votre décision est attendue.`;
