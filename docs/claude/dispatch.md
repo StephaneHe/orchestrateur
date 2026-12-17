@@ -98,6 +98,26 @@ The sections below were moved verbatim from `CLAUDE.md`, in their original langu
   - Vérifier : `system/init.webSearch` dans le log du musicien, puis des
     `tool_use` nommés `web_search` pendant le tour.
 
+## Codex run in the user's session when session 0 fails (interim, 2026-12-17)
+
+User request: « Utilises codex sur ma session pour passer les tests en attendant. » The codex
+Windows sandbox fails in session 0 (`timed out after 15000ms connecting runner pipe-in`) and works
+in the user's interactive session. `scripts/codex-session.mjs`:
+
+- Before each codex turn `dispatch.mjs` probes `codex sandbox cmd /c ver` here (`codexSpawnSpec`).
+  Healthy: codex is spawned directly, as before. Down: the script stands in for codex (same stdin,
+  stdout, stderr, exit code) and journals `system/codex_user_session`. A down probe adds ~15 s.
+- The stand-in registers a throw-away scheduled task (`orchestrateur-codex-bridge-*`,
+  InteractiveToken, limited rights, `conhost --headless`), deleted as soon as it runs. I/O goes
+  through `logs/codex-bridge/<id>/`, removed afterwards. The environment travels in `job.json`,
+  deleted on read; the task command line holds no secret; `ANTHROPIC_API_KEY` never travels.
+- A stopped or killed turn stops codex in the user's session too.
+- Limits: the user must be logged on (locked screen or disconnected session accepted), else
+  `CODEX_NO_USER_SESSION`; `CODEX_BRIDGE_NO_START` / `CODEX_BRIDGE_LOST` otherwise. Never another
+  model. An explicit `CODEX_BIN` or a `.cmd` shim is always run directly. Tool-less one-shot calls
+  (classification) are not bridged. The health probe still reports the session-0 outage.
+- Test: `scripts/_test_codex_session_bridge.mjs` (doubles only).
+
 ## Principe d'immuabilité dans les tours qui écrivent du code (0.164.0)
 
 Demande utilisateur (2026-11-03) : « Il faut suivre ceci: Always Prefer Immutability
