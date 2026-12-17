@@ -259,6 +259,16 @@ ok(r.code === 0 && fb?.pipeline.item === 2 && /passe sans le code/.test(fb.why) 
   'test qui passe sans le code : refusé par la preuve, l’item repasse par 4a puis 4b (aucun défaut, aucune pause)', JSON.stringify(fb || {}));
 ok(!r.evs.some(e => e.subtype === 'pipeline_defect' && e.pipeline?.step === 'rouge-vert'), 'le refus de l’appel combiné n’est pas un défaut signalé au chef');
 reset();
+// 2026-12-17 (« augmenter l’efficacité ») : an already covered item declares DEJA_COUVERT and adds its
+// requirement line. A document is not production code: accepted in that one call, no 4a replay;
+// its normal review stays (« la Revue le jugera »).
+r = await go(REQ(2), { FAKE_PIPE_ITEMS: '2', FAKE_PIPE_COVERED: '2', FAKE_PIPE_REQ_ROW: '1' });
+s = r.run ? runState(r.run) : {};
+const cov = (s.steps || []).filter(x => x.item === 2 && x.status !== 'skipped').map(x => `${x.id}:${x.status}`).join(',');
+ok(r.code === 0 && cov === 'rouge-vert:ok,revue:ok' && !r.evs.some(e => e.subtype === 'pipeline_redgreen_fallback') && s.coveredItems?.some(i => i.n === 2)
+  && /\| item 2 \|/.test(fs.readFileSync(path.join(P, 'docs', 'USER_REQUIREMENTS.md'), 'utf8')),
+  `item déjà couvert + sa ligne d’exigence : accepté en un seul appel, ligne gardée, sans repasser par 4a (${cov || '—'})`, r.out.slice(-800));
+reset();
 
 }
 

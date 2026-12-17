@@ -197,7 +197,9 @@ dispatch, sans redémarrage.
   le **programme** prouve le rouge (code de l'étape remis comme avant, la suite
   doit échouer en citant le test, sortie `logs/runs/<run>/<clé>.rouge.txt`),
   puis le vert. Refusée une fois ⇒ 4a puis 4b (`pipeline_redgreen_fallback`),
-  jamais un défaut.
+  jamais un défaut. `DEJA_COUVERT` dont les seuls fichiers hors tests sont des
+  documents (`isDocument` : `.md`, changelog, registre des exigences) : accepté
+  sans preuve du rouge, comme sans aucun code (2026-12-17) ; la Revue reste.
 - `groupReview` : une relecture pour `reviewBatch` (3) items ; commit
   provisoire par item (`state.batch`), chaque constat nomme son item, un défaut
   ne reprend que son item (case rattachée insérée après les items commencés),
