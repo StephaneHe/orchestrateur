@@ -840,7 +840,10 @@ détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
   dossier), sinon à celui dont la ligne de commande nomme le dossier, avant le tour dont il semble
   descendre : la mémoire du filet ne clôt pas les tours et Windows réutilise leurs numéros de
   processus. Un service déclaré par un script est reconnu quand la commande EXÉCUTE ce script,
-  pas quand elle le cite. Test : `scripts/_test_activity_filing.mjs`.
+  pas quand elle le cite. Dans le terminal, ce que lance un tour qui y tourne reste au musicien
+  (reste du tour, fenêtre) ; un programme long nommant un dossier de projet, lancé pendant un de
+  ses tours, reste listé, et un serveur dans un dossier de projet reste dans ses services. Tests :
+  `scripts/_test_activity_filing.mjs`, `scripts/_test_activity_terminal.mjs`.
 - Route `GET /api/activity[?project=]`. Redémarrage nécessaire (route, filet) ; `bg.mjs` et la
   consigne sont actifs tout de suite.
 - Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.

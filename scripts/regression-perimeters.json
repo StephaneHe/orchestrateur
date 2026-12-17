@@ -1408,6 +1408,7 @@
         "_test_pending_notices.mjs",
         "_test_live_activity.mjs",
         "_test_activity_filing.mjs",
+        "_test_activity_terminal.mjs",
         "_test_console_windows.mjs",
         "_test_occupancy.mjs",
         "_test_permanent_services.mjs",
@@ -1419,6 +1420,7 @@
           "perimeter": "client",
           "suites": [
             "_test_activity_filing.mjs",
+            "_test_activity_terminal.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_console_windows.mjs",
@@ -1444,6 +1446,7 @@
           "perimeter": "dispatch",
           "suites": [
             "_test_activity_filing.mjs",
+            "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1575,6 +1578,7 @@
           "perimeter": "noyau",
           "suites": [
             "_test_activity_filing.mjs",
+            "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
@@ -1715,6 +1719,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
@@ -1801,6 +1806,7 @@
           "perimeter": "routage",
           "suites": [
             "_test_activity_filing.mjs",
+            "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
