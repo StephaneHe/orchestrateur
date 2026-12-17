@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.3] - 2026-12-17
+
+### Fixed
+- (server) A codex turn (pipeline step or plain dispatch, nvidia / openrouter harness included) whose
+  commands were all refused because the codex sandbox is down (« connecting runner pipe-in ») now ends
+  as a failure with the stable code `CODEX_SANDBOX_DOWN`, instead of a normal success.
+- (server) A production rollout refused because of that outage starts its reason with
+  `CODEX_SANDBOX_DOWN` (environment cause, not a code regression).
+
 ## [0.255.2] - 2026-12-17
 
 ### Fixed
@@ -10966,6 +10975,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.3]: ./
 [0.255.2]: ./
 [0.255.1]: ./
 [0.255.0]: ./
