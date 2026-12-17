@@ -156,7 +156,11 @@ etre justifies et documentes. » Conception, état livré (§7) et règles (§3)
     (consigne `laneRule`) ; `applyFragments` y met la version attribuée
     (`fillRequirementVersions` : seule une dernière cellule qui nomme
     l'intégration sans X.Y.Z), sinon `_test_user_requirements.mjs` rougit
-    toute intégration (constat du chef, 2026-11-28). Recette :
+    toute intégration (constat du chef, 2026-11-28). Avant l'intégration
+    (2026-12-17), ce même test lancé dans le couloir juge les lignes par
+    `requirementRowsAsReleased` : tant qu'un fragment `changelog.d/` est en
+    attente, « à l'intégration » est admis ; sans fragment (branche
+    d'intégration, arbre de release) il est refusé. Recette :
     `_test_lane_changelog_rule.mjs` § 12. Dépendances du Routage : marqueur `lane_task`
     (`promptHash`, `turnEnd`).
   - Recette : `_test_lane_pipeline.mjs` (série).

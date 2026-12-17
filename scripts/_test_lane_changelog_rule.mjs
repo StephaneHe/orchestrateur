@@ -296,6 +296,13 @@ section('12. Livrer par le programme dans un couloir : un fragment valide, la ve
   ok(d.ok && f && f.bump === 'minor' && !f.bumpDefaulted && /feature L/.test(f.body), `fragment écrit par le programme, hausse déclarée (${JSON.stringify(f)})`, d.why);
   ok(JSON.parse(read(path.join(t.dir, 'package.json'))).version === '1.0.0' && read(path.join(t.dir, 'CHANGELOG.md')) === CL0, 'ni la version ni le CHANGELOG du couloir ne sont touchés');
   ok(/\| à l’intégration \|/.test(read(path.join(t.dir, 'docs', 'USER_REQUIREMENTS.md'))) && !g(t.dir, 'status', '--porcelain').stdout.trim(), 'ligne d’exigence ajoutée (version « à l’intégration »), tout commité');
+  // 2026-12-17: the register test run on this very lane tree refused « à l’intégration » (step
+  // refused, one more model attempt). A tree with a pending fragment is judged as released.
+  const rowsOf = (dir) => read(path.join(dir, 'docs', 'USER_REQUIREMENTS.md')).split('\n').filter(l => /^\| 20\d\d-/.test(l));
+  const versioned = (rows) => rows.every(x => /\| \d+\.\d+\.\d+ \|$/.test(x));
+  const asReleased = (dir, rows) => lanes.requirementRowsAsReleased?.(dir, rows) ?? rows;
+  ok(versioned(asReleased(t.dir, rowsOf(t.dir))), 'couloir (fragment en attente) : la ligne « à l’intégration » passe le contrôle « version renseignée » du registre');
+  ok(!versioned(asReleased(t.dir, ['| 2026-10-20 | « sans version » | t |  |'])), 'couloir : une case de version vide reste refusée');
   const r = finish(P, t);
   ok(r.outcome === 'integrated' && r.version === '1.1.0' && new RegExp(`## \\[1\\.1\\.0\\] - ${today}\\n\\n### Added\\n\\n- feature L`).test(read(path.join(P.path, 'CHANGELOG.md'))),
     `intégration : version 1.1.0 attribuée par l’intégrateur, entrée tirée du fragment (${r.outcome} ${r.version})`, r.why);
@@ -304,6 +311,9 @@ section('12. Livrer par le programme dans un couloir : un fragment valide, la ve
   const reg = read(path.join(P.path, 'docs', 'USER_REQUIREMENTS.md'));
   ok(/\| « L » \| t \| 1\.1\.0 \|/.test(reg) && !/intégration/.test(reg) && /\| « ancien » \| t \| 1\.0\.0 \|/.test(reg),
     'intégration : la ligne d’exigence du couloir reçoit la version attribuée (1.1.0), les autres lignes sont intactes', reg);
+  ok(versioned(asReleased(P.path, rowsOf(P.path))) && !versioned(asReleased(P.path, ['| 2026-10-20 | « oubliée » | t | à l’intégration |'])),
+    'après intégration (plus de fragment) : chaque ligne porte un numéro, « à l’intégration » est de nouveau refusé');
+  ok(/requirementRowsAsReleased\(ROOT, rows\)/.test(read(path.join(ROOT, 'scripts', '_test_user_requirements.mjs'))), 'le test du registre juge les lignes avec cette fonction');
   const F = lanes.fillRequirementVersions;
   ok(F('| d | x | t | (à l\'intégration) |', '2.0.0') === '| d | x | t | 2.0.0 |' && F('| d | x | t | à l’intégration (couloir 1) |\r', '2.0.0') === '| d | x | t | 2.0.0 |\r'
     && F('| d | x | t | 0.9.0 |', '2.0.0') === '| d | x | t | 0.9.0 |' && F('| d | intégration | t | 0.9.0 |', '2.0.0') === '| d | intégration | t | 0.9.0 |',

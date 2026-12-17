@@ -11,6 +11,11 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.253.1] - 2026-12-17
+
+### Fixed
+- (server) A pipeline run in a lane no longer has its delivery step refused by the requirements register test. The new line of `docs/USER_REQUIREMENTS.md` carries « à l’intégration » until the integration assigns the version; the test now accepts that placeholder only while a `changelog.d/` fragment is pending. On the integrated branch and on release trees (no pending fragment), every line must still carry a real version number, and an empty version cell is still refused.
+
 ## [0.253.0] - 2026-12-17
 
 ### Added
@@ -10914,6 +10919,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.253.1]: ./
 [0.253.0]: ./
 [0.252.9]: ./
 [0.252.7]: ./

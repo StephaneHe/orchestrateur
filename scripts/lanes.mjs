@@ -672,6 +672,16 @@ export function fillRequirementVersions(text, version) {
     return `${m[1]} ${version} |${m[3]}`;
   }).join('\n');
 }
+/**
+ * Register rows of the tree `dir` as they will read once released: while a
+ * changelog.d fragment is pending (a lane task not integrated yet), the version
+ * cell naming the integration is filled with a stand-in number. Without a pending
+ * fragment (integration branch, release tree) the rows are returned unchanged, so
+ * the placeholder is refused there.
+ */
+export function requirementRowsAsReleased(dir, rows) {
+  return readFragments(dir).length ? rows.map(row => fillRequirementVersions(row, '0.0.0')) : [...rows];
+}
 function laneConfig(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, '.orchestrateur', 'pipeline.json'), 'utf8')); } catch { return {}; }
 }

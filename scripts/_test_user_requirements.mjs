@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
+import { requirementRowsAsReleased } from './lanes.mjs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -143,7 +144,8 @@ for (const row of rows) {
   }
 }
 ok(missing.length === 0, `chaque demande a un test, et les ${refs} références existent${missing.length ? ' — manquants : ' + missing.join(', ') : ''}`);
-ok(rows.every(r => /\| 0\.\d+\.\d+ \|$/.test(r)), 'version de livraison renseignée pour chaque demande');
+// In a lane the version is only known at integration (requirementRowsAsReleased).
+ok(requirementRowsAsReleased(ROOT, rows).every(r => /\| 0\.\d+\.\d+ \|$/.test(r)), 'version de livraison renseignée pour chaque demande');
 // Dépôt public : aucun nom de projet privé (lu dans le config.json local, s'il existe).
 // Word boundaries must treat every Unicode letter as a letter: the ASCII-only `\b` read
 // « réveille » as « r » + « veille » and raised a false alarm (twice on 2026-11-26).
