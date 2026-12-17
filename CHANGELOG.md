@@ -11,6 +11,27 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.252.8] - 2026-12-17
+
+### Fixed
+- (server) Activity list: what descends from the user's Windows Terminal is shown again, as before 0.252.3:
+  a long program or an undeclared server started from one of its prompts in a project folder, and what a
+  musician's turn running inside that terminal left behind or opened in a window (kept under that musician).
+- (server) Activity list: a declared service started from that terminal is listed once when one of its child
+  processes holds the port, and a second declared service started by the first one is listed too. A program
+  that only cites a service's script stays listed under a prompt of that terminal, and a program listed as the
+  user's stays listed once its tab is closed.
+
+## [0.252.7] - 2026-12-17
+
+### Fixed
+- (server) Dashboard: a side panel (TODO…) left open now comes back after a reload already in place, without
+  sliding in again. During that slide it was marked open but still off screen, so a gesture made at that moment
+  could judge it closed and shut it. The slide is unchanged when the user opens the panel. This was the cause of
+  the red browser check `todo-item-notes` that, with a Codex failure on the machine, got the production jump to
+  v0.252.4 refused. The race was already there in v0.251.1 (`side-panel.js` unchanged between the two) and
+  depends on the load of the machine.
+
 ## [0.252.6] - 2026-12-17
 
 ### Fixed
@@ -10872,6 +10893,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.252.7]: ./
 [0.252.6]: ./
 [0.252.5]: ./
 [0.252.4]: ./

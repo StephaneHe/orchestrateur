@@ -69,7 +69,8 @@
 // Filing (2026-12-16, user, verbatim: « Quelle correction ? Je veux voir tout ce
 // qui tourne »): nothing is hidden, only filed under its real owner. What runs in
 // a Windows Terminal opened from the explorer is the user's (kind
-// `user-terminal`, no project, not counted as work). A service belongs to the
+// `user-terminal`, no project, not counted as work), except what a turn running
+// inside that terminal starts, which stays the musician's. A service belongs to the
 // project that declares it, else to the one whose folder its command line names,
 // before the turn it seems to descend from (Windows reuses the pid of old turns).
 // A service declared by a script is recognised when the command RUNS that script
@@ -512,7 +513,7 @@ function takesScript(cmd, excerpt) {
  */
 export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_AGE_MS } = {}) {
   const turns = new Map();       // `${project}:${pid}:${startedAt}` → {project, pid, startedAt, endedAt}
-  const attributed = new Map();  // `${pid}:${created}` → {project, why}
+  const attributed = new Map();  // `${pid}:${created}` → {project, why, fromTurn}
   const dirs = projects.filter(p => p?.name && p?.path).map(p => ({ name: p.name, dir: p.path }));
 
   function observe({ processes = [], turns: seen = [], registeredPids = [], windows = [], declared = {}, listening = new Map(), now = Date.now() } = {}) {
@@ -529,12 +530,26 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
     // Proven parent: alive in this table and created before the child (a stale ppid is not a parent).
     const parentOf = (p) => { const q = byPid.get(p.ppid); return q && created(q) != null && created(p) != null && created(q) <= created(p) ? q : null; };
     const ancestors = (p) => { const out = []; let q = parentOf(p); const seenPids = new Set(); while (q && !seenPids.has(q.pid)) { seenPids.add(q.pid); out.push(q); q = parentOf(q); } return out; };
+    // The user's own terminal: a WindowsTerminal.exe started by the explorer.
+    const isUserTerminal = (p) => /^windowsterminal\.exe$/i.test(p.name || '') && /^explorer\.exe$/i.test(parentOf(p)?.name || '');
+    const inUserTerminal = (p) => ancestors(p).some(isUserTerminal);
+    // Whose a finding is: the user's when in their terminal, unless a turn started it. No project:
+    // it was the user's when seen there, and stays so once the terminal's tab is closed.
+    const ownerOf = (p, c) => (!c.project || (inUserTerminal(p) && !c.inTurn && !c.fromTurn) ? { project: null, userTerminal: true } : { project: c.project });
     const liveTurnPid = new Map([...turns.values()].filter(t => !t.endedAt).map(t => [t.pid, t]));
+    // Is this process the live turn holding its pid? The turns remembered here are never closed and
+    // Windows reuses pids: in the user's terminal, one created after the turn started is not it.
+    const isTurn = (p) => { const t = liveTurnPid.get(p.pid); return !!t && (!inUserTerminal(p) || created(p) <= ms(t.startedAt)); };
+    // The live turn a process descends from. In the user's terminal only a turn running INSIDE it
+    // counts: a turn's pid held by the terminal, anything above it, or a later shell or program of
+    // it is a reused pid.
+    const turnAbove = (p, anc = ancestors(p), own = inUserTerminal(p)) => anc.find(a => isTurn(a) && (!own || inUserTerminal(a)));
     const classify = (p) => {
       const key = `${p.pid}:${p.created}`;
       if (attributed.has(key)) return attributed.get(key);
       const anc = ancestors(p);
-      const turnAnc = anc.find(a => liveTurnPid.has(a.pid));
+      const own = inUserTerminal(p);
+      const turnAnc = turnAbove(p, anc, own);
       if (turnAnc) return { project: liveTurnPid.get(turnAnc.pid).project, why: 'descend d’un tour', inTurn: true };
       const c = created(p);
       for (const d of dirs) {
@@ -542,12 +557,11 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
         const during = [...turns.values()].some(t => t.project === d.name && c != null && c >= ms(t.startedAt) && (!t.endedAt || c <= ms(t.endedAt)));
         if (during) return { project: d.name, why: 'lancé pendant un tour, dans le dossier du musicien' };
       }
+      // Under a reused pid in the terminal: nobody's turn, still listed, as the user's.
+      if (own && anc.some(a => liveTurnPid.has(a.pid) && inUserTerminal(a))) return { project: null, why: 'terminal ouvert par l’utilisateur' };
       return null;
     };
     const found = new Map();
-    // The user's own terminal: a WindowsTerminal.exe started by the explorer.
-    const isUserTerminal = (p) => /^windowsterminal\.exe$/i.test(p.name || '') && /^explorer\.exe$/i.test(parentOf(p)?.name || '');
-    const inUserTerminal = (p) => ancestors(p).some(isUserTerminal);
     // A visible window of the fleet is reported at once, recorded or not, during its turn or not.
     const titleOf = new Map((windows || []).filter(w => Number.isInteger(w?.pid)).map(w => [w.pid, String(w.title || '')]));
     const windowed = [];
@@ -558,21 +572,20 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
         : null);
       if (!c) continue;
       const age = created(p) != null ? now - created(p) : 0;
-      const owner = inUserTerminal(p) ? { project: null, userTerminal: true } : { project: c.project };
+      const owner = ownerOf(p, c);
       windowed.push(Object.freeze({ pid: p.pid, ...owner, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age,
         why: c.why === 'descend d’un tour' ? 'ouverte par un tour' : c.why, window: true, title: oneLine(titleOf.get(p.pid), 160) }));
     }
     const windowPids = new Set(windowed.map(w => w.pid));
     for (const p of processes) {
       if (windowPids.has(p.pid)) continue;
-      if (liveTurnPid.has(p.pid) || registered.has(p.pid)) continue;
+      if (isTurn(p) || registered.has(p.pid)) continue;
       if (HELPER_NAMES.has(String(p.name).toLowerCase()) || HELPERS.test(p.cmd || '')) continue;
       if (ancestors(p).some(a => registered.has(a.pid))) continue;
-      if (inUserTerminal(p)) continue; // listed below as the user's, never a musician's
       const c = classify(p);
       if (!c) continue;
       // Remembered once seen (the turn may end before the next table).
-      attributed.set(`${p.pid}:${p.created}`, { project: c.project, why: c.why === 'descend d’un tour' ? 'resté après la fin de son tour' : c.why });
+      attributed.set(`${p.pid}:${p.created}`, { project: c.project, why: c.why === 'descend d’un tour' ? 'resté après la fin de son tour' : c.why, fromTurn: !!(c.inTurn || c.fromTurn) });
       if (c.inTurn) continue; // the turn itself is the activity while it lives
       found.set(p.pid, { p, c: attributed.get(`${p.pid}:${p.created}`) });
     }
@@ -580,22 +593,46 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
     const present = new Set(processes.map(p => `${p.pid}:${p.created}`));
     for (const k of attributed.keys()) if (!present.has(k)) attributed.delete(k);
     const out = [];
+    // A shell of the user's terminal (its direct child) never stands for what runs under it.
+    const isPrompt = (p) => { const q = parentOf(p); return !!q && isUserTerminal(q); };
     for (const { p, c } of found.values()) {
       const age = created(p) != null ? now - created(p) : 0;
       if (age < minAgeMs) continue;
-      // Only the top of a reported tree: its children are part of the same work.
-      if (ancestors(p).some(a => found.has(a.pid) && now - (created(a) ?? now) >= minAgeMs)) continue;
-      out.push(Object.freeze({ pid: p.pid, project: c.project, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age, why: c.why }));
+      // Only the top of a reported tree: its children are part of the same work (in the user's
+      // terminal, where turns and the user's own programs mix, only those of the same owner; once
+      // its tab is closed, a program of the user never stands for a musician's, nor the reverse).
+      const owner = ownerOf(p, c).project;
+      const own = inUserTerminal(p);
+      if (ancestors(p).some(a => found.has(a.pid) && now - (created(a) ?? now) >= minAgeMs
+        && (own ? !isPrompt(a) && ownerOf(a, found.get(a.pid).c).project === owner : !found.get(a.pid).c.project === !owner))) continue;
+      out.push(Object.freeze({ pid: p.pid, ...ownerOf(p, c), name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: age, why: c.why }));
     }
-    // What the user's terminals run, listed whatever the turns remembered say.
-    const terminal = processes.filter(p => !windowPids.has(p.pid) && !registered.has(p.pid)
+    // What the user's terminals run directly, listed whatever the turns remembered say.
+    const listed = new Set(out.map(o => o.pid));
+    const terminal = processes.filter(p => !windowPids.has(p.pid) && !listed.has(p.pid) && !registered.has(p.pid)
       && !HELPER_NAMES.has(String(p.name).toLowerCase()) && !HELPERS.test(p.cmd || '')
       && created(p) != null && now - created(p) >= minAgeMs && parentOf(p) && isUserTerminal(parentOf(p)))
       .map(p => Object.freeze({ pid: p.pid, project: null, userTerminal: true, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: now - created(p), why: 'terminal ouvert par l’utilisateur' }));
-    const ownerOf = (p) => (inUserTerminal(p) ? { project: null, userTerminal: true } : classify(p));
     const recorded = (p) => [p, ...ancestors(p)].some(q => registered.has(q.pid));
-    const inLiveTurn = (p) => ancestors(p).some(a => liveTurnPid.has(a.pid));
-    return withServices([...windowed, ...out, ...terminal], { processes, byPid, ancestors, created, ownerOf, recorded, inLiveTurn, declared, listening, now });
+    // Whose a process that only cites a service's script is: the user's when in their terminal, unless a turn started it.
+    const citingOwner = (p) => { const c = classify(p); return c ? ownerOf(p, c) : inUserTerminal(p) ? { project: null, userTerminal: true } : null; };
+    const inLiveTurn = (p) => !!turnAbove(p);
+    // A server running deeper in those terminals, in a project folder, is listed even when no turn
+    // covered its start: the top listener not already standing under a listed program of a project.
+    const ownPorts = (p) => (listening && listening.get(p.pid)) || [];
+    const inFolder = (p) => [p, ...ancestors(p)].some(q => dirs.some(d => namesDir(q.cmd, d.dir)));
+    const shown = new Set([...listed, ...terminal.map(t => t.pid), ...windowPids]);
+    // The port is tested first: ancestors are walked only for what listens.
+    const serves = (p) => ownPorts(p).length > 0 && !shown.has(p.pid) && inUserTerminal(p) && !isPrompt(p) && !isTurn(p)
+      && !recorded(p) && inFolder(p)
+      && !HELPER_NAMES.has(String(p.name).toLowerCase()) && !HELPERS.test(p.cmd || '')
+      && created(p) != null && now - created(p) >= Math.max(minAgeMs, SERVICE_MIN_AGE_MS)
+      && !classify(p)?.inTurn && !classify(p)?.fromTurn;
+    const listeners = processes.filter(serves);
+    const covers = (a) => listeners.includes(a) || (isPrompt(a) ? shown.has(a.pid) && ownPorts(a).length > 0 : listed.has(a.pid) && inFolder(a));
+    const deeper = listeners.filter(p => !ancestors(p).some(covers))
+      .map(p => Object.freeze({ pid: p.pid, project: null, userTerminal: true, name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: now - created(p), why: 'terminal ouvert par l’utilisateur' }));
+    return withServices([...windowed, ...out, ...terminal, ...deeper], { processes, byPid, ancestors, created, isPrompt, citingOwner, recorded, inLiveTurn, declared, listening, now });
   }
 
   /**
@@ -603,7 +640,7 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
    * attribute (running: the top process matching `process` and naming the project's folder;
    * else « arrêté » when a `process` is declared).
    */
-  function withServices(findings, { processes, byPid, ancestors, created, ownerOf, recorded, inLiveTurn, declared, listening, now }) {
+  function withServices(findings, { processes, byPid, ancestors, created, isPrompt, citingOwner, recorded, inLiveTurn, declared, listening, now }) {
     const dirOf = new Map(dirs.map(d => [d.name, d.dir]));
     const absolute = (f) => /^(?:[a-z]:[\\/]|\\\\)/i.test(f);
     const namesFleetDir = (q) => dirs.some(x => namesDir(q.cmd, x.dir));
@@ -629,6 +666,11 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
     const declaredSvc = (d, ports, extraWhy = '') => ({ name: d.name, declared: true, process: d.process, port: d.port ?? ports[0] ?? null, ports, task: d.task,
       tooling: !!d.tooling, health: d.health || null, why: `service ${d.tooling ? 'd’outillage ' : ''}déclaré${extraWhy}` });
     const under = (p) => Object.freeze(ancestors(p).map(a => a.pid));
+    // A port-only declaration: the listener, unless it is a system program or a proxy (tailscale serve
+    // listens for a project without being it) or names another folder of the fleet.
+    const listenerOf = (port, project) => processes.find(p => ((listening && listening.get(p.pid)) || []).includes(port)
+      && !NOT_A_PROJECT_LISTENER(p)
+      && ((chain) => chain.some(q => namesDir(q.cmd, dirOf.get(project) || '')) || !chain.some(namesFleetDir))([p, ...ancestors(p)])) || null;
     const serviceOf = (f) => {
       const p = byPid.get(f.pid);
       if (!p) return null;
@@ -640,18 +682,35 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
         const d = list.find(x => provenBy(p, x, project));
         if (d) return { project, service: declaredSvc(d, ports) };
       }
-      if (f.userTerminal) return null;
+      // In the user's terminal, the listener of a port-only declaration is that declared service, and
+      // so is the silent launcher standing above it and nothing else that listens (one line for both).
+      const ownPorts = (listening && listening.get(p.pid)) || [];
+      if (f.userTerminal) {
+        const launches = (q, project, port) => !ownPorts.length && ports.every(x => x === port) && !isPrompt(p) && ancestors(q).some(a => a.pid === p.pid)
+          && (!namesFleetDir(p) || namesDir(p.cmd, dirOf.get(project) || ''));
+        for (const [project, list] of Object.entries(declared)) {
+          const d = list.find(x => { const q = !x.process && x.port ? listenerOf(x.port, project) : null; return !!q && (q.pid === p.pid || launches(q, project, x.port)); });
+          if (d) return { project, service: declaredSvc(d, ports, ` (à l’écoute du port ${d.port})`) };
+        }
+      }
       const age = created(p) != null ? now - created(p) : 0;
       if (age < SERVICE_MIN_AGE_MS) return null;
       const anc = ancestors(p);
       const sched = anc.some(a => SCHEDULER.test(a.cmd || ''));
       const wrapped = !sched && anc.some(a => SERVICE_WRAPPER.test(a.cmd || a.name || ''));
       if (!sched && !wrapped && !ports.length) return null;
+      // A shell of the user's terminal is a server only for a port it listens on itself.
+      if (f.userTerminal && isPrompt(p) && !ownPorts.length) return null;
       // Undeclared: the project whose folder the command line names, else the attributed one.
-      const named = dirs.filter(d => namesDir(p.cmd, d.dir));
+      // In the user's terminal a relative command takes the folder of the closest parent naming one.
+      const chain = f.userTerminal ? [p, ...anc] : [p];
+      const holder = chain.find(q => dirs.some(d => namesDir(q.cmd, d.dir)));
+      const named = holder ? dirs.filter(d => namesDir(holder.cmd, d.dir)) : [];
+      if (f.userTerminal && !named.length) return null; // the user's own, of no project
       const project = named.some(d => d.name === f.project) ? f.project : named[0]?.name ?? f.project;
-      return { project, service: { name: scriptNameOf(p.cmd, p.name), declared: false, port: ports[0] ?? null, ports,
-        why: sched ? 'lancé par une tâche planifiée' : wrapped ? 'lancé par un service Windows' : `à l’écoute du port ${ports[0]}` } };
+      const port = (f.userTerminal ? ownPorts[0] : null) ?? ports[0] ?? null; // its own port before a child's
+      return { project, service: { name: scriptNameOf(p.cmd, p.name), declared: false, port, ports,
+        why: sched ? 'lancé par une tâche planifiée' : wrapped ? 'lancé par un service Windows' : `à l’écoute du port ${port}` } };
     };
     const marked = findings.map(f => {
       const s = serviceOf(f);
@@ -661,11 +720,6 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
     });
     const seenSvc = new Set(marked.filter(f => f.service?.declared).map(f => `${f.project}:${f.service.name}`));
     const seenPid = new Set(marked.map(f => f.pid));
-    // A port-only declaration: the listener, unless it is a system program or a proxy (tailscale serve
-    // listens for a project without being it) or names another folder of the fleet.
-    const listenerOf = (port, project) => processes.find(p => ((listening && listening.get(p.pid)) || []).includes(port)
-      && !NOT_A_PROJECT_LISTENER(p)
-      && ((chain) => chain.some(q => namesDir(q.cmd, dirOf.get(project) || '')) || !chain.some(namesFleetDir))([p, ...ancestors(p)])) || null;
     const extra = [];
     for (const [project, list] of Object.entries(declared || {})) {
       for (const d of list) {
@@ -684,16 +738,26 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
         }
       }
     }
+    // What the user's terminal runs under a listed declared service is that service, not another
+    // one, unless it is itself another declared service or another project's.
+    const all = [...marked, ...extra];
+    const declaredKey = (f) => (f.service?.declared ? `${f.project}:${f.service.name}` : null);
+    const declaredAt = new Map(all.filter(f => declaredKey(f) && f.pid != null).map(f => [f.pid, f]));
+    const projectsOf = (f) => (f.project ? [f.project] : dirs.filter(d => namesDir(byPid.get(f.pid)?.cmd, d.dir)).map(d => d.name));
+    const partOf = (f, svc) => (declaredKey(f) ? declaredKey(f) === declaredKey(svc) : !projectsOf(f).length || projectsOf(f).includes(svc.project));
+    const fromTerminal = new Set(findings.filter(f => f.userTerminal && !f.window).map(f => f.pid));
+    const kept = all.filter(f => !fromTerminal.has(f.pid)
+      || !ancestors(byPid.get(f.pid)).some(a => declaredAt.has(a.pid) && partOf(f, declaredAt.get(a.pid))));
     // A process that only cites a service's script is not that service, but it stays visible.
     // One line per tree: nothing is added under a listed process, nor above a service it launched.
-    const shown = [...marked, ...extra];
-    const listed = new Set(shown.map(f => f.pid));
-    const launchers = new Set(shown.flatMap(f => (f.service ? f.under || [] : [])));
-    const isUp = (project, d) => shown.some(f => f.project === project && f.service?.name === d.name && Number.isInteger(f.pid));
+    // A shell of the user's terminal stands for nothing it runs.
+    const listed = new Set(kept.map(f => f.pid));
+    const launchers = new Set(kept.flatMap(f => (f.service ? f.under || [] : [])));
+    const isUp = (project, d) => kept.some(f => f.project === project && f.service?.name === d.name && Number.isInteger(f.pid));
     // Beside a running server, the net's own rules hold: a live turn stands for its processes,
     // and a short command is not reported. With no server, what cites it was shown and stays.
     const brief = (p) => inLiveTurn(p) || (created(p) != null && now - created(p) < minAgeMs);
-    const represented = (p) => listed.has(p.pid) || launchers.has(p.pid) || recorded(p) || ancestors(p).some(a => listed.has(a.pid));
+    const represented = (p) => listed.has(p.pid) || launchers.has(p.pid) || recorded(p) || ancestors(p).some(a => listed.has(a.pid) && !isPrompt(a));
     const citing = Object.entries(declared || {}).flatMap(([project, list]) => processes
       // The command line is tested first: ancestors are walked only for what names a script.
       .filter(p => list.some(d => names(p, d)) && !represented(p)
@@ -702,16 +766,16 @@ export function createProcessWatch({ projects = [], minAgeMs = MIN_UNREGISTERED_
     const citingPids = new Set(citing.map(c => c.p.pid));
     const cited = [...new Map(citing.filter(c => !ancestors(c.p).some(a => citingPids.has(a.pid))).map(c => [c.p.pid, c])).values()]
       .map(({ p, project }) => {
-        const owner = ownerOf(p);
+        const owner = citingOwner(p);
         return Object.freeze({ pid: p.pid, ...(owner?.userTerminal ? { project: null, userTerminal: true } : { project: owner?.project || project }),
           name: p.name, cmd: oneLine(p.cmd, 300), created: p.created, sinceMs: created(p) != null ? now - created(p) : 0, why: 'cite le script d’un service' });
       });
-    return [...marked, ...extra, ...cited];
+    return [...kept, ...cited];
   }
   const state = () => ({ turns: [...turns.values()], attributed: [...attributed] });
   const restore = (s) => {
     for (const t of s?.turns || []) if (t?.project && t.pid) turns.set(`${t.project}:${t.pid}:${t.startedAt}`, t);
-    for (const [k, v] of s?.attributed || []) if (k && v?.project) attributed.set(k, v);
+    for (const [k, v] of s?.attributed || []) if (k && v && typeof v === 'object' && 'project' in v) attributed.set(k, v); // project null: the user's
   };
   return { observe, state, restore };
 }

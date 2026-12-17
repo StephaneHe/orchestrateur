@@ -96,7 +96,7 @@
     sync();
   }
 
-  function open(id) {
+  function open(id, { instant = false } = {}) {
     if (!enabled()) return;
     build();
     place();
@@ -105,7 +105,10 @@
     const was = st.open;
     st.open = true;
     ls.set(LS.open, "1");
+    if (instant) st.el.style.transition = "none";
     st.el.classList.add("is-open");
+    // Restored: the style is applied without the slide, then the slide is given back.
+    if (instant) { void st.el.offsetWidth; st.el.style.transition = ""; }
     st.el.setAttribute("aria-hidden", "false");
     document.body.classList.add("sp-open");
     if (!was || target !== st.tab) { st.tab = null; show(target); } else tabs.get(target)?.onOpen?.();
@@ -153,8 +156,9 @@
     build();
     addTab(tabs.get(def.id));
     sync();
-    // Reopen as left (after a reload), once the tab exists.
-    if (ls.get(LS.open) === "1" && enabled() && (ls.get(LS.tab) || first()) === def.id) open(def.id);
+    // Reopen as left (after a reload), once the tab exists. No slide: a panel marked
+    // open but still off screen reads as closed, and its pill would then shut it.
+    if (ls.get(LS.open) === "1" && enabled() && (ls.get(LS.tab) || first()) === def.id) open(def.id, { instant: true });
   }
 
   /** Count shown on the tab, its pill and the edge tab ("" hides it). */

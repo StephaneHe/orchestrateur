@@ -843,7 +843,12 @@ détachée qui retenait 12 tâches et une chaîne GPU lancée par `cmd /c`).
   (directement ou par la commande en texte d’un shell, `cmd /c "node <script> >> journal"`), pas
   quand elle le cite (`bash -c "tail -f …"`, `node -e`, `-m`, `--check`) : le processus qui le cite
   reste listé comme non inscrit. Un processus qui nomme le script et écoute le port déclaré est le
-  service quelle que soit la forme de sa commande. Test : `scripts/_test_activity_filing.mjs`.
+  service quelle que soit la forme de sa commande. Dans le terminal
+  de l’utilisateur, ce que lance un tour qui y tourne reste au musicien (reste du tour, fenêtre) ; un
+  programme long nommant un dossier de projet, lancé pendant un de ses tours, reste listé, et un
+  serveur dans un dossier de projet reste dans ses services ; une invite du terminal ne tient jamais
+  lieu de ce qu’elle lance. Tests : `scripts/_test_activity_filing.mjs`,
+  `scripts/_test_activity_terminal.mjs`.
 - Route `GET /api/activity[?project=]`. Redémarrage nécessaire (route, filet) ; `bg.mjs` et la
   consigne sont actifs tout de suite.
 - Recettes : `_test_live_activity.mjs`, HTTP `activity-api`, JVM `ActivityTest`.
