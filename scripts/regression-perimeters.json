@@ -266,6 +266,7 @@
       "id": "serveur",
       "label": "Serveur HTTP/WS, garde réseau, autorisations, passerelle",
       "files": [
+        "scripts/codex-health.mjs",
         "server.js",
         "ssh-server.js",
         "start.ps1",
@@ -307,6 +308,7 @@
         "scripts/atelier-routes.mjs"
       ],
       "suites": [
+        "_test_codex_health.mjs",
         "_test_network_guard.mjs",
         "_test_prod_lag.mjs",
         "_test_config_reload.mjs",
@@ -375,6 +377,8 @@
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
+            "_test_chef_answers_never_lost.mjs",
+            "_test_codex_health.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_loop_lag.mjs",
@@ -396,7 +400,6 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
-            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -416,6 +419,8 @@
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
+            "_test_chef_answers_never_lost.mjs",
+            "_test_codex_health.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_loop_lag.mjs",
@@ -437,7 +442,6 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
-            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -467,6 +471,8 @@
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
+            "_test_chef_answers_never_lost.mjs",
+            "_test_codex_health.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_mail_draft_page.mjs",
@@ -487,7 +493,6 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
-            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]
@@ -501,6 +506,8 @@
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
+            "_test_chef_answers_never_lost.mjs",
+            "_test_codex_health.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_loop_lag.mjs",
@@ -523,7 +530,6 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
-            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs",
             "_test_watchdog_frozen.mjs",
@@ -539,6 +545,8 @@
             "_test_attach_policy.mjs",
             "_test_auto_answer.mjs",
             "_test_chat_tags.mjs",
+            "_test_chef_answers_never_lost.mjs",
+            "_test_codex_health.mjs",
             "_test_config_reload.mjs",
             "_test_downloads_hot.mjs",
             "_test_loop_lag.mjs",
@@ -560,7 +568,6 @@
             "_test_service_messages.mjs",
             "_test_stale_notices.mjs",
             "_test_state_writer.mjs",
-            "_test_chef_answers_never_lost.mjs",
             "_test_supervision_thread.mjs",
             "_test_turn_survival.mjs"
           ]

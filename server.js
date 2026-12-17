@@ -85,6 +85,7 @@ import { usageMeter } from './scripts/usage-meter.mjs';
 import { queueHoldPolicy, holdReportDue, holdReport } from './scripts/queue-hold.mjs';
 import { chefAnswerRelay, unappliedText } from './scripts/chef-relay.mjs';
 import * as ChefAlerts from './scripts/chef-alerts.mjs';
+import * as CodexHealth from './scripts/codex-health.mjs';
 import * as QueueRequeue from './scripts/queue-requeue.mjs';
 import * as IdleRegression from './scripts/idle-regression.mjs';
 // Registre /downloads relu à chaud depuis downloads.json (0.23.0).
@@ -5235,6 +5236,28 @@ async function sweepChefAlerts() {
 }
 sweepChefAlerts = loopMon.wrap('sweepChefAlerts', sweepChefAlerts);
 setInterval(sweepChefAlerts, CHEF_ALERTS_SWEEP_MS).unref?.();
+
+// Health of the codex sandbox in the context of the fleet (session 0): without
+// this probe an outage was only found when a prod rollout was refused.
+const CODEX_HEALTH_SWEEP_MS = Number(process.env.ORCH_CODEX_HEALTH_SWEEP_MS) || 30 * 60_000;
+let codexProbing = false; // one probe at a time
+async function sweepCodexHealth() {
+  if (codexProbing || process.platform !== 'win32') return; // the probe command is Windows-only
+  codexProbing = true;
+  try {
+    await CodexHealth.sweepCodexHealth({
+      logsDir: LOGS_DIR, log: (m) => { console.log(m); debugLog(m); },
+      enqueue: ({ text, displayText }) => poolEnqueue({
+        obsId: observeEntry({ entry: 'alerte-chef', project: conductorName(), text }),
+        class: 'decision', text, displayText, chefAlert: true, source: ChefAlerts.SUPERVISION_SOURCE,
+      }).id,
+    });
+  } catch (e) { debugLog(`[codex-health] sonde : ${e.message}`); }
+  finally { codexProbing = false; }
+}
+sweepCodexHealth = loopMon.wrap('sweepCodexHealth', sweepCodexHealth);
+setTimeout(sweepCodexHealth, Math.min(CODEX_HEALTH_SWEEP_MS, 3 * 60_000)).unref();
+setInterval(sweepCodexHealth, CODEX_HEALTH_SWEEP_MS).unref();
 
 // 0.142.0: the full non-regression AFTER the fact, launched by the program
 // during the user's idle hours only (scripts/idle-regression.mjs). Switch

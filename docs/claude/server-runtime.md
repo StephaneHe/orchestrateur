@@ -96,6 +96,15 @@ pressant et au plus logique d'abord ». Suite : `docs/REVUE-FABLE-5.2.md` §6.
   `project-roots`, navigateur `mobile-menu`, JVM `QuestionTextTest`,
   `ResultRuleTest`, `SendFailureTest`.
 
+## Codex sandbox health probe
+
+`scripts/codex-health.mjs` (incident of 2026-12-16: the sandbox was down in session 0 and only
+the refused prod rollouts showed it). The server runs `codex sandbox cmd /c ver` 3 minutes after
+boot, then every 30 minutes (`ORCH_CODEX_HEALTH_SWEEP_MS`), Windows only, in its own context.
+Failure or no answer in 60 s: ONE alert to the chef per outage (state
+`logs/codex-health.json`); a recovery re-arms it. Codex not installed: silent. The probe does
+not repair anything. Test: `scripts/_test_codex_health.mjs` (codex double, never the real one).
+
 ## Appels git : un seul lanceur, un délai, une erreur claire (0.193.1)
 
 Incident (2026-11-22, [projet], deux fois) : `git write-tree` puis `git hash-object -w
