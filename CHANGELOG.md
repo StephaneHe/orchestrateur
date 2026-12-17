@@ -11,6 +11,14 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.254.0] - 2026-12-17
+
+### Changed
+- (server) A second opinion is never replaced by another model (audit and design « second avis » steps). The step is skipped, and the run goes on without pause, when its case is empty and the project's default model is of the first pass's family, when its case names the same model as the first pass, or when its model is down (failed turn, unavailable, infrastructure failure, launch back-off spent). The skip is shown in the musician's log, the chef is told, and the final result says it with the reason. A different model of the same family chosen on the Models page stays accepted.
+
+### Fixed
+- (server) Automatic substitutions that could hand the second opinion to the first pass's model are closed: an empty case falling back to the project's default model, and the failover of a session limit (including a first review run on codex). When a second-opinion step with an empty case does run, its turn now names the project's default model, so no failover can replace it (this needs a default model configured for the project or the fleet).
+
 ## [0.253.1] - 2026-12-17
 
 ### Fixed
@@ -10919,6 +10927,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.254.0]: ./
 [0.253.1]: ./
 [0.253.0]: ./
 [0.252.9]: ./
