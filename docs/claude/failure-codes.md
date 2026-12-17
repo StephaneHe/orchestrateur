@@ -54,6 +54,9 @@ Causes and remedies are quoted from the registry (French: they are shown to the 
 | `PAUSED_RUN_FILES` | Une exécution de pipeline en pause garde ses fichiers non commités dans la copie principale : la vérification n’a pas été lancée. | attendre la fin ou la clôture de l’exécution en pause (ou travailler dans un couloir), puis relancer la vérification | chef |
 | `VERIFY_INTERRUPTED` | La vérification s’est arrêtée sans bilan (processus arrêté ou redémarrage). | relancer la vérification avec verify-job.mjs | chef |
 | `VERIFY_LAUNCH_FAILED` | La vérification n’a pas pu être lancée ou relancée par l’orchestrateur. | lire la raison dans l’avis (lancement détaché ou relance d’office impossible), corriger, puis relancer la vérification | chef |
+| `CODEX_NO_USER_SESSION` | Le bac à sable codex est en panne en session 0 et aucun utilisateur n’est connecté à Windows. | ouvrir la session Windows (un écran verrouillé suffit), puis relancer | chef |
+| `CODEX_BRIDGE_NO_START` | La tâche planifiée qui lance codex dans la session de l’utilisateur n’a pas démarré. | lire la raison dans le journal du tour, vérifier la session ouverte et les tâches planifiées, puis relancer | chef |
+| `CODEX_BRIDGE_LOST` | Le lancement de codex dans la session de l’utilisateur a disparu avant la fin. | vérifier que la session Windows est restée ouverte, puis relancer | chef |
 | `TEST_ALREADY_PASSES` | Le nouveau test passe déjà sans code nouveau. | réécrire le test ou déclarer le point déjà couvert | chef |
 | `TEST_MISSING` | Aucun test n’a été écrit ni modifié. | relancer l’étape en exigeant le test | chef |
 | `TEST_BROKEN` | Le test lui-même est en erreur, pas le code testé. | corriger le test, puis relancer | chef |

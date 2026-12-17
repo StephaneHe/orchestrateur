@@ -132,6 +132,7 @@ import { readPending, releaseReady, textHash as taskTextHash } from './routage-p
 import { armTurnRefresh } from './test-catalog.mjs';
 import { listSwarms } from './swarm.mjs';
 import { attachedFileNote } from './attach-note.mjs';
+import { codexSpawnSpec } from './codex-session.mjs';
 import { resumeImpossible } from './context-policy.mjs';
 import { readRetries, sweepRetries } from './infra-retry.mjs';
 import { relayLaneNote } from './limit-signal.mjs';
@@ -3102,7 +3103,7 @@ function killTree(child, { now = false } = {}) {
  *        path. Only changes logging, the default model, and the exit
  *        behaviour on failure — there is NO second failover level.
  */
-function runCodex(isFailover = false) {
+async function runCodex(isFailover = false) {
 
   // ── Codex path ─────────────────────────────────────────────────────────────
   //
@@ -3329,7 +3330,10 @@ function runCodex(isFailover = false) {
   // exists to prevent. Requirement: log it, close the turn, exit. No retry.
   let codexChild;
   try {
-    codexChild = spawn(codexBinInfo.cmd, [...codexBinInfo.prefixArgs, ...codexArgs], {
+    // Sandbox down in session 0: the same command runs in the user's session.
+    const run = await codexSpawnSpec({ command: codexBinInfo.cmd, prefixArgs: codexBinInfo.prefixArgs, args: codexArgs, env, jobBase: path.join(LOGS, 'codex-bridge') });
+    if (run.bridged) logStream.write(JSON.stringify({ type: 'system', subtype: 'codex_user_session', text: 'bac à sable codex en panne en session 0 : codex lancé dans la session de l’utilisateur', timestamp: new Date().toISOString() }) + '\n');
+    codexChild = spawn(run.command, run.args, {
       cwd: WORK_DIR,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],   // stdin carries the prompt

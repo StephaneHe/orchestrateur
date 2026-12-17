@@ -266,7 +266,6 @@
       "id": "serveur",
       "label": "Serveur HTTP/WS, garde réseau, autorisations, passerelle",
       "files": [
-        "scripts/codex-health.mjs",
         "server.js",
         "ssh-server.js",
         "start.ps1",
@@ -709,6 +708,8 @@
       "label": "Dispatch, file, couloirs, sessions, models et langue d'un tour",
       "files": [
         "scripts/dispatch.mjs",
+        "scripts/codex-health.mjs",
+        "scripts/codex-session.mjs",
         "scripts/attach-note.mjs",
         "scripts/chef-state.mjs",
         "scripts/claude-limit.mjs",
@@ -763,6 +764,7 @@
       ],
       "suites": [
         "_test_chef_memory_backup.mjs",
+        "_test_codex_session_bridge.mjs",
         "_test_chef_memory_pass.mjs",
         "_test_chef_memory_pass_controls.mjs",
         "_test_chef_memory_init.mjs",
@@ -872,6 +874,7 @@
         {
           "perimeter": "noyau",
           "suites": [
+            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_budget_chef_launch.mjs",
@@ -963,6 +966,7 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_budget_chef_launch.mjs",
             "_test_budget_step_hold.mjs",
@@ -1021,6 +1025,7 @@
         {
           "perimeter": "pipelines",
           "suites": [
+            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_budget_chef_launch.mjs",
@@ -1097,6 +1102,7 @@
         {
           "perimeter": "routage",
           "suites": [
+            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_budget_chef_launch.mjs",

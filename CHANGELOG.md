@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.0] - 2026-12-17
+
+### Added
+- (server) When the codex Windows sandbox is down in session 0 (`timed out after 15000ms connecting runner
+  pipe-in`, openai/codex #37722), codex turns launched by `dispatch.mjs` (pipeline steps and the real codex
+  test of the production check) run in the logged-on user's Windows session through a throw-away interactive
+  scheduled task: same command and arguments, sandbox kept, no secret on the task command line. Locked screen
+  or disconnected session accepted; no user logged on: `CODEX_NO_USER_SESSION`, never another model
+  (`scripts/codex-session.mjs`).
 ## [0.254.0] - 2026-12-17
 
 ### Changed
@@ -10927,6 +10936,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.0]: ./
 [0.254.0]: ./
 [0.253.1]: ./
 [0.253.0]: ./

@@ -66,7 +66,7 @@ export function probeCodexSandbox({ cwd, env = process.env, timeoutMs = DEFAULT_
 export const alertText = (error) => [
   '[ALERTE] Bac à sable codex hors service en session 0 (serveur, chef, musiciens, vérifications de mise en prod).',
   `Erreur reçue : ${error}`,
-  'Conséquences : les étapes confiées à codex ne peuvent lancer aucune commande, et toute mise en prod qui sélectionne le test codex réel sera refusée.',
+  'Contournement : les tours codex lancés par dispatch.mjs passent par la session Windows de l’utilisateur s’il est connecté (écran verrouillé accepté) ; sinon ils échouent (CODEX_NO_USER_SESSION), sans autre model.',
   'Remède probable : un redémarrage du PC (à demander à l’utilisateur). Vérifier ensuite, en session 0 : codex sandbox cmd /c ver',
 ].join('\n');
 
