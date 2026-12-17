@@ -11,6 +11,15 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.253.0] - 2026-12-17
+
+### Added
+- (server) Codex sandbox health probe: on Windows, the server runs `codex sandbox cmd /c ver` itself
+  (3 minutes after boot, then every 30 minutes) and alerts the chef once per outage (« bac à sable
+  codex hors service en session 0 »), with the error received and the likely remedy (a reboot). A
+  recovery re-arms the alert; a codex that is not installed stays silent. Until now the outage was
+  only found when a prod rollout was refused (incident of 2026-12-16). The probe repairs nothing.
+
 ## [0.252.9] - 2026-12-17
 
 ### Fixed
@@ -10905,6 +10914,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.253.0]: ./
 [0.252.9]: ./
 [0.252.7]: ./
 [0.252.6]: ./
