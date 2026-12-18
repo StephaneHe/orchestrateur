@@ -11,6 +11,16 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.4] - 2026-12-18
+
+### Fixed
+- The Claude → NVIDIA failover cascade no longer lists models that left the NVIDIA catalogue: rank 1 `moonshotai/kimi-k3` → `moonshotai/kimi-k3.1-pro`, rank 2 `deepseek-ai/deepseek-v4-pro-0813` → `poolside/laguna-xs-2.1`, rank 4 `deepseek-ai/deepseek-v4-flash-0731` → `minimaxai/minimax-m3.1-flash`; rank 3 (`nvidia/nemotron-3-ultra-550b-a55b`) is unchanged. Order and logic of the cascade are untouched.
+- New regression suite `_test_nvidia_cascade.mjs`: fails if any cascade rank is missing from a snapshot of the NVIDIA catalogue.
+
+### Fixed
+- The non-regression suite "Models par tâche" (model-routing) now expects the new rank 1 of the Claude → NVIDIA failover cascade (`moonshotai/kimi-k3.1-pro`) instead of the retired `moonshotai/kimi-k3`; the "missing" flagging check is kept, fed by explicit test data instead of a catalogue entry that no longer exists.
+- Other tests and docs that still named the old NVIDIA ids are aligned with the current cascade; the cascade logic and order in `dispatch.mjs` are unchanged.
+
 ## [0.255.3] - 2026-12-17
 
 ### Fixed
@@ -10975,6 +10985,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.4]: ./
 [0.255.3]: ./
 [0.255.2]: ./
 [0.255.1]: ./
