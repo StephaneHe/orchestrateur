@@ -302,7 +302,7 @@ function modelCatalogFixtures(root) {
     ],
   }));
   fs.writeFileSync(path.join(dir, 'nvidia.json'), JSON.stringify({ data: [
-    { id: 'moonshotai/kimi-k3' }, { id: 'nvidia/nemotron-3-ultra-550b-a55b' },
+    { id: 'moonshotai/kimi-k3.1-pro' }, { id: 'nvidia/nemotron-3-ultra-550b-a55b' },
     { id: 'z-ai/glm-5.3' }, { id: 'nvidia/nemotron-3-embed-1b' },
     { id: 'meta/llama-3.2-90b-vision-instruct' },
   ] }));

@@ -64,10 +64,10 @@
 //   (https://integrate.api.nvidia.com/v1) trying an ORDERED, coding-first
 //   cascade — the next model is tried ONLY if the previous errored / hit a
 //   quota / timed out / returned empty:
-//     1. moonshotai/kimi-k3
-//     2. deepseek-ai/deepseek-v4-pro-0813
+//     1. moonshotai/kimi-k3.1-pro
+//     2. poolside/laguna-xs-2.1
 //     3. nvidia/nemotron-3-ultra-550b-a55b
-//     4. deepseek-ai/deepseek-v4-flash-0731
+//     4. minimaxai/minimax-m3.1-flash
 //   (model IDs verified live against GET /v1/models on 2026-08-31.)
 //
 //   WHY A DIRECT CLIENT AND NOT THE CODEX HARNESS: the clean option would be
@@ -109,7 +109,7 @@
 //
 // SELF-TEST: `node scripts/dispatch.mjs --test-failover` exercises the NVIDIA
 // leg live WITHOUT touching any project log/sidecar or setting the limit flag
-// (add --test-failover-all to walk the whole cascade instead of just kimi-k3).
+// (add --test-failover-all to walk the whole cascade instead of just the first rung).
 //
 // The nominal Claude path is untouched when no limit is in effect.
 //
@@ -1014,13 +1014,13 @@ function readCodexConfigModel() {
 function nvidiaFailoverConfig() {
   return {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    // IDs verified live against GET /v1/models on 2026-08-31 — they are
-    // namespaced (vendor/model). Keep this list in sync with the header.
+    // IDs must exist in GET /v1/models (checked against a snapshot by
+    // _test_nvidia_cascade.mjs). Keep the header in sync.
     cascade: [
-      'moonshotai/kimi-k3',                  // 1 — primary coder
-      'deepseek-ai/deepseek-v4-pro-0813',    // 2 — strong coder
+      'moonshotai/kimi-k3.1-pro',            // 1 — primary coder
+      'poolside/laguna-xs-2.1',              // 2 — strong coder (DeepSeek left the catalogue)
       'nvidia/nemotron-3-ultra-550b-a55b',   // 3 — large generalist
-      'deepseek-ai/deepseek-v4-flash-0731',  // 4 — fast last rung
+      'minimaxai/minimax-m3.1-flash',        // 4 — fast last rung
     ],
     maxTokens: 4096,
     timeoutMs: 120_000,
@@ -1197,7 +1197,7 @@ async function runFailoverSelfTest() {
   if (!apiKey) { console.error('[test-failover] FAIL: NVIDIA_API_KEY not found in env or .env'); process.exit(1); }
   console.error(`[test-failover] key loaded (length=${apiKey.length}); cascade = ${cfg.cascade.join(' -> ')}`);
 
-  // Default: probe only the primary (kimi-k3) — enough to prove the leg.
+  // Default: probe only the primary rung — enough to prove the leg.
   // --test-failover-all walks every rung so an operator can check the lot.
   // maxTokens is generous: several cascade models are REASONING models that
   // spend hidden tokens before emitting visible content — a tiny cap makes

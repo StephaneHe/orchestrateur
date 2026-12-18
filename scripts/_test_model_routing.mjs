@@ -25,7 +25,7 @@ const mod = (i, o) => ({ input_modalities: i, output_modalities: o });
 const fakeFetch = (fail) => async (url) => {
   if (fail) throw new Error('réseau coupé');
   const data = url.includes('nvidia')
-    ? [{ id: 'moonshotai/kimi-k3' }, { id: 'z-ai/glm-5.3' }, { id: 'nvidia/nemotron-3-embed-1b' }, { id: 'nvidia/vila' }, { id: 'nvidia/cosmos-reason2-8b' }]
+    ? [{ id: 'moonshotai/kimi-k3.1-pro' }, { id: 'z-ai/glm-5.3' }, { id: 'nvidia/nemotron-3-embed-1b' }, { id: 'nvidia/vila' }, { id: 'nvidia/cosmos-reason2-8b' }]
     : [
       { id: 'qwen/qwen3-coder', supported_parameters: ['tools'], architecture: mod(['text'], ['text']) },
       { id: 'x/no-tools', supported_parameters: [], architecture: mod(['text'], ['text']) },
@@ -80,7 +80,7 @@ console.log('\n── 2. Catalogue et capacités');
   t('Anthropic : 10 models dont claude-haiku-5-5 et claude-fable-5-2 (2026-11-29), vision, sans génération d’image', c.providers.anthropic.models.length === 10 && c.providers.anthropic.models.some(m => m.id === 'claude-haiku-5-5') && c.providers.anthropic.models.some(m => m.id === 'claude-fable-5-2') &&c.providers.anthropic.models.every(m => m.caps.includes('vision') && !m.caps.includes('image-gen')));
   t('OpenAI : models_cache de codex, vision lue dans input_modalities, puis les voix temps réel de l’Atelier vocal (case voix seulement)', c.providers.openai.models.map(m => m.id).join() === 'gpt-6-astra,gpt-live-1.1,gpt-live-1,gpt-realtime-2' && c.providers.openai.models[0].caps.includes('vision') && c.providers.openai.models.slice(1).every(m => m.caps.join() === 'voice-live'));
   const nv = c.providers.nvidia.models;
-  t('NVIDIA : la cascade du failover en tête', nv[0].id === 'moonshotai/kimi-k3' && nv[0].cascade === 1);
+  t('NVIDIA : la cascade du failover en tête', nv[0].id === 'moonshotai/kimi-k3.1-pro' && nv[0].cascade === 1);
   t('NVIDIA : model de la cascade absent du catalogue signalé', nv.some(m => m.cascade && m.missing));
   // 2026-11-26 : générateurs d'images NVIDIA (hors /v1/models), vérifiés par un appel réel.
   const klein = nv.find(m => m.id === 'black-forest-labs/flux.2-klein-4b');

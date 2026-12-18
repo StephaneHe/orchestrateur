@@ -319,6 +319,7 @@
         "_test_api_keys.mjs",
         "_test_permission_prompt.mjs",
         "_test_responses_shim.mjs",
+        "_test_nvidia_cascade.mjs",
         "_test_phase2_5_integrated.mjs",
         "_test_phase2_5_override.mjs",
         "_test_phase4b_harness.mjs",
