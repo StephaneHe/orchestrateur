@@ -68,7 +68,7 @@
 //     2. poolside/laguna-xs-2.1
 //     3. nvidia/nemotron-3-ultra-550b-a55b
 //     4. minimaxai/minimax-m3.1-flash
-//   (model IDs verified live against GET /v1/models on 2026-08-31.)
+//   (model IDs verified against the GET /v1/models snapshot of 2026-12-18.)
 //
 //   WHY A DIRECT CLIENT AND NOT THE CODEX HARNESS: the clean option would be
 //   to keep codex as the agentic harness and point its provider at NVIDIA,

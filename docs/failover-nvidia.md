@@ -12,13 +12,13 @@ compatible OpenAI (`https://integrate.api.nvidia.com/v1`, chat/completions) en
 essayant une **cascade ordonnée, priorité codage**. Le modèle suivant n'est
 essayé **que si** le précédent échoue (erreur / quota / timeout / réponse vide) :
 
-1. `moonshotai/kimi-k3`
-2. `deepseek-ai/deepseek-v4-pro-0813`
+1. `moonshotai/kimi-k3.1-pro`
+2. `poolside/laguna-xs-2.1`
 3. `nvidia/nemotron-3-ultra-550b-a55b`
-4. `deepseek-ai/deepseek-v4-flash-0731`
+4. `minimaxai/minimax-m3.1-flash`
 
 > Identifiants namespacés `vendor/model`, vérifiés en direct via
-> `GET /v1/models` le 2026-08-31.
+> `GET /v1/models` (instantané du 2026-12-18, `tests/fixtures/nvidia-models-2026-12-18.json`).
 
 **Dernier recours** : si toute la cascade est down (ou la clé absente), le leg
 retombe une fois sur `codex/gpt-5.6-sol` (OAuth, tool-use restauré) avant
@@ -53,7 +53,7 @@ est de ne pas perdre le tour pendant que Claude est indisponible.
 ## Auto-test (sans déclencher de vraie limite)
 
 ```
-node scripts/dispatch.mjs --test-failover        # sonde le primaire (kimi-k3)
+node scripts/dispatch.mjs --test-failover        # sonde le primaire (kimi-k3.1-pro)
 node scripts/dispatch.mjs --test-failover-all     # parcourt toute la cascade
 ```
 

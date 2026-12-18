@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// failure counter, confined to this test process
 let failed = 0;
 function check(ok, msg) {
   if (!ok) failed++;

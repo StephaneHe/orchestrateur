@@ -2367,7 +2367,7 @@ async function apiChecks(sb) {
     const oaiIds = c.providers.openai.models.filter(m => !voices.includes(m)).map(m => m.id + (m.unavailable ? '(annoncé)' : '')).join(',');
     assert(oaiIds === (Array.isArray(c.removed) ? 'gpt-6-astra,gpt-5.6-sol,gpt-6.1-sol(annoncé),gpt-6-luna(annoncé)' : 'gpt-6-astra,gpt-reserve,gpt-5.6-sol'), `OpenAI : ${oaiIds}`);
     const nv = c.providers.nvidia.models;
-    assert(nv[0].id === 'moonshotai/kimi-k3' && nv.some(m => m.missing) && !nv.some(m => /embed/.test(m.id)), 'NVIDIA : cascade, signalement, filtre');
+    assert(nv[0].id === 'moonshotai/kimi-k3.1-pro' && nv[0].cascade === 1 && nv.some(m => m.cascade && m.missing && m.id === 'poolside/laguna-xs-2.1') && !nv.some(m => /embed/.test(m.id)), 'NVIDIA : cascade, signalement, filtre');
     assert(nv.find(m => m.id === 'meta/llama-3.2-90b-vision-instruct')?.caps.includes('vision'), 'NVIDIA : vision non détectée');
     const or = c.providers.openrouter;
     assert(or.keyPresent === false && or.disabled === true, 'OpenRouter : clé');
