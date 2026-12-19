@@ -192,7 +192,15 @@ for (const text of ['un mot comme s-tu ou f-1 et k-ey', 'le non-ordinaire et r-2
   }
 }
 L.setVocab({ projects: [], slots: [] });
-ok(linked(`${FACT} t-abc123`).join() === 't-abc123|todo', 'sans le vocabulaire du serveur, seul t- est lié (aucune copie du motif côté client)');
+// Item 10: before the vocabulary arrives, only the built-in t- form is linked; every other id stays text.
+{
+  const others = [FACT, CONFLICT, staleId, REQ, NOTIFY, NOTE].filter(Boolean);
+  ok(others.every(id => linked(id).length === 0), 'sans le vocabulaire du serveur, f-, k-, s-, n-, r- ne sont pas liés (aucune copie du motif côté client)');
+  ok(linked(`${FACT} t-abc123`).join() === 't-abc123|todo', 'sans le vocabulaire du serveur, seul t- est lié (aucune copie du motif côté client)');
+  L.setVocab(idVocabulary(ctx));
+  ok(others.every(id => linked(id).length === 1), 'le vocabulaire rechargé rend ces ids liables de nouveau');
+  L.setVocab({ projects: [], slots: [] });
+}
 
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} ok, ${fail} échec(s)`);
