@@ -8,7 +8,7 @@
 // cet identifiant ». The web client turns every identifier of a model output
 // into a link (public/id-links.js); a click asks GET /api/identify, served by
 // `resolveId` below, from the server's REAL data:
-//   todo     t-xxxxxx               TODO_LIST.md of each config.json project
+//   todo     t-xxxxxx, h-xxxxxxxxxx TODO_LIST.md of each config.json project
 //   run      p-YYYYMMDDTHHMMSS-xxxxxx  logs/runs/<run>/run.json
 //   queue    q-<digits>-<hex>       logs/queue/<project>.json
 //   attente  8 hex characters       logs/routage-pending.json (Routage task)
@@ -33,6 +33,7 @@ import { parseChangelog } from './release-notes.mjs';
 import { accessFile, splitLine } from './file-access.mjs';
 import { readPending, idOf as pendingIdOf, titleOf as pendingTitleOf } from './routage-pending.mjs';
 import { gitBinary } from './git-run.mjs';
+import { TODO_ID_RE } from './todo-core.mjs';
 
 export const KINDS = {
   todo: 'Item de TODO list',
@@ -60,7 +61,8 @@ export const KIND_ALIASES = {
   url: 'url', lien: 'url',
 };
 
-export const TODO_RE = /^t-[0-9a-f]{6}$/;
+// Same source of truth as the parser: explicit t- ids and derived h- ids.
+export const TODO_RE = TODO_ID_RE;
 export const RUN_RE = /^p-\d{8}T\d{6}-[0-9a-f]{6}$/;
 export const QUEUE_RE = /^q-\d{10,16}-[0-9a-f]{3,8}$/;
 export const VERSION_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;

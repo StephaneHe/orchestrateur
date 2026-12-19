@@ -31,7 +31,17 @@ export const TODO_TYPES = ['projet', 'fonctionnalite', 'correction', 'autre'];
 const BOX_RE = /^(\s*[-*]\s+\[)([ xX~])(\]\s?)(.*)$/;
 const DATE_RE = /^\((\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?\)\s*/;
 const TYPE_RE = /^\[(projet|fonctionnalit[eé]|correction|autre)\]\s*/i;
-const ID_RE = /\s*<!--\s*id:([A-Za-z0-9-]{3,40})\s*-->\s*$/;
+// The explicit id comment may be followed by text (« <!-- id:t-47ce74 --> — clos … »):
+// it stays the item's id, whatever is written after it.
+const ID_RE = /\s*<!--\s*id:([A-Za-z0-9-]{3,40})\s*-->/;
+/** Every id this module produces: explicit `t-` (newId) and derived `h-` (derivedId). */
+export const TODO_ID_RE = /^(?:t-[0-9a-f]{6}|h-[0-9a-f]{10})$/;
+/** {id, body}: the id comment taken out of the line body (text after it is kept). */
+function takeId(body) {
+  const m = ID_RE.exec(body);
+  if (!m) return { id: null, body };
+  return { id: m[1], body: body.slice(0, m.index) + body.slice(m.index + m[0].length) };
+}
 const DONE_RE = /\s*→\s*fait \((\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\) par ([A-Za-z0-9_.-]{1,64})\s*$/;
 const NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const REJECTED_RE = /\s*→\s*rejeté \((\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\) par l'utilisateur\s*$/;
@@ -95,8 +105,7 @@ export function parseTodo(text, { project = '', fileMtime = null } = {}) {
     const mark = m[2].toLowerCase();
     let body = m[4];
     let id = null, doneAt = null, doneBy = null, addedAt = null, type = null, rejectedAt = null;
-    const idm = ID_RE.exec(body);
-    if (idm) { id = idm[1]; body = body.slice(0, idm.index); }
+    ({ id, body } = takeId(body));
     const rm = REJECTED_RE.exec(body);
     if (rm) { rejectedAt = iso(rm[1], rm[2]); body = body.slice(0, rm.index); }
     const dm = DONE_RE.exec(body);
@@ -178,10 +187,9 @@ export function setStatus(text, ref, status, { by = null, now = new Date(), proj
   const lines = String(text).split(/\r?\n/);
   const m = BOX_RE.exec(lines[index]);
   let body = m[4];
-  const idm = ID_RE.exec(body);
   // A legacy line gets its (derived) id written down: it stays stable afterwards.
-  const idPart = idm ? body.slice(idm.index) : ` <!-- id:${item.id} -->`;
-  if (idm) body = body.slice(0, idm.index);
+  const idPart = ` <!-- id:${item.id} -->`;
+  body = takeId(body).body;
   body = body.replace(DONE_RE, '').replace(REJECTED_RE, '');
   if (status === 'done') {
     if (!by || !NAME_RE.test(by)) throw new Error('nom du musicien absent ou invalide');
@@ -202,9 +210,8 @@ export function rejectItem(text, ref, { now = new Date(), project = '' } = {}) {
   const lines = String(text).split(/\r?\n/);
   const m = BOX_RE.exec(lines[index]);
   let body = m[4];
-  const idm = ID_RE.exec(body);
-  const idPart = idm ? body.slice(idm.index) : ` <!-- id:${item.id} -->`;
-  if (idm) body = body.slice(0, idm.index);
+  const idPart = ` <!-- id:${item.id} -->`;
+  body = takeId(body).body;
   body = `${body.replace(DONE_RE, '').replace(REJECTED_RE, '').replace(/\s+$/, '')} → rejeté (${stamp(now)}) par l'utilisateur`;
   lines[index] = `${m[1]}x${m[3]}${body}${idPart}`;
   return lines.join(text.includes('\r\n') ? '\r\n' : '\n');

@@ -95,7 +95,7 @@ fs.mkdirSync(path.join(LOGS, 'runs', 'p-20261016T101500-a1b2c3'), { recursive: t
 fs.mkdirSync(path.join(LOGS, 'queue'), { recursive: true });
 fs.mkdirSync(path.join(A, 'src'), { recursive: true });
 fs.writeFileSync(path.join(T, 'secret.txt'), 'hors projet');
-fs.writeFileSync(path.join(A, 'TODO_LIST.md'), '# TODO\n\n- [ ] (2026-10-15 09:00) [fonctionnalite] Mode sombre du tableau <!-- id:t-1a2b3c -->\n- [x] (2026-10-14 09:00) Corriger la file → fait (2026-10-15 10:00) par alpha <!-- id:t-4d5e6f -->\n');
+fs.writeFileSync(path.join(A, 'TODO_LIST.md'), '# TODO\n\n- [ ] (2026-10-15 09:00) [fonctionnalite] Mode sombre du tableau <!-- id:t-1a2b3c -->\n- [x] (2026-10-14 09:00) Corriger la file → fait (2026-10-15 10:00) par alpha <!-- id:t-4d5e6f -->\n- [ ] (2026-10-16 09:00) Ancienne ligne sans identifiant\n- [x] (2026-10-16 09:30) Item clos <!-- id:t-47ce74 --> — clos 2026-11-27 après la revue\n');
 fs.writeFileSync(path.join(A, 'CHANGELOG.md'), '# Changelog\n\n## [1.2.0] - 2026-10-15\n\n### Added\n- Mode sombre.\n\n### Fixed\n- File bloquée.\n\n## [1.1.0] - 2026-10-01\n\n### Added\n- Début.\n');
 fs.writeFileSync(path.join(A, 'src', 'app.mjs'), 'export const x = 1;\n');
 const git = (...a) => spawnSync('git', ['-C', A, '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=NUL', ...a], { encoding: 'utf8' });
@@ -146,6 +146,14 @@ r = await R('routage.classifier');
 ok(r.known && r.kind === 'case' && /Routage/.test(r.title) && /claude-haiku-5-5/.test(r.state) && r.links.some(l => l.route === '#/models'), `case de la page Models : ${r.title} · ${r.state}`);
 r = await R('dev.inexistante', 'case');
 ok(!r.known, 'case inexistante : inconnue');
+// Derived ids (h-) and an explicit id followed by text (user request 2026-12-19)
+const legacy = parseTodo(fs.readFileSync(path.join(A, 'TODO_LIST.md'), 'utf8'), { project: 'alpha' }).find(i => i.title === 'Ancienne ligne sans identifiant');
+ok(legacy && /^h-[0-9a-f]{10}$/.test(legacy.id), `id dérivé produit par todo-core : ${legacy?.id}`);
+r = await R(legacy.id);
+ok(r.known && r.kind === 'todo' && r.kindLabel === 'Item de TODO list' && r.project === 'alpha' && r.title === 'Ancienne ligne sans identifiant', `id dérivé h- résolu comme item de TODO : ${JSON.stringify(r).slice(0, 140)}`);
+ok(JSON.stringify(guessKinds(legacy.id)) === '["todo"]', 'id h- deviné comme item de TODO');
+r = await R('t-47ce74');
+ok(r.known && r.kind === 'todo' && r.project === 'alpha' && r.state === 'fait', `id explicite suivi de texte reste l’id de l’item : ${JSON.stringify(r).slice(0, 140)}`);
 r = await R('t-ffffff');
 ok(!r.known && r.kind === 'todo' && /Item de TODO list/.test(r.message) && /ne le trouve pas/.test(r.message), `inconnu, forme reconnue : ${r.message}`);
 r = await R('bidule truc');
