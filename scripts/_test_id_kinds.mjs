@@ -77,6 +77,7 @@ const unknown = [['f-ffffffffff', 'fait'], ['k-ffffffffff', 'conflit'], ['s-ffff
 for (const [id, kind] of unknown) {
   const r = await resolveId(id, '', ctx);
   ok(r.known === false && r.kind === kind && /ne le trouve pas/.test(r.message), `${id} inconnu mais typé ${kind}, message clair`);
+  ok(r.ok === true && !!r.kindLabel && r.message.includes(id), `${id} inconnu : type lisible « ${r.kindLabel} » et message qui cite l’identifiant`);
 }
 {
   // A message already delivered (the common case: the spool is only a fallback) is no longer in the spool;
