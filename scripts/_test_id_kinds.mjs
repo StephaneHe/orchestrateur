@@ -139,6 +139,23 @@ ok(notify.NOTIFY_ID_RE.test(notify.newNotifyId()), 'le motif n- (message) accept
   ok(back.known === true, 'kg.ui rallumé : le fait est de nouveau décrit');
 }
 
+{
+  // The vocabulary served to the dashboard carries the producers' own shapes: a freshly produced id is accepted
+  // by the published pattern, which is the producer's pattern source (never a client copy).
+  console.log('\n── 1c. Vocabulaire servi');
+  const pats = idVocabulary(ctx).patterns || {};
+  const fresh = { fait: kg.factId({ s: 'a', p: 'b', o: 'c' }), conflit: CONFLICT, indexperime: staleId, notification: notify.newNotifyId(), requete: (await imp('scripts', 'requests.mjs')).newRequestId() };
+  for (const [kind, id] of Object.entries(fresh)) {
+    ok(typeof pats[kind] === 'string' && new RegExp(`^(?:${pats[kind]})$`).test(id), `le motif publié « ${kind} » accepte l’id fraîchement produit ${id}`);
+  }
+  const noteId = (await imp('scripts', 'todo-notes.mjs')).createNotesStore(path.join(TMP, 'vocab-notes.json')).add('alpha', 't-aaaaaa', 'note').note.id;
+  ok(typeof pats.note === 'string' && new RegExp(`^(?:${pats.note})$`).test(noteId), `le motif publié « note » accepte l’id de note produit ${noteId}`);
+  ok(pats.fait === kg.FACT_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « fait » est la source du motif du producteur');
+  ok(pats.conflit === kg.CONFLICT_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « conflit » est la source du motif du producteur');
+  ok(pats.indexperime === kg.STALE_INDEX_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « indexperime » est la source du motif du producteur');
+  ok(pats.notification === notify.NOTIFY_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « notification » est la source du motif du producteur');
+}
+
 console.log('\n── 2. Liens dans le texte');
 L.setVocab(idVocabulary(ctx));
 const linked = (t) => [...L.linkify(t).matchAll(/data-idref="([^"]+)" data-idref-kind="([^"]*)"/g)].map(m => `${m[1]}|${m[2]}`);
