@@ -176,6 +176,21 @@ for (const text of ['un mot comme s-tu ou f-1 et k-ey', 'le non-ordinaire et r-2
   '<pre>f-0123456789</pre>', '<a href="#">f-0123456789</a>', 'http://x.test/f-0123456789', 'a-f-0123456789', 'f-ghijklmnop', 'S-0123456789']) {
   ok(linked(text).length === 0, `aucun faux lien dans : ${text}`);
 }
+// Item 9: ordinary text stays text — short words, hyphenated compounds, code-ish contexts, URLs, wrong lengths.
+{
+  const real = [FACT, CONFLICT, staleId, REQ, NOTIFY, NOTE, 't-abc123', 'h-2a3b5c6bda'].filter(Boolean);
+  for (const id of real) {
+    const sameKind = (t) => linked(t).filter(x => x.startsWith(id + '|')).length;
+    ok(sameKind(id.slice(0, -1)) === 0 && linked(id.slice(0, -1)).length === 0, `longueur incorrecte (un caractère de moins) : ${id.slice(0, -1)} reste du texte`);
+    ok(linked(id + '0').length === 0, `longueur incorrecte (un caractère de plus) : ${id}0 reste du texte`);
+    ok(linked(`mot-${id}`).length === 0 && linked(`${id}-suite`).length === 0, `mot composé à tiret autour de ${id} : aucun lien`);
+    ok(linked(`https://exemple.test/${id}?x=1`).length === 0 && linked(`C:\\dossier\\${id}`).length === 0, `${id} dans une URL ou un chemin : aucun lien`);
+  }
+  for (const text of ['peut-être, c’est-à-dire, rez-de-chaussée', 'état-major et k-pop', 'un s-expression, un n-uplet, un r-value', 'le f-stop, le t-shirt, le h-index',
+    'sous-titre, porte-clés, week-end', 'T-1234ab', 'F-0123456789', 'H-2a3b5c6bda', 'p-1, q-2, x-ray']) {
+    ok(linked(text).length === 0, `texte ordinaire sans lien : ${text}`);
+  }
+}
 L.setVocab({ projects: [], slots: [] });
 ok(linked(`${FACT} t-abc123`).join() === 't-abc123|todo', 'sans le vocabulaire du serveur, seul t- est lié (aucune copie du motif côté client)');
 
