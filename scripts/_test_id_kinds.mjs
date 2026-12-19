@@ -16,6 +16,9 @@
 //   2. public/id-links.js links every such id once the vocabulary is loaded,
 //      together with t- and the derived h- ids, and links nothing in ordinary
 //      text (short words, hyphenated words, code, URLs, wrong lengths).
+//   2b. without the server vocabulary only t- is linked; f-, k-, s-, n-, r- stay text
+//      (the browser carries no copy of the patterns); a reloaded vocabulary makes
+//      them linkable again.
 // Imports the shipped code; nothing outside its temp folder is written.
 // ============================================================================
 
@@ -180,8 +183,7 @@ for (const text of ['un mot comme s-tu ou f-1 et k-ey', 'le non-ordinaire et r-2
 {
   const real = [FACT, CONFLICT, staleId, REQ, NOTIFY, NOTE, 't-abc123', 'h-2a3b5c6bda'].filter(Boolean);
   for (const id of real) {
-    const sameKind = (t) => linked(t).filter(x => x.startsWith(id + '|')).length;
-    ok(sameKind(id.slice(0, -1)) === 0 && linked(id.slice(0, -1)).length === 0, `longueur incorrecte (un caractère de moins) : ${id.slice(0, -1)} reste du texte`);
+    ok(linked(id.slice(0, -1)).length === 0, `longueur incorrecte (un caractère de moins) : ${id.slice(0, -1)} reste du texte`);
     ok(linked(id + '0').length === 0, `longueur incorrecte (un caractère de plus) : ${id}0 reste du texte`);
     ok(linked(`mot-${id}`).length === 0 && linked(`${id}-suite`).length === 0, `mot composé à tiret autour de ${id} : aucun lien`);
     ok(linked(`https://exemple.test/${id}?x=1`).length === 0 && linked(`C:\\dossier\\${id}`).length === 0, `${id} dans une URL ou un chemin : aucun lien`);
