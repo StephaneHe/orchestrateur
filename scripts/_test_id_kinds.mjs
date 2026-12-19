@@ -11,6 +11,8 @@
 //      process) resolves one id of each prefix with its right type, from a
 //      throw-away root; a well-formed unknown id stays « inconnu » with a clear
 //      message; the shapes are the producers' own (never a copy).
+//   1c. the vocabulary served to the dashboard publishes the producer modules' own
+//      patterns (same source) and accepts a freshly produced id of each kind.
 //   2. public/id-links.js links every such id once the vocabulary is loaded,
 //      together with t- and the derived h- ids, and links nothing in ordinary
 //      text (short words, hyphenated words, code, URLs, wrong lengths).
@@ -154,6 +156,8 @@ ok(notify.NOTIFY_ID_RE.test(notify.newNotifyId()), 'le motif n- (message) accept
   ok(pats.conflit === kg.CONFLICT_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « conflit » est la source du motif du producteur');
   ok(pats.indexperime === kg.STALE_INDEX_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « indexperime » est la source du motif du producteur');
   ok(pats.notification === notify.NOTIFY_ID_RE.source.replace(/^\^|\$$/g, ''), 'le motif publié « notification » est la source du motif du producteur');
+  ok(pats.note === (await imp('scripts', 'todo-notes.mjs')).NOTE_ID_RE.source.replace(/^\^|\$/g, ''), 'le motif publié « note » est la source du motif du producteur');
+  ok(pats.requete === (await imp('scripts', 'requests.mjs')).REQUEST_RE.source.replace(/^\^|\$/g, ''), 'le motif publié « requete » est la source du motif du producteur');
 }
 
 console.log('\n── 2. Liens dans le texte');
