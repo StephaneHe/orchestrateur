@@ -162,6 +162,12 @@ const linked = (t) => [...L.linkify(t).matchAll(/data-idref="([^"]+)" data-idref
 for (const [id, kind] of [...cases, ['t-abc123', 'todo'], ['h-2a3b5c6bda', 'todo']]) {
   ok(linked(`voir ${id} puis`).includes(`${id}|${kind}`), `${id} devient un lien de type ${kind}`);
 }
+{
+  // One displayed text carrying every recognised prefix: each id becomes a link of its own right type.
+  const all = [...cases, ['t-abc123', 'todo'], ['h-2a3b5c6bda', 'todo']];
+  const got = linked(all.map(([id]) => id).join(' ; '));
+  ok(all.every(([id, kind]) => got.includes(`${id}|${kind}`)) && got.length === all.length, 'un texte portant les sept préfixes (t-, h-, f-, k-, s-, n-, r-) : chaque id devient un lien du bon type, sans lien en trop');
+}
 for (const text of ['un mot comme s-tu ou f-1 et k-ey', 'le non-ordinaire et r-20261219', 'n-12345678901234-ab', 'f-0123456789ab et xf-0123456789',
   '<pre>f-0123456789</pre>', '<a href="#">f-0123456789</a>', 'http://x.test/f-0123456789', 'a-f-0123456789', 'f-ghijklmnop', 'S-0123456789']) {
   ok(linked(text).length === 0, `aucun faux lien dans : ${text}`);
