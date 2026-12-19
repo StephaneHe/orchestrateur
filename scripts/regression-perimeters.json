@@ -611,6 +611,7 @@
         "_test_neutral_stop.mjs",
         "_test_permission_denial.mjs",
         "_test_id_links.mjs",
+        "_test_id_kinds.mjs",
         "_test_media_preview.mjs",
         "_test_live_state.mjs",
         "_test_usage_meter.mjs",
@@ -625,24 +626,28 @@
           "perimeter": "dispatch",
           "suites": [
             "_test_atelier.mjs",
+            "_test_id_kinds.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_topbar_layout.mjs",
-            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
+          ]
+        },
+        {
+          "perimeter": "kg",
+          "suites": [
+            "_test_id_kinds.mjs"
           ]
         },
         {
           "perimeter": "noyau",
           "suites": [
             "_test_html_output.mjs",
+            "_test_id_kinds.mjs",
             "_test_id_links.mjs",
             "_test_live_state.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_topbar_layout.mjs",
-            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -655,11 +660,10 @@
         {
           "perimeter": "panneaux",
           "suites": [
+            "_test_id_kinds.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_topbar_layout.mjs",
-            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -667,24 +671,24 @@
           "perimeter": "pipelines",
           "suites": [
             "_test_atelier.mjs",
+            "_test_id_kinds.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_tts_text.mjs",
+            "_test_side_panel_restore.mjs",
             "_test_topbar_layout.mjs",
             "_test_topbar_one_line.mjs",
-            "_test_usage_meter.mjs",
-            "_test_side_panel_restore.mjs"
+            "_test_tts_text.mjs",
+            "_test_usage_meter.mjs"
           ]
         },
         {
           "perimeter": "routage",
           "suites": [
+            "_test_id_kinds.mjs",
             "_test_id_links.mjs",
             "_test_neutral_stop.mjs",
             "_test_projects_view.mjs",
-            "_test_topbar_layout.mjs",
-            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         },
@@ -693,8 +697,6 @@
           "suites": [
             "_test_atelier.mjs",
             "_test_projects_view.mjs",
-            "_test_topbar_layout.mjs",
-            "_test_topbar_one_line.mjs",
             "_test_usage_meter.mjs"
           ]
         }
@@ -867,16 +869,15 @@
         {
           "perimeter": "kg",
           "suites": [
-            "_test_less_interruptions.mjs",
-            "_test_swarm.mjs",
             "_test_chef_memory_pass.mjs",
-            "_test_chef_memory_pass_controls.mjs"
+            "_test_chef_memory_pass_controls.mjs",
+            "_test_less_interruptions.mjs",
+            "_test_swarm.mjs"
           ]
         },
         {
           "perimeter": "noyau",
           "suites": [
-            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_budget_chef_launch.mjs",
@@ -895,6 +896,7 @@
             "_test_clean_copy_check.mjs",
             "_test_code_principles.mjs",
             "_test_codex_sandbox_down.mjs",
+            "_test_codex_session_bridge.mjs",
             "_test_context_calibration.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
@@ -934,7 +936,6 @@
             "_test_session_restart_paths.mjs",
             "_test_session_settings.mjs",
             "_test_session_thresholds.mjs",
-            "_test_session_usage_report.mjs",
             "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
@@ -970,18 +971,20 @@
         {
           "perimeter": "panneaux",
           "suites": [
-            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_budget_chef_launch.mjs",
             "_test_budget_step_hold.mjs",
             "_test_budget_week_bypass.mjs",
             "_test_busy_never_ready.mjs",
+            "_test_chef_memory_pass.mjs",
+            "_test_chef_memory_pass_controls.mjs",
             "_test_chef_session_restart.mjs",
             "_test_chef_state.mjs",
             "_test_chef_wake_triage.mjs",
             "_test_claude_limit_lift.mjs",
             "_test_code_principles.mjs",
             "_test_codex_sandbox_down.mjs",
+            "_test_codex_session_bridge.mjs",
             "_test_context_calibration.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
@@ -1016,7 +1019,6 @@
             "_test_session_handoff.mjs",
             "_test_session_restart_paths.mjs",
             "_test_session_settings.mjs",
-            "_test_session_usage_report.mjs",
             "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
@@ -1030,7 +1032,6 @@
         {
           "perimeter": "pipelines",
           "suites": [
-            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_budget_chef_launch.mjs",
@@ -1050,6 +1051,7 @@
             "_test_clean_copy_check.mjs",
             "_test_code_principles.mjs",
             "_test_codex_sandbox_down.mjs",
+            "_test_codex_session_bridge.mjs",
             "_test_context_calibration.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
@@ -1091,7 +1093,6 @@
             "_test_session_handoff.mjs",
             "_test_session_restart_paths.mjs",
             "_test_session_settings.mjs",
-            "_test_session_usage_report.mjs",
             "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
@@ -1108,7 +1109,6 @@
         {
           "perimeter": "routage",
           "suites": [
-            "_test_codex_session_bridge.mjs",
             "_test_activity_journal.mjs",
             "_test_atomic_rename.mjs",
             "_test_budget_chef_launch.mjs",
@@ -1127,6 +1127,7 @@
             "_test_clean_copy_check.mjs",
             "_test_code_principles.mjs",
             "_test_codex_sandbox_down.mjs",
+            "_test_codex_session_bridge.mjs",
             "_test_context_calibration.mjs",
             "_test_copy_setup.mjs",
             "_test_dev_pilot_first.mjs",
@@ -1165,7 +1166,6 @@
             "_test_session_handoff.mjs",
             "_test_session_restart_paths.mjs",
             "_test_session_settings.mjs",
-            "_test_session_usage_report.mjs",
             "_test_stale_orphan_runs.mjs",
             "_test_step_session_reuse.mjs",
             "_test_swarm.mjs",
@@ -1446,7 +1446,6 @@
           "perimeter": "client",
           "suites": [
             "_test_activity_filing.mjs",
-            "_test_activity_terminal.mjs",
             "_test_browser_rule.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_console_windows.mjs",
@@ -1474,6 +1473,7 @@
             "_test_activity_filing.mjs",
             "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
+            "_test_bare_version_file.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
@@ -1486,6 +1486,7 @@
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
             "_test_cleanup_proven_tree.mjs",
+            "_test_close_keeps_delivered.mjs",
             "_test_code_deliver.mjs",
             "_test_console_windows.mjs",
             "_test_coverage_refine.mjs",
@@ -1530,12 +1531,11 @@
             "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_occupancy.mjs",
-            "_test_close_keeps_delivered.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pause_answer_apostrophe.mjs",
             "_test_pending_notices.mjs",
             "_test_permanent_services.mjs",
             "_test_pipeline_catalog.mjs",
-            "_test_second_opinion.mjs",
             "_test_pipeline_close_preservation.mjs",
             "_test_pipeline_close_truth.mjs",
             "_test_pipeline_corpus.mjs",
@@ -1551,7 +1551,6 @@
             "_test_presenter_artefact.mjs",
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
-            "_test_bare_version_file.mjs",
             "_test_python_version_slot.mjs",
             "_test_reader_tests.mjs",
             "_test_readme_never_blocks.mjs",
@@ -1567,6 +1566,7 @@
             "_test_run_head_guard.mjs",
             "_test_run_index.mjs",
             "_test_sci_sources.mjs",
+            "_test_second_opinion.mjs",
             "_test_selection_own_registry.mjs",
             "_test_services_apart.mjs",
             "_test_slot_prompts.mjs",
@@ -1585,8 +1585,7 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs",
-            "_test_pause_answer_apostrophe.mjs"
+            "_test_video_pipeline_name.mjs"
           ]
         },
         {
@@ -1608,6 +1607,7 @@
             "_test_activity_filing.mjs",
             "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
+            "_test_bare_version_file.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
@@ -1618,6 +1618,7 @@
             "_test_chef_pause_relay.mjs",
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
+            "_test_close_keeps_delivered.mjs",
             "_test_code_deliver.mjs",
             "_test_console_windows.mjs",
             "_test_coverage_refine.mjs",
@@ -1658,12 +1659,11 @@
             "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_occupancy.mjs",
-            "_test_close_keeps_delivered.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pause_answer_apostrophe.mjs",
             "_test_pending_notices.mjs",
             "_test_permanent_services.mjs",
             "_test_pipeline_catalog.mjs",
-            "_test_second_opinion.mjs",
             "_test_pipeline_close_preservation.mjs",
             "_test_pipeline_close_truth.mjs",
             "_test_pipeline_corpus.mjs",
@@ -1679,7 +1679,6 @@
             "_test_presenter_artefact.mjs",
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
-            "_test_bare_version_file.mjs",
             "_test_python_version_slot.mjs",
             "_test_reader_tests.mjs",
             "_test_readme_never_blocks.mjs",
@@ -1695,6 +1694,7 @@
             "_test_run_head_guard.mjs",
             "_test_run_index.mjs",
             "_test_sci_sources.mjs",
+            "_test_second_opinion.mjs",
             "_test_selection_own_registry.mjs",
             "_test_services_apart.mjs",
             "_test_slot_prompts.mjs",
@@ -1712,8 +1712,7 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs",
-            "_test_pause_answer_apostrophe.mjs"
+            "_test_video_pipeline_name.mjs"
           ]
         },
         {
@@ -1791,12 +1790,11 @@
             "_test_model_routing.mjs",
             "_test_no_escalate.mjs",
             "_test_no_lexical_routing.mjs",
-            "_test_close_keeps_delivered.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pause_answer_apostrophe.mjs",
             "_test_pending_notices.mjs",
             "_test_permanent_services.mjs",
             "_test_pipeline_catalog.mjs",
-            "_test_second_opinion.mjs",
             "_test_pipeline_close_truth.mjs",
             "_test_pipeline_corpus.mjs",
             "_test_pipeline_covered.mjs",
@@ -1806,6 +1804,7 @@
             "_test_pipeline_gates.mjs",
             "_test_pipeline_media.mjs",
             "_test_pipeline_observe.mjs",
+            "_test_pipeline_onboard.mjs",
             "_test_pipeline_speed.mjs",
             "_test_presenter_artefact.mjs",
             "_test_prompt_suggestions.mjs",
@@ -1819,6 +1818,7 @@
             "_test_run_head_guard.mjs",
             "_test_run_index.mjs",
             "_test_sci_sources.mjs",
+            "_test_second_opinion.mjs",
             "_test_services_apart.mjs",
             "_test_slot_prompts.mjs",
             "_test_smart_pause.mjs",
@@ -1830,8 +1830,7 @@
             "_test_traduction.mjs",
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
-            "_test_video_montage.mjs",
-            "_test_pause_answer_apostrophe.mjs"
+            "_test_video_montage.mjs"
           ]
         },
         {
@@ -1840,6 +1839,7 @@
             "_test_activity_filing.mjs",
             "_test_activity_terminal.mjs",
             "_test_aside_rework.mjs",
+            "_test_bare_version_file.mjs",
             "_test_bg_processes.mjs",
             "_test_bg_registry_static.mjs",
             "_test_browser_rule.mjs",
@@ -1851,6 +1851,7 @@
             "_test_chef_process_pauses.mjs",
             "_test_cited_paths_log.mjs",
             "_test_cleanup_proven_tree.mjs",
+            "_test_close_keeps_delivered.mjs",
             "_test_code_deliver.mjs",
             "_test_console_windows.mjs",
             "_test_coverage_refine.mjs",
@@ -1891,12 +1892,11 @@
             "_test_no_invented_failure.mjs",
             "_test_no_lexical_routing.mjs",
             "_test_occupancy.mjs",
-            "_test_close_keeps_delivered.mjs",
             "_test_orphaned_run.mjs",
+            "_test_pause_answer_apostrophe.mjs",
             "_test_pending_notices.mjs",
             "_test_permanent_services.mjs",
             "_test_pipeline_catalog.mjs",
-            "_test_second_opinion.mjs",
             "_test_pipeline_close_preservation.mjs",
             "_test_pipeline_close_truth.mjs",
             "_test_pipeline_corpus.mjs",
@@ -1912,7 +1912,6 @@
             "_test_presenter_artefact.mjs",
             "_test_prompt_criteria_coherence.mjs",
             "_test_prompt_suggestions.mjs",
-            "_test_bare_version_file.mjs",
             "_test_python_version_slot.mjs",
             "_test_reader_tests.mjs",
             "_test_readme_never_blocks.mjs",
@@ -1928,6 +1927,7 @@
             "_test_run_head_guard.mjs",
             "_test_run_index.mjs",
             "_test_sci_sources.mjs",
+            "_test_second_opinion.mjs",
             "_test_selection_own_registry.mjs",
             "_test_services_apart.mjs",
             "_test_slot_prompts.mjs",
@@ -1945,8 +1945,7 @@
             "_test_verify_jobs.mjs",
             "_test_version_mentions.mjs",
             "_test_video_montage.mjs",
-            "_test_video_pipeline_name.mjs",
-            "_test_pause_answer_apostrophe.mjs"
+            "_test_video_pipeline_name.mjs"
           ]
         },
         {
@@ -2233,6 +2232,7 @@
         "scripts/release-notes.mjs",
         "scripts/git-graph-core.mjs",
         "scripts/id-resolve.mjs",
+        "scripts/kg-ids.mjs",
         "scripts/file-access.mjs",
         "scripts/artifacts.mjs",
         "scripts/project-sites.mjs",
@@ -2420,8 +2420,10 @@
           "perimeter": "panneaux",
           "suites": [
             "_test_kg_core.mjs",
+            "_test_kg_dedup.mjs",
             "_test_kg_facts.mjs",
-            "_test_kg_queries.mjs"
+            "_test_kg_queries.mjs",
+            "_test_kg_replay.mjs"
           ]
         },
         {

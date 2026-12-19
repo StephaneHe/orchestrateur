@@ -52,6 +52,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
+import { FACT_ID_RE, CONFLICT_ID_RE, STALE_INDEX_ID_RE } from './kg-ids.mjs';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import './no-window.cjs'; // no console window for child processes
@@ -260,6 +261,9 @@ function readSource(file) {
 // ── Fact construction and validation ──────────────────────────────────────────
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 export function factId(f) { return 'f-' + sha([f.s, f.p, JSON.stringify(f.o), f.source?.ref, f.source?.quote].join('|')).slice(0, 10); }
+// The shapes of the ids built here (f-, k-, s-) live in ./kg-ids.mjs, which the dashboard's
+// identifier resolver imports (it never loads this module).
+export { FACT_ID_RE, CONFLICT_ID_RE, STALE_INDEX_ID_RE } from './kg-ids.mjs';
 
 function jsonPointer(obj, ptr) {
   let cur = obj;
@@ -1339,6 +1343,43 @@ export function reviewQueue(idx) {
   return { items, counts: { conflicts: conflicts.length, facts: facts.length, pairs: pairs.length, stale: stale.length + staleIndex.length, total: items.length } };
 }
 
+/**
+ * What an f- / k- / s- id designates, for the dashboard's identifier overlay (read-only):
+ * {kind, title, state, tone, date?, project?, summary?, fields[]} or null when the index
+ * does not know it. Served by the `ident` verb of the CLI.
+ */
+export function identify(idx, id) {
+  const field = (k, v) => (v === undefined || v === null || v === '' ? null : { k, v: String(v) });
+  const clip = (t, n) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
+  const facts = idx.derived.facts;
+  if (FACT_ID_RE.test(id)) {
+    const f = facts.find(x => x.id === id);
+    if (!f) return null;
+    const card = factCard(idx, f);
+    return { kind: 'fait', title: card.what, project: f.scope?.project && f.scope.project !== '*' ? labelOf(idx, f.scope.project) : null,
+      state: f.status, tone: f.status === 'validated' ? 'ok' : ['disputed', 'retracted', 'superseded'].includes(f.status) ? 'muted' : 'todo',
+      date: f.recorded_at || null, summary: clip(card.why, 600) || null,
+      fields: [field('Statut', f.status), field('Origine', f.origin || 'code'), field('Source', f.source?.ref || f.source?.key),
+        field('Portée', card.where), field('Validité', card.since)].filter(Boolean) };
+  }
+  if (CONFLICT_ID_RE.test(id)) {
+    const c = idx.derived.conflicts.find(x => x.key === id);
+    if (!c) return null;
+    const sides = (c.facts || []).map(fid => facts.find(x => x.id === fid)).filter(Boolean)
+      .map(x => `${labelOf(idx, x.o)}${x.source?.ref ? ` (${x.source.ref})` : ''}`);
+    return { kind: 'conflit', title: `Conflit sur ${labelOf(idx, c.s)}`, project: null, state: c.resolved ? 'tranché' : 'ouvert', tone: c.resolved ? 'ok' : 'bad', date: null,
+      summary: clip(c.hint || sides.join(' ≠ '), 600) || null,
+      fields: [field('Sujet', labelOf(idx, c.s)), field('Relation', c.p), field('Versions en conflit', sides.join(' ; '))].filter(Boolean) };
+  }
+  if (STALE_INDEX_ID_RE.test(id)) {
+    const it = reviewQueue(idx).items.find(x => x.id === id && x.kind === 'index');
+    if (!it) return null;
+    return { kind: 'indexperime', title: `Ligne d’index périmée : ${it.labels.s}`, project: null, state: 'à revoir', tone: 'todo', date: null,
+      summary: clip(it.why, 600) || null, fields: [field('Sujet', it.labels.s), field('Source', it.source?.ref), field('Responsable', it.owner)].filter(Boolean) };
+  }
+  return null;
+}
+
 /** Open contradictions between rules, for the banner: derived conflicts and confirmed pairs. */
 export function openContradictions(idx) { return reviewQueue(idx).items.filter(i => i.kind === 'conflict'); }
 
@@ -2020,6 +2061,15 @@ async function main(argv) {
       : await judgePairs(root, { force, max: max && max !== true ? Number(max) : null });
     if (r.ok === false) { console.error(r.message); return 2; }
     return out(r);
+  }
+  if (verb === 'ident') {
+    // Read-only, for GET /api/identify (scripts/id-resolve.mjs): the index as it is, never built here.
+    // kg.ui = off cuts the tab, the banner and the routes: the overlay must not show the graph's facts either.
+    if (!force && settings.mode === 'off') return out({ ok: true, known: false, reason: 'off' });
+    if (!force && !settings.ui) return out({ ok: true, known: false, reason: 'ui-off' });
+    const idx = loadIndex(root);
+    const r = idx && arg ? identify(idx, String(arg)) : null;
+    return out(r ? { ok: true, known: true, ...r } : { ok: true, known: false, reason: idx ? 'absent' : 'no-index' });
   }
   if (['status', 'review', 'rules', 'stats', 'source', 'decide'].includes(verb)) {
     if (!force && settings.mode === 'off') { console.error('index désactivé (kg.mode = off)'); return 2; }

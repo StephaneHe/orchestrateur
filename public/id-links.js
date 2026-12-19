@@ -7,7 +7,7 @@
 //   - explicit marks written by the models, `[[value]]` or `[[kind:value]]`
 //     (instruction added by dispatch.mjs to every turn, idRefRule);
 //   - and the known formats found in plain text: TODO item t-xxxxxx, pipeline
-//     run p-…, queue entry q-…, version vX.Y.Z, file path, case of the page
+//     run p-…, queue entry q-…, knowledge-graph f-/k-/s-, note n-, message n-, request r-, version vX.Y.Z, file path, case of the page
 //     Models (exact pipeline.step ids), commit / Routage task (hex), project name.
 // Text inside <a> and <pre> is never touched. A click opens #idref-overlay,
 // filled by GET /api/identify (scripts/id-resolve.mjs, the server's real data).
@@ -16,13 +16,22 @@
 (function (global) {
   "use strict";
 
-  const KINDS = ["todo", "run", "queue", "attente", "commit", "version", "projet", "fichier", "case", "url"];
+  const KINDS = ["todo", "run", "queue", "attente", "commit", "version", "projet", "fichier", "case", "url",
+    "fait", "conflit", "indexperime", "notification", "note", "requete"];
   const ALIASES = {
     todo: "todo", tache: "todo", "tâche": "todo", item: "todo", run: "run", execution: "run", "exécution": "run",
     queue: "queue", attente: "attente", pending: "attente", commit: "commit", sha: "commit", version: "version",
     projet: "projet", project: "projet", musicien: "projet", fichier: "fichier", file: "fichier", chemin: "fichier",
     path: "fichier", case: "case", slot: "case", url: "url", lien: "url",
+    fait: "fait", fact: "fait", conflit: "conflit", conflict: "conflit", indexperime: "indexperime",
+    notification: "notification", notify: "notification", note: "note", requete: "requete", "requête": "requete", request: "requete",
   };
+  // Ids of the knowledge graph, notes, messages and requests: their shapes come from the server
+  // (GET /api/identify/vocab → patterns, read from the modules that produce the ids), never a copy
+  // here. Longest forms first (n-<ms>-<hex> before n-<hex>). Until the vocabulary arrives only the
+  // built-in t- form below is linked.
+  const PATTERN_KINDS = ["requete", "notification", "note", "fait", "conflit", "indexperime"];
+  const SAFE_PATTERN = /^[\w\-\\{},()?:|[\]^]+$/;
   // Project names that are generic words are linked only when marked [[…]]. A
   // lowercase name (maybe an everyday word) is not linked right after a
   // determiner: « la garde » is prose, « garde a terminé » names the project.
@@ -32,7 +41,7 @@
   const FILE_EXT = "mjs|cjs|js|jsx|ts|tsx|json|jsonl|ndjson|md|kt|kts|java|gradle|css|html|htm|ps1|psm1|py|sh|bat|cmd|txt|log|yml|yaml|toml|xml|csv|sql|apk|png|jpg|jpeg|gif|webp|mp4|webm|mov|svg|lock|env|go|rs|c|h|cpp|srt|vtt|pdf";
   const NOT_FILES = /^(?:node|vue|next|nuxt|express|three|d3|chart|react|socket\.io|p5)\.js$/i;
 
-  let vocab = { projects: [], slots: [], conductor: null };
+  let vocab = { projects: [], slots: [], conductor: null, patterns: {} };
   let rx = null;
 
   const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -49,11 +58,13 @@
     const slots = (vocab.slots || []).filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
     const B = "(?<![\\w./\\\\@#&-])";       // left boundary
     const E = "(?![\\w-]|\\.\\w)";            // right boundary
+    const todoPattern = vocab.patterns.todo || "t-[0-9a-f]{6}";
     const parts = [
       `\\[\\[(?<explicit>[^\\[\\]\\n<>]{1,200})\\]\\]`,
       `${B}(?<run>p-\\d{8}T\\d{6}-[0-9a-f]{6})${E}`,
       `${B}(?<queue>q-\\d{10,16}-[0-9a-f]{3,8})${E}`,
-      `${B}(?<todo>t-[0-9a-f]{6})${E}`,
+      `${B}(?<todo>${todoPattern})${E}`,
+      ...PATTERN_KINDS.map((k) => (vocab.patterns[k] ? `${B}(?<id_${k}>${vocab.patterns[k]})${E}` : null)),
       `${B}(?<version>v\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z]+(?:\\.[0-9A-Za-z]+)*)?)${E}`,
       slots.length ? `${B}(?<slot>(?:${slots.join("|")}))${E}` : null,
       `${B}(?<file>(?:[A-Za-z]:[\\\\/]|\\.{1,2}[\\\\/])?(?:[\\w@.-]+[\\\\/])*[\\w@-][\\w@.-]*\\.(?:${FILE_EXT})(?::\\d+(?::\\d+)?)?)(?![\\w/\\\\-])`,
@@ -66,7 +77,9 @@
   build();
 
   function setVocab(v) {
-    vocab = { projects: Array.isArray(v?.projects) ? v.projects : [], slots: Array.isArray(v?.slots) ? v.slots : [], conductor: v?.conductor || null };
+    const patterns = {};
+    for (const [k, p] of Object.entries(v?.patterns || {})) if (typeof p === "string" && p.length < 200 && SAFE_PATTERN.test(p)) patterns[k] = p;
+    vocab = { projects: Array.isArray(v?.projects) ? v.projects : [], slots: Array.isArray(v?.slots) ? v.slots : [], conductor: v?.conductor || null, patterns };
     build();
   }
 
@@ -117,6 +130,7 @@
       if (g.run !== undefined) return link(m, m, "run");
       if (g.queue !== undefined) return link(m, m, "queue");
       if (g.todo !== undefined) return link(m, m, "todo");
+      for (const k of PATTERN_KINDS) if (g["id_" + k] !== undefined) return link(m, m, k);
       if (g.version !== undefined) return link(m, m, "version");
       if (g.slot !== undefined) return link(m, m, "case");
       if (g.hex !== undefined) return link(m, m, "");
@@ -361,7 +375,7 @@
       if (r.ok) { setVocab(await r.json()); try { global.App?.renderChat?.(); } catch { /* not ready yet */ } return; }
     } catch { /* offline: fall back to the musicians known by the page */ }
     const names = global.App?.musicians ? [...global.App.musicians.keys()] : [];
-    if (names.length) setVocab({ projects: names, slots: vocab.slots, conductor: global.App?.composer?.CONDUCTOR || "chef" });
+    if (names.length) setVocab({ projects: names, slots: vocab.slots, patterns: vocab.patterns, conductor: global.App?.composer?.CONDUCTOR || "chef" });
   }
 
   // Missing or refused media: drop the preview, the link stays as it was.

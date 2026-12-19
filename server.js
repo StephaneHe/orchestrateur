@@ -3603,7 +3603,7 @@ function idContext(contextProject) {
   let pipelines = [], assignments = {};
   try { const eff = modelRouting.effective(); pipelines = eff.pipelines || []; assignments = modelRouting.readRouting().assignments || {}; } catch { /* page Models unreadable: no case */ }
   return { root: __dirname, logsDir: LOGS_DIR, projects: config.projects || [], conductor: conductorName(), todoOf,
-    pipelines, assignments, serverVersion: PKG_VERSION, contextProject };
+    pipelines, assignments, serverVersion: PKG_VERSION, contextProject, noteById: (id) => todoNotes.byId(id) };
 }
 const identifyCache = new Map();
 const IDENTIFY_TTL_MS = 10_000;

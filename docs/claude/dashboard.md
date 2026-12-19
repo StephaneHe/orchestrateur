@@ -358,6 +358,14 @@ ce qu'est cet identifiant ».
 - La lecture audio, les résumés du journal (`turn-core.js`) et
   `report-check.mjs` tiennent compte des balises. **L'app Android affiche
   encore les balises brutes.** Redémarrage nécessaire (routes, journal).
+- Ids de la mémoire, des notes, des messages et des requêtes (0.255.6) : `f-`, `k-`, `s-` (faits,
+  conflits, lignes d'index périmées), `n-<ms>-<hex>` (message), `n-<hex>` (note de TODO), `r-`
+  (requête du Routage). Leurs motifs viennent des modules qui les produisent
+  (`kg-ids.mjs`, `notify-spool`, `todo-notes`, `requests`, `todo-core`) et sont servis au client par
+  `/api/identify/vocab` (`patterns`) : `id-links.js` n'en copie aucun. Le serveur ne charge jamais
+  `kg.mjs` : `f-/k-/s-` passent par son verbe de lecture `ident` (processus enfant). Non lus : les
+  ids `s-<horodatage>-<hex>` du journal d'ombre du chef et `c-` (paires de règles). Recette :
+  `_test_id_kinds.mjs`.
 - Recettes : `_test_id_links.mjs`, HTTP `identify`, navigateur `id-links`.
 
 ## Ouvrir un fichier cité (0.163.0)

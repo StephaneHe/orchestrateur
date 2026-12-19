@@ -90,9 +90,8 @@ export function listSpool(logsDir) {
   });
 }
 
-/** Is a message with this id already in the log (last `maxBytes`)? */
-export function alreadyDelivered(logPath, notifyId, maxBytes = 4 * 1024 * 1024) {
-  if (!NOTIFY_ID_RE.test(notifyId || '')) return false;
+/** The last `maxBytes` of a log as text, or null when it cannot be read. */
+function tailText(logPath, maxBytes) {
   let fd;
   try {
     const size = fs.statSync(logPath).size;
@@ -100,8 +99,25 @@ export function alreadyDelivered(logPath, notifyId, maxBytes = 4 * 1024 * 1024) 
     const buf = Buffer.alloc(want);
     fd = fs.openSync(logPath, 'r');
     fs.readSync(fd, buf, 0, want, size - want);
-    return buf.toString('utf8').includes(`"notifyId":"${notifyId}"`);
-  } catch { return false; } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* closed */ } }
+    return buf.toString('utf8');
+  } catch { return null; } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+
+/** Is a message with this id already in the log (last `maxBytes`)? */
+export function alreadyDelivered(logPath, notifyId, maxBytes = 4 * 1024 * 1024) {
+  if (!NOTIFY_ID_RE.test(notifyId || '')) return false;
+  return !!tailText(logPath, maxBytes)?.includes(`"notifyId":"${notifyId}"`);
+}
+
+/** The delivered `user_prompt` event carrying this id in the log (last `maxBytes`), or null. */
+export function deliveredEvent(logPath, notifyId, maxBytes = 4 * 1024 * 1024) {
+  if (!NOTIFY_ID_RE.test(notifyId || '')) return null;
+  const needle = `"notifyId":"${notifyId}"`;
+  for (const line of (tailText(logPath, maxBytes) || '').split('\n')) {
+    if (!line.includes(needle)) continue;
+    try { return JSON.parse(line); } catch { /* partial first line of the window */ }
+  }
+  return null;
 }
 
 /**

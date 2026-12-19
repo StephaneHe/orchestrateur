@@ -24,6 +24,7 @@ import { stamp } from './todo-core.mjs';
 export const NOTES_FILE = 'todo-notes.json';
 export const NOTE_MAX = 4000;
 export const NOTES_PER_ITEM_MAX = 200;
+export const NOTE_ID_RE = /^n-[0-9a-f]{8}$/;
 export const ITEM_ID_RE = /^[A-Za-z0-9-]{3,40}$/;
 const PROJECT_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
@@ -53,6 +54,17 @@ export function createNotesStore(file) {
     return cache;
   }
 
+  /** Finds a note by id across every project and item → {project, item, note} or null. */
+  function byId(noteId) {
+    for (const [project, items] of Object.entries(read().data.notes || {})) {
+      for (const [item, list] of Object.entries(items || {})) {
+        const note = Array.isArray(list) ? list.find(n => n?.id === noteId) : null;
+        if (note) return { project, item, note };
+      }
+    }
+    return null;
+  }
+
   function forItem(project, id) {
     const list = read().data.notes?.[project]?.[id];
     return Array.isArray(list) ? list : [];
@@ -80,5 +92,5 @@ export function createNotesStore(file) {
     return { note, notes: list };
   }
 
-  return { forItem, add, error: () => read().error };
+  return { forItem, byId, add, error: () => read().error };
 }
