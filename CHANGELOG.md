@@ -11,6 +11,13 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.6] - 2026-12-19
+
+### Fixed
+- The identifier resolver (`scripts/id-resolve.mjs`, `/api/identify`) reads f-, k-, s- (knowledge graph), n- (notes and notifications) and r- (requests registry) identifiers besides t- and h-. The patterns come from the producing modules (single source of truth) and are served to the dashboard as vocabulary. A well-formed but unknown identifier stays « inconnu », keeps its type and shows a clear « ne le trouve pas » message.
+- `public/id-links.js` turns every recognised identifier (t-, h-, f-, k-, s-, n-, r-) into a link of the right type once the server vocabulary is loaded, with no false links in ordinary text (short words, hyphenated compounds, code, URLs, wrong lengths). Without the vocabulary only t- is linked: the browser holds no copy of the patterns.
+- Behaviours 6 to 10 were already provided by the existing code (commits 9415e62, 71051cb); the tests added here (`_test_id_kinds.mjs`) document them and protect them. The intermediate commits of items 6 to 10 contain tests only.
+
 ## [0.255.5] - 2026-12-19
 
 ### Fixed
@@ -10991,6 +10998,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.6]: ./
 [0.255.5]: ./
 [0.255.4]: ./
 [0.255.3]: ./
