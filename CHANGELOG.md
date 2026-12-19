@@ -11,6 +11,12 @@ server/dashboard and the Android companion app. Entries are prefixed
 
 ## [Unreleased]
 
+## [0.255.5] - 2026-12-19
+
+### Fixed
+- Clicking a TODO item whose id is derived (`h-` + 10 hex) no longer shows « Identifiant inconnu »: the id resolver now recognises every id that `todo-core` produces (explicit `t-` and derived `h-`), using the single pattern `TODO_ID_RE` exported by `scripts/todo-core.mjs` instead of a duplicated one.
+- An explicit `<!-- id:… -->` comment stays the id of its TODO item even when text follows the comment on the line, so the item's identifier no longer changes into a derived `h-` id when text is appended.
+
 ## [0.255.4] - 2026-12-18
 
 ### Fixed
@@ -10985,6 +10991,7 @@ token vers `local.properties` et ajoutait un TOFU SSH (approche abandonnée).
 - (server) `ssh-server.js` no longer crashes the host process on malformed keys or unhandled session errors (defensive try/catch + `session.on('error')` handlers).
 
 [Unreleased]: ./
+[0.255.5]: ./
 [0.255.4]: ./
 [0.255.3]: ./
 [0.255.2]: ./
